@@ -671,8 +671,21 @@ function repeatsSummary(excerpt: string, summary: string | undefined): boolean {
   return shown.length > 0 && compactSummary(summary, summary.length).startsWith(shown);
 }
 
+/**
+ * The folder a search or a listing was narrowed to, as its first sentence names it before the
+ * mount: nothing found in one folder is not nothing found in the pack, and a reader that is not
+ * told of the folder takes it for that. Nothing where the whole mount was searched, whose own
+ * folder the mount's name says.
+ */
+function narrowedTo(result: Pick<FindResult, "mount" | "path">): string {
+  return result.path === undefined || result.path === result.mount.path
+    ? ""
+    : `under ${result.path}/ `;
+}
+
 export function renderFindResult(result: FindResult, words: ToolWords = MCP_TOOL_WORDS): string {
-  const where = describeMount(result.mount);
+  const folder = narrowedTo(result);
+  const where = `${folder}in ${describeMount(result.mount)}`;
   const count = result.items.length;
   const skillsListed = result.items.filter((item) => item.kind === "skill").length;
   const documentsListed = count - skillsListed;
@@ -686,8 +699,8 @@ export function renderFindResult(result: FindResult, words: ToolWords = MCP_TOOL
     const unlisted = result.skillsAlone === true ? totals.documents : 0;
     heading =
       count === 0 && unlisted === 0
-        ? `Nothing is indexed in ${where}.`
-        : `${plural(totals.skills, "skill")} and ${plural(totals.documents, "document")} in ${where}:`;
+        ? `Nothing is indexed ${where}.`
+        : `${plural(totals.skills, "skill")} and ${plural(totals.documents, "document")} ${where}:`;
     if (totals.skills > skillsListed) {
       more.push(`${totals.skills - skillsListed} skills are outside this page; ${onward}.`);
     }
@@ -703,14 +716,15 @@ export function renderFindResult(result: FindResult, words: ToolWords = MCP_TOOL
     }
   } else if (count === 0) {
     heading =
-      `No results for ${JSON.stringify(result.query)} in ${where}. ` +
-      "Try fewer or different keywords, in the language the repository is written in, or call " +
+      `No results for ${JSON.stringify(result.query)} ${where}. ` +
+      "Try fewer or different keywords, in the language the repository is written in, " +
+      `${folder === "" ? "" : "search without the folder, "}or call ` +
       `${words.browse} to list what is available.`;
   } else if (result.items.every(isLoose)) {
     // The search answers with the nearest it has whether or not one fits: where it has grounds
     // against every result, it says so first, and what follows is short (ADR-0138).
     heading =
-      `No close match for ${JSON.stringify(result.query)} in ${where}. ` +
+      `No close match for ${JSON.stringify(result.query)} ${where}. ` +
       (count === 1
         ? "The nearest, with what counts against it:"
         : `The nearest ${count}, each with what counts against it:`);
@@ -720,7 +734,7 @@ export function renderFindResult(result: FindResult, words: ToolWords = MCP_TOOL
     // that no skill matches, whatever documents stand beside them (ADR-0138).
     const skills = result.items.filter((item) => item.kind === "skill");
     const noSkill = skills.length > 0 && skills.every(isLoose);
-    heading = `${count} result${count === 1 ? "" : "s"} for ${JSON.stringify(result.query)} in ${where}${noSkill ? "; no skill among them matches closely" : ""}:`;
+    heading = `${count} result${count === 1 ? "" : "s"} for ${JSON.stringify(result.query)} ${where}${noSkill ? "; no skill among them matches closely" : ""}:`;
   }
 
   // A loose match follows the others, on one line: it is listed, so that it can still be read,

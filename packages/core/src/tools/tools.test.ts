@@ -580,6 +580,62 @@ describe("rendering", () => {
     ).toContain("Nothing is indexed");
   });
 
+  it("names the folder a search or a listing was narrowed to", () => {
+    const narrowed = { mount, path: path("docs"), totals: undefined, diagnostics: [] };
+    const document = {
+      kind: "document" as const,
+      path: path("docs/getting-started.md"),
+      title: "Getting started",
+      summary: undefined,
+      skillDirectory: undefined,
+    };
+    // A search that found nothing in a folder says so of the folder, and that the folder can
+    // be left out: nothing in one folder is not nothing in the pack.
+    const none = renderFindResult({ ...narrowed, query: "zebra", items: [] });
+    expect(none).toBe(
+      'No results for "zebra" under docs/ in acme/skills@main (commit 0123456). ' +
+        "Try fewer or different keywords, in the language the repository is written in, " +
+        "search without the folder, or call browse_repo to list what is available.",
+    );
+    expect(
+      renderFindResult({ ...narrowed, query: "started", items: [document] }).split("\n")[0],
+    ).toBe('1 result for "started" under docs/ in acme/skills@main (commit 0123456):');
+    expect(
+      renderFindResult({
+        ...narrowed,
+        query: undefined,
+        items: [document],
+        totals: { skills: 0, documents: 1 },
+      }).split("\n")[0],
+    ).toBe("0 skills and 1 document under docs/ in acme/skills@main (commit 0123456):");
+    expect(
+      renderFindResult({
+        ...narrowed,
+        query: undefined,
+        items: [],
+        totals: { skills: 0, documents: 0 },
+      }),
+    ).toBe("Nothing is indexed under docs/ in acme/skills@main (commit 0123456).");
+    // The folder a mount is of is said once, where the mount is named.
+    const mounted = { ...mount, path: path("docs") };
+    const whole = renderFindResult({ ...narrowed, mount: mounted, query: "zebra", items: [] });
+    expect(whole).toContain(
+      'No results for "zebra" in acme/skills@main (commit 0123456, under docs). Try fewer',
+    );
+    expect(whole).not.toContain("search without the folder");
+    expect(
+      renderFindResult({
+        ...narrowed,
+        mount: mounted,
+        path: path("docs/guides"),
+        query: "zebra",
+        items: [],
+      }),
+    ).toContain(
+      'No results for "zebra" under docs/guides/ in acme/skills@main (commit 0123456, under docs).',
+    );
+  });
+
   it("says which manifests could not be read: in full in a listing, in one line among results", () => {
     const listing = renderFindResult({
       mount,

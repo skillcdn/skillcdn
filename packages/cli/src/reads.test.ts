@@ -180,6 +180,14 @@ describe("the reads of a directory", () => {
     const body = restFindSchema.parse(JSON.parse(scoped.out));
     if (body.status !== "ready") throw new Error("not ready");
     expect(body.items.map((item) => item.path)).toEqual(["docs/guide.md"]);
+    // A search narrowed to a folder names the folder, with results and without: nothing found
+    // in one folder is not nothing found in the pack.
+    const narrowed = await run(["find", root, "copy", "--path", "docs"]);
+    expect(narrowed.out).toMatch(/^1 result for "copy" under docs\/ in /);
+    const elsewhere = await run(["find", root, "release", "--path", "docs"]);
+    expect(elsewhere.code).toBe(0);
+    expect(elsewhere.out).toMatch(/^No results for "release" under docs\/ in /);
+    expect(elsewhere.out).toContain("search without the folder, or call skillcdn browse");
     const nothing = await run(["find", root, "the", "of"]);
     expect(nothing.code).toBe(0);
     expect(nothing.out).toContain("No results for");
