@@ -11,6 +11,7 @@ import {
 } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
 import { EXIT_MISSING, EXIT_UNREADABLE, EXIT_USAGE, FILE_PAGE_CHARS, runCli } from "./cli.js";
+import { shellLine } from "./read.js";
 
 /** What a host counts of an output: its bytes of UTF-8. The command prints a line end after a read. */
 const bytesOf = (out: string): number => Buffer.byteLength(out.trimEnd(), "utf8");
@@ -91,8 +92,11 @@ describe("the reads of a directory", () => {
     });
     const told = await run(["skills", root]);
     expect(told.code).toBe(0);
+    // What reads the page is a line to run, in the pack as it was given: no full stop follows it.
+    // The directory is quoted where it holds what a shell reads, a backslash of Windows among them.
+    const given = shellLine([root]);
     expect(told.out).toContain(
-      "Start here, before a task: skillcdn file guide/finding-a-skill.md.\nManifest: skillcdn file SKILLCDN.md",
+      `Start here, before a task: skillcdn file ${given} guide/finding-a-skill.md\nManifest: skillcdn file ${given} SKILLCDN.md for the pack's metadata and rules.\n`,
     );
     expect(told.out).not.toContain("Optional overview");
     // The page is served because the manifest names it, under no directory of documents.

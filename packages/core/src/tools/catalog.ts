@@ -1,7 +1,14 @@
 import type { MountSearch } from "../ports/index-store.js";
 import type { RepoPath } from "../repo-path.js";
 import { searchTool } from "./contracts.js";
-import { describeMount, MCP_TOOL_WORDS, plural, type ToolWords } from "./render.js";
+import {
+  describeMount,
+  MCP_TOOL_WORDS,
+  plural,
+  readOf,
+  readStop,
+  type ToolWords,
+} from "./render.js";
 import { compactSummary } from "./response-budget.js";
 import type { BrowseEntry, FolderOverview, IndexDiagnostic, MountSummary } from "./results.js";
 
@@ -295,13 +302,13 @@ export function fitInstructions(
   // which is written for the people who open the repository (ADR-0119).
   const lines = [
     manifest?.start !== undefined
-      ? `Start here, before a task: ${words.read} ${manifest.start}.`
+      ? `Start here, before a task: ${readOf(words, manifest.start)}${readStop(words)}`
       : catalog.overview === undefined
         ? undefined
-        : `Optional overview: ${words.read} ${catalog.overview.path}.`,
+        : `Optional overview: ${readOf(words, catalog.overview.path)}${readStop(words)}`,
     manifest?.path === undefined
       ? undefined
-      : `Manifest: ${words.read} ${manifest.path} for the pack's metadata and rules.`,
+      : `Manifest: ${readOf(words, manifest.path)} for the pack's metadata and rules.`,
   ];
   for (const line of lines) {
     if (

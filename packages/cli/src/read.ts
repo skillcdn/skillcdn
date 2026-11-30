@@ -242,6 +242,13 @@ export interface ReadOptions {
    */
   readonly browseFolder?: ((path: string) => string) | undefined;
   /**
+   * The command that reads a file of the pack, by its path from the pack's root: what a client
+   * is told on connect names the page to start from, the overview and the manifest with it, a
+   * folder its overview, and a skill its own source. Without it they are named by
+   * `<words.read> <path>`, which names no pack. It only makes the line.
+   */
+  readonly readFile?: ((path: string) => string) | undefined;
+  /**
    * The bytes of UTF-8 the caller prints in the same output beside the text, a line of its own
    * above or below it: the read keeps that much of the bound free, so that the whole output is
    * still one a host shows whole (ADR-0124). None by default.
@@ -624,7 +631,13 @@ export async function readPack(
   read: PackRead,
   options: ReadOptions = {},
 ): Promise<ReadOutput> {
-  const words = options.words ?? COMMAND_WORDS;
+  // A file is named by the line that reads it where the caller makes one, in the caller's words
+  // for the reads or ours.
+  const named = options.words ?? COMMAND_WORDS;
+  const words: ToolWords =
+    options.readFile === undefined || named.readFile !== undefined
+      ? named
+      : { ...named, readFile: options.readFile };
   // A page of a folder, of an outline or of a search ends with the command that reads the next,
   // where the caller says how a read goes on; without it the page names its cursor.
   const { nextPart: nextPage } = options;

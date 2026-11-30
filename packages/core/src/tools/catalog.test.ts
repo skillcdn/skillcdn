@@ -9,6 +9,7 @@ import {
   type MountCatalog,
   renderInstructions,
 } from "./catalog.js";
+import { MCP_TOOL_WORDS } from "./render.js";
 import type { BrowseEntry, MountSummary } from "./results.js";
 
 function path(value: string): RepoPath {
@@ -143,6 +144,44 @@ describe("repository instructions", () => {
       "skillcdn skill loads an exact SKILL.md path; a long skill comes in parts, each ending with the command that prints the next: read every part before applying it.",
     );
     expect(command).not.toContain("nextCursor");
+  });
+
+  it("names the page to start from, the overview and the manifest by the line that reads each, where the words make one", () => {
+    // A reader that runs lines runs what it is told as it stands: the caller makes the line,
+    // whole, with its pack, and no full stop follows a line that ends a sentence.
+    const words = {
+      ...MCP_TOOL_WORDS,
+      read: "skillcdn file",
+      readFile: (file: string) => `skillcdn file ./pack ${file}`,
+    };
+    const manifest = {
+      name: "Author title",
+      description: "Author description.",
+      path: path("SKILLCDN.md"),
+      language: undefined,
+    };
+    const overview = { path: path("README.md"), title: "README title", description: "Summary." };
+    const started = renderInstructions(
+      {
+        status: "ready",
+        catalog: {
+          ...base,
+          overview,
+          manifest: { ...manifest, hasRules: true, start: path("docs/pack/finding-a-skill.md") },
+        },
+      },
+      words,
+    );
+    expect(started).toContain(
+      "\nStart here, before a task: skillcdn file ./pack docs/pack/finding-a-skill.md\nManifest: skillcdn file ./pack SKILLCDN.md for the pack's metadata and rules.\n",
+    );
+    const plain = renderInstructions(
+      { status: "ready", catalog: { ...base, overview, manifest } },
+      words,
+    );
+    expect(plain).toContain(
+      "\nOptional overview: skillcdn file ./pack README.md\nManifest: skillcdn file ./pack SKILLCDN.md for the pack's metadata and rules.\n",
+    );
   });
 
   it("says once, on connect, that another commit's index is served and why (ADR-0068)", () => {

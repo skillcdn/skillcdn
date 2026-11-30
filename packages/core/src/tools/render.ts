@@ -50,6 +50,13 @@ export interface ToolWords {
    */
   readonly browseFolder?: ((path: string) => string) | undefined;
   /**
+   * The line that reads a file, where a reader runs a line and does not call `read` with a
+   * path: the command, whole, for the file given from the pack's root. The page a pack says to
+   * start from, an overview, the manifest and the source of a skill are named so. It only makes
+   * the line; without it the file is named by the word for the read and its path.
+   */
+  readonly readFile?: ((path: string) => string) | undefined;
+  /**
    * What a page says last when it ends before what it lists does, where a reader runs a line
    * and does not call the read again with a cursor: the sentence with the command that reads
    * the next page, in place of the cursor. A page of a folder, of an outline, of a search or of
@@ -65,6 +72,22 @@ export const MCP_TOOL_WORDS: ToolWords = {
   load: "load_skill",
   read: "read_repo_file",
 };
+
+/**
+ * What reads a file, as a sentence names it: the word for the read and the path, or the line a
+ * reader of a command runs, whole.
+ */
+export function readOf(words: ToolWords, path: string): string {
+  return words.readFile?.(path) ?? `${words.read} ${path}`;
+}
+
+/**
+ * What ends a sentence that ends with what reads a file: a full stop, and nothing after a line
+ * to run, which is run as it stands and would take the stop for part of its last word.
+ */
+export function readStop(words: ToolWords): string {
+  return words.readFile === undefined ? "." : "";
+}
 
 function renderReferences(references: readonly FileReference[] | undefined): string | undefined {
   return references === undefined || references.length === 0
@@ -309,7 +332,7 @@ export function renderBrowseResult(
           result.overview.description === undefined
             ? undefined
             : compactSummary(result.overview.description, BROWSE_DESCRIPTION_MAX_LENGTH),
-          `Optional overview: ${words.read} ${result.overview.path}.`,
+          `Optional overview: ${readOf(words, result.overview.path)}${readStop(words)}`,
         ]),
     // The manifest is not an entry: a model that is told to read the pack's metadata finds it here.
     result.manifestPath === undefined
@@ -841,8 +864,8 @@ export function renderSkillResult(result: SkillResult, words: ToolWords = MCP_TO
     // whether what it needs is among it.
     result.detailsTruncated
       ? result.detailsAbbreviated === undefined || result.detailsAbbreviated.length === 0
-        ? `Optional details abbreviated; ${words.read} ${source} has the source.`
-        : `Abbreviated above: ${result.detailsAbbreviated.join(", ")}. The instructions below are whole; ${words.read} ${source} has the source.`
+        ? `Optional details abbreviated; ${readOf(words, source)} has the source.`
+        : `Abbreviated above: ${result.detailsAbbreviated.join(", ")}. The instructions below are whole; ${readOf(words, source)} has the source.`
       : undefined,
     notices(result.mount).join("\n"),
     document,

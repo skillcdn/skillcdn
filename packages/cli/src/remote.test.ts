@@ -647,6 +647,69 @@ describe("a pack at a deployment", () => {
     expect(unbound.out).toContain("Folder: repository root\n");
   });
 
+  it("names the page to start from by a line that runs where the read ran, bound or not", async () => {
+    const root = await repository(
+      {
+        ...PACK,
+        "SKILLCDN.md":
+          "---\nname: Acme skills\ndescription: The skills of Acme.\nstart: guide/finding-a-skill.md\n---\nBe brief.\n",
+        "README.md": "# Acme skills\n\nFor the people who open the repository.\n",
+        "guide/finding-a-skill.md": "# Finding a skill\n\nSearch by the task.\n",
+      },
+      "acme",
+    );
+    const deployment = await deploymentOf(root);
+    // A directory bound to no pack: the pack is given, and what reads a file names it as it
+    // was given. The line without it ended as a usage error there.
+    const unbound = { cwd: root };
+    const told = await run(["skills", "."], deployment, unbound);
+    expect(told.code).toBe(0);
+    expect(told.out).toContain(
+      "\nStart here, before a task: skillcdn file . guide/finding-a-skill.md\nManifest: skillcdn file . SKILLCDN.md for the pack's metadata and rules.\n",
+    );
+    const page = await run(["file", ".", "guide/finding-a-skill.md"], deployment, unbound);
+    expect(page.code).toBe(0);
+    expect(page.out).toContain("Search by the task.");
+    const manifest = await run(["file", ".", "SKILLCDN.md"], deployment, unbound);
+    expect(manifest.code).toBe(0);
+    const bare = await run(["file", "guide/finding-a-skill.md"], deployment, unbound);
+    expect(bare.code).toBe(EXIT_USAGE);
+    expect(bare.err).toContain("Say which pack");
+    // Where the pack is read under another name, the line says so as the read did.
+    const named = await run(["skills", ".", "--as", "local/acme/skills"], deployment, unbound);
+    expect(named.out).toContain(
+      "\nStart here, before a task: skillcdn file . guide/finding-a-skill.md --as local/acme/skills\n",
+    );
+    // The overview of the root is named the same way by the read that lists the root.
+    const listed = await run(["browse", "."], deployment, unbound);
+    expect(listed.out).toContain("\nOptional overview: skillcdn file . README.md\n");
+    expect((await run(["file", ".", "README.md"], deployment, unbound)).code).toBe(0);
+
+    // A directory bound to the pack: none is given, the line names none, and it runs there.
+    const here = { directory: createMemoryDirectoryStore(), cwd: root };
+    expect((await run(["use", "."], deployment, here)).code).toBe(0);
+    const bound = await run(["skills"], deployment, here);
+    expect(bound.out).toContain(
+      "\nStart here, before a task: skillcdn file guide/finding-a-skill.md\nManifest: skillcdn file SKILLCDN.md for the pack's metadata and rules.\n",
+    );
+    expect((await run(["file", "guide/finding-a-skill.md"], deployment, here)).code).toBe(0);
+
+    // A path a shell would split is one word of the line, as in the other lines to run.
+    const spaced = await repository(
+      {
+        ...PACK,
+        "SKILLCDN.md":
+          "---\nname: Acme skills\ndescription: The skills of Acme.\nstart: guide/finding a skill.md\n---\n",
+        "guide/finding a skill.md": "# Finding a skill\n\nSearch by the task.\n",
+      },
+      "spaced",
+    );
+    const quoted = await run(["skills", "."], await deploymentOf(spaced), { cwd: spaced });
+    expect(quoted.out).toContain(
+      "\nStart here, before a task: skillcdn file . 'guide/finding a skill.md'\n",
+    );
+  });
+
   it("says what this directory reads, and whether a token is kept for it", async () => {
     const root = await repository(PACK);
     const deployment = await deploymentOf(root);

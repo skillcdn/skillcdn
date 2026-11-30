@@ -73,9 +73,19 @@ describe("the reads of a pack as a library", () => {
       [["file", root, "docs/codes.md"], { read: "file", path: "docs/codes.md" }],
       [["browse", root, "docs"], { read: "browse", path: "docs" }],
     ] as const) {
-      const output = await readPack(pack, read, { words: COMMAND_WORDS });
+      // The command names a file by the line that reads it in the pack it was given, which is
+      // the caller's to make.
+      const output = await readPack(pack, read, {
+        words: COMMAND_WORDS,
+        readFile: (path) => shellLine(["skillcdn", "file", root, path]) ?? "",
+      });
       expect(`${output.text}\n`).toBe(await printed([...args]));
     }
+    // Without the line a file is named by the word for the read and its path, as a tool is.
+    const plain = await readPack(pack, { read: "skills" }, { words: COMMAND_WORDS });
+    expect(plain.text).toContain(
+      "\nManifest: skillcdn file SKILLCDN.md for the pack's metadata and rules.\n",
+    );
     // Another command's words, wherever the text names a read.
     const listed = await readPack(pack, { read: "skills" }, { words: CONSOLE_WORDS });
     expect(listed.text).toContain("console skills");

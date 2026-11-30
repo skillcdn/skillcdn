@@ -1193,6 +1193,9 @@ async function readCommand(
     ...(values.url === undefined ? [] : ["--url", values.url]),
     ...(values.as === undefined ? [] : ["--as", values.as]),
   ];
+  // A folder or a file of the pack is read in the pack as it was given; a URI that named a skill
+  // with its pack names one file, so the pack is said by its address.
+  const inPack = skillPath === undefined ? named : [formatAddress(pack.address).replace(/^\//, "")];
   /** The page size that was asked for, which the next page is asked for with. */
   const sized = values.limit === undefined ? [] : ["--limit", values.limit];
   // The line that reads on: the read as it was asked for, from the cursor. Where a word of it
@@ -1267,10 +1270,6 @@ async function readCommand(
         // The next part is asked for as this one was: the pack, the path or URI, and where it
         // is read (ADR-0108).
         const asGiven = [...named, ...(argument === undefined ? [] : [argument]), ...origin];
-        // The skill's folder is listed in the pack as it was given; a URI that named the skill
-        // with its pack names one file, so the pack is said by its address.
-        const inPack =
-          skillPath === undefined ? named : [formatAddress(pack.address).replace(/^\//, "")];
         return {
           read: {
             read: "skill",
@@ -1322,6 +1321,17 @@ async function readCommand(
     json,
     nextPart: asked.nextPart,
     browseFolder: asked.browseFolder,
+    // What reads a file is a line as well: the page a pack says to start from, an overview, the
+    // manifest and the source of a skill are named by it, and not by a command without its pack.
+    // Where a word of it has no spelling every shell takes, the path is named in a sentence (ADR-0135).
+    readFile: (path) =>
+      shellLine(["skillcdn", "file", ...inPack, path, ...origin]) ??
+      lineWithout(
+        "skillcdn file",
+        inPack.length + origin.length === 0
+          ? `${JSON.stringify(path)},`
+          : `the pack and ${JSON.stringify(path)}, each`,
+      ),
   });
   if (output.holds !== undefined) {
     // What a data read made goes to the output, or to the file `--out` names.

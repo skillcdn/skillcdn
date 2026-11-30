@@ -294,6 +294,47 @@ describe("rendering", () => {
     expect(one).toContain("1 more linked file, not resolved above: write/a.md. Each is linked");
   });
 
+  it("names a file by the line that reads it, where the words make one", () => {
+    // The overview of a folder and the source of a skill: a reader that runs lines is given the
+    // line, whole, as the caller makes it, where a client is given the tool and the path.
+    const words = {
+      ...MCP_TOOL_WORDS,
+      read: "skillcdn file",
+      readFile: (file: string) => `skillcdn file ./pack ${file}`,
+    };
+    const folder = renderBrowseResult(
+      {
+        mount,
+        path: path(""),
+        entries: [],
+        overview: { path: path("README.md"), title: "Library", description: "A library." },
+        nextCursor: undefined,
+      },
+      words,
+    );
+    // No full stop follows a line that ends a sentence: it is run as it stands.
+    expect(folder.endsWith("\nOptional overview: skillcdn file ./pack README.md")).toBe(true);
+    const whole = renderSkillResult(
+      skillResult({ path: path("write/SKILL.md"), complete: true, detailsTruncated: true }),
+      words,
+    );
+    expect(whole).toContain(
+      "Optional details abbreviated; skillcdn file ./pack write/SKILL.md has the source.",
+    );
+    const named = renderSkillResult(
+      skillResult({
+        path: path("write/SKILL.md"),
+        complete: true,
+        detailsTruncated: true,
+        detailsAbbreviated: ["the description"],
+      }),
+      words,
+    );
+    expect(named).toContain(
+      "The instructions below are whole; skillcdn file ./pack write/SKILL.md has the source.",
+    );
+  });
+
   it("names a skill's folder by the line that lists it, where the words make one", () => {
     // A reader that runs lines cannot run the call of a tool: the caller makes the line, whole.
     const words = {
