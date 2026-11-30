@@ -586,6 +586,19 @@ describe("a server with a web build", () => {
     expect((await h.request("/api/v1/nothing", { headers: BROWSER })).status).toBe(404);
   });
 
+  it("answers an app directory with the operator's token where a page would be, and with the page of nothing without one", async () => {
+    const path = "/.well-known/openai-apps-challenge";
+    const given = createHarness(testDatabase, { web, openaiAppsChallenge: "token-of-the-portal" });
+    const response = await given.request(path, { headers: BROWSER });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("text/plain; charset=UTF-8");
+    expect(await response.text()).toBe("token-of-the-portal");
+
+    const none = await createHarness(testDatabase, { web }).request(path, { headers: BROWSER });
+    expect(none.status).toBe(404);
+    expect(none.headers.get("content-type")).toBe("text/html; charset=utf-8");
+  });
+
   it("shows a crawler what it already holds of a public repository, and starts nothing for it", async () => {
     const host = createFixtureHost("web-crawler");
     const h = createHarness(testDatabase, { web, host, ttlMs: 0 });

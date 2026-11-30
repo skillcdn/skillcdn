@@ -163,6 +163,11 @@ export interface AppDependencies {
   /** The admin API, when a token is configured; without one it does not exist. */
   readonly admin: { readonly token: string; readonly embeddings: EmbeddingReads } | undefined;
   /**
+   * The token an app directory gave the operator to prove the hostname with, answered at
+   * `/.well-known/openai-apps-challenge`. Left out, nothing is there.
+   */
+  readonly openaiAppsChallenge?: string | undefined;
+  /**
    * The tokens that read the packs of the deployment's directory, where it reads them with a
    * token only (ADR-0088). Left out, a pack of the directory is served to everyone.
    */
@@ -191,6 +196,12 @@ export interface AppDependencies {
 const MAX_REQUEST_BYTES = 1024 * 1024;
 /** The routes of addresses: a repository of a git host, and a pack of the deployment's own directory (ADR-0071). */
 const ADDRESS_ROUTES = ["/gh/*", "/local/*"] as const;
+/**
+ * Where ChatGPT's app directory reads the token it gave whoever lists an address of this host,
+ * to see that they control the hostname (deploy/README.md, "Listing an address in an app
+ * directory").
+ */
+const OPENAI_APPS_CHALLENGE_PATH = "/.well-known/openai-apps-challenge";
 /** The header under which the route names a request to the MCP handler; never a client's to set. */
 const RESOLVED_HEADER = "x-skillcdn-resolved";
 const pageQuery = z.object({
@@ -323,6 +334,20 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       ? c.json({ status: "ready" })
       : c.json({ status: "schema_behind", expected: schema.expected }, 503);
   });
+
+  // The proof of the hostname for an app directory: the operator's token as plain text and
+  // nothing else, since the directory compares what it reads. Nobody keeps the answer: a cache
+  // in front that held it, or the absence of one, would fail the check the operator asks for
+  // right after setting the token. Without a token the path is like any other that is nothing.
+  const { openaiAppsChallenge } = dependencies;
+  if (openaiAppsChallenge !== undefined) {
+    app.on(["GET", "HEAD"], OPENAI_APPS_CHALLENGE_PATH, (c) =>
+      c.text(openaiAppsChallenge, 200, {
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      }),
+    );
+  }
 
   const startIndexing = (mount: Mount): void => {
     snapshots.warm(mount).catch((error: unknown) => {

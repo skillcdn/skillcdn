@@ -151,6 +151,8 @@ export type ApiConfig = Pick<Config, "mounts" | "indexing"> & {
     | undefined;
   /** Left out, there is no admin API. */
   readonly admin?: Config["admin"];
+  /** Left out, the deployment proves its hostname to no app directory. */
+  readonly openaiAppsChallenge?: Config["openaiAppsChallenge"];
   /** Left out, no proxy is trusted and every request is logged. */
   readonly http?: Pick<
     Config["http"],
@@ -452,6 +454,7 @@ export function createApi(
     legal,
     admin:
       config.admin?.token === undefined ? undefined : { token: config.admin.token, embeddings },
+    openaiAppsChallenge: config.openaiAppsChallenge,
     // Where the packs of the directory are read with a token only (ADR-0088).
     packTokens:
       config.packs?.access === "token" ? new PackTokens({ database, clock, logger }) : undefined,

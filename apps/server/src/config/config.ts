@@ -228,6 +228,11 @@ const environmentSchema = z.object({
     }, "must be an origin such as https://skills.example.com, without a path")
     .transform((value) => new URL(value).origin)
     .optional(),
+  // Answered as it stands, so one line of visible ASCII and no longer than a token is.
+  OPENAI_APPS_CHALLENGE: z
+    .string()
+    .regex(/^[\x21-\x7e]{1,512}$/, "must be the token alone: one line, no spaces")
+    .optional(),
   GOOGLE_SITE_VERIFICATION: z
     .string()
     .regex(/^[A-Za-z0-9_-]{1,100}$/, "must be the content of the verification meta tag")
@@ -475,6 +480,12 @@ export interface Config {
     /** The bearer token of the admin API. Unset, the admin API does not exist. */
     readonly token: string | undefined;
   };
+  /**
+   * The token an app directory gave the operator to prove the deployment's hostname with, which
+   * the server answers at `/.well-known/openai-apps-challenge` (deploy/README.md, "Listing an
+   * address in an app directory"). Unset: nothing is there.
+   */
+  readonly openaiAppsChallenge: string | undefined;
   readonly stats: {
     /** Count connections, tool calls and skill loads per public repository and day. */
     readonly enabled: boolean;
@@ -851,6 +862,7 @@ export function loadConfig(
       },
     },
     admin: { token: env.ADMIN_TOKEN },
+    openaiAppsChallenge: env.OPENAI_APPS_CHALLENGE,
     stats: {
       enabled: env.USAGE_STATS,
       flushMs: env.USAGE_STATS_FLUSH_SECONDS * 1000,

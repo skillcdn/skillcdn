@@ -293,6 +293,27 @@ describe("loadConfig", () => {
     }
   });
 
+  it("takes the token an app directory proves the hostname with, and refuses what is not one", () => {
+    expect(loadConfig({ DATABASE_URL }, noFiles).openaiAppsChallenge).toBeUndefined();
+    expect(
+      loadConfig({ DATABASE_URL, OPENAI_APPS_CHALLENGE: "oa-challenge_1.2~3+/=" }, noFiles)
+        .openaiAppsChallenge,
+    ).toBe("oa-challenge_1.2~3+/=");
+    // It is answered as it stands, so it is one line of visible ASCII and no longer than a
+    // token is: nothing that would end the line, or read as more than a token.
+    for (const bad of [
+      "two tokens",
+      "token\n",
+      "token\tmore",
+      `caf${String.fromCodePoint(0xe9)}`,
+      "a".repeat(513),
+    ]) {
+      expect(() => loadConfig({ DATABASE_URL, OPENAI_APPS_CHALLENGE: bad }, noFiles)).toThrow(
+        ConfigError,
+      );
+    }
+  });
+
   it("keeps the answers of the search across packs, bounds it, and lists the terms and the sections of the front page", () => {
     const plain = loadConfig({ DATABASE_URL }, noFiles);
     expect(plain.hub).toMatchObject({

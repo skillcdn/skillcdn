@@ -86,6 +86,36 @@ describe("process endpoints", () => {
   });
 });
 
+describe("the proof of the hostname an app directory asks for", () => {
+  const PATH = "/.well-known/openai-apps-challenge";
+
+  it("answers the operator's token as plain text and nothing else, for nobody to keep", async () => {
+    const token = "oa-challenge_1.2~3+/=";
+    const { request } = harness({ openaiAppsChallenge: token });
+    const response = await request(PATH);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("text/plain; charset=UTF-8");
+    // A cache that kept the answer, or the absence of one, would fail the check that follows
+    // the operator setting or changing the token.
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    // The token itself, with no line end after it: the directory compares what it reads.
+    expect(await response.text()).toBe(token);
+    expect((await request(PATH, { method: "HEAD" })).status).toBe(200);
+    // Nothing else is under the path, and nothing is written there.
+    expect((await request(`${PATH}/more`)).status).toBe(404);
+    expect((await request(PATH, { method: "POST", body: "another" })).status).toBe(404);
+  });
+
+  it("is not there on a deployment that was given no token", async () => {
+    const response = await harness().request(PATH);
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({
+      error: { code: "not_found", message: "There is nothing at this path." },
+    });
+  });
+});
+
 describe("behind a reverse proxy", () => {
   /** What the Node adapter hands to the app: the socket the request arrived on. */
   const from = (remoteAddress: string) => ({ incoming: { socket: { remoteAddress } } });

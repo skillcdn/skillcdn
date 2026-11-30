@@ -73,6 +73,8 @@ export interface Harness {
 export interface HarnessOptions {
   /** The release the deployment was built as; left out, that of a build that was told none. */
   readonly version?: string;
+  /** The token an app directory proves the hostname with; left out, the path is not there. */
+  readonly openaiAppsChallenge?: string;
   readonly indexWaitMs?: number;
   /** Commits indexed at once by this process; 0 leaves indexing to another process. */
   readonly indexConcurrency?: number;
@@ -141,6 +143,7 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
   const { app, snapshots, lists, showcase, images, legal, auth } = createApi(
     {
       version: options.version,
+      openaiAppsChallenge: options.openaiAppsChallenge,
       mounts: { repoTtlMs: ttlMs, refTtlMs: ttlMs },
       hub: options.hub,
       packs:
