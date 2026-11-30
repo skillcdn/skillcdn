@@ -99,7 +99,24 @@ export interface ToolRequest {
   readonly clientAddress?: string | undefined;
 }
 
-const READ_ONLY = { readOnlyHint: true, idempotentHint: true, openWorldHint: false };
+/**
+ * What a tool says of itself beside its contract. Every tool of the server reads and changes
+ * nothing, asking it twice is asking once, and it reaches nothing beyond the packs the server
+ * holds. All four hints are stated, `destructiveHint` too, which the protocol reads only beside
+ * a tool that writes: left out it means `true`, and the directories that list MCP servers want
+ * it said of every tool. The title is said here as well: a client of the revision in which a
+ * tool had no title of its own reads it among the annotations, and so may such a directory
+ * (docs/specs/tools.md).
+ */
+export function annotationsOf(tool: { readonly title: string }) {
+  return {
+    title: tool.title,
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  };
+}
 
 /** The MCP skills extension this server implements (ADR-0024). */
 export const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
@@ -253,7 +270,7 @@ export async function createMountServer<M extends ServedMount>(
     };
   server.registerTool(
     browseTool.name,
-    { ...browseTool, annotations: READ_ONLY },
+    { ...browseTool, annotations: annotationsOf(browseTool) },
     guarded(browseTool.name, async (input) => {
       const answer = await reader.browse(
         mount,
@@ -272,7 +289,7 @@ export async function createMountServer<M extends ServedMount>(
   );
   server.registerTool(
     searchTool.name,
-    { ...searchTool, annotations: READ_ONLY },
+    { ...searchTool, annotations: annotationsOf(searchTool) },
     guarded(searchTool.name, async (input) => {
       const answer = await reader.find(
         mount,
@@ -310,10 +327,14 @@ export async function createMountServer<M extends ServedMount>(
         return problem("The skill's content is unavailable. Try again later.");
     }
   });
-  server.registerTool(getSkillTool.name, { ...getSkillTool, annotations: READ_ONLY }, loadSkill);
+  server.registerTool(
+    getSkillTool.name,
+    { ...getSkillTool, annotations: annotationsOf(getSkillTool) },
+    loadSkill,
+  );
   server.registerTool(
     readFileTool.name,
-    { ...readFileTool, annotations: READ_ONLY },
+    { ...readFileTool, annotations: annotationsOf(readFileTool) },
     guarded(readFileTool.name, async (input) => {
       const lookup = await reader.file(mount, input, (result) => fitsReply(fileReply(result)));
       switch (lookup.kind) {

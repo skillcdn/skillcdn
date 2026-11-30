@@ -6,7 +6,7 @@ import { createHubServer, type HubServerOptions } from "./hub.js";
 import { SURFACE_TTL_MS } from "./mount.js";
 
 // What a client is told to keep of what the root of a deployment says of itself: its
-// `server/discover` and its list of tools (docs/specs/tools.md).
+// `server/discover` and its list of tools (docs/specs/tools.md). And what its tool says of itself.
 
 async function clientOf(
   options: Partial<HubServerOptions>,
@@ -88,5 +88,24 @@ describe("the cache fields of the root of a deployment", () => {
     await client.close();
     expect(tools).not.toHaveProperty("ttlMs");
     expect(tools).not.toHaveProperty("cacheScope");
+  });
+});
+
+describe("what the tool of the root says of itself", () => {
+  it("names itself for people and states all four hints, as the tools of a mount do", async () => {
+    const client = await clientOf({});
+    const { tools } = await client.listTools();
+    await client.close();
+    expect(tools.map((tool) => tool.name)).toEqual(["search_packs"]);
+    for (const tool of tools) {
+      expect(tool.title, tool.name).toMatch(/\S/);
+      expect(tool.annotations, tool.name).toEqual({
+        title: tool.title,
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      });
+    }
   });
 });

@@ -13,7 +13,8 @@ import { createMountServer } from "./tools.js";
 
 // What a client is told to keep of the three answers the SDK builds itself, `server/discover`,
 // `tools/list` and `prompts/list` (docs/specs/tools.md), over mounts as a deployment resolves
-// them: a moving ref and a pinned commit, a public repository and a private one.
+// them: a moving ref and a pinned commit, a public repository and a private one. And what the
+// tools say of themselves in that list.
 
 const NOW = Date.parse("2026-10-18T00:00:00Z");
 /** What is left of the ref resolution's life in these tests. */
@@ -205,6 +206,33 @@ describe("the cache fields of discovery and the lists", () => {
     for (const answer of [tools, prompts]) {
       expect(answer).not.toHaveProperty("ttlMs");
       expect(answer).not.toHaveProperty("cacheScope");
+    }
+  });
+});
+
+describe("what the tools say of themselves", () => {
+  it("names each for people and states all four hints, the ones a default would give too", async () => {
+    const client = await clientOf(mountOf({}));
+    const { tools } = await client.listTools();
+    await client.close();
+    expect(tools.map((tool) => tool.name)).toEqual([
+      "browse_repo",
+      "search_repo",
+      "load_skill",
+      "read_repo_file",
+    ]);
+    for (const tool of tools) {
+      expect(tool.title, tool.name).toMatch(/\S/);
+      // Stated, not left to the protocol's defaults: a tool that says nothing of
+      // `destructiveHint` is destructive by default, and the directories that list MCP
+      // servers refuse a tool that leaves a hint out (docs/specs/tools.md).
+      expect(tool.annotations, tool.name).toEqual({
+        title: tool.title,
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      });
     }
   });
 });

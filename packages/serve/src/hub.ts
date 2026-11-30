@@ -7,7 +7,7 @@ import {
   searchPacksTool,
 } from "@skillcdn/core";
 import { fitsReply, problem, reply } from "./replies.js";
-import type { ServeLogger } from "./tools.js";
+import { annotationsOf, type ServeLogger } from "./tools.js";
 
 // The MCP server of a deployment's root (ADR-0070): one tool, the search across every public pack
 // the deployment serves, answering the packs an agent connects to for the rest. The search itself
@@ -30,8 +30,6 @@ export interface HubServerOptions {
    */
   readonly surfaceTtlMs?: number | undefined;
 }
-
-const READ_ONLY = { readOnlyHint: true, idempotentHint: true, openWorldHint: false };
 
 /** One stateless tool surface for the root of a deployment. One instance per connection or request. */
 export async function createHubServer(options: HubServerOptions): Promise<McpServer> {
@@ -67,7 +65,7 @@ export async function createHubServer(options: HubServerOptions): Promise<McpSer
   );
   server.registerTool(
     searchPacksTool.name,
-    { ...searchPacksTool, annotations: READ_ONLY },
+    { ...searchPacksTool, annotations: annotationsOf(searchPacksTool) },
     async (input) => {
       try {
         let limit = input.limit ?? HUB_DEFAULT_LIMIT;

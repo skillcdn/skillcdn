@@ -157,7 +157,13 @@ describe("a multi-skill repository", () => {
       "load_skill",
       "read_repo_file",
     ]);
-    expect(tools.tools.every((tool) => tool.annotations?.readOnlyHint === true)).toBe(true);
+    // Each says that it reads and that it destroys nothing, outright (docs/specs/tools.md).
+    expect(
+      tools.tools.every(
+        (tool) =>
+          tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint === false,
+      ),
+    ).toBe(true);
 
     const listing = await call(client, "browse_repo", { path: "skills" });
     expect(listing.isError).toBe(false);
