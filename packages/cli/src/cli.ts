@@ -68,11 +68,13 @@ import { type Pack, PackError } from "./pack.js";
 import {
   COMMAND_WORDS,
   FILE_PAGE_CHARS,
+  lineWithout,
   type PackRead,
   ReadMisuse,
   readNumber,
+  readOnWithoutLine,
   readPack,
-  shellWord,
+  shellLine,
   wroteLine,
 } from "./read.js";
 import { asPackError, openDeployment } from "./remote.js";
@@ -1193,6 +1195,10 @@ async function readCommand(
   ];
   /** The page size that was asked for, which the next page is asked for with. */
   const sized = values.limit === undefined ? [] : ["--limit", values.limit];
+  // The line that reads on: the read as it was asked for, from the cursor. Where a word of it
+  // has no spelling every shell takes, a sentence stands in its place, with the cursor (ADR-0135).
+  const readOn = (asked: readonly string[], cursor: string): string =>
+    shellLine([...asked, "--cursor", cursor]) ?? readOnWithoutLine(cursor);
   /** The read the arguments ask for, checked for what the command takes of them. */
   const asked = ((): {
     read: PackRead;
@@ -1207,10 +1213,7 @@ async function readCommand(
         }
         return {
           read: { read: "skills", cursor: values.cursor },
-          nextPart: (cursor) =>
-            ["skillcdn", "skills", ...named, ...origin, "--cursor", cursor]
-              .map(shellWord)
-              .join(" "),
+          nextPart: (cursor) => readOn(["skillcdn", "skills", ...named, ...origin], cursor),
         };
       case "browse":
         if (more.length > 0) {
@@ -1219,18 +1222,17 @@ async function readCommand(
         return {
           read: { read: "browse", path: argument, cursor: values.cursor, limit: values.limit },
           nextPart: (cursor) =>
-            [
-              "skillcdn",
-              "browse",
-              ...named,
-              ...(argument === undefined ? [] : [argument]),
-              ...origin,
-              ...sized,
-              "--cursor",
+            readOn(
+              [
+                "skillcdn",
+                "browse",
+                ...named,
+                ...(argument === undefined ? [] : [argument]),
+                ...origin,
+                ...sized,
+              ],
               cursor,
-            ]
-              .map(shellWord)
-              .join(" "),
+            ),
         };
       case "find":
         return {
@@ -1242,19 +1244,18 @@ async function readCommand(
             limit: values.limit,
           },
           nextPart: (cursor) =>
-            [
-              "skillcdn",
-              "find",
-              ...named,
-              ...positionals,
-              ...(values.path === undefined ? [] : ["--path", values.path]),
-              ...origin,
-              ...sized,
-              "--cursor",
+            readOn(
+              [
+                "skillcdn",
+                "find",
+                ...named,
+                ...positionals,
+                ...(values.path === undefined ? [] : ["--path", values.path]),
+                ...origin,
+                ...sized,
+              ],
               cursor,
-            ]
-              .map(shellWord)
-              .join(" "),
+            ),
         };
       case "skill": {
         if (more.length > 0 || (argument === undefined && skillPath === undefined)) {
@@ -1276,12 +1277,21 @@ async function readCommand(
             path: skillPath ?? skillPathOf(pack, argument ?? ""),
             cursor: values.cursor,
           },
-          nextPart: (cursor) =>
-            ["skillcdn", "skill", ...asGiven, "--cursor", cursor].map(shellWord).join(" "),
+          nextPart: (cursor) => readOn(["skillcdn", "skill", ...asGiven], cursor),
           browseFolder: (path) =>
-            ["skillcdn", "browse", ...inPack, ...(path.length === 0 ? [] : [path]), ...origin]
-              .map(shellWord)
-              .join(" "),
+            shellLine([
+              "skillcdn",
+              "browse",
+              ...inPack,
+              ...(path.length === 0 ? [] : [path]),
+              ...origin,
+            ]) ??
+            lineWithout(
+              "skillcdn browse",
+              inPack.length + origin.length === 0
+                ? "this skill's folder,"
+                : "the pack and this skill's folder, each",
+            ),
         };
       }
       case "file":
@@ -1924,7 +1934,7 @@ async function catalogCommand(args: readonly string[], io: CliIo): Promise<numbe
       io.stdout(`${file}: written (${made.stale} of ${regions} changed)\n`);
     } else {
       io.stdout(
-        `${file}: out of date (${made.stale} of ${regions}); skillcdn catalog --write ${shellWord(file)} writes it\n`,
+        `${file}: out of date (${made.stale} of ${regions}); ${shellLine(["skillcdn", "catalog", "--write", file]) ?? lineWithout("skillcdn catalog --write", "this file,")} writes it\n`,
       );
       code = EXIT_MISSING;
     }

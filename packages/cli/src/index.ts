@@ -22,6 +22,7 @@ export {
   type ReadOutput,
   readNumber,
   readPack,
+  shellLine,
   shellWord,
   wroteLine,
 } from "./read.js";

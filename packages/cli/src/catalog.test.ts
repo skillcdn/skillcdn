@@ -191,6 +191,28 @@ describe("skillcdn catalog", () => {
     expect(await readFile(readme, "utf8")).toContain("3 skills.");
   });
 
+  it("names the file to write in a line every shell takes, or says what to run (ADR-0135)", async () => {
+    const region = "<!-- skillcdn:catalog -->\n<!-- /skillcdn:catalog -->\n";
+    const root = await repository({
+      ...files,
+      "team's README.md": region,
+      "it's $HOME.md": region,
+    });
+    const stale = await run(
+      ["catalog", "--check", "team's README.md", "--check", "it's $HOME.md"],
+      root,
+    );
+    expect(stale.code).toBe(EXIT_MISSING);
+    // A single quote in double quotes, which bash, zsh and PowerShell all take.
+    expect(stale.out).toContain(
+      `team's README.md: out of date (1 of 1 region); skillcdn catalog --write "team's README.md" writes it\n`,
+    );
+    // Beside a `$` it has no spelling they all take, and no line is printed.
+    expect(stale.out).toContain(
+      "it's $HOME.md: out of date (1 of 1 region); skillcdn catalog --write with this file, quoted for your shell (no line is printed to run: a word of it has no one spelling that bash, zsh and PowerShell all take whole) writes it\n",
+    );
+  });
+
   it("refuses what it cannot write or was not asked right", async () => {
     const root = await repository(files);
     const none = await run(["catalog", root, "--write", join(root, "docs", "plain.md")]);

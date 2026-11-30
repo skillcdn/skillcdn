@@ -11,6 +11,7 @@ import {
   ReadMisuse,
   readNumber,
   readPack,
+  shellLine,
   shellWord,
   wroteLine,
 } from "./index.js";
@@ -125,6 +126,70 @@ describe("the reads of a pack as a library", () => {
     for (const { text } of [own, plain]) {
       expect(text).not.toContain('{"path"');
     }
+  });
+
+  it("spells the lines it makes itself, and says what to run where a line has no spelling (ADR-0135)", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "skillcdn-library-spelled-"));
+    const root = join(parent, "acme-skills");
+    const linked = Array.from({ length: 7 }, (_, at) => `file-${at}`);
+    const skill = (name: string, body: string): string =>
+      `---\nname: ${name}\ndescription: A skill.\n---\n# ${name}\n\n${body}`;
+    const files: Record<string, string> = {};
+    // A folder a shell takes in double quotes, and one no spelling serves every shell with.
+    for (const folder of ["marketing/it's linked", "marketing/it's $(linked)"]) {
+      files[`${folder}/SKILL.md`] = skill(
+        "linked",
+        `${linked.map((name) => `- [${name}](references/${name}.md)`).join("\n")}\n`,
+      );
+      for (const name of linked) {
+        files[`${folder}/references/${name}.md`] = `# ${name}\n`;
+      }
+    }
+    for (const folder of ["marketing/it's long", "marketing/it's $(long)"]) {
+      files[`${folder}/SKILL.md`] = skill(
+        "long",
+        "A paragraph of the long skill, read on every run.\n\n".repeat(900),
+      );
+    }
+    for (const [file, text] of Object.entries(files)) {
+      const parts = file.split("/");
+      await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
+      await writeFile(join(root, ...parts), text);
+    }
+    const pack = await openDirectory({ directory: root, limits: INDEX_LIMIT_DEFAULTS });
+    if ("error" in pack) throw new Error("the directory is a pack");
+    const why = "a word of it has no one spelling that bash, zsh and PowerShell all take whole";
+
+    const folder = await readPack(pack, { read: "skill", path: "marketing/it's linked/SKILL.md" });
+    expect(folder.text).toContain(
+      `; skillcdn browse "marketing/it's linked" lists the skill's own files.`,
+    );
+    const unnamed = await readPack(pack, {
+      read: "skill",
+      path: "marketing/it's $(linked)/SKILL.md",
+    });
+    expect(unnamed.text).toContain(
+      `; skillcdn browse with this skill's folder, quoted for your shell (no line is printed to run: ${why}) lists the skill's own files.`,
+    );
+
+    const part = await readPack(pack, { read: "skill", path: "marketing/it's long/SKILL.md" });
+    expect(part.next).toBeDefined();
+    expect(
+      part.text.endsWith(
+        `\nskillcdn skill "marketing/it's long/SKILL.md" --cursor ${part.next?.cursor}`,
+      ),
+    ).toBe(true);
+    const unspelled = await readPack(pack, {
+      read: "skill",
+      path: "marketing/it's $(long)/SKILL.md",
+    });
+    expect(unspelled.next).toBeDefined();
+    expect(
+      unspelled.text.endsWith(
+        `\nthe command you ran, with --cursor ${unspelled.next?.cursor} in place of any it had, each word quoted for your shell. No line is printed to run: ${why}.`,
+      ),
+    ).toBe(true);
+    expect(unspelled.text).not.toContain("skillcdn skill '");
   });
 
   it("answers on every page of a long skill how many pages are left (ADR-0123)", async () => {
@@ -305,10 +370,109 @@ describe("the reads of a pack as a library", () => {
     expect(asked).toBe(2);
   });
 
-  it("names the next part of a skill by a command line a shell reads as it was meant", async () => {
-    expect(shellWord("marketing/ads/SKILL.md")).toBe("marketing/ads/SKILL.md");
-    expect(shellWord("notes for sales/SKILL.md")).toBe("'notes for sales/SKILL.md'");
-    expect(shellWord("it's")).toBe(`'it'\\''s'`);
+  // The spellings below were run through bash 3.2, 5.2 and 5.3, zsh 5.9, Windows PowerShell 5.1
+  // and PowerShell 7.6, a program that prints its arguments behind each: every one came out as
+  // the one word it spells, with nothing in it expanded and the word after it still its own.
+  describe("a line printed to run (ADR-0135)", () => {
+    it("leaves a word as it is where no shell reads anything of it", () => {
+      for (const word of [
+        "marketing/ads/SKILL.md",
+        "--cursor",
+        "./packs/acme",
+        "C:/packs/acme",
+        "gh/acme/skills@v1.2/docs",
+        "https://skillcdn.test:8443/x",
+        "a.b/c_d-e+f=g:h@i",
+        "bm90LWEtY3Vyc29y",
+        "1.50",
+        "-",
+      ]) {
+        expect(shellLine([word]), word).toBe(word);
+      }
+    });
+
+    it("puts a word in single quotes where a shell would expand, split or drop it", () => {
+      // A tilde is a home to bash, zsh and PowerShell 7, first or after `=`; an `@` first is a
+      // variable PowerShell spreads, and the word is gone; an `=` first is the path of a command
+      // to zsh; PowerShell cuts a word that begins with `-` in two at its first `.`.
+      expect(shellLine(["~/packs/acme"])).toBe("'~/packs/acme'");
+      expect(shellLine(["a=~/b"])).toBe("'a=~/b'");
+      expect(shellLine(["@team/ads/SKILL.md"])).toBe("'@team/ads/SKILL.md'");
+      expect(shellLine(["=ls"])).toBe("'=ls'");
+      expect(shellLine(["-v1.2"])).toBe("'-v1.2'");
+      expect(shellLine(["notes for sales/SKILL.md"])).toBe("'notes for sales/SKILL.md'");
+      expect(shellLine(["C:\\my packs\\acme"])).toBe("'C:\\my packs\\acme'");
+      // What a shell runs, chains, comments out or makes a list or a pattern of.
+      expect(shellLine(["skills/$(x)/`y`/SKILL.md"])).toBe("'skills/$(x)/`y`/SKILL.md'");
+      for (const word of ["a;b", "a|b", "a&b", "a<b", "a>b", "#a", "a,b", "a*b", "a?b", "a{b}c"]) {
+        expect(shellLine([word]), word).toBe(`'${word}'`);
+      }
+      for (const word of ["50%", "a^b", "(draft)", "a\\b!c", "$HOME"]) {
+        expect(shellLine([word]), word).toBe(`'${word}'`);
+      }
+      // A letter outside ASCII is nothing to a shell, and is quoted all the same: the plain
+      // words are the ones that were run.
+      const hangul = String.fromCodePoint(0xb9c8, 0xcf00, 0xd305);
+      expect(shellLine([`${hangul}/SKILL.md`])).toBe(`'${hangul}/SKILL.md'`);
+    });
+
+    it("puts a word that holds a single quote in double quotes, where nothing is read inside them", () => {
+      // No spelling of a single quote inside single quotes serves both: bash ends the word at
+      // it, and PowerShell does not parse the `'\''` bash is given in its place.
+      expect(shellLine(["it's"])).toBe(`"it's"`);
+      expect(shellLine(["skills/it's (draft) a b/SKILL.md"])).toBe(
+        `"skills/it's (draft) a b/SKILL.md"`,
+      );
+      expect(shellLine(["it's 50%, ~/x @y #z; a|b"])).toBe(`"it's 50%, ~/x @y #z; a|b"`);
+      // A curly single quote ends a single-quoted word in PowerShell as a straight one does.
+      const curly = `it${String.fromCodePoint(0x2019)}s`;
+      expect(shellLine([curly])).toBe(`"${curly}"`);
+    });
+
+    it("is not made where a word has no spelling that every shell takes whole", () => {
+      for (const word of [
+        // A single quote beside what a shell reads inside double quotes.
+        "skills/it's $(x)/SKILL.md",
+        "it's `x`",
+        "it's a\\b",
+        "it's!",
+        `it's ${String.fromCodePoint(0x201c)}x`,
+        `it${String.fromCodePoint(0x2019)}s $x`,
+        // A double quote, and a backslash that ends a word with a space in it: Windows
+        // PowerShell hands a program its words on one line, and writes neither so that the
+        // program reads it back.
+        'a"b',
+        'say "x" twice',
+        "C:\\my packs\\",
+        // An empty word, which Windows PowerShell drops, and a character that does not show.
+        "",
+        "a\nb",
+        "a\tb",
+        `a${String.fromCodePoint(0x200b)}b`,
+        `a${String.fromCodePoint(0x202e)}b`,
+        `a${String.fromCodePoint(0xd800)}b`,
+      ]) {
+        expect(shellLine([word]), JSON.stringify(word)).toBeUndefined();
+        expect(shellLine(["skillcdn", "skill", word, "--cursor", "c"])).toBeUndefined();
+      }
+    });
+
+    it("joins the words of a line, each spelled on its own", () => {
+      expect(
+        shellLine(["skillcdn", "find", "~/packs/acme", "it's", "card news", "--cursor", "c"]),
+      ).toBe(`skillcdn find '~/packs/acme' "it's" 'card news' --cursor c`);
+      expect(shellLine([])).toBe("");
+    });
+
+    it("keeps a word for a program that asks for one, in the spelling of the line where it has one", () => {
+      expect(shellWord("marketing/ads/SKILL.md")).toBe("marketing/ads/SKILL.md");
+      expect(shellWord("notes for sales/SKILL.md")).toBe("'notes for sales/SKILL.md'");
+      expect(shellWord("~/packs/acme")).toBe("'~/packs/acme'");
+      expect(shellWord("@team")).toBe("'@team'");
+      expect(shellWord("it's")).toBe(`"it's"`);
+      // Where the line has none, the word as bash and zsh take it, as before.
+      expect(shellWord("it's $x")).toBe(`'it'\\''s $x'`);
+    });
   });
 
   it("throws what the pack does not have, and what was not asked right, for the caller to say", async () => {

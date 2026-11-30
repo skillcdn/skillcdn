@@ -1,6 +1,6 @@
 # ADR-0131: The commands of the command are one table, its help is bounded, and a read ends with the line that reads on
 
-- Status: Accepted
+- Status: Accepted; that a page for a reader of a command names no cursor (point 6) is amended by ADR-0135
 - Date: 2026-11-28
 - Builds on [ADR-0055](0055-the-command-reads-a-pack-as-a-deployment-serves-it.md) (the reads and the exit codes), [ADR-0108](0108-the-command-prints-what-a-host-shows-whole-and-a-long-skill-in-parts.md) (a long skill in parts), [ADR-0110](0110-the-reads-of-the-command-are-a-library-for-other-commands.md) (the reads as a library) and [ADR-0124](0124-what-reaches-an-agent-is-bounded-in-bytes-on-either-route-and-a-part-says-what-a-page-says.md) (one read within what a host shows whole). It amends what `skillcdn skills` lists (point 1 of ADR-0055, and the listing of ADR-0124).
 

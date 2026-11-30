@@ -364,6 +364,100 @@ describe("the reads of a directory", () => {
     );
   });
 
+  it("spells a line to run so that bash, zsh and PowerShell all take its words whole (ADR-0135)", async () => {
+    // Seven linked files, so that the skill names what lists its folder.
+    const names = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf"];
+    const linked = (folder: string): Record<string, string> => ({
+      [`${folder}/SKILL.md`]: `---\nname: linked\ndescription: A skill of many linked files.\n---\n# Linked\n\n${names.map((name) => `- [${name}](references/${name}.md)`).join("\n")}\n`,
+      ...Object.fromEntries(
+        names.map((name) => [`${folder}/references/${name}.md`, `# ${name}\n`]),
+      ),
+    });
+    // A directory with a space in its name, a folder that begins with `@`, and a folder with a
+    // single quote: each was a word one of the shells did not hand on as it stood.
+    const root = await repository(
+      {
+        ...PACK,
+        "@team/ads/SKILL.md":
+          "---\nname: ads\ndescription: Writes ad copy for the team.\n---\n# Ads\n",
+        "@team/notes/SKILL.md":
+          "---\nname: notes\ndescription: Writes the notes of a meeting.\n---\n# Notes\n",
+        ...linked("engineering/it's linked"),
+        ...linked("engineering/it's $(linked)"),
+      },
+      "acme skills",
+    );
+    const as = ["--as", "local/acme/skills"];
+    const given = `'${root}'`;
+
+    // The pack in single quotes for its space, and the folder for its `@`, which PowerShell
+    // reads as a variable to spread: the word was gone, and the read was of the root.
+    const paged = await run(["browse", root, "@team", "--limit", "1", ...as]);
+    expect(paged.code).toBe(0);
+    const page =
+      /\nNext page: (skillcdn browse (.+) '@team' --as local\/acme\/skills --limit 1 --cursor (\S+))\n$/.exec(
+        paged.out,
+      );
+    expect(page?.[2]).toBe(given);
+    const next = await run([
+      "browse",
+      root,
+      "@team",
+      "--limit",
+      "1",
+      ...as,
+      "--cursor",
+      page?.[3] ?? "",
+    ]);
+    expect(next.code).toBe(0);
+    expect(next.out).toContain("Folder: @team");
+    expect(next.out).not.toBe(paged.out);
+
+    // A word with a single quote in double quotes: PowerShell does not parse the `'\''` bash
+    // is given for one, and the line did not run.
+    const found = await run(["find", root, "it's", "ad", "--limit", "1", ...as]);
+    expect(found.code).toBe(0);
+    expect(found.out).toContain(
+      `\nNext page: skillcdn find ${given} "it's" ad --as local/acme/skills --limit 1 --cursor `,
+    );
+    const folder = await run(["skill", root, "engineering/it's linked/SKILL.md", ...as]);
+    expect(folder.out).toContain(
+      `; skillcdn browse ${given} "engineering/it's linked" --as local/acme/skills lists the skill's own files.`,
+    );
+
+    // A single quote beside a `$` has no spelling that all three take, so no line is printed
+    // that one of them would read as something else: a sentence says what to run, with the
+    // cursor, and the read goes on from it.
+    const unspelled = await run(["find", root, "it's $HOME", "ad", "--limit", "1", ...as]);
+    expect(unspelled.code).toBe(0);
+    const said =
+      /\nNext page: the command you ran, with --cursor (\S+) in place of any it had, each word quoted for your shell\. No line is printed to run: a word of it has no one spelling that bash, zsh and PowerShell all take whole\.\n$/.exec(
+        unspelled.out,
+      );
+    expect(said).not.toBeNull();
+    expect(unspelled.out).not.toContain("skillcdn find '");
+    const onward = await run([
+      "find",
+      root,
+      "it's $HOME",
+      "ad",
+      "--limit",
+      "1",
+      ...as,
+      "--cursor",
+      said?.[1] ?? "",
+    ]);
+    expect(onward.code).toBe(0);
+    expect(onward.out).not.toBe(unspelled.out);
+    // So for the folder of a skill, which the pack names and not its reader.
+    const unnamed = await run(["skill", root, "engineering/it's $(linked)/SKILL.md", ...as]);
+    expect(unnamed.code).toBe(0);
+    expect(unnamed.out).toContain(
+      "; skillcdn browse with the pack and this skill's folder, each quoted for your shell (no line is printed to run: a word of it has no one spelling that bash, zsh and PowerShell all take whole) lists the skill's own files.",
+    );
+    expect(unnamed.out).not.toContain("skillcdn browse '");
+  });
+
   it("prints a skill longer than a host shows whole in parts, each naming the next (ADR-0108)", async () => {
     // Three included files of some twelve thousand characters: more than one read prints.
     const files = ["alpha", "bravo", "charlie"];
