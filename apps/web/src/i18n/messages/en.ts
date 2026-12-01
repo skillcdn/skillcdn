@@ -12,7 +12,7 @@ export const en = {
     landing: {
       title: "SkillCDN: AI employees with expert skills",
       description:
-        "Hire an AI that joins your team with an account of its own: it takes the work, reports, and asks only what is yours to decide. Take the way experts work as skills, start in the AI app you already use, and put the work on a board.",
+        "Hire an AI that joins your team: it takes the work, reports, and asks only what is yours to decide. Take the way experts work as skills, start in the AI app you already use, and put the work on a board.",
       /** What SkillCDN is, in one plain sentence, for readers that are machines. */
       about:
         "SkillCDN serves a pack, a git repository of skills and documents, to an AI app such as ChatGPT or Claude as an MCP server, so that the app can load the skills it holds and follow them in a conversation; a deployment is searched across every pack it serves, and a console pack runs a company's work on a board with agents.",

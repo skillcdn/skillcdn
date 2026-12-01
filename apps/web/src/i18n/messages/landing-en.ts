@@ -35,7 +35,7 @@ export const landingEn = {
   title: "Hire an AI.",
   titleAccent: "It gets smarter as it works.",
   /** One line: what the employee does, which the scene under it shows. */
-  lead: "It joins your team with an account of its own, takes the work, reports, and asks only what is yours to decide.",
+  lead: "It joins your team, takes the work, reports, and asks only what is yours to decide.",
   /** The way to the start page, on the last call of the page (ADR-0129). */
   start: "Get started",
   /** The search box of the packs section and of the explorer. */

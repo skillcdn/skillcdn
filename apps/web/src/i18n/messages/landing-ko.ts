@@ -4,7 +4,7 @@ export const landingKo: LandingMessages = {
   eyebrow: "전문가의 스킬을 갖춘 에이전트 직원",
   title: "AI를 채용하세요.",
   titleAccent: "일할수록 똑똑해집니다.",
-  lead: "자기 계정으로 팀에 들어와 일을 가져가고, 보고하고, 결정할 것만 묻습니다.",
+  lead: "팀에 들어와 일을 가져가고, 보고하고, 결정할 것만 묻습니다.",
   start: "시작하기",
   search: {
     label: "무엇을 만들까요?",
