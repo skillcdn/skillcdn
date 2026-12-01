@@ -4,6 +4,7 @@ import {
   allowEverything,
   discardUsage,
   type Embedder,
+  type MatchScales,
   type Reranker,
   restFindSchema,
   restMountSchema,
@@ -427,6 +428,45 @@ describe("a search across the packs by words and by meaning", () => {
     const rested = restSearchSchema.parse(await (await search("pardon tardy penalties")).json());
     expect(rested.ranking).toMatchObject({ meaning: true });
     expect(asked()).toBe(before + 3);
+  });
+
+  it("judges how each result matches by the bounds the deployment gives its models (ADR-0141)", async () => {
+    const judged = (scales: MatchScales) =>
+      searchOf(
+        createHarness(testDatabase, {
+          host,
+          hub: { ...HUB_DEFAULTS, cacheMs: 0 },
+          meaning: { ...meaning(), scales },
+        }),
+      );
+    // Bounds every section is near and every score relevant from: what the meaning and the
+    // reranker found, they vouch for.
+    const near = restSearchSchema.parse(
+      await (
+        await judged({ near: -1, far: -1, relevant: -1000, irrelevant: -1000 })(
+          "pardon tardy penalties",
+        )
+      ).json(),
+    );
+    const first = near.items[0]?.item;
+    expect(first?.match?.strength).toBe("close");
+    expect(first?.match?.by).toEqual(expect.arrayContaining(["meaning", "reranker"]));
+    expect(first?.match?.similarity).toBeTypeOf("number");
+    expect(first?.match?.relevance).toBeTypeOf("number");
+    // Bounds nothing reaches: the words of a question in other words than the handbook's do not
+    // vouch, and the meaning and the reranker hold against the document.
+    const far = restSearchSchema.parse(
+      await (
+        await judged({ near: 1, far: 1, relevant: 1000, irrelevant: 1000 })(
+          "pardon tardy penalties",
+        )
+      ).json(),
+    );
+    const invoicing = far.items.find(
+      (found) => found.item.kind === "document" && found.item.path === "docs/invoicing.md",
+    );
+    expect(invoicing?.item.match).toMatchObject({ strength: "loose" });
+    expect(invoicing?.item.match?.by).toEqual(expect.arrayContaining(["meaning", "reranker"]));
   });
 
   it("lets no cache keep an answer its meaning did not reach", async () => {

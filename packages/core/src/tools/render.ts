@@ -625,8 +625,16 @@ function findItemLines(item: FindItem, full: boolean): string[] {
  * every item under the address of its pack, which is where the model goes on from. With `words`
  * the reads are named as they are run where nothing is connected to, the commands of a shell:
  * each takes the address of the pack first, so the text says that and not where to connect.
+ * A result says what choosing needs, as inside a mount, unless `rendering` asks for everything,
+ * and how it matches the query where the search could judge it (ADR-0141).
  */
-export function renderHubResult(result: HubResult, origin?: string, words?: ToolWords): string {
+export function renderHubResult(
+  result: HubResult,
+  origin?: string,
+  words?: ToolWords,
+  rendering: FindRendering = {},
+): string {
+  const full = rendering.full === true;
   const count = result.items.length;
   const query = JSON.stringify(result.query);
   const across = `across ${plural(result.packs, "pack")}`;
@@ -637,14 +645,31 @@ export function renderHubResult(result: HubResult, origin?: string, words?: Tool
       ranking,
     ]);
   }
-  const items = result.items.map((found, index) => {
-    const [first, ...rest] = findItemLines(found.item, true);
+  // A loose match follows the others, its address and one line that says what counts against
+  // it, as inside a mount (ADR-0138); in full, what the search knows of it below that line.
+  const kept = result.items.filter(({ item }) => !isLoose(item));
+  const loose = result.items.filter(({ item }) => isLoose(item));
+  const items = kept.map((found, index) => {
+    const [first, ...rest] = findItemLines(found.item, full);
     return [`${index + 1}. ${formatAddress(found.address)}`, `   ${first}`, ...rest].join("\n");
   });
-  const hasSections = result.items.some(
+  const looseItems = loose.map((found, index) =>
+    [
+      `${kept.length + index + 1}. ${formatAddress(found.address)}`,
+      `   ${looseLine(found.item)}`,
+      ...(full ? findItemLines(found.item, true).slice(1) : []),
+    ].join("\n"),
+  );
+  const hasSections = (full ? result.items : kept).some(
     ({ item }) =>
       item.kind === "document" && item.sections !== undefined && item.sections.length > 0,
   );
+  const skills = result.items.filter(({ item }) => item.kind === "skill");
+  const noSkill = skills.length > 0 && skills.every(({ item }) => isLoose(item));
+  const heading =
+    kept.length === 0
+      ? `No close match for ${query} ${across}. ${count === 1 ? "The nearest, with what counts against it:" : `The nearest ${count}, each with what counts against it:`}`
+      : `${count} result${count === 1 ? "" : "s"} for ${query} ${across}${noSkill ? "; no skill among them matches closely" : ""}:`;
   const at = origin === undefined ? "" : ` at ${origin}`;
   const section =
     words === undefined
@@ -655,8 +680,13 @@ export function renderHubResult(result: HubResult, origin?: string, words?: Tool
       ? `Connect to a pack${at} by its address for browse_repo, search_repo, load_skill and read_repo_file, or read it over REST under /api/v1/ there.`
       : `A pack${at} is read by its address, which ${words.browse}, ${words.search}, ${words.load} and ${words.read} take first: ${words.load} <address> <path of a SKILL.md> loads a skill whole.`;
   return joinSections([
-    `${count} result${count === 1 ? "" : "s"} for ${query} ${across}:`,
+    heading,
     items.join("\n"),
+    looseItems.length === 0
+      ? undefined
+      : kept.length === 0
+        ? looseItems.join("\n")
+        : `Loose ${looseItems.length === 1 ? "match, with" : "matches, each with"} what counts against it:\n${looseItems.join("\n")}`,
     hasSections ? section : undefined,
     ranking,
     next,

@@ -877,6 +877,18 @@ describe("a search across the packs of a deployment (ADR-0070)", () => {
         authorization: undefined,
       },
     ]);
+    // A result says what choosing needs; --full, everything the search keeps of it (ADR-0141).
+    const long = `Writes the notes of a release. ${"It groups the changes by audience. ".repeat(8)}`;
+    const item = FOUND.items[0];
+    if (item?.item.kind !== "skill") throw new Error("fixture");
+    const described = searching(() =>
+      json({ ...FOUND, items: [{ ...item, item: { ...item.item, description: long } }] }),
+    );
+    const brief = await run(["search", "release", "notes"], described);
+    expect(brief.out).not.toContain(long.trim());
+    const full = await run(["search", "release", "notes", "--full"], described);
+    expect(full.code).toBe(0);
+    expect(full.out).toContain(long.trim().slice(0, 300));
   });
 
   it("searches the deployment named, the environment's, or the one the directory is bound to", async () => {

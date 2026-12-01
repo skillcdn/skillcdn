@@ -214,7 +214,7 @@ const TABLE = {
     group: "read",
     takes: "<words...>",
     summary: "What the words find across every pack of a deployment.",
-    options: ["url", "json", "limit"],
+    options: ["url", "json", "limit", "full"],
   },
   check: {
     group: "write",
@@ -418,14 +418,15 @@ reads the next, with its --cursor.
 
 ${READ_OPTIONS}
 `,
-  search: `usage: skillcdn search <words...> [--limit <n>] [--url <origin>] [--json]
+  search: `usage: skillcdn search <words...> [--full] [--limit <n>] [--url <origin>] [--json]
 
 What the words find across every public pack a deployment serves, as the search_packs tool at
 the root of the deployment answers: skills and documents, each under the address of its pack,
 matched by words, and by meaning where the deployment searches by it. For finding the pack to
-read when none is known; skillcdn find searches inside one. At most ${HUB_DEFAULT_LIMIT} results unless
---limit says otherwise (up to ${HUB_MAX_LIMIT}). What is found is read by its address, which the reads
-take first: skillcdn skill <address> <path>, skillcdn file <address> <path>.
+read when none is known; skillcdn find searches inside one. A result says what choosing needs and
+how it matches, as in skillcdn find; --full prints everything the search keeps of it. At most
+${HUB_DEFAULT_LIMIT} results unless --limit says otherwise (up to ${HUB_MAX_LIMIT}). What is found is read by its
+address, which the reads take first: skillcdn skill <address> <path>, skillcdn file <address> <path>.
 
 The deployment is --url, else SKILLCDN_URL, else the one this directory is bound to, else
 ${DEFAULT_ORIGIN}. The search covers public packs alone, so no token is sent.
@@ -1706,7 +1707,9 @@ async function searchCommand(args: readonly string[], io: CliIo): Promise<number
     io.stdout(`${JSON.stringify(body, null, 2)}\n`);
     return 0;
   }
-  io.stdout(`${renderHubResult(hubResultOf(body), url, COMMAND_WORDS)}\n`);
+  io.stdout(
+    `${renderHubResult(hubResultOf(body), url, COMMAND_WORDS, { full: parsed.values.full === true })}\n`,
+  );
   return 0;
 }
 

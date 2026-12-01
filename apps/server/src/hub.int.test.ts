@@ -99,6 +99,16 @@ describe("the search across every pack", () => {
     );
     // Without a model, the ranking says nothing of meaning.
     expect(found.ranking).toBeUndefined();
+    // The words judge how a result matches, as inside a mount (ADR-0141): a skill whose name
+    // and description hold the query is a close match by them, and so is the document whose
+    // best section does.
+    expect(skill?.item.match).toMatchObject({ strength: "close", by: ["words"], words: 1 });
+    expect(document?.item.match).toMatchObject({ strength: "close", by: ["words"] });
+    // A skill whose description holds next to nothing of a query written in its language has
+    // the words against it.
+    const far = await search(h, "query=release+quarterly+payroll+invoices+reconciliation");
+    const loose = far.items.find((item) => item.item.kind === "skill");
+    expect(loose?.item.match).toMatchObject({ strength: "loose", by: ["words"] });
     // A code asked for by itself: the document one of whose headings names it stands first,
     // before the release notes that mention it (ADR-0079).
     const coded = await search(h, "query=JOB-4090");

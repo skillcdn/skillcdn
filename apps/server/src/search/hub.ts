@@ -14,7 +14,8 @@ import {
   isGitHostKey,
   isHeadedBy,
   MAX_MATCHED_SECTIONS,
-  matchSections,
+  type MatchEvidence,
+  matchOf,
   NO_LICENSE,
   parseAddress,
   parseRepoPath,
@@ -24,8 +25,11 @@ import {
   type RepoCoordinates,
   type RepoPath,
   SKILL_RANK_BOOST,
+  saidShare,
   sectionExcerpt,
+  sectionsMatching,
   servesInFull,
+  writtenIn,
 } from "@skillcdn/core";
 import {
   countHubLexemes,
@@ -152,6 +156,8 @@ interface Candidate {
 interface Scored {
   readonly item: HubItem;
   readonly candidate: string;
+  /** What the words and the meaning have of it, which the reranker's score joins (ADR-0141). */
+  readonly evidence: MatchEvidence;
 }
 
 export function createHubSearch(options: HubSearchOptions): HubSearch {
@@ -519,14 +525,12 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
           continue;
         }
         const isVerified = await vouchedFor(candidate.pack, address);
-        const item = await itemOf(candidate, isVerified, {
-          lexemes,
-          weights,
-          nearest: (nearest ?? []).filter((match) => keyOf(match.snapshotId, match.path) === key),
-        });
-        if (item === undefined) {
+        const near = (nearest ?? []).filter((match) => keyOf(match.snapshotId, match.path) === key);
+        const made = await itemOf(candidate, isVerified, { lexemes, weights, nearest: near });
+        if (made === undefined) {
           continue;
         }
+        const { item } = made;
         scored.push({
           item: {
             address,
@@ -535,19 +539,37 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
             item,
           },
           candidate: candidateTextOf(item),
+          evidence: {
+            words: made.words,
+            // Few of the words count against a skill as inside a mount (ADR-0138): where the
+            // query could have been written in a language the skill is described in, and not
+            // for a query of identifiers alone. Where the words alone searched, the query must
+            // be one that could have been written in the pack's language.
+            wordsCount:
+              item.kind === "skill" &&
+              !identifiers.only &&
+              (nearest !== undefined ||
+                writtenIn(lexemes, weights, [candidate.pack.language ?? undefined])) &&
+              writtenIn(lexemes, weights, [
+                candidate.pack.language ?? undefined,
+                ...Object.keys(candidate.row.frontMatter?.translations ?? {}),
+              ]),
+            similarity:
+              near.length === 0 ? undefined : Math.max(...near.map((match) => match.similarity)),
+          },
         });
         if (headed.includes(key)) {
           fixed = scored.length;
         }
       }
       took.items = clock.now().getTime() - legsEnded;
+      /** The reranker's score of each result it scored. */
+      let relevance: ReadonlyMap<Scored, number> | undefined;
       if (reranker !== undefined && ranking !== undefined && scored.length - fixed > 1) {
         // The reranker orders what follows the results that stand first for their heading.
         const rest = scored.slice(fixed);
-        const reranked = await part("rerank", () =>
-          rerankFirst(reranker, query, rest, rerankCount),
-        );
-        ranking = { ...ranking, reranked };
+        relevance = await part("rerank", () => rerankFirst(reranker, query, rest, rerankCount));
+        ranking = { ...ranking, reranked: relevance !== undefined };
         scored.splice(fixed, rest.length, ...rest);
       }
       const ms = clock.now().getTime() - started;
@@ -568,7 +590,16 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
       return {
         query,
         packs: packs.length,
-        items: scored.slice(0, limit).map((entry) => entry.item),
+        // How each result matches the query, from what the search has of it (ADR-0141).
+        items: scored.slice(0, limit).map((entry) => {
+          const match = matchOf(
+            { ...entry.evidence, relevance: relevance?.get(entry) },
+            meaning?.scales,
+          );
+          return match === undefined
+            ? entry.item
+            : { ...entry.item, item: { ...entry.item.item, match } };
+        }),
         ...(ranking === undefined ? {} : { ranking }),
         ...(unconfirmed ? { unconfirmed: true as const } : {}),
       };
@@ -578,7 +609,9 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
   /**
    * One result from an entry: a skill by its name and description, a document by its title and
    * summary with the sections that matched, read from its body where the license lets the
-   * deployment pass it on (ADR-0026). An entry whose paths are not ones is left out.
+   * deployment pass it on (ADR-0026). An entry whose paths are not ones is left out. Beside it
+   * the share of the query's weight its words hold, where they were read (ADR-0141): a skill's
+   * name and description, in the original or a translation; a document's best section.
    */
   async function itemOf(
     candidate: Candidate,
@@ -588,7 +621,7 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
       readonly weights: readonly number[] | undefined;
       readonly nearest: readonly HubSectionMatch[];
     },
-  ): Promise<FindItem | undefined> {
+  ): Promise<{ readonly item: FindItem; readonly words: number | undefined } | undefined> {
     const { row, pack } = candidate;
     const path = pathOf(row.path);
     if (path === undefined) {
@@ -600,18 +633,31 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
         return undefined;
       }
       const license = row.frontMatter?.licenseFact;
+      const words =
+        context.lexemes.length === 0
+          ? undefined
+          : saidShare(context.lexemes, context.weights, [
+              { name: row.name, description: row.description ?? "" },
+              ...Object.values(row.frontMatter?.translations ?? {}).map((text) => ({
+                name: text.title,
+                description: text.description,
+              })),
+            ]);
       return {
-        kind: "skill",
-        path,
-        name: row.name,
-        directory,
-        description: row.description ?? "",
-        files: [],
-        moreFiles: 0,
-        translations: {},
-        ...(license === undefined
-          ? {}
-          : { license, ...(servesInFull(license, verified) ? {} : { describedOnly: true }) }),
+        item: {
+          kind: "skill",
+          path,
+          name: row.name,
+          directory,
+          description: row.description ?? "",
+          files: [],
+          moreFiles: 0,
+          translations: {},
+          ...(license === undefined
+            ? {}
+            : { license, ...(servesInFull(license, verified) ? {} : { describedOnly: true }) }),
+        },
+        words,
       };
     }
     const skillDirectory = row.skillDir === null ? undefined : pathOf(row.skillDir);
@@ -624,13 +670,13 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
       ...(row.frontMatter?.derived === undefined ? {} : { derived: true }),
     };
     if (row.kind !== "markdown" || !servesInFull(pack.license ?? NO_LICENSE, verified)) {
-      return plain;
+      return { item: plain, words: undefined };
     }
     const text = await blobStore.read(row.blobSha);
     if (text === undefined) {
-      return plain;
+      return { item: plain, words: undefined };
     }
-    const byWords = matchSections(text, context.lexemes, {
+    const { sections: byWords, share } = sectionsMatching(text, context.lexemes, {
       weights: context.weights,
       limit: SECTION_CANDIDATES,
     });
@@ -655,7 +701,10 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
             },
           ];
     });
-    return { ...plain, sections };
+    return {
+      item: { ...plain, sections },
+      words: context.lexemes.length === 0 ? undefined : share,
+    };
   }
 }
 
@@ -703,17 +752,18 @@ function candidateTextOf(item: FindItem): string {
 
 /**
  * Reorders the first `count` of `scored` by the reranker's scores, in place, highest first and
- * the fused order among equals. False, and nothing moved, when the reranker did not answer.
+ * the fused order among equals, and answers the score of each it scored. Nothing, and nothing
+ * moved, when the reranker did not answer.
  */
 async function rerankFirst(
   reranker: NonNullable<MountMeaning["reranker"]>,
   query: string,
   scored: Scored[],
   count: number,
-): Promise<boolean> {
+): Promise<ReadonlyMap<Scored, number> | undefined> {
   const first = scored.slice(0, Math.min(count, reranker.maxCandidates));
   if (first.length < 2) {
-    return false;
+    return undefined;
   }
   let scores: readonly number[];
   try {
@@ -722,16 +772,18 @@ async function rerankFirst(
       first.map((entry) => entry.candidate),
     );
   } catch {
-    return false;
+    return undefined;
   }
   if (scores.length !== first.length) {
-    return false;
+    return undefined;
   }
+  const relevance = new Map<Scored, number>();
   first
     .map((entry, at) => ({ entry, score: scores[at] ?? 0, at }))
     .sort((a, b) => b.score - a.score || a.at - b.at)
     .forEach((ranked, at) => {
       scored[at] = ranked.entry;
+      relevance.set(ranked.entry, ranked.score);
     });
-  return true;
+  return relevance;
 }

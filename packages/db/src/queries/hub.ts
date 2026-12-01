@@ -49,6 +49,8 @@ export interface SearchablePack {
   readonly hasManifest: boolean;
   /** How many skills the snapshot lists. */
   readonly skillCount: number;
+  /** The language its root manifest says it is written in; null where it says none. */
+  readonly language: string | null;
   /**
    * When the git host last confirmed a name of the repository, which is when it was last seen
    * to be what the index says it is; null where no name of it is kept. What the index calls
@@ -67,6 +69,9 @@ export interface SearchablePack {
  */
 export async function listSearchablePacks(database: Database): Promise<SearchablePack[]> {
   const hasManifest = sql<boolean>`exists (select 1 from ${indexEntries} m where m.snapshot_id = ${snapshots.id} and m.path = 'SKILLCDN.md' and m.kind = 'manifest')`;
+  const language = sql<
+    string | null
+  >`(select m.front_matter->>'language' from ${indexEntries} m where m.snapshot_id = ${snapshots.id} and m.path = 'SKILLCDN.md' and m.kind = 'manifest')`;
   const skillCount = sql<number>`(select count(*)::int from ${indexEntries} k where k.snapshot_id = ${snapshots.id} and k.kind = 'skill' and k.visible)`;
   const confirmedAt =
     sql<Date | null>`(select max(a.checked_at) from ${repoAliases} a where a.repo_id = ${repos.id})`.mapWith(
@@ -84,6 +89,7 @@ export async function listSearchablePacks(database: Database): Promise<Searchabl
       license: snapshots.license,
       hasManifest,
       skillCount,
+      language,
       confirmedAt,
     })
     .from(repos)

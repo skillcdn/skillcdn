@@ -99,6 +99,80 @@ describe("a search across every pack", () => {
     );
   });
 
+  it("says what choosing needs of a result, and how it matches, as inside a mount (ADR-0141)", () => {
+    const long = `Writes the notes of a release. ${"It groups the changes by audience. ".repeat(10)}`;
+    const [skill, document] = result.items;
+    if (skill?.item.kind !== "skill" || document === undefined) throw new Error("fixture");
+    const judged: HubResult = {
+      ...result,
+      items: [
+        {
+          ...skill,
+          item: {
+            ...skill.item,
+            description: long,
+            match: { strength: "close", by: ["words"], words: 1 },
+          },
+        },
+        { ...document, item: { ...document.item, match: { strength: "loose", by: ["meaning"] } } },
+      ],
+    };
+    const brief = renderHubResult(judged, undefined);
+    // The start of a description, and the close match said after the name.
+    expect(brief).toContain(
+      "1. /gh/acme/multi-skill\n   skill: release-notes (skills/release-notes/SKILL.md); a close match by words\n   Writes the notes",
+    );
+    expect(brief).not.toContain(long.trim());
+    // A loose match follows the others under its address, on one line with what counts against
+    // it, and its sections are not listed.
+    expect(brief).toContain(
+      "Loose match, with what counts against it:\n2. /gh/acme/document-pack\n   document: docs/release-notes.md - Release notes; far in meaning",
+    );
+    expect(brief).not.toContain("Sections:");
+    expect(brief).not.toContain("A section is read at its pack");
+    // In full, the whole description, and below a loose match what the search keeps of it.
+    const full = renderHubResult(judged, undefined, undefined, { full: true });
+    expect(full).toContain(long.trim().slice(0, 300));
+    expect(full).toContain(
+      "   document: docs/release-notes.md - Release notes; far in meaning\n   What changed, by release.\n   Sections:",
+    );
+    // Where every skill found has grounds against it, the first sentence says so; where every
+    // result does, it says that nothing matches closely.
+    const noSkill = renderHubResult(
+      {
+        ...judged,
+        items: [
+          { ...skill, item: { ...skill.item, match: { strength: "loose", by: ["words"] } } },
+          {
+            ...document,
+            item: { ...document.item, match: { strength: "close", by: ["meaning"] } },
+          },
+        ],
+      },
+      undefined,
+    );
+    expect(noSkill).toContain(
+      '2 results for "release notes" across 7 packs; no skill among them matches closely:',
+    );
+    expect(noSkill).toContain("few of the words in its description");
+    const none = renderHubResult(
+      {
+        ...judged,
+        items: [
+          { ...skill, item: { ...skill.item, match: { strength: "loose", by: ["reranker"] } } },
+        ],
+      },
+      undefined,
+    );
+    expect(none).toContain(
+      'No close match for "release notes" across 7 packs. The nearest, with what counts against it:\n\n1. /gh/acme/multi-skill\n   skill: release-notes (skills/release-notes/SKILL.md); judged irrelevant',
+    );
+    // The REST body carries the judgement and reads back as the same result.
+    expect(renderHubResult(hubResultOf(restSearchSchema.parse(hubBody(judged))), undefined)).toBe(
+      brief,
+    );
+  });
+
   it("names the reads as commands that take the address, where nothing is connected to", () => {
     const words = {
       browse: "skillcdn browse",
