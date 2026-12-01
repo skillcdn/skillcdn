@@ -205,6 +205,8 @@ export {
   saveRepository,
 } from "./queries/repos.js";
 export {
+  PRUNE_ENTRY_BATCH,
+  type PruneFailure,
   type PruneOptions,
   type PruneResult,
   pruneSnapshots,

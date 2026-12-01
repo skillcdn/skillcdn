@@ -247,6 +247,42 @@ describe("which indexes are kept", () => {
     expect((await getSnapshot(testDatabase.database, claimed))?.status).toBe("indexing");
   });
 
+  it("ends a pass once its time is up or the worker stops, and the next pass goes on (ADR-0139)", async () => {
+    const made = await makeSnapshot(testDatabase.database, {
+      visibility: "public",
+      files: [{ path: "README.md", text: "# Five\n" }],
+    });
+    const later = Date.now() + 400 * DAY_MS;
+    // Every reading of this clock is six minutes after the one before: the pass's time is up
+    // before its first index.
+    let reading = later;
+    const hurried = {
+      now: () => {
+        reading += 6 * 60_000;
+        return new Date(reading);
+      },
+    };
+    const pass = (clock: { now: () => Date }, signal?: AbortSignal) =>
+      pruneIndexes({
+        database: testDatabase.database,
+        clock,
+        retentionMs: 30 * DAY_MS,
+        logger,
+        signal,
+      });
+    expect((await pass(hurried)).snapshots).toBe(0);
+    const stopping = new AbortController();
+    stopping.abort();
+    expect((await pass({ now: () => new Date(later) }, stopping.signal)).snapshots).toBe(0);
+    expect((await getSnapshot(testDatabase.database, made.scope))?.status).toBe("ready");
+
+    const removed = await pass({ now: () => new Date(later) });
+    expect(removed.snapshots).toBeGreaterThanOrEqual(1);
+    expect(removed.entries).toBeGreaterThanOrEqual(1);
+    expect(removed.failures).toEqual([]);
+    expect(await getSnapshot(testDatabase.database, made.scope)).toBeUndefined();
+  });
+
   it("notes a read at most once in the time it is given", async () => {
     const made = await makeSnapshot(testDatabase.database, {
       visibility: "public",

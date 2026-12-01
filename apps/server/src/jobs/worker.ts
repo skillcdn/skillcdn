@@ -286,7 +286,9 @@ export function createWorker(config: WorkerConfig, ports: WorkerPorts): Worker {
         await jobs.work(
           PRUNE_QUEUE,
           { concurrency: 1, pollSeconds },
-          handling(sweepJobSchema, () => pruneIndexes({ database, clock, retentionMs, logger })),
+          handling(sweepJobSchema, (_job, queued) =>
+            pruneIndexes({ database, clock, retentionMs, logger, signal: queued.signal }),
+          ),
         );
         await jobs.schedule(PRUNE_QUEUE, PRUNE_SCHEDULE, {}, PRUNE_SCHEDULE_KEY);
         queues.push(PRUNE_QUEUE);

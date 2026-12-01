@@ -1,5 +1,5 @@
-import { and, eq, inArray, notExists, sql } from "drizzle-orm";
-import { type Database, drizzleOf } from "../client.js";
+import { and, eq, notExists, sql } from "drizzle-orm";
+import { type Database, type Drizzle, drizzleOf } from "../client.js";
 import { blobs, indexEntries, repoRefs, snapshots } from "../schema.js";
 import { PINNED_REF_PREFIX } from "./repos.js";
 import type { SnapshotScope } from "./snapshots.js";
@@ -9,6 +9,8 @@ import { deleteUnreferencedSectionVectors } from "./vectors.js";
 // pointed at last, for as long as the ref is remembered; any other index, a pinned commit's and
 // a commit a ref moved on from, for a time after it was last read. What goes takes its entries
 // and its embedding progress with it, and then the bodies and vectors nothing names any more.
+// How it goes (ADR-0139): each index in a transaction of its own, its entries a batch at a time,
+// so that no statement grows with how many indexes a pass removes or how large one is.
 
 /**
  * Notes that the index of a snapshot was read, at most once in `everyMs`: a write a read does
@@ -34,90 +36,184 @@ export async function touchSnapshot(
   return rows.length > 0;
 }
 
+/** How many entries of an index one statement removes, unless the caller says otherwise. */
+export const PRUNE_ENTRY_BATCH = 1000;
+
 export interface PruneOptions {
   readonly now: Date;
   /** An index nothing points at goes when it was neither read nor written since this instant. */
   readonly before: Date;
-  /** How many snapshots one pass removes, the longest unread first. */
+  /** How many snapshots one pass removes at most, the longest unread first. */
   readonly limit: number;
+  /** How many entries one statement removes: {@link PRUNE_ENTRY_BATCH} unless said. */
+  readonly batch?: number | undefined;
+  /** Asked before each snapshot: the pass ends there once it answers true. */
+  readonly stop?: (() => boolean) | undefined;
+}
+
+/** A snapshot whose removal failed: it is kept whole, and counted as read at the pass's `now`. */
+export interface PruneFailure {
+  readonly snapshotId: string;
+  readonly repoId: string;
+  readonly commitSha: string;
+  readonly error: unknown;
 }
 
 export interface PruneResult {
   readonly snapshots: number;
+  /** The index entries that went with them. */
+  readonly entries: number;
   /** Bodies no index entry of any repository references any more, after the snapshots went. */
   readonly blobs: number;
+  readonly failures: readonly PruneFailure[];
 }
 
 /**
- * Removes the indexes nothing keeps (ADR-0086), in one transaction: a snapshot no moving ref of
- * its repository points at or pointed at last, that nobody read and nothing wrote since
- * `before`, and that no process is indexing right now. With each go its entries, its embedding
- * progress, the note that its commit was confirmed as a pinned one, and then the bodies and the
- * vectors nothing references any more.
+ * The snapshots nothing keeps (ADR-0086): no moving ref of their repository points at their
+ * commit or pointed at it last, nobody read them and nothing wrote them since `before`, and no
+ * process is indexing them as of `now`.
+ */
+function unkept(now: Date, before: Date) {
+  const at = sql`${now.toISOString()}::timestamptz`;
+  const since = sql`${before.toISOString()}::timestamptz`;
+  const kept = sql`exists (select 1 from ${repoRefs} where ${repoRefs.repoId} = ${snapshots.repoId} and ${repoRefs.ref} not like ${`${PINNED_REF_PREFIX}%`} and (${repoRefs.commitSha} = ${snapshots.commitSha} or ${repoRefs.previousCommitSha} = ${snapshots.commitSha}))`;
+  return and(
+    sql`not ${kept}`,
+    sql`${snapshots.readAt} < ${since}`,
+    sql`${snapshots.updatedAt} < ${since}`,
+    sql`not (${snapshots.status} = 'indexing' and ${snapshots.leaseExpiresAt} > ${at})`,
+  );
+}
+
+/**
+ * Removes the indexes nothing keeps (ADR-0086), the longest unread first, at most `limit` of
+ * them, each in a transaction of its own (ADR-0139): its entries a batch at a time, the bodies
+ * and the vectors that no entry of any repository names any more after each batch, its embedding
+ * progress, and the note that its commit was confirmed as a pinned one. What a pass removed stays
+ * removed whatever happens after it. A snapshot whose removal fails is kept whole and counted as
+ * read now, so that the next pass does not start with it again, and the pass goes on with the
+ * next; the result says which failed and why.
  */
 export async function pruneSnapshots(
   database: Database,
   options: PruneOptions,
 ): Promise<PruneResult> {
-  const now = sql`${options.now.toISOString()}::timestamptz`;
-  const before = sql`${options.before.toISOString()}::timestamptz`;
-  return drizzleOf(database).transaction(async (tx) => {
-    const kept = sql`exists (select 1 from ${repoRefs} where ${repoRefs.repoId} = ${snapshots.repoId} and ${repoRefs.ref} not like ${`${PINNED_REF_PREFIX}%`} and (${repoRefs.commitSha} = ${snapshots.commitSha} or ${repoRefs.previousCommitSha} = ${snapshots.commitSha}))`;
-    const going = await tx
-      .select({ id: snapshots.id, repoId: snapshots.repoId, commitSha: snapshots.commitSha })
-      .from(snapshots)
-      .where(
-        and(
-          sql`not ${kept}`,
-          sql`${snapshots.readAt} < ${before}`,
-          sql`${snapshots.updatedAt} < ${before}`,
-          sql`not (${snapshots.status} = 'indexing' and ${snapshots.leaseExpiresAt} > ${now})`,
-        ),
-      )
-      .orderBy(snapshots.readAt, snapshots.id)
-      .limit(options.limit)
-      // Whoever claims or reads one of them meanwhile waits for this transaction, and finds the row gone.
-      .for("update", { skipLocked: true });
-    if (going.length === 0) {
-      return { snapshots: 0, blobs: 0 };
+  const db = drizzleOf(database);
+  const batch = Math.max(1, Math.trunc(options.batch ?? PRUNE_ENTRY_BATCH));
+  const going = await db
+    .select({ id: snapshots.id, repoId: snapshots.repoId, commitSha: snapshots.commitSha })
+    .from(snapshots)
+    .where(unkept(options.now, options.before))
+    .orderBy(snapshots.readAt, snapshots.id)
+    .limit(Math.max(0, options.limit));
+  let removed = 0;
+  let entries = 0;
+  let bodies = 0;
+  const failures: PruneFailure[] = [];
+  for (const row of going) {
+    if (options.stop?.() === true) {
+      break;
     }
-    const ids = going.map((row) => row.id);
-    // The bodies these indexes referred to, noted before their entries go: only those can have
-    // become unreferenced, and the table is shared with every other repository.
-    const referred = await tx
-      .selectDistinct({ sha: indexEntries.blobSha })
-      .from(indexEntries)
-      .where(inArray(indexEntries.snapshotId, ids));
-    await tx.delete(snapshots).where(inArray(snapshots.id, ids));
-    for (const row of going) {
-      await tx
-        .delete(repoRefs)
+    try {
+      const done = await removeSnapshot(db, row.id, options, batch);
+      if (done !== undefined) {
+        removed += 1;
+        entries += done.entries;
+        bodies += done.blobs;
+      }
+    } catch (error) {
+      failures.push({ snapshotId: row.id, repoId: row.repoId, commitSha: row.commitSha, error });
+      // Whatever failed, the next pass starts with the next in line, and this one is tried
+      // again once it has gone unread for the time once more.
+      await db.update(snapshots).set({ readAt: options.now }).where(eq(snapshots.id, row.id));
+    }
+  }
+  return { snapshots: removed, entries, blobs: bodies, failures };
+}
+
+/**
+ * Removes one snapshot nothing keeps, in one transaction, its entries `batch` at a time. Nothing
+ * when it is kept now, or another transaction holds its row.
+ */
+async function removeSnapshot(
+  db: Drizzle,
+  id: string,
+  options: PruneOptions,
+  batch: number,
+): Promise<{ entries: number; blobs: number } | undefined> {
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ repoId: snapshots.repoId, commitSha: snapshots.commitSha })
+      .from(snapshots)
+      .where(and(eq(snapshots.id, id), unkept(options.now, options.before)))
+      // Whoever claims or reads it meanwhile waits for this transaction, and finds the row gone;
+      // a reader that came before sees the whole index until then.
+      .for("update", { skipLocked: true });
+    if (row === undefined) {
+      return undefined;
+    }
+    let entries = 0;
+    let removed = 0;
+    let after: string | undefined;
+    for (;;) {
+      // A batch is the next entries by path, read from the index of the snapshot's paths past
+      // the last batch, so that no batch reads again the rows the batches before removed, which
+      // stay in the table until this transaction ends; and it is removed by where its rows lie,
+      // which the database reads them by and nothing else: named by their ids, they were joined
+      // against a scan of the whole table. Entries are never updated, so where one lies does
+      // not change under the statement. The last path is the database's, in its own order.
+      const past = after === undefined ? sql`` : sql` and ${indexEntries.path} > ${after}`;
+      const gone = await tx.execute<{ sha: string; last: string }>(sql`
+        with batch as (
+          select ctid, ${indexEntries.path} as path from ${indexEntries}
+          where ${indexEntries.snapshotId} = ${id}${past}
+          order by ${indexEntries.path}
+          limit ${batch}
+        ), gone as (
+          delete from ${indexEntries}
+          where ${indexEntries.snapshotId} = ${id} and ctid = any(array(select ctid from batch))
+          returning ${indexEntries.blobSha} as sha
+        )
+        select sha, (select max(path) from batch) as last from gone`);
+      const [first] = gone.rows;
+      if (first === undefined) {
+        break;
+      }
+      after = first.last;
+      entries += gone.rows.length;
+      // Only the bodies of these entries can have become unreferenced, and the table is shared
+      // with every other repository. A body this index names again in a later batch is still
+      // named now, and is looked at again after that batch.
+      const shas = [...new Set(gone.rows.map((entry) => entry.sha))];
+      const unreferenced = await tx
+        .delete(blobs)
         .where(
           and(
-            eq(repoRefs.repoId, row.repoId),
-            eq(repoRefs.ref, `${PINNED_REF_PREFIX}${row.commitSha}`),
+            sql`${blobs.sha} = any(${sql.param(shas)}::text[])`,
+            notExists(
+              tx
+                .select({ sha: indexEntries.blobSha })
+                .from(indexEntries)
+                .where(eq(indexEntries.blobSha, blobs.sha)),
+            ),
           ),
-        );
+        )
+        .returning({ sha: blobs.sha });
+      removed += unreferenced.length;
+      await deleteUnreferencedSectionVectors(tx, shas);
+      if (gone.rows.length < batch) {
+        break;
+      }
     }
-    const shas = referred.map((row) => row.sha);
-    const unreferenced =
-      shas.length === 0
-        ? []
-        : await tx
-            .delete(blobs)
-            .where(
-              and(
-                inArray(blobs.sha, shas),
-                notExists(
-                  tx
-                    .select({ sha: indexEntries.blobSha })
-                    .from(indexEntries)
-                    .where(eq(indexEntries.blobSha, blobs.sha)),
-                ),
-              ),
-            )
-            .returning({ sha: blobs.sha });
-    await deleteUnreferencedSectionVectors(tx, shas);
-    return { snapshots: going.length, blobs: unreferenced.length };
+    await tx.delete(snapshots).where(eq(snapshots.id, id));
+    await tx
+      .delete(repoRefs)
+      .where(
+        and(
+          eq(repoRefs.repoId, row.repoId),
+          eq(repoRefs.ref, `${PINNED_REF_PREFIX}${row.commitSha}`),
+        ),
+      );
+    return { entries, blobs: removed };
   });
 }

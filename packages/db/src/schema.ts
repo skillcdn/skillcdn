@@ -302,6 +302,10 @@ export const indexEntries = pgTable(
     index("index_entries_findable_idx")
       .on(table.snapshotId)
       .where(sql`${table.visible} and ${table.search} is not null`),
+    // The entries by their body: whether any entry still names a body is then a lookup, where
+    // it read every entry of every repository, when an index goes or a repository is purged
+    // (ADR-0139). A body named by many entries is one key here.
+    index("index_entries_blob_sha_idx").on(table.blobSha),
     index("index_entries_account_idx").on(table.accountId),
     check(
       "index_entries_kind_check",
