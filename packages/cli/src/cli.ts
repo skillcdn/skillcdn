@@ -722,6 +722,26 @@ function wholeNumberOf(
   return number;
 }
 
+/** A number from the environment that has no default, written with digits, or nothing when it is not set. */
+function decimalOf(
+  env: CliIo["environment"],
+  name: string,
+  min: number,
+  max: number,
+  problems: ConfigurationProblem[],
+): number | undefined {
+  const value = textOf(env, name);
+  if (value === undefined) {
+    return undefined;
+  }
+  const number = /^-?\d{1,9}(?:\.\d{1,9})?$/.test(value) ? Number(value) : Number.NaN;
+  if (Number.isNaN(number) || number < min || number > max) {
+    problems.push({ variable: name, rule: `must be a number between ${min} and ${max}` });
+    return undefined;
+  }
+  return number;
+}
+
 /** A server's endpoint from the environment, an http or https URL, or nothing when it is not set. */
 function serverUrlOf(
   env: CliIo["environment"],
@@ -756,7 +776,13 @@ function meaningOf(io: CliIo): LocalMeaning | undefined {
   const url = serverUrlOf(env, "EMBEDDINGS_URL", problems);
   const model = textOf(env, "EMBEDDINGS_MODEL");
   if (url === undefined && problems.length === 0) {
-    for (const name of ["EMBEDDINGS_MODEL", "EMBEDDINGS_QUERY_INSTRUCTION", "EMBEDDINGS_KEY"]) {
+    for (const name of [
+      "EMBEDDINGS_MODEL",
+      "EMBEDDINGS_QUERY_INSTRUCTION",
+      "EMBEDDINGS_KEY",
+      "EMBEDDINGS_NEAR",
+      "EMBEDDINGS_FAR",
+    ]) {
       if (textOf(env, name) !== undefined) {
         problems.push({ variable: name, rule: "read only with EMBEDDINGS_URL" });
       }
@@ -789,10 +815,26 @@ function meaningOf(io: CliIo): LocalMeaning | undefined {
   const maxTextChars = wholeNumberOf(env, "EMBEDDINGS_TEXT_CHARS", 8000, 100, 100_000, problems);
   const maxTextTokens = wholeNumberOf(env, "EMBEDDINGS_TEXT_TOKENS", 4096, 64, 100_000, problems);
   const maxQueryTokens = wholeNumberOf(env, "EMBEDDINGS_QUERY_TOKENS", 128, 16, 100_000, problems);
+  // What the numbers of the models mean (ADR-0138): no default, since the scale is the model's.
+  const near = decimalOf(env, "EMBEDDINGS_NEAR", -1, 1, problems);
+  const far = decimalOf(env, "EMBEDDINGS_FAR", -1, 1, problems);
+  if (near !== undefined && far !== undefined && far > near) {
+    problems.push({ variable: "EMBEDDINGS_FAR", rule: "must not be over EMBEDDINGS_NEAR" });
+  }
+  const relevant = decimalOf(env, "RERANKER_RELEVANT", -1000, 1000, problems);
+  const irrelevant = decimalOf(env, "RERANKER_IRRELEVANT", -1000, 1000, problems);
+  if (relevant !== undefined && irrelevant !== undefined && irrelevant > relevant) {
+    problems.push({ variable: "RERANKER_IRRELEVANT", rule: "must not be over RERANKER_RELEVANT" });
+  }
   const rerankerUrl = serverUrlOf(env, "RERANKER_URL", problems);
   const rerankerModel = textOf(env, "RERANKER_MODEL");
   if (textOf(env, "RERANKER_URL") === undefined) {
-    for (const name of ["RERANKER_MODEL", "RERANKER_KEY"]) {
+    for (const name of [
+      "RERANKER_MODEL",
+      "RERANKER_KEY",
+      "RERANKER_RELEVANT",
+      "RERANKER_IRRELEVANT",
+    ]) {
       if (textOf(env, name) !== undefined) {
         problems.push({ variable: name, rule: "read only with RERANKER_URL" });
       }
@@ -848,6 +890,7 @@ function meaningOf(io: CliIo): LocalMeaning | undefined {
     embedder,
     reranker,
     rerankCandidates,
+    scales: { near, far, relevant, irrelevant },
     cache: io.vectors ?? createMemoryVectorCache(),
     report: (line) => io.stderr(`${line}\n`),
     now: () => (io.now?.() ?? new Date()).getTime(),

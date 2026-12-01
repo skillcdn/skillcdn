@@ -27,6 +27,10 @@ services:
       EMBEDDINGS_SCOPE: ${EMBEDDINGS_SCOPE:-public}
       # The instruction the Qwen3 embedders take before a query; set it empty for KURE-v1.
       EMBEDDINGS_QUERY_INSTRUCTION: ${EMBEDDINGS_QUERY_INSTRUCTION-Given a question about a set of documents, retrieve the sections that answer it}
+      # What this model's similarity means, as measured for the base profile's embedder
+      # (deploy/README.md): another model has another scale, so say its own, or set these empty.
+      EMBEDDINGS_NEAR: ${EMBEDDINGS_NEAR-0.6}
+      EMBEDDINGS_FAR: ${EMBEDDINGS_FAR-0.45}
     depends_on:
       inference-embed:
         condition: service_started

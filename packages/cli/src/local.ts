@@ -15,6 +15,7 @@ import {
   GitHostError,
   type IndexLimits,
   LOCAL_HOST_KEY,
+  type MatchScales,
   parseAddress,
   REST_MOUNT_LIST_LIMIT,
   type ReadableIndex,
@@ -62,6 +63,8 @@ export interface LocalMeaning {
   readonly embedder: Embedder;
   readonly reranker?: Reranker | undefined;
   readonly rerankCandidates?: number | undefined;
+  /** What the numbers of the models mean, as the person says it (ADR-0138); unset, nothing. */
+  readonly scales?: MatchScales | undefined;
   readonly cache: VectorCache;
   /** Where a line about the embedding goes: standard error. */
   readonly report: (line: string) => void;
@@ -231,6 +234,7 @@ const readerMeaningOf = (meaning: LocalMeaning): ReaderMeaning => ({
   embedder: meaning.embedder,
   reranker: meaning.reranker,
   rerankCandidates: meaning.rerankCandidates,
+  scales: meaning.scales,
 });
 
 const WATCH_DELAY_MS = 250;

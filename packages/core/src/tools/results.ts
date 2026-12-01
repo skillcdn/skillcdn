@@ -1,6 +1,7 @@
 import type { Address, AddressHost } from "../address.js";
 import type { LicenseFact } from "../license.js";
 import type { RepoPath } from "../repo-path.js";
+import type { FindMatch } from "../search/match.js";
 import type { OutlineHeading } from "../search/outline.js";
 import type { MatchedSection } from "../search/sections.js";
 import type { OmittedFile } from "../skill-document.js";
@@ -248,6 +249,8 @@ export type FindItem =
       readonly license?: LicenseFact;
       /** True when this mount describes the skill without serving its content: see `license`. */
       readonly describedOnly?: boolean;
+      /** With a query: how the skill matches it, as far as the search can tell (ADR-0138). */
+      readonly match?: FindMatch;
     }
   | {
       readonly kind: "document";
@@ -265,6 +268,8 @@ export type FindItem =
       readonly overview?: boolean;
       /** True for a document that says it was made from other documents of the pack (ADR-0083). */
       readonly derived?: boolean;
+      /** With a query: how the document matches it, as far as the search can tell (ADR-0138). */
+      readonly match?: FindMatch;
     };
 
 /**

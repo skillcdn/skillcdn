@@ -671,6 +671,46 @@ describe("the search by meaning", () => {
     });
   });
 
+  it("reads what the numbers of the models mean, which has no default (ADR-0138)", () => {
+    const servers = {
+      DATABASE_URL,
+      EMBEDDINGS_URL: "http://inference.internal/v1/embeddings",
+      EMBEDDINGS_MODEL: "m",
+      RERANKER_URL: "http://inference.internal/v1/rerank",
+      RERANKER_MODEL: "r",
+    };
+    // The scale of a similarity and of a score is the model's own: unset, nothing is judged by it.
+    const unsaid = loadConfig(servers).meaning;
+    expect(unsaid.embeddings?.near).toBeUndefined();
+    expect(unsaid.embeddings?.far).toBeUndefined();
+    expect(unsaid.reranker?.relevant).toBeUndefined();
+    expect(unsaid.reranker?.irrelevant).toBeUndefined();
+    const { meaning } = loadConfig({
+      ...servers,
+      EMBEDDINGS_NEAR: "0.6",
+      EMBEDDINGS_FAR: "0.45",
+      RERANKER_RELEVANT: "0",
+      RERANKER_IRRELEVANT: "-9.5",
+    });
+    expect(meaning.embeddings).toMatchObject({ near: 0.6, far: 0.45 });
+    expect(meaning.reranker).toMatchObject({ relevant: 0, irrelevant: -9.5 });
+    expect(
+      problemsOf({ ...servers, EMBEDDINGS_NEAR: "near", EMBEDDINGS_FAR: "1.5" }).problems,
+    ).toEqual(["EMBEDDINGS_NEAR: must be a number", "EMBEDDINGS_FAR: must be between -1 and 1"]);
+    expect(
+      problemsOf({ ...servers, EMBEDDINGS_NEAR: "0.4", EMBEDDINGS_FAR: "0.5" }).problems,
+    ).toEqual(["EMBEDDINGS_FAR: must not be over EMBEDDINGS_NEAR"]);
+    expect(
+      problemsOf({ ...servers, RERANKER_RELEVANT: "0.1", RERANKER_IRRELEVANT: "0.5" }).problems,
+    ).toEqual(["RERANKER_IRRELEVANT: must not be over RERANKER_RELEVANT"]);
+    expect(
+      problemsOf({ DATABASE_URL, EMBEDDINGS_NEAR: "0.6", RERANKER_IRRELEVANT: "0.01" }).problems,
+    ).toEqual([
+      "EMBEDDINGS_NEAR: read only with EMBEDDINGS_URL",
+      "RERANKER_IRRELEVANT: read only with RERANKER_URL",
+    ]);
+  });
+
   it("wants a model with each server and nothing for a server that is not there, and one line of task", () => {
     expect(
       problemsOf({ DATABASE_URL, EMBEDDINGS_URL: "http://inference.internal/v1/embeddings" })

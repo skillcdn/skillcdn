@@ -1436,7 +1436,7 @@ describe("content policy (ADR-0026)", () => {
     expect(listing.text).toContain(
       "skill: declared (skills/declared/SKILL.md); described only (license: CC-BY-NC-4.0)",
     );
-    expect(listing.text).not.toContain("skill: open (skills/open/SKILL.md);");
+    expect(listing.text).not.toContain("skill: open (skills/open/SKILL.md); described only");
     const browse = await call(client, "browse_repo", { path: "skills" });
     expect(browse.text).toContain(
       "skill: skills/reserved/SKILL.md (reserved); 1 skill; described only (license: All rights reserved)",

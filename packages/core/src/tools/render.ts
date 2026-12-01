@@ -1,6 +1,7 @@
 import { formatAddress, isGitHostKey } from "../address.js";
 import { describeLicense } from "../license.js";
 import { fragmentOf } from "../markdown-links.js";
+import type { MatchLayer } from "../search/match.js";
 import { renderSkillSections } from "../skill-document.js";
 import {
   BROWSE_DESCRIPTION_MAX_LENGTH,
@@ -448,11 +449,61 @@ function renderFindItem(item: FindItem, number: number): string {
   return [`${number}. ${first}`, ...rest].join("\n");
 }
 
+/** Words in a row as a sentence lists them: `a`, `a and b`, `a, b and c`. */
+const listed = (words: readonly string[]): string =>
+  words.length < 2
+    ? words.join("")
+    : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+
+/** What each layer of a search vouches for a result by, as a close match is said (ADR-0138). */
+const VOUCHED_BY: Readonly<Record<MatchLayer, string>> = {
+  words: "words",
+  meaning: "meaning",
+  reranker: "relevance",
+};
+
+/** What each layer of a search holds against a result, as a loose match is said (ADR-0138). */
+const HELD_AGAINST: Readonly<Record<MatchLayer, string>> = {
+  words: "few of the words in its description",
+  meaning: "far in meaning",
+  reranker: "judged irrelevant",
+};
+
+/**
+ * What a close match says after its name (ADR-0138): that a layer of the search vouches for it,
+ * and which, so that the result that fits is told from the nearest that merely came along.
+ */
+function closeNote(item: FindItem): string {
+  const match = item.match;
+  if (match?.strength !== "close") {
+    return "";
+  }
+  const by = listed((match.by ?? []).map((layer) => VOUCHED_BY[layer]));
+  return by.length === 0 ? "; a close match" : `; a close match by ${by}`;
+}
+
+/** Whether the search has grounds to say that a result does not answer its query (ADR-0138). */
+const isLoose = (item: FindItem): boolean => item.match?.strength === "loose";
+
+/**
+ * A loose match on one line (ADR-0138): what it is and where, so that it can still be loaded or
+ * read, and what counts against it, in place of the description nobody needs of a result that
+ * does not fit.
+ */
+function looseLine(item: FindItem): string {
+  const against = (item.match?.by ?? []).map((layer) => HELD_AGAINST[layer]).join(", ");
+  const named =
+    item.kind === "skill"
+      ? `skill: ${item.name} (${item.directory.length === 0 ? "SKILL.md" : `${item.directory}/SKILL.md`})${describedOnlyNote(item)}`
+      : `document: ${item.path}${item.title === undefined ? "" : ` - ${compactSummary(item.title, 120)}`}`;
+  return against.length === 0 ? named : `${named}; ${against}`;
+}
+
 /** The lines of one item of a search: what it is, on the first line, then what is said of it, indented. */
 function findItemLines(item: FindItem): string[] {
   if (item.kind === "skill") {
     const lines = [
-      `skill: ${item.name} (${item.directory.length === 0 ? "SKILL.md" : `${item.directory}/SKILL.md`})${describedOnlyNote(item)}`,
+      `skill: ${item.name} (${item.directory.length === 0 ? "SKILL.md" : `${item.directory}/SKILL.md`})${describedOnlyNote(item)}${closeNote(item)}`,
       `   ${compactSummary(item.description, SEARCH_DESCRIPTION_MAX_LENGTH)}`,
     ];
     if (item.files.length > 0) {
@@ -476,7 +527,7 @@ function findItemLines(item: FindItem): string[] {
   // model is told which result is one, and quotes the sections it names (ADR-0083).
   const derived =
     item.derived === true ? " (made from other documents: quote what it points to)" : "";
-  const lines = [`document: ${item.path}${title}${overview}${derived}`];
+  const lines = [`document: ${item.path}${title}${overview}${derived}${closeNote(item)}`];
   if (item.summary !== undefined) {
     lines.push(`   ${compactSummary(item.summary, SEARCH_DESCRIPTION_MAX_LENGTH)}`);
   }
@@ -632,12 +683,31 @@ export function renderFindResult(result: FindResult, words: ToolWords = MCP_TOOL
       `No results for ${JSON.stringify(result.query)} in ${where}. ` +
       "Try fewer or different keywords, in the language the repository is written in, or call " +
       `${words.browse} to list what is available.`;
+  } else if (result.items.every(isLoose)) {
+    // The search answers with the nearest it has whether or not one fits: where it has grounds
+    // against every result, it says so first, and what follows is short (ADR-0138).
+    heading =
+      `No close match for ${JSON.stringify(result.query)} in ${where}. ` +
+      (count === 1
+        ? "The nearest, with what counts against it:"
+        : `The nearest ${count}, each with what counts against it:`);
   } else {
-    heading = `${count} result${count === 1 ? "" : "s"} for ${JSON.stringify(result.query)} in ${where}:`;
+    // A pack of skills is asked for the skill of a job, and its documents are near many jobs:
+    // where a page holds skills and the search has grounds against every one of them, it says
+    // that no skill matches, whatever documents stand beside them (ADR-0138).
+    const skills = result.items.filter((item) => item.kind === "skill");
+    const noSkill = skills.length > 0 && skills.every(isLoose);
+    heading = `${count} result${count === 1 ? "" : "s"} for ${JSON.stringify(result.query)} in ${where}${noSkill ? "; no skill among them matches closely" : ""}:`;
   }
 
-  const items = result.items.map((item, index) => renderFindItem(item, index + 1));
-  const hasSections = result.items.some(
+  // A loose match follows the others, on one line: it is listed, so that it can still be read,
+  // and it is not described, since the search has grounds to say it is not what was asked for.
+  const searched = result.query !== undefined;
+  const kept = searched ? result.items.filter((item) => !isLoose(item)) : result.items;
+  const loose = searched ? result.items.filter(isLoose) : [];
+  const items = kept.map((item, index) => renderFindItem(item, index + 1));
+  const looseItems = loose.map((item, index) => `${kept.length + index + 1}. ${looseLine(item)}`);
+  const hasSections = kept.some(
     (item) => item.kind === "document" && item.sections !== undefined && item.sections.length > 0,
   );
   // A listing, and a search that found nothing, say in full what could not be read: it may be
@@ -651,6 +721,11 @@ export function renderFindResult(result: FindResult, words: ToolWords = MCP_TOOL
   return joinSections([
     heading,
     items.join("\n"),
+    looseItems.length === 0
+      ? undefined
+      : kept.length === 0
+        ? looseItems.join("\n")
+        : `Loose ${looseItems.length === 1 ? "match, with" : "matches, each with"} what counts against it:\n${looseItems.join("\n")}`,
     hasSections
       ? `A section is read with ${words.read}: the path, its offset and its limit.`
       : undefined,

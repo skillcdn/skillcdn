@@ -2,6 +2,7 @@ import { type Address, formatAddress, isPinnedAddress } from "../address.js";
 import type { LicenseFact } from "../license.js";
 import { toCsv } from "../markdown-data.js";
 import type { RepoTranslation } from "../repo-manifest.js";
+import type { FindMatch } from "../search/match.js";
 import type { SkillTranslation } from "../skill-manifest.js";
 import type { IndexNotReady, MountOverview, SkillLookup } from "../tools/reads.js";
 import type {
@@ -29,6 +30,7 @@ import type {
   RestFile,
   RestFind,
   RestFindItem,
+  RestFindMatch,
   RestLicense,
   RestListed,
   RestListedSkill,
@@ -209,6 +211,7 @@ function restFindItemOf(item: FindItem): RestFindItem {
         })),
         moreFiles: item.moreFiles,
         ...licensing(item),
+        ...restMatchOf(item.match),
       }
     : {
         kind: "document",
@@ -228,7 +231,24 @@ function restFindItemOf(item: FindItem): RestFindItem {
             }),
         ...(item.overview === true ? { overview: true } : {}),
         ...(item.derived === true ? { derived: true } : {}),
+        ...restMatchOf(item.match),
       };
+}
+
+/** How an item matches its query, as the API says it (ADR-0138): nothing where the search has nothing of it. */
+function restMatchOf(match: FindMatch | undefined): { match?: RestFindMatch } {
+  if (match === undefined) {
+    return {};
+  }
+  return {
+    match: {
+      ...(match.strength === undefined ? {} : { strength: match.strength }),
+      ...(match.by === undefined ? {} : { by: [...match.by] }),
+      ...(match.words === undefined ? {} : { words: match.words }),
+      ...(match.similarity === undefined ? {} : { similarity: match.similarity }),
+      ...(match.relevance === undefined ? {} : { relevance: match.relevance }),
+    },
+  };
 }
 
 /** What a document says it was made from, as the API says it (ADR-0076). */

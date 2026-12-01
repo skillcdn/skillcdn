@@ -5,7 +5,9 @@ import { type Embedder, outlineMarkdown } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
 import {
   DOCUMENT_PACK_PATH,
+  evaluateMatch,
   evaluateRetrieval,
+  formatMatchReport,
   formatRetrievalReport,
   loadRetrievalSet,
   MULTILINGUAL_PACK_PATH,
@@ -71,6 +73,29 @@ describe("the retrieval evaluation set", () => {
     expect(read).toContain("a bookkeeper can waive a fee");
     // The excerpt is the prose that holds the most of the words asked for.
     expect(section?.excerpt).toContain("late fee");
+  });
+
+  it("tells no question that nothing matches by words alone, its own or another pack's (ADR-0138)", async () => {
+    // A document is asked in other words than its own, so the words vouch for one and never
+    // count against it: by words alone a pack of documents is never told that nothing matches.
+    // Measured 2026-12-01: a close match for 55% of its own questions and for none of the
+    // second set's, which it does not answer; and in the second pack 7% and 8%.
+    const foreign = loadRetrievalSet(MULTILINGUAL_SET_PATH);
+    const queries = (questions: typeof set.questions): string[] =>
+      questions.map((question) => question.query);
+    const first = await memorySearch();
+    const own = await evaluateMatch(queries(set.questions), (query) => first(query));
+    expect(own.none).toBe(0);
+    expect(own.close).toBeGreaterThanOrEqual(0.45);
+    const other = await evaluateMatch(queries(foreign.questions), (query) => first(query));
+    expect(other.none).toBe(0);
+    expect(other.close).toBeLessThanOrEqual(0.05);
+    const second = await memorySearch(MULTILINGUAL_PACK_PATH);
+    const hard = await evaluateMatch(queries(foreign.questions), (query) => second(query));
+    expect(hard.none).toBe(0);
+    expect(formatMatchReport("its own", own)).toMatch(
+      /^its own: 60 queries, a close match on \d+%, none on 0%\n$/,
+    );
   });
 
   it("runs by words and meaning with an embedder, as a profile is measured", async () => {

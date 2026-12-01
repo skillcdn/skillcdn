@@ -346,6 +346,7 @@ export {
   type RestFileOutline,
   type RestFind,
   type RestFindItem,
+  type RestFindMatch,
   type RestFindSection,
   type RestFolderOverview,
   type RestHubItem,
@@ -382,6 +383,7 @@ export {
   restFileOutlineSchema,
   restFileSchema,
   restFindItemSchema,
+  restFindMatchSchema,
   restFindSchema,
   restFindSectionSchema,
   restFolderOverviewSchema,
@@ -527,6 +529,19 @@ export {
   wordRulesOf,
 } from "./search/lexemes.js";
 export {
+  type FindMatch,
+  heldShare,
+  type MatchEvidence,
+  type MatchLayer,
+  type MatchScales,
+  matchOf,
+  type SaidText,
+  saidShare,
+  WORDS_CLOSE,
+  WORDS_LOOSE,
+  writtenIn,
+} from "./search/match.js";
+export {
   embeddable,
   embeddingBatches,
   meaningSearchOf,
@@ -554,6 +569,7 @@ export {
   SECTIONING_VERSION,
   sectionBody,
   sectionExcerpt,
+  sectionsMatching,
   sectionsOf,
 } from "./search/sections.js";
 export { ENGLISH_STOP_WORDS } from "./search/stop-words.js";

@@ -18,6 +18,10 @@ services:
       RERANKER_MODEL: ${RERANKER_MODEL:-qwen3-reranker-0.6b-q8_0}
       RERANKER_CANDIDATES: ${RERANKER_CANDIDATES:-10}
       RERANKER_TIMEOUT_MS: ${RERANKER_TIMEOUT_MS:-5000}
+      # What this reranker's score means, as measured for the base profile's reranker
+      # (deploy/README.md): another one has another scale, so say its own, or set these empty.
+      RERANKER_RELEVANT: ${RERANKER_RELEVANT-0.5}
+      RERANKER_IRRELEVANT: ${RERANKER_IRRELEVANT-0.01}
     depends_on:
       inference-rerank:
         condition: service_started

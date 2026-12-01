@@ -330,6 +330,7 @@ function findItemOf(item: RestFindItem): FindItem[] {
         translations: translationsOf(item.translations),
         ...(item.license === undefined ? {} : { license: licenseOf(item.license) }),
         ...(item.describedOnly === true ? { describedOnly: true } : {}),
+        ...(item.match === undefined ? {} : { match: { ...item.match } }),
       },
     ];
   }
@@ -356,6 +357,7 @@ function findItemOf(item: RestFindItem): FindItem[] {
               }),
           ...(item.overview === true ? { overview: true } : {}),
           ...(item.derived === true ? { derived: true } : {}),
+          ...(item.match === undefined ? {} : { match: { ...item.match } }),
         },
       ];
 }

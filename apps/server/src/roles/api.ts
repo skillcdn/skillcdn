@@ -597,6 +597,12 @@ export async function runApi(config: Config, logger: Logger): Promise<void> {
           ? undefined
           : createRerankerOf(config.meaning.reranker, userAgentOf(config.version)),
       rerankCandidates: config.meaning.reranker?.candidates,
+      scales: {
+        near: config.meaning.embeddings.near,
+        far: config.meaning.embeddings.far,
+        relevant: config.meaning.reranker?.relevant,
+        irrelevant: config.meaning.reranker?.irrelevant,
+      },
       key: supported ? key : undefined,
     };
     try {

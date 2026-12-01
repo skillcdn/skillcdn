@@ -1,0 +1,10 @@
+---
+"@skillcdn/core": patch
+"@skillcdn/reader": patch
+"@skillcdn/serve": patch
+"@skillcdn/cli": patch
+---
+
+A search inside a pack says how its results match the query, and says so when none does. It answered with the nearest it had whether or not one fit; now each result of a page carries `match`: `strength`, `close` where a layer of the search vouches for it and `loose` where none does and one has grounds against it, `by`, the layers it rests on (`words`, `meaning`, `reranker`), and the evidence, the share of the query's words it holds, the similarity of its nearest section and the reranker's score. A skill is judged by what it is called and described as, in the original or a translation, and a section of its instructions or of a file the words found vouches for it as well where it holds two thirds of the query; a document is judged by the section that holds the most of the query, and its words never count against it. `search_repo` and `skillcdn find` say it in the text: a close match says so after its name (`; a close match by words and meaning`), the loose ones follow the other results on a line each with what counts against them, and where every result is loose the first sentence is `No close match for "…" in …`, or, where every skill of the page is loose and a document is not, it ends with `; no skill among them matches closely`. Which results a page holds and their order are unchanged, and so are a listing and the search across the packs.
+
+What the numbers of a model mean is said by whoever runs it, with no default: `EMBEDDINGS_NEAR` and `EMBEDDINGS_FAR` for the similarity of the embedding model, `RERANKER_RELEVANT` and `RERANKER_IRRELEVANT` for the reranker's score, read by a deployment and by the command alike, and `scales` of the reader's `meaning`. Unset, a result is judged by its words alone. New in `core`: `matchOf`, `heldShare`, `saidShare`, `writtenIn`, `sectionsMatching`, the types `FindMatch`, `MatchScales`, `MatchEvidence` and `MatchLayer`, and `restFindMatchSchema`.

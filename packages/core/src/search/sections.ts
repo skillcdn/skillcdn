@@ -1,6 +1,7 @@
 import { BLANK, consumeBlockLine, HEADING, openBlocks, plainText } from "../markdown-blocks.js";
 import { hasForbiddenCodePoint } from "../text-safety.js";
 import { searchLexemes } from "./lexemes.js";
+import { heldShare } from "./match.js";
 import { headingPaths, type MarkdownOutline, outlineMarkdown } from "./outline.js";
 import { queryWeights, rankSearchVector, searchVectorOf } from "./vector.js";
 
@@ -196,8 +197,30 @@ export function matchSections(
     readonly outline?: MarkdownOutline | undefined;
   } = {},
 ): MatchedSection[] {
+  return sectionsMatching(text, lexemes, options).sections;
+}
+
+/**
+ * What {@link matchSections} answers, with how much of the query one section holds at most
+ * (ADR-0138): the share of the query's weight, each word counting what `weights` says of it in
+ * the mount (ADR-0069) and the same where nothing was counted, that the section holding the
+ * most of it holds, from 0 to 1. A question is answered by a passage, so a document is judged
+ * by the one section that holds the most of its words and not by the words scattered over it.
+ * The sections are still ranked by the rarity of the words among the document's own sections.
+ */
+export function sectionsMatching(
+  text: string,
+  lexemes: readonly string[],
+  options: {
+    readonly language?: string | undefined;
+    /** One per lexeme, as the mount weighs the query: what the share is counted in. */
+    readonly weights?: readonly number[] | undefined;
+    readonly limit?: number | undefined;
+    readonly outline?: MarkdownOutline | undefined;
+  } = {},
+): { readonly sections: MatchedSection[]; readonly share: number } {
   if (lexemes.length === 0) {
-    return [];
+    return { sections: [], share: 0 };
   }
   const sections = sectionsOf(text, options.outline);
   const matched = matcherOf(lexemes, options.language);
@@ -229,13 +252,23 @@ export function matchSections(
     .filter((item) => item.rank > 0)
     .sort((a, b) => b.rank - a.rank || a.section.offset - b.section.offset)
     .slice(0, options.limit ?? MAX_MATCHED_SECTIONS);
-  return ranked.map(({ section, body }) => ({
-    heading: section.heading,
-    offset: section.offset,
-    length: section.length,
-    // The heading's own line is the section's name, not its prose: a setext heading takes two.
-    excerpt: excerptOf(body.slice(headingLineLength(body, section.heading.length > 0)), matched),
-  }));
+  let share = 0;
+  for (const { vector } of read) {
+    share = Math.max(
+      share,
+      heldShare(lexemes, options.weights, (lexeme) => vector.has(lexeme)),
+    );
+  }
+  return {
+    sections: ranked.map(({ section, body }) => ({
+      heading: section.heading,
+      offset: section.offset,
+      length: section.length,
+      // The heading's own line is the section's name, not its prose: a setext heading takes two.
+      excerpt: excerptOf(body.slice(headingLineLength(body, section.heading.length > 0)), matched),
+    })),
+    share,
+  };
 }
 
 /**

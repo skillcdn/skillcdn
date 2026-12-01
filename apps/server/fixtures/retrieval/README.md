@@ -128,4 +128,50 @@ What it says. On the handbook of the first set, written in the language of its q
 
 What follows for a deployment is a recommendation dated 2026-10-23, no more ([ADR-0067](../../../../docs/adr/0067-the-quality-profile-is-the-base-embedder-with-the-4b-reranker.md)): the numbers are from one machine, an eight-core desktop CPU and an 8 GB GPU that the desktop shared, over two invented packs, with KURE-v1 from a community conversion and the harrier models from conversions made here, enough to rank the candidates against each other and not to promise a deployment its numbers, which it measures on its own packs with the same command before it changes a model. With that said: the base profile holds, the 0.6B embedder with its reranker wherever a GPU runs it, since on a pack in several languages or full of codes the reranker is worth twenty points of the first result and on a handbook it costs a quarter of a second and nothing else. On CPUs alone the choice is between the embedder by itself, a search in tens of milliseconds, and bge-reranker-v2-m3 given `RERANKER_CANDIDATES` of five, two to three seconds a search for most of those twenty points, within the default `RERANKER_TIMEOUT_MS`. The quality profile is the base embedder with Qwen3-Reranker-4B, not the 4B embedder: in eight bits on a GPU with 6 GB free, in four bits beside the embedder in 4 GB. KURE-v1 measured best on both sets alone and with either reranker, so it is the embedder to prefer where its terms suit, no instruction and an input of 8192 tokens, on CPUs alone and wherever the packs are Korean above all; harrier-oss-v1-0.6b, converted to GGUF with the current llama.cpp and served as the base embedder is, where the packs are each in one language and full of codes and designations. The 4B embedder and harrier-oss-v1-270m are not recommended for anything measured here.
 
+### How a match was measured
+
+A search says which of its results match the query closely, and says so when none does ([ADR-0138](../../../../docs/adr/0138-a-search-says-which-of-its-results-match-closely-and-says-so-when-none-does.md), [how a result matches](../../../../docs/specs/tools.md#how-a-result-matches)). What it says was measured on 2026-12-01 on the same machine, with two embedders and two rerankers served by llama.cpp on its GPU, by the same command given the questions of the other set as the ones a pack does not answer, from `apps/server`:
+
+```sh
+pnpm --filter @skillcdn/server run eval:search fixtures/.repositories/document-pack fixtures/retrieval/questions.json \
+  --foreign fixtures/retrieval/multilingual-questions.json \
+  --embeddings-url <url> --embeddings-model <model> --near 0.6 --far 0.45 \
+  --reranker-url <url> --reranker-model <model> --relevant 0.5 --irrelevant 0.01
+```
+
+Each run says, of the pack's own questions and of the foreign ones, on how many first pages of five a result was a close match and on how many the search said that nothing matches closely, and where the tenth, the middle and the ninetieth of a hundred stand among the nearest similarities and the reranker's highest scores. Without the four bounds it says the last alone, which is how the bounds of a model are read: near where the foreign questions end, far under where its own begin. A bound that begins with a minus is written with `=`, as `--irrelevant=-9`.
+
+Where the numbers stood, the nearest similarity of a first page and the highest score of a reranker on it:
+
+| Model | first set, its own questions: tenth, middle | first set, foreign: middle, ninetieth | second set, its own: tenth, middle | second set, foreign: middle, ninetieth |
+|---|---|---|---|---|
+| Qwen3-Embedding-0.6B (Q8_0), similarity | 0.53, 0.67 | 0.42, 0.50 | 0.47, 0.58 | 0.42, 0.52 |
+| KURE-v1 (Q8_0), similarity | 0.58, 0.67 | 0.44, 0.53 | 0.51, 0.60 | 0.48, 0.56 |
+| Qwen3-Reranker-0.6B (Q8_0), a probability | 0.88, 1.00 | 0.00, 0.01 | 0.04, 0.99 | 0.01, 0.37 |
+| bge-reranker-v2-m3 (Q8_0), a logit through this server | 0.41, 3.40 | -9.28, -6.74 | -5.40, -0.73 | -6.99, -2.22 |
+
+What the search then said, with a section near from 0.60 and a result far under 0.45 for both embedders, relevant from 0.5 and irrelevant under 0.01 for the Qwen3 reranker, and relevant from 0 and irrelevant under -9 for bge-reranker-v2-m3: the share of the questions whose first page held a close match, and the share told that nothing matches closely.
+
+| Configuration | first set, its own: close | told none | first set, foreign: close | told none | second set, its own: close | told none | second set, foreign: close | told none |
+|---|---|---|---|---|---|---|---|---|
+| words alone | 55% | 0% | 0% | 0% | 7% | 0% | 8% | 0% |
+| Qwen3-Embedding-0.6B | 88% | 0% | 1% | 73% | 44% | 3% | 8% | 47% |
+| Qwen3-Embedding-0.6B with Qwen3-Reranker-0.6B | 98% | 2% | 2% | 96% | 83% | 6% | 13% | 67% |
+| KURE-v1 | 97% | 0% | 0% | 50% | 49% | 1% | 12% | 17% |
+| KURE-v1 with bge-reranker-v2-m3 | 98% | 0% | 0% | 75% | 64% | 1% | 12% | 30% |
+
+The reference pack of skills, [`skillcdn/skills`](https://github.com/skillcdn/skills) as it was that day (35 skills, 89 documents, 1,988 sections, written in English with a Korean translation of every skill's title and description), was asked 112 queries of the kind an agent types before a job, in English and in Korean, 60 for a job a skill of the pack does and 52 for a job none does. The queries name the skills of another repository and are not kept here. The share of the first pages that held a skill and were told that no skill among them matches closely, the pages told that nothing matches among them:
+
+| Configuration | English, a skill does the job (22) | English, none does (25) | Korean, a skill does the job (38) | Korean, none does (27) |
+|---|---|---|---|---|
+| words alone | 0% | 52% | 0% | 0% |
+| Qwen3-Embedding-0.6B | 0% | 60% | 5% | 67% |
+| Qwen3-Embedding-0.6B with Qwen3-Reranker-0.6B | 0% | 76% | 3% | 78% |
+| KURE-v1 | 0% | 56% | 11% | 70% |
+| KURE-v1 with bge-reranker-v2-m3 | 0% | 56% | 11% | 63% |
+
+What it says. The search does not say of a fitting question that nothing matches but for a few in a hundred, the most with a reranker's no on the second set, where a reranker also misplaces the most. What it says of the questions a pack does not answer depends on what it has: by words alone nothing of a pack of documents, since a document is never held against its words; with an embedder alone, half to three quarters of the questions of another pack on a handbook and fewer in a pack of many languages; with a reranker, most. In the pack of skills a job no skill does is told so for five to eight in ten, by words alone where the query is in the pack's language and by meaning where it is not, the rest being jobs whose words some passage of a skill happens to hold, and a Korean query that a skill does answer is told so for three to eleven in a hundred: a title of a task with words of its own, or a job said in words the description holds in neither language. A query whose answer is in the pack in other words than its own, and in another language, is where every layer is least sure, and where a reranker earns its seconds.
+
+What follows for a deployment is a recommendation dated 2026-12-01, no more, from one machine, these model files and these packs: the bounds above for the four models measured ([the deployment contract](../../../../deploy/README.md#what-the-numbers-of-a-model-mean)), and for every other model its own, read with the same command on the deployment's own packs before they are set.
+
 Everything here is invented: neither pack describes a real product, company, institute, force, unit or person.

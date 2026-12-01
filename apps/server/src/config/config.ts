@@ -50,6 +50,15 @@ const flag = (fallback: boolean) =>
     .default(fallback ? "true" : "false")
     .transform((value) => value === "true");
 
+/** A number a deployment may leave out, written with digits: an empty value is not zero. */
+const decimal = (min: number, max: number) =>
+  z
+    .string()
+    .regex(/^-?\d{1,9}(?:\.\d{1,9})?$/, "must be a number")
+    .transform(Number)
+    .refine((value) => value >= min && value <= max, `must be between ${min} and ${max}`)
+    .optional();
+
 const headerName = (fallback: string) =>
   z
     .string()
@@ -273,12 +282,17 @@ const environmentSchema = z.object({
   EMBEDDINGS_TEXT_CHARS: integer(8000, 100, 100_000),
   EMBEDDINGS_TEXT_TOKENS: integer(4096, 64, 100_000),
   EMBEDDINGS_QUERY_TOKENS: integer(128, 16, 100_000),
+  // What the model's numbers mean (ADR-0138): no default, since the scale is the model's own.
+  EMBEDDINGS_NEAR: decimal(-1, 1),
+  EMBEDDINGS_FAR: decimal(-1, 1),
   RERANKER_URL: z.url({ protocol: /^https?$/ }).optional(),
   RERANKER_MODEL: z.string().min(1).max(200).optional(),
   RERANKER_KEY: z.string().min(1).optional(),
   RERANKER_TIMEOUT_MS: integer(5000, 100, 60_000),
   RERANKER_CONCURRENCY: integer(2, 1, 64),
   RERANKER_CANDIDATES: integer(10, 1, 32),
+  RERANKER_RELEVANT: decimal(-1000, 1000),
+  RERANKER_IRRELEVANT: decimal(-1000, 1000),
   HUB_SEARCH: flag(HUB_DEFAULTS.enabled),
   HUB_SEARCH_TIMEOUT_MS: integer(HUB_DEFAULTS.timeoutMs, 100, 60_000),
   HUB_SEARCH_CANDIDATES: integer(HUB_DEFAULTS.candidates, 5, 200),
@@ -380,6 +394,12 @@ export interface EmbeddingsConfig {
   readonly textTokens: number;
   /** What a query is cut to before it is embedded, in estimated tokens (ADR-0109). */
   readonly queryTokens: number;
+  /**
+   * The similarity from which a section is near a query, and the one under which a result is far
+   * from it, as this model measures (ADR-0138). Unset, the meaning judges neither.
+   */
+  readonly near: number | undefined;
+  readonly far: number | undefined;
 }
 
 /** The reranking server of the search by meaning (ADR-0065). */
@@ -393,6 +413,12 @@ export interface RerankerConfig {
   readonly concurrency: number;
   /** How many of the first results of a search are reranked: what one call scores on a CPU in time. */
   readonly candidates: number;
+  /**
+   * The score from which this reranker finds a result relevant, and the one under which
+   * irrelevant, in the scale its server answers in (ADR-0138). Unset, the reranker only orders.
+   */
+  readonly relevant: number | undefined;
+  readonly irrelevant: number | undefined;
 }
 
 export interface Config {
@@ -676,6 +702,8 @@ function meaningOf(env: z.infer<typeof environmentSchema>, problems: string[]): 
       "EMBEDDINGS_SCOPE",
       "EMBEDDINGS_QUERY_INSTRUCTION",
       "EMBEDDINGS_KEY",
+      "EMBEDDINGS_NEAR",
+      "EMBEDDINGS_FAR",
     ] as const) {
       if (env[name] !== undefined) {
         problems.push(`${name}: read only with EMBEDDINGS_URL`);
@@ -683,6 +711,12 @@ function meaningOf(env: z.infer<typeof environmentSchema>, problems: string[]): 
     }
   } else if (env.EMBEDDINGS_MODEL === undefined) {
     problems.push("EMBEDDINGS_MODEL: required with EMBEDDINGS_URL");
+  } else if (
+    env.EMBEDDINGS_NEAR !== undefined &&
+    env.EMBEDDINGS_FAR !== undefined &&
+    env.EMBEDDINGS_FAR > env.EMBEDDINGS_NEAR
+  ) {
+    problems.push("EMBEDDINGS_FAR: must not be over EMBEDDINGS_NEAR");
   } else {
     embeddings = {
       url: env.EMBEDDINGS_URL,
@@ -699,17 +733,30 @@ function meaningOf(env: z.infer<typeof environmentSchema>, problems: string[]): 
       textChars: env.EMBEDDINGS_TEXT_CHARS,
       textTokens: env.EMBEDDINGS_TEXT_TOKENS,
       queryTokens: env.EMBEDDINGS_QUERY_TOKENS,
+      near: env.EMBEDDINGS_NEAR,
+      far: env.EMBEDDINGS_FAR,
     };
   }
   let reranker: RerankerConfig | undefined;
   if (env.RERANKER_URL === undefined) {
-    for (const name of ["RERANKER_MODEL", "RERANKER_KEY"] as const) {
+    for (const name of [
+      "RERANKER_MODEL",
+      "RERANKER_KEY",
+      "RERANKER_RELEVANT",
+      "RERANKER_IRRELEVANT",
+    ] as const) {
       if (env[name] !== undefined) {
         problems.push(`${name}: read only with RERANKER_URL`);
       }
     }
   } else if (env.RERANKER_MODEL === undefined) {
     problems.push("RERANKER_MODEL: required with RERANKER_URL");
+  } else if (
+    env.RERANKER_RELEVANT !== undefined &&
+    env.RERANKER_IRRELEVANT !== undefined &&
+    env.RERANKER_IRRELEVANT > env.RERANKER_RELEVANT
+  ) {
+    problems.push("RERANKER_IRRELEVANT: must not be over RERANKER_RELEVANT");
   } else {
     reranker = {
       url: env.RERANKER_URL,
@@ -718,6 +765,8 @@ function meaningOf(env: z.infer<typeof environmentSchema>, problems: string[]): 
       timeoutMs: env.RERANKER_TIMEOUT_MS,
       concurrency: env.RERANKER_CONCURRENCY,
       candidates: env.RERANKER_CANDIDATES,
+      relevant: env.RERANKER_RELEVANT,
+      irrelevant: env.RERANKER_IRRELEVANT,
     };
   }
   return { embeddings, reranker };

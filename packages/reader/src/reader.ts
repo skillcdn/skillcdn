@@ -62,13 +62,14 @@ import {
   MAX_LFS_POINTER_LENGTH,
   MAX_MATCHED_SECTIONS,
   type MatchedSection,
+  type MatchScales,
   type MeaningMatch,
   type MountCatalog,
   type MountManifest,
   type MountOverview,
   type MountSearch,
   type MountSummary,
-  matchSections,
+  matchOf,
   meaningSearchOf,
   NO_LICENSE,
   type OutlineHeading,
@@ -105,11 +106,15 @@ import {
   type SkillsPage,
   type SkillTranslation,
   type StoredTranslation,
+  saidShare,
   sectionExcerpt,
+  sectionsMatching,
   servesInFull,
   skillDocumentInput,
   skillUriPrefix,
   splitFrontMatter,
+  WORDS_CLOSE,
+  writtenIn,
 } from "@skillcdn/core";
 import {
   continuationKey,
@@ -177,6 +182,13 @@ export interface ReaderMeaning {
   readonly rerankCandidates?: number | undefined;
   /** How many sections the index is asked for by meaning. Default {@link MEANING_SECTION_CANDIDATES}. */
   readonly sectionCandidates?: number | undefined;
+  /**
+   * What the numbers of these models mean (ADR-0138): from which similarity a section is near a
+   * query and under which a result is far from it, from which score the reranker finds a result
+   * relevant and under which irrelevant. The scale is the model's own, so a bound left out is a
+   * judgement the search does not make.
+   */
+  readonly scales?: MatchScales | undefined;
 }
 
 /** A body the index names is at hand nowhere: not stored, and nothing can fetch it. */
@@ -271,10 +283,14 @@ const RERANK_CANDIDATE_CHARS = 1200;
 /** How many of the words' first results are read for a heading that names the identifier the query begins with. */
 export const HEADED_CANDIDATES = 10;
 
-/** A result with the sections of its page computed, and the text the reranker scores it by. */
+/**
+ * A result with the sections of its page computed, the text the reranker scores it by, and, for
+ * a document whose text was read, the share of the query's words its best section holds.
+ */
 interface Detailed {
   readonly item: FindItem;
   readonly candidate: string;
+  readonly words?: number | undefined;
 }
 
 /** The first `max` characters, never cut through a surrogate pair. */
@@ -332,17 +348,19 @@ function fuseEntries(
 
 /**
  * Reorders the first `count` of `detailed` by the reranker's scores, in place, highest first and
- * the fused order among equals. False, and nothing moved, when the reranker did not answer.
+ * the fused order among equals, and answers what it scored each: a result is judged by its score
+ * as well as placed by it (ADR-0138). Nothing, and nothing moved, when the reranker did not
+ * answer.
  */
 async function rerankFirst(
   reranker: Reranker,
   query: string,
   detailed: Detailed[],
   count: number,
-): Promise<boolean> {
+): Promise<ReadonlyMap<Detailed, number> | undefined> {
   const first = detailed.slice(0, Math.min(count, reranker.maxCandidates));
   if (first.length < 2) {
-    return false;
+    return undefined;
   }
   let scores: readonly number[];
   try {
@@ -352,18 +370,20 @@ async function rerankFirst(
     );
   } catch {
     // The reranker is a layer a search does without: the fused order stands.
-    return false;
+    return undefined;
   }
   if (scores.length !== first.length) {
-    return false;
+    return undefined;
   }
+  const scored = new Map<Detailed, number>();
   first
     .map((entry, at) => ({ entry, score: scores[at] ?? 0, at }))
     .sort((a, b) => b.score - a.score || a.at - b.at)
-    .forEach((scored, at) => {
-      detailed[at] = scored.entry;
+    .forEach((ranked, at) => {
+      detailed[at] = ranked.entry;
+      scored.set(ranked.entry, ranked.score);
     });
-  return true;
+  return scored;
 }
 
 /**
@@ -1035,10 +1055,16 @@ export class Reader<M extends MountContext = MountContext> {
       readonly weights: readonly number[] | undefined;
       readonly language: string | undefined;
       readonly meaning: { readonly nearest: readonly MeaningMatch[] | undefined };
+      /** The paths the words found. */
+      readonly found: ReadonlySet<string>;
     },
   ): Promise<Detailed> {
     if (item.kind !== "document") {
-      return { item, candidate: `${item.name}: ${item.description}` };
+      return {
+        item,
+        candidate: `${item.name}: ${item.description}`,
+        words: await this.#skillWords(mount, index, entries, item, context),
+      };
     }
     const summarized = [item.title, item.summary].filter((part) => part !== undefined).join(": ");
     const plain: Detailed = { item, candidate: summarized.length > 0 ? summarized : item.path };
@@ -1053,7 +1079,7 @@ export class Reader<M extends MountContext = MountContext> {
     if (text === undefined) {
       return plain;
     }
-    const byWords = matchSections(text, context.lexemes, {
+    const { sections: byWords, share: words } = sectionsMatching(text, context.lexemes, {
       language: context.language,
       weights: context.weights,
       limit: SECTION_CANDIDATES,
@@ -1085,7 +1111,124 @@ export class Reader<M extends MountContext = MountContext> {
       best === undefined
         ? `${item.title ?? item.path}: ${item.summary ?? cutChars(text, RERANK_CANDIDATE_CHARS)}`
         : cutChars(embeddingTextOf(item.title, best, text), RERANK_CANDIDATE_CHARS);
-    return { item: { ...item, sections }, candidate };
+    return { item: { ...item, sections }, candidate, words };
+  }
+
+  /**
+   * The share of a query's words a skill is judged by (ADR-0138): the one its name and
+   * description hold, in the original or in one translation, since that is what a skill is
+   * chosen by and what counts against it when it holds next to nothing; or, where a section of
+   * its own instructions, or of the first of its files the words found, holds enough of the
+   * query to vouch, that section's, since a skill found through a passage that says the query
+   * is not held against a description that does not. A passage that holds less changes
+   * nothing: one word of three stands in some section of every long skill. The texts are read
+   * only while nothing vouches yet, and never of a skill this mount describes without serving.
+   */
+  async #skillWords(
+    mount: M,
+    index: ReadableIndex,
+    entries: readonly IndexEntry[],
+    item: Extract<FindItem, { kind: "skill" }>,
+    context: {
+      readonly lexemes: readonly string[];
+      readonly weights: readonly number[] | undefined;
+      readonly language: string | undefined;
+      readonly found: ReadonlySet<string>;
+    },
+  ): Promise<number | undefined> {
+    if (context.lexemes.length === 0) {
+      return undefined;
+    }
+    const said = saidShare(
+      context.lexemes,
+      context.weights,
+      [
+        { name: item.name, description: item.description },
+        ...Object.values(item.translations).map((text) => ({
+          name: text.title,
+          description: text.description,
+        })),
+      ],
+      context.language,
+    );
+    if (said >= WORDS_CLOSE || item.describedOnly === true) {
+      return said;
+    }
+    const own = item.path ?? joinRepoPath(item.directory, "SKILL.md" as RepoPath);
+    const file = item.files.find((candidate) => context.found.has(candidate.path))?.path;
+    for (const path of [context.found.has(own) ? own : undefined, file]) {
+      const entry = path === undefined ? undefined : getEntry(entries, path);
+      if (entry === undefined || (entry.kind !== "markdown" && entry.kind !== "skill")) {
+        continue;
+      }
+      if (
+        !servesInFull(await this.#licenseAt(index, entry.path as RepoPath), servedInFull(mount))
+      ) {
+        continue;
+      }
+      const text = await index.blobs.read(entry.blobSha);
+      if (text !== undefined) {
+        const { share } = sectionsMatching(text, context.lexemes, {
+          language: context.language,
+          weights: context.weights,
+          limit: 0,
+        });
+        if (share >= WORDS_CLOSE) {
+          return share;
+        }
+      }
+    }
+    return said;
+  }
+
+  /**
+   * How a result matches the query, from what the search has of it (ADR-0138). A skill is judged
+   * by its words where it holds the most of them (`#skillWords`), and holding next to nothing of
+   * the query anywhere counts against it where the query could have been written in a language
+   * the skill is described in; a query of identifiers alone is not held against one, and neither
+   * is a query the words alone searched in another language than the folder's. A document is
+   * judged by the section that holds the most of the query, and its words never count against
+   * it: a question is asked in other words than the document's. The nearest section and the
+   * reranker's score are the evidence of the other two layers, where the search has them.
+   */
+  #matchOf(
+    detailed: Detailed,
+    context: {
+      readonly entries: readonly IndexEntry[];
+      readonly lexemes: readonly string[];
+      readonly weights: readonly number[] | undefined;
+      readonly language: string | undefined;
+      /** Whether the words of this query may count against a skill at all. */
+      readonly wordsCount: boolean;
+      readonly nearest: ReadonlyMap<string, number>;
+      readonly relevance: ReadonlyMap<Detailed, number> | undefined;
+    },
+  ): FindItem {
+    const { item } = detailed;
+    const relevance = context.relevance?.get(detailed);
+    const scales = this.#dependencies.meaning?.scales;
+    if (item.kind === "document") {
+      const match = matchOf(
+        { words: detailed.words, similarity: context.nearest.get(item.path), relevance },
+        scales,
+      );
+      return match === undefined ? item : { ...item, match };
+    }
+    const match = matchOf(
+      {
+        words: detailed.words,
+        wordsCount:
+          context.wordsCount &&
+          writtenIn(context.lexemes, context.weights, [
+            this.#languageAt(context.entries, item.directory),
+            ...Object.keys(item.translations),
+          ]),
+        similarity: context.nearest.get(item.directory),
+        relevance,
+      },
+      scales,
+    );
+    return match === undefined ? item : { ...item, match };
   }
 
   /**
@@ -1721,19 +1864,49 @@ export class Reader<M extends MountContext = MountContext> {
         reranker === undefined
           ? 0
           : (this.#dependencies.meaning?.rerankCandidates ?? RERANK_CANDIDATES);
+      const found = new Set(words.map((row) => row.path));
       const detailed = await Promise.all(
-        items
-          .slice(0, Math.max(offset + limit, fixed + candidates))
-          .map((item) =>
-            this.#sectionsOf(mount, index, entries, item, { lexemes, weights, language, meaning }),
-          ),
+        items.slice(0, Math.max(offset + limit, fixed + candidates)).map((item) =>
+          this.#sectionsOf(mount, index, entries, item, {
+            lexemes,
+            weights,
+            language,
+            meaning,
+            found,
+          }),
+        ),
       );
       // The reranker orders what follows the results that stand first for their heading.
       const rest = detailed.slice(fixed);
-      const reranked =
-        reranker === undefined ? false : await rerankFirst(reranker, query, rest, candidates);
+      const relevance =
+        reranker === undefined ? undefined : await rerankFirst(reranker, query, rest, candidates);
+      const reranked = relevance !== undefined;
       detailed.splice(fixed, rest.length, ...rest);
-      items = [...detailed.map((entry) => entry.item), ...items.slice(detailed.length)];
+      // How each of them matches the query (ADR-0138): by the similarity of the nearest section
+      // of a document, or of a skill and its files, beside its words and the reranker's score.
+      const nearest = new Map<string, number>();
+      for (const near of meaning.nearest ?? []) {
+        const owner = getEntry(entries, near.path)?.skillDir;
+        for (const key of owner === undefined ? [near.path] : [near.path, owner]) {
+          nearest.set(key, Math.max(nearest.get(key) ?? near.similarity, near.similarity));
+        }
+      }
+      // Where the words alone searched, a query that could not have been written in the
+      // language of the searched folder found what holds a fragment of it, and what fits it may
+      // not be among that: such a search holds its words against nothing.
+      const wordsCould = meaning.nearest !== undefined || writtenIn(lexemes, weights, [language]);
+      const judged = detailed.map((entry) =>
+        this.#matchOf(entry, {
+          entries,
+          lexemes,
+          weights,
+          language,
+          wordsCount: !identifiers.only && wordsCould,
+          nearest,
+          relevance,
+        }),
+      );
+      items = [...judged, ...items.slice(detailed.length)];
       ranking = meaning.attempted
         ? {
             meaning: meaning.nearest !== undefined,

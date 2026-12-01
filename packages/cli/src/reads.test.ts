@@ -184,6 +184,37 @@ describe("the reads of a directory", () => {
     expect(stale.err).toContain("Start again without a cursor");
   });
 
+  it("says which results match closely, and that none does where the nearest are all it has (ADR-0138)", async () => {
+    const root = await repository(PACK);
+    // The skill says the words in its description, and the guide in one passage.
+    const found = await run(["find", root, "ad", "copy"]);
+    expect(found.out).toContain(
+      "1. skill: ads (marketing/ads/SKILL.md); a close match by words\n   Writes ad copy for a product page.",
+    );
+    expect(found.out).toContain("document: docs/guide.md - Guide; a close match by words");
+    // One word of four, which every skill's description holds: the search answers with the
+    // nearest it has, and says that none of them is what was asked for.
+    const none = await run(["find", root, "writes", "kubernetes", "cluster", "manifests"]);
+    expect(none.code).toBe(0);
+    expect(none.out).toMatch(
+      /^No close match for "writes kubernetes cluster manifests" in [^\n]+\. The nearest 2, each with what counts against it:\n\n1\. skill: [a-z-]+ \([a-z/-]+\/SKILL\.md\); few of the words in its description\n2\. skill: [a-z-]+ \([a-z/-]+\/SKILL\.md\); few of the words in its description\n/,
+    );
+    // As data, each result carries what the search judged and from what.
+    const data = await run([
+      "find",
+      root,
+      "writes",
+      "kubernetes",
+      "cluster",
+      "manifests",
+      "--json",
+    ]);
+    const body = restFindSchema.parse(JSON.parse(data.out));
+    if (body.status !== "ready") throw new Error("not ready");
+    expect(body.items.map((item) => item.match?.strength)).toEqual(["loose", "loose"]);
+    expect(body.items.every((item) => (item.match?.words ?? 1) <= 0.25)).toBe(true);
+  });
+
   it("gives a skill whole: the rules first, then the instructions, then the included files", async () => {
     const root = await repository(PACK);
     const { code, out } = await run(["skill", root, "marketing/ads/SKILL.md"]);

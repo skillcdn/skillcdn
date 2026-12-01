@@ -354,6 +354,24 @@ export const restFindSectionSchema = z.object({
 });
 export type RestFindSection = z.infer<typeof restFindSectionSchema>;
 
+/**
+ * How a result of a search matches its query, as far as the search can tell (ADR-0138):
+ * `strength` is `close` where a layer of the search vouches for the result and `loose` where
+ * none does and one has grounds against it, `by` names those layers, and the evidence is beside
+ * them for whoever judges by other bounds: the share of the query's words the result holds, the
+ * similarity of its nearest section and the reranker's score, each where the search has it.
+ * Without `strength` the search does not know. Absent from a listing, and from an answer of a
+ * deployment older than the field.
+ */
+export const restFindMatchSchema = z.object({
+  strength: z.optional(z.enum(["close", "loose"])),
+  by: z.optional(z.array(z.enum(["words", "meaning", "reranker"]))),
+  words: z.optional(z.number()),
+  similarity: z.optional(z.number()),
+  relevance: z.optional(z.number()),
+});
+export type RestFindMatch = z.infer<typeof restFindMatchSchema>;
+
 export const restFindItemSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("skill"),
@@ -369,6 +387,7 @@ export const restFindItemSchema = z.discriminatedUnion("kind", [
     license: z.optional(restLicenseSchema),
     /** True when this mount describes the skill without serving its content. */
     describedOnly: z.optional(z.boolean()),
+    match: z.optional(restFindMatchSchema),
   }),
   z.object({
     kind: z.literal("document"),
@@ -383,6 +402,7 @@ export const restFindItemSchema = z.discriminatedUnion("kind", [
     overview: z.optional(z.boolean()),
     /** True for a document that says it was made from other documents of the pack (ADR-0083). */
     derived: z.optional(z.boolean()),
+    match: z.optional(restFindMatchSchema),
   }),
 ]);
 

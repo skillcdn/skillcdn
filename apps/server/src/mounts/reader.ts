@@ -5,6 +5,7 @@ import {
   type GitHost,
   type IndexLimits,
   type IndexOutcome,
+  type MatchScales,
   NO_LICENSE,
   type RepoPath,
   type Reranker,
@@ -25,6 +26,8 @@ export interface MountMeaning {
   readonly reranker: Reranker | undefined;
   /** How many of the first results the reranker scores. */
   readonly rerankCandidates: number | undefined;
+  /** What the numbers of the models mean, as the deployment says it (ADR-0138); unset, nothing. */
+  readonly scales?: MatchScales | undefined;
   /**
    * The key the vectors are searched under, or `undefined` where the database keeps none: then no
    * query is embedded, and the words answer alone without saying anything of meaning.
@@ -108,6 +111,7 @@ export function createMountReader(options: MountReaderOptions): Reader<Mount> {
             embedder: meaning.embedder,
             reranker: meaning.reranker,
             rerankCandidates: meaning.rerankCandidates,
+            scales: meaning.scales,
           },
         }),
   });

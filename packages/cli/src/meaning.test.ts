@@ -187,6 +187,40 @@ describe("skillcdn find, by meaning", () => {
     const reranker = harness({ environment: { ...ENVIRONMENT, RERANKER_URL: "ftp://x" } });
     expect(await runCli(["find", root, "fee"], reranker.io)).toBe(EXIT_CONFIG);
     expect(reranker.err()).toContain("RERANKER_URL: must be an http or https URL");
+    const scales = harness({
+      environment: {
+        ...ENVIRONMENT,
+        EMBEDDINGS_NEAR: "0.4",
+        EMBEDDINGS_FAR: "0.5",
+        RERANKER_RELEVANT: "half",
+        RERANKER_IRRELEVANT: "0.01",
+      },
+    });
+    expect(await runCli(["find", root, "fee"], scales.io)).toBe(EXIT_CONFIG);
+    expect(scales.err()).toContain("EMBEDDINGS_FAR: must not be over EMBEDDINGS_NEAR");
+    expect(scales.err()).toContain("RERANKER_RELEVANT: must be a number between -1000 and 1000");
+    expect(scales.err()).toContain("RERANKER_IRRELEVANT: read only with RERANKER_URL");
+    const stranded = harness({ environment: { EMBEDDINGS_NEAR: "0.6" } });
+    expect(await runCli(["find", root, "fee"], stranded.io)).toBe(EXIT_CONFIG);
+    expect(stranded.err()).toContain("EMBEDDINGS_NEAR: read only with EMBEDDINGS_URL");
+  });
+
+  it("says how near a result is once the environment says what the model's numbers mean (ADR-0138)", async () => {
+    const root = await repository(FILES);
+    // Nothing is judged by a model whose scale nobody said: the results are listed as they were.
+    const unsaid = harness({ environment: ENVIRONMENT, fetch: pretendServer().fetch });
+    expect(await runCli(["find", root, "overdue", "penalty"], unsaid.io)).toBe(0);
+    expect(unsaid.out()).not.toContain("match");
+    const said = harness({
+      environment: { ...ENVIRONMENT, EMBEDDINGS_NEAR: "0.3", EMBEDDINGS_FAR: "0.1" },
+      fetch: pretendServer().fetch,
+    });
+    expect(await runCli(["find", root, "overdue", "penalty"], said.io)).toBe(0);
+    // The late fee is near in meaning; the guide to ad copy shares no word of the model's.
+    expect(said.out()).toContain("1. document: docs/fees.md - Fees; a close match by meaning");
+    expect(said.out()).toContain(
+      "Loose match, with what counts against it:\n2. document: docs/guide.md - Guide; far in meaning",
+    );
   });
 });
 

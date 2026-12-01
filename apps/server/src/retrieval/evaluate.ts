@@ -7,6 +7,7 @@ import {
   embeddingBatches,
   type FindResult,
   type IndexLimits,
+  type MatchScales,
   meaningSearchOf,
   parseAddress,
   type RepoPath,
@@ -262,6 +263,8 @@ export interface MeaningUnderEvaluation {
   readonly reranker?: Reranker | undefined;
   /** How many of the first results the reranker scores; the reader's default when left out. */
   readonly rerankCandidates?: number | undefined;
+  /** What the numbers of the models mean (ADR-0138); left out, nothing is judged by them. */
+  readonly scales?: MatchScales | undefined;
 }
 
 /** What embedding the directory took, for the report. */
@@ -404,6 +407,7 @@ async function memorySearchOf(
             embedder: meaning.embedder,
             reranker: meaning.reranker,
             rerankCandidates: meaning.rerankCandidates,
+            scales: meaning.scales,
           },
         }),
   });
@@ -419,4 +423,102 @@ async function memorySearchOf(
     return answer.result;
   };
   return { find, embedded, reader, mount };
+}
+
+/**
+ * What the first page of a search says of how its results match (ADR-0138): that one of them is
+ * a close match, that none is where the search has grounds against every one of them, or
+ * neither, which is the results listed as they come.
+ */
+export type PageMatch = "close" | "none" | "unsure";
+
+/** What a page says of its matches, as `renderFindResult` says it. */
+export function pageMatch(result: FindResult): PageMatch {
+  const items = result.items.slice(0, RETRIEVAL_PAGE);
+  if (items.some((item) => item.match?.strength === "close")) {
+    return "close";
+  }
+  return items.length > 0 && items.every((item) => item.match?.strength === "loose")
+    ? "none"
+    : "unsure";
+}
+
+/**
+ * What a set of queries was told of its matches, and the evidence a model's scale is read from:
+ * the similarity of the nearest result of each first page and the highest score a reranker gave
+ * on it, where the search has them.
+ */
+export interface MatchScore {
+  readonly questions: number;
+  /** The share of the queries whose first page holds a close match. */
+  readonly close: number;
+  /** The share told that nothing matches closely. */
+  readonly none: number;
+  /**
+   * The share told that no skill matches closely: the pages that hold a skill and whose every
+   * skill is loose, the ones told that nothing matches among them.
+   */
+  readonly noSkill: number;
+  readonly similarity: readonly number[];
+  readonly relevance: readonly number[];
+}
+
+/** The matches of the first pages of `queries`, each asked as `find` asks it. */
+export async function evaluateMatch(
+  queries: readonly string[],
+  find: (query: string) => Promise<FindResult>,
+): Promise<MatchScore> {
+  let close = 0;
+  let none = 0;
+  let noSkill = 0;
+  const similarity: number[] = [];
+  const relevance: number[] = [];
+  const highest = (values: readonly (number | undefined)[]): number | undefined => {
+    const known = values.filter((value): value is number => value !== undefined);
+    return known.length === 0 ? undefined : Math.max(...known);
+  };
+  for (const query of queries) {
+    const result = await find(query);
+    const page = pageMatch(result);
+    close += page === "close" ? 1 : 0;
+    none += page === "none" ? 1 : 0;
+    const items = result.items.slice(0, RETRIEVAL_PAGE);
+    const skills = items.filter((item) => item.kind === "skill");
+    noSkill +=
+      skills.length > 0 && skills.every((item) => item.match?.strength === "loose") ? 1 : 0;
+    const nearest = highest(items.map((item) => item.match?.similarity));
+    const scored = highest(items.map((item) => item.match?.relevance));
+    if (nearest !== undefined) similarity.push(nearest);
+    if (scored !== undefined) relevance.push(scored);
+  }
+  const share = (count: number): number => (queries.length === 0 ? 0 : count / queries.length);
+  return {
+    questions: queries.length,
+    close: share(close),
+    none: share(none),
+    noSkill: share(noSkill),
+    similarity,
+    relevance,
+  };
+}
+
+/**
+ * The matches of a set of queries as one line for a person: what the pages said, and where the
+ * tenth, the middle and the ninetieth of a hundred stand among the nearest similarities and the
+ * highest scores. A model's scale is read from two such lines, of the questions a pack answers
+ * and of questions it does not: near is above where the second line ends, far under where the
+ * first begins.
+ */
+export function formatMatchReport(label: string, score: MatchScore): string {
+  const percent = (value: number): string => `${Math.round(value * 100)}%`;
+  const spread = (name: string, values: readonly number[]): string => {
+    if (values.length === 0) {
+      return "";
+    }
+    const sorted = [...values].sort((a, b) => a - b);
+    const at = (part: number): string =>
+      (sorted[Math.min(sorted.length - 1, Math.floor(part * sorted.length))] ?? 0).toFixed(2);
+    return `; ${name} p10 ${at(0.1)}, p50 ${at(0.5)}, p90 ${at(0.9)}`;
+  };
+  return `${label}: ${score.questions} queries, a close match on ${percent(score.close)}, none on ${percent(score.none)}${score.noSkill > 0 ? `, no skill on ${percent(score.noSkill)}` : ""}${spread("nearest similarity", score.similarity)}${spread("highest score", score.relevance)}\n`;
 }
