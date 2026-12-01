@@ -1,5 +1,27 @@
 # @skillcdn/web
 
+## 0.6.4
+
+### Patch Changes
+
+- [`a418589`](https://github.com/skillcdn/skillcdn/commit/a418589aacf7bdf56ad45efe590ee3753145259a) Thanks [@samo-mozzi](https://github.com/samo-mozzi)! - The AI employees on the front page, the start page and the social-preview card are four simpler planets of the reference console's avatar set: wavy bands under a ring in violet, straight bands in peach, craters with a sparkle in aqua, and tilted bands with a moon in indigo, each with one thing beside it at most. Peach, aqua and indigo join the planets' ramps in place of sunset, mint and ocean. The start page's first two drawings are reduced to a few shapes: two messages with a spark, and a card lifted from its column without the hand, their corners rounded less, the messages squared where they are sent from as the page's messages are.
+
+- [`05ddbbb`](https://github.com/skillcdn/skillcdn/commit/05ddbbb992457fae91285b2125baf9bf5143a641) Thanks [@samo-mozzi](https://github.com/samo-mozzi)! - The ringed planet at the top left of the front page stands beside the first line of the title instead of just under the header, so that its orbit keeps clear of the header at the top of the page.
+
+- [`6238cd9`](https://github.com/skillcdn/skillcdn/commit/6238cd91874e8729345baa9c8f86001fea4a459a) Thanks [@samo-mozzi](https://github.com/samo-mozzi)! - The line under the front page's title, and the description the page gives search and link previews, no longer say the AI joins the team with an account of its own: it joins the team, takes the work, reports, and asks only what is yours to decide.
+
+- [`23c0905`](https://github.com/skillcdn/skillcdn/commit/23c0905e9dff138a3fa29210bb05a8e24a142210) Thanks [@samo-mozzi](https://github.com/samo-mozzi)! - The front page's first screen comes in in beats: the planets first, together in the middle of the screen, then parting to either side to their places; where they were, the promise comes out of nothing a line at a time; then the promise and its planets go up to their places as the scene of the AI employees comes up from under the screen, playing as it comes. Under reduced motion the first screen stands as before, and the scene waits for nothing.
+
+- [`54f7d86`](https://github.com/skillcdn/skillcdn/commit/54f7d86efa791f62e3936825dc589c042852f466) Thanks [@samo-mozzi](https://github.com/samo-mozzi)! - Each step on the front page shows the face it has on the start page, a sentence sent in an AI app, a card of the board, the planet hired first and three planets for a team, so that the two pages read as one way through.
+
+- [`ee4f1a3`](https://github.com/skillcdn/skillcdn/commit/ee4f1a3e46050e3024ef57a82680390c72cabdcf) Thanks [@samo-mozzi](https://github.com/samo-mozzi)! - The start page now looks like the front page it is reached from. Its question ends in the accent, as the front page's title does, with two of the scene's planets adrift beside it; the search for other jobs sits under the first step's list instead of between two steps; and the page ends as the front page does, with the brand's symbol over the last line and the ways on, centred. A way to start in the row at the top shows the pointer on it by its face rising and its name lit, with no box behind it.
+
+- [`e32af69`](https://github.com/skillcdn/skillcdn/commit/e32af691397958a3c83348530fc73a3702ee21b1) Thanks [@samo-mozzi](https://github.com/samo-mozzi)! - The front page's steps are named as the start page names them: "Hire your first AI employee" and "Grow into your team's console" in place of "Hire an AI employee" and "Grow into a team", so that following "See what each step takes" lands on the same four names.
+- Updated dependencies [[`40e2238`](https://github.com/skillcdn/skillcdn/commit/40e22386041fc93dc1b696ebeed3ce71d5f25529), [`bbd8540`](https://github.com/skillcdn/skillcdn/commit/bbd8540c97701e3a009d780afbd5170f007760e9), [`b812c5c`](https://github.com/skillcdn/skillcdn/commit/b812c5c5265dc967cc46b1e2d928fdf07ec4745b), [`0b6cc77`](https://github.com/skillcdn/skillcdn/commit/0b6cc77aa6fbaa14ae31daaaa0ce49846fb97262), [`a3dcdff`](https://github.com/skillcdn/skillcdn/commit/a3dcdffc6b3237032eb4e9d376be101a4049dde5), [`784b6fc`](https://github.com/skillcdn/skillcdn/commit/784b6fc43cb185cd4ca0182568ebfe57dead2883), [`aabd402`](https://github.com/skillcdn/skillcdn/commit/aabd40209517bd29b86743552ed3abf7af66e177)]:
+  - @skillcdn/core@0.6.4
+  - @skillcdn/client@0.6.4
+  - @skillcdn/brand@0.6.4
+
 ## 0.6.3
 
 ### Patch Changes

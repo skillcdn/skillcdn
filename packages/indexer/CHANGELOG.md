@@ -1,5 +1,15 @@
 # @skillcdn/indexer
 
+## 0.6.4
+
+### Patch Changes
+
+- [`b812c5c`](https://github.com/skillcdn/skillcdn/commit/b812c5c5265dc967cc46b1e2d928fdf07ec4745b) Thanks [@kdxlabs-erato](https://github.com/kdxlabs-erato)! - A pack says the kinds of work it has skills for in one read (ADR-0137). `skillcdn skills [<pack>] --kinds` prints a line for every folder that holds skills, the first sentence of its description, and a line for every skill no such folder holds, within 1,500 characters, then how a job of one of the kinds goes on; `--json` prints the kinds as data. It is one answer of the pack and no search, for an agent to read once in a conversation. `readPack` answers it as `{ read: "kinds" }`, and `@skillcdn/core` exports what makes it, `kindsOf`, `renderKinds`, `fitKinds`, `firstSentence` and `KINDS_MAX_LENGTH`, for a program that holds the mount's answer. `skillcdn check` prints the lines with what they come to of the bound.
+  
+  The first sentence of a description now ends before a letter of a script that has no capitals, and at a full-width mark: a description in Korean or Japanese gives its first sentence where it gave the whole text. The table `skillcdn catalog` writes follows the same rule, so `catalog --check` reports a region with such a row as stale until `--write` makes it again.
+- Updated dependencies [[`40e2238`](https://github.com/skillcdn/skillcdn/commit/40e22386041fc93dc1b696ebeed3ce71d5f25529), [`bbd8540`](https://github.com/skillcdn/skillcdn/commit/bbd8540c97701e3a009d780afbd5170f007760e9), [`b812c5c`](https://github.com/skillcdn/skillcdn/commit/b812c5c5265dc967cc46b1e2d928fdf07ec4745b), [`0b6cc77`](https://github.com/skillcdn/skillcdn/commit/0b6cc77aa6fbaa14ae31daaaa0ce49846fb97262), [`a3dcdff`](https://github.com/skillcdn/skillcdn/commit/a3dcdffc6b3237032eb4e9d376be101a4049dde5), [`784b6fc`](https://github.com/skillcdn/skillcdn/commit/784b6fc43cb185cd4ca0182568ebfe57dead2883), [`aabd402`](https://github.com/skillcdn/skillcdn/commit/aabd40209517bd29b86743552ed3abf7af66e177)]:
+  - @skillcdn/core@0.6.4
+
 ## 0.6.3
 
 ### Patch Changes

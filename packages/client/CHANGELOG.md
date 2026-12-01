@@ -1,5 +1,15 @@
 # @skillcdn/client
 
+## 0.6.4
+
+### Patch Changes
+
+- [`784b6fc`](https://github.com/skillcdn/skillcdn/commit/784b6fc43cb185cd4ca0182568ebfe57dead2883) Thanks [@samo-lucid](https://github.com/samo-lucid)! - `@skillcdn/core` has two entry points beside the main one, for a program that starts often and needs only part of it (ADR-0140). `@skillcdn/core/address` exports the address scheme, `parseAddress` and `formatAddress`, the page of an account, repository paths, git refs, skill URIs and `Result`, and loads neither zod nor yaml: about 15 ms where the main entry point takes about 200 to 300. `@skillcdn/core/rest` exports the contracts of the REST API, its routes, the schemas of what it answers and is sent and their types, and loads the mini build of zod alone: about half the time. Their names are the main entry point's, the same values, so a program may import from all three; the main entry point exports what it did.
+  
+  `@skillcdn/client` imports from them, so importing it takes about 110 ms where it took about 200 to 300. `skillcdn --version` prints the version before the rest of the command is loaded: about 70 ms where it took about half a second.
+- Updated dependencies [[`40e2238`](https://github.com/skillcdn/skillcdn/commit/40e22386041fc93dc1b696ebeed3ce71d5f25529), [`bbd8540`](https://github.com/skillcdn/skillcdn/commit/bbd8540c97701e3a009d780afbd5170f007760e9), [`b812c5c`](https://github.com/skillcdn/skillcdn/commit/b812c5c5265dc967cc46b1e2d928fdf07ec4745b), [`0b6cc77`](https://github.com/skillcdn/skillcdn/commit/0b6cc77aa6fbaa14ae31daaaa0ce49846fb97262), [`a3dcdff`](https://github.com/skillcdn/skillcdn/commit/a3dcdffc6b3237032eb4e9d376be101a4049dde5), [`784b6fc`](https://github.com/skillcdn/skillcdn/commit/784b6fc43cb185cd4ca0182568ebfe57dead2883), [`aabd402`](https://github.com/skillcdn/skillcdn/commit/aabd40209517bd29b86743552ed3abf7af66e177)]:
+  - @skillcdn/core@0.6.4
+
 ## 0.6.3
 
 ### Patch Changes
