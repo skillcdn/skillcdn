@@ -1,9 +1,10 @@
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { catalogTable, firstSentence, relativeLink, writeCatalogRegions } from "./catalog.js";
 import { EXIT_MISSING, EXIT_UNREADABLE, EXIT_USAGE, runCli } from "./cli.js";
+import { shellLine } from "./read.js";
 
 const SKILLS = [
   {
@@ -170,7 +171,10 @@ describe("skillcdn catalog", () => {
     const area = join(root, "marketing", "README.md");
     const stale = await run(["catalog", root, "--check", readme, "--check", area]);
     expect(stale.code).toBe(EXIT_MISSING);
-    expect(stale.out).toContain("README.md: out of date (1 of 1 region); skillcdn catalog --write");
+    // The line that writes it names the directory as it was given.
+    expect(stale.out).toContain(
+      `README.md: out of date (1 of 1 region); ${shellLine(["skillcdn", "catalog", root, "--write", readme])} writes it\n`,
+    );
     expect(await readFile(readme, "utf8")).toBe(files["README.md"]);
 
     const written = await run(["catalog", root, "--write", readme, "--write", area]);
@@ -191,6 +195,21 @@ describe("skillcdn catalog", () => {
     // The directory may be the one the command runs in, and the file named from there.
     expect((await run(["catalog", "--write", "README.md"], root)).code).toBe(0);
     expect(await readFile(readme, "utf8")).toContain("3 skills.");
+  });
+
+  it("names the directory it was given in the line that writes the file, which runs where it was printed", async () => {
+    const root = await repository(files);
+    const beside = join(dirname(root), `${basename(root)}-beside`);
+    await mkdir(beside, { recursive: true });
+    const pack = `../${basename(root)}`;
+    const stale = await run(["catalog", pack, "--check", `${pack}/README.md`], beside);
+    expect(stale.code).toBe(EXIT_MISSING);
+    const line = `skillcdn catalog ${pack} --write ${pack}/README.md`;
+    expect(stale.out).toBe(`${pack}/README.md: out of date (1 of 1 region); ${line} writes it\n`);
+    // Typed as printed, from the same folder, it writes the table.
+    const written = await run(line.split(" ").slice(1), beside);
+    expect(written.code).toBe(0);
+    expect(await readFile(join(root, "README.md"), "utf8")).toContain("2 skills.");
   });
 
   it("names the file to write in a line every shell takes, or says what to run (ADR-0135)", async () => {

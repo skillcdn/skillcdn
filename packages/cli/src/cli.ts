@@ -1974,8 +1974,11 @@ async function catalogCommand(args: readonly string[], io: CliIo): Promise<numbe
       await writeFile(absolute, made.text);
       io.stdout(`${file}: written (${made.stale} of ${regions} changed)\n`);
     } else {
+      // The line that writes it is the command as it was given, with its directory: from a
+      // folder that is not the pack's, the file alone is not a file of the pack read there.
+      const given = directory === undefined ? [] : [directory];
       io.stdout(
-        `${file}: out of date (${made.stale} of ${regions}); ${shellLine(["skillcdn", "catalog", "--write", file]) ?? lineWithout("skillcdn catalog --write", "this file,")} writes it\n`,
+        `${file}: out of date (${made.stale} of ${regions}); ${shellLine(["skillcdn", "catalog", ...given, "--write", file]) ?? (given.length === 0 ? lineWithout("skillcdn catalog --write", "this file,") : lineWithout("skillcdn catalog", "the directory, then --write and this file, each"))} writes it\n`,
       );
       code = EXIT_MISSING;
     }
