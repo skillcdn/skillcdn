@@ -2,4 +2,4 @@
 "@skillcdn/web": patch
 ---
 
-Each step on the front page shows the face it has on the start page, a sentence sent in an AI app, a card of the board in hand, the planet hired first and three planets for a team, so that the two pages read as one way through. The faces are a component of their own, `components/start-faces.tsx`, which both pages render.
+Each step on the front page shows the face it has on the start page, a sentence sent in an AI app, a card of the board, the planet hired first and three planets for a team, so that the two pages read as one way through.

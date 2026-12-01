@@ -8,7 +8,7 @@ export type Look = "skill" | "board" | readonly (readonly [PlanetKind, PlanetTon
 
 /**
  * The face of each way to start: a skill is a sentence sent in an AI app and answered with one,
- * a console of one's own a card of its board in hand, the first employee the ringed planet the
+ * a console of one's own a card of its board, the first employee the ringed planet the
  * scene hires first, and a team three planets together. The first two are what the reader does,
  * the last two the AI employees themselves. The front page's steps and the start page show the
  * same faces, so that one leads into the other.

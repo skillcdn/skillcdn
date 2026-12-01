@@ -1790,9 +1790,10 @@
     --lift: 1rem;
   }
 
+  /* Its lift has carried it up at the top of the page here too, by as much as it is set lower. */
   .floater-heroA {
     --size: 2.75rem;
-    top: var(--space-4);
+    top: calc(var(--space-4) + var(--lift));
     left: var(--space-5);
   }
 

@@ -115,7 +115,6 @@ function Step(props: {
   readonly number: number;
   readonly words: StartStepWords;
   readonly aside?: ReactNode;
-  readonly after?: ReactNode;
   readonly children: ReactNode;
 }) {
   const { t } = useI18n();
@@ -157,7 +156,6 @@ function Step(props: {
             </ol>
           </section>
         </div>
-        {props.after}
       </div>
     </li>
   );
