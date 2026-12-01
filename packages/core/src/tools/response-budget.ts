@@ -19,6 +19,14 @@ export const MCP_RESULT_MAX_BYTES = 24 * 1024;
 export const COMMAND_OUTPUT_MAX_BYTES = 28_000;
 export const BROWSE_DESCRIPTION_MAX_LENGTH = 240;
 export const SEARCH_DESCRIPTION_MAX_LENGTH = 360;
+/**
+ * What a search says of a result by default: the start of its description, enough to choose
+ * which to load or read and no more (ADR-0136). The whole description is the skill's own, a
+ * `load` away; `SEARCH_DESCRIPTION_MAX_LENGTH` is what a search asked to say everything prints.
+ */
+export const SEARCH_BRIEF_DESCRIPTION_MAX_LENGTH = 160;
+/** How many of a skill's matching files a search names by default; the rest are counted (ADR-0136). */
+export const SEARCH_BRIEF_MATCHING_FILES = 3;
 
 /** Exact UTF-8 size after JSON escaping; callers pass a serializable tool result. */
 export function serializedResultBytes(value: object): number {

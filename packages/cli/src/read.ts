@@ -188,13 +188,17 @@ export type PackRead =
       readonly cursor?: string | undefined;
       readonly limit?: number | string | undefined;
     }
-  /** What the words find: a page. */
+  /**
+   * What the words find: a page, each result with what choosing needs, or with `full` everything
+   * the search knows of it (ADR-0136).
+   */
   | {
       readonly read: "find";
       readonly words: string;
       readonly path?: string | undefined;
       readonly cursor?: string | undefined;
       readonly limit?: number | string | undefined;
+      readonly full?: boolean | undefined;
     }
   /** One skill, whole or in parts within what one read prints (ADR-0108, ADR-0124). */
   | { readonly read: "skill"; readonly path: string; readonly cursor?: string | undefined }
@@ -248,6 +252,12 @@ export interface ReadOptions {
    * `<words.read> <path>`, which names no pack. It only makes the line.
    */
   readonly readFile?: ((path: string) => string) | undefined;
+  /**
+   * The command that loads a skill a search found, whole but for the path, which stands in it as
+   * `<its path>`: the first page of a search that found a skill says the next step with it, once
+   * (ADR-0136). By default `<words.load> <its path>`, which names no pack. It is the line alone.
+   */
+  readonly loadFound?: string | undefined;
   /**
    * The bytes of UTF-8 the caller prints in the same output beside the text, a line of its own
    * above or below it: the read keeps that much of the bound free, so that the whole output is
@@ -748,9 +758,16 @@ export async function readPack(
       if (summary === undefined) {
         return { text: asJson(await ask(limit)) };
       }
+      // The next step is said once, on the first page: a page read from a cursor is read by
+      // whoever read the one before it (ADR-0136).
+      const said: ToolWords =
+        read.cursor === undefined
+          ? { ...paged, loadFound: options.loadFound ?? `${words.load} <its path>` }
+          : paged;
+      const rendering = { full: read.full === true };
       const { page, text } = await pageWithin(bound, limit, ask, (body) => {
         const result = findResultOf(body, summary);
-        return { text: renderFindResult(result, paged), count: result.items.length };
+        return { text: renderFindResult(result, said, rendering), count: result.items.length };
       });
       const { nextCursor } = findResultOf(page, summary);
       return { text, ...(nextCursor === undefined ? {} : { next: { cursor: nextCursor } }) };

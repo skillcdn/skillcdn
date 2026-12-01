@@ -707,6 +707,7 @@ export type {
 export {
   accessHint,
   describeSource,
+  type FindRendering,
   INDEXING_NOTICE,
   MCP_TOOL_WORDS,
   PROVENANCE_NOTICE,
@@ -726,6 +727,8 @@ export {
   compactSummary,
   fitsCommandOutput,
   MCP_RESULT_MAX_BYTES,
+  SEARCH_BRIEF_DESCRIPTION_MAX_LENGTH,
+  SEARCH_BRIEF_MATCHING_FILES,
   SEARCH_DESCRIPTION_MAX_LENGTH,
   serializedResultBytes,
 } from "./tools/response-budget.js";

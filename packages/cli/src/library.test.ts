@@ -73,11 +73,13 @@ describe("the reads of a pack as a library", () => {
       [["file", root, "docs/codes.md"], { read: "file", path: "docs/codes.md" }],
       [["browse", root, "docs"], { read: "browse", path: "docs" }],
     ] as const) {
-      // The command names a file by the line that reads it in the pack it was given, which is
-      // the caller's to make.
+      // The command names a file by the line that reads it in the pack it was given, and the
+      // pack in the line that loads a skill a search found, which are the caller's to make; a
+      // program says its own line, or is given the one that names no pack (ADR-0136).
       const output = await readPack(pack, read, {
         words: COMMAND_WORDS,
         readFile: (path) => shellLine(["skillcdn", "file", root, path]) ?? "",
+        loadFound: `${shellLine(["skillcdn", "skill", root])} <its path>`,
       });
       expect(`${output.text}\n`).toBe(await printed([...args]));
     }
@@ -86,6 +88,26 @@ describe("the reads of a pack as a library", () => {
     expect(plain.text).toContain(
       "\nManifest: skillcdn file SKILLCDN.md for the pack's metadata and rules.\n",
     );
+    const found = await readPack(
+      pack,
+      { read: "find", words: "ad copy" },
+      { words: CONSOLE_WORDS },
+    );
+    expect(found.text).toContain(
+      "Load the one that fits, or go on without one where none does: console skill <its path>",
+    );
+    // Everything the search knows of a result where the read asks for it, and the program's own
+    // line that loads a skill.
+    const long = "Writes ad copy for a product page.";
+    const everything = await readPack(
+      pack,
+      { read: "find", words: "ad copy", full: true },
+      { words: CONSOLE_WORDS, loadFound: "console skill <its path>, its rules first" },
+    );
+    expect(everything.text).toContain(
+      `1. skill: ads (marketing/ads/SKILL.md); a close match by words\n   ${long}\n`,
+    );
+    expect(everything.text).toContain("none does: console skill <its path>, its rules first");
     // Another command's words, wherever the text names a read.
     const listed = await readPack(pack, { read: "skills" }, { words: CONSOLE_WORDS });
     expect(listed.text).toContain("console skills");

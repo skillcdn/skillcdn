@@ -181,9 +181,8 @@ describe("a multi-skill repository", () => {
     // A skill's file that matches is listed under the skill, which takes its place in the order.
     const fragment = await call(client, "search_repo", { query: "style guide" });
     expect(fragment.text).toContain("1. skill: release-notes (skills/release-notes/SKILL.md)");
-    expect(fragment.text).toContain(
-      "   - skills/release-notes/references/style.md - Release notes style guide",
-    );
+    // The files that matched, on one line and by their paths in the skill's folder (ADR-0136).
+    expect(fragment.text).toContain("   Matching files in its folder: references/style.md\n");
     expect(fragment.text).not.toContain("document: skills/release-notes/references/style.md");
 
     const skill = await call(client, "load_skill", { path: "skills/release-notes/SKILL.md" });

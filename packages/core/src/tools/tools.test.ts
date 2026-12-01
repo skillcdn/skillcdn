@@ -26,6 +26,10 @@ import {
   renderSkillResult,
 } from "./render.js";
 import {
+  SEARCH_BRIEF_DESCRIPTION_MAX_LENGTH,
+  SEARCH_DESCRIPTION_MAX_LENGTH,
+} from "./response-budget.js";
+import {
   type IndexDiagnostic,
   type MountSummary,
   pageOfText,
@@ -400,7 +404,7 @@ describe("rendering", () => {
   });
 
   it("lists search results with a skill's matching files under the skill", () => {
-    const text = renderFindResult({
+    const found = {
       mount,
       query: "release",
       items: [
@@ -416,7 +420,7 @@ describe("rendering", () => {
           moreFiles: 1,
         },
         {
-          kind: "document",
+          kind: "document" as const,
           path: path("docs/getting-started.md"),
           title: "Getting started",
           summary: undefined,
@@ -425,8 +429,22 @@ describe("rendering", () => {
       ],
       totals: undefined,
       diagnostics: [],
-    });
+    };
+    // What choosing needs: the matching files on one line, by their paths in the skill's folder.
+    const text = renderFindResult(found);
     expect(text).toBe(
+      [
+        '2 results for "release" in acme/skills@main (commit 0123456):',
+        "",
+        "1. skill: release-notes (skills/release-notes/SKILL.md)",
+        "   Drafts release notes.",
+        "   Matching files in its folder: references/style.md (1 more)",
+        "2. document: docs/getting-started.md - Getting started",
+      ].join("\n"),
+    );
+    expect(text).not.toContain("Next:");
+    // Everything the search knows of a result, where that is asked for.
+    expect(renderFindResult(found, undefined, { full: true })).toBe(
       [
         '2 results for "release" in acme/skills@main (commit 0123456):',
         "",
@@ -438,7 +456,110 @@ describe("rendering", () => {
         "2. document: docs/getting-started.md - Getting started",
       ].join("\n"),
     );
-    expect(text).not.toContain("Next:");
+  });
+
+  it("says of a search result what choosing needs, and everything where asked (ADR-0136)", () => {
+    const long = `Drafts release notes from merged pull requests. ${"Use when a release is cut. ".repeat(20)}`;
+    const file = (name: string) => ({
+      path: path(`skills/release-notes/references/${name}.md`),
+      title: `About ${name}`,
+      summary: undefined,
+    });
+    const found = {
+      mount,
+      query: "release",
+      items: [
+        {
+          ...skillItem("release-notes", long),
+          files: ["style", "areas", "voice", "dates", "links"].map(file),
+          moreFiles: 2,
+        },
+        {
+          kind: "document" as const,
+          path: path("docs/releasing.md"),
+          title: "Releasing",
+          summary: long,
+          skillDirectory: undefined,
+          sections: [
+            {
+              heading: ["Releasing", "Notes"],
+              offset: 120,
+              length: 400,
+              excerpt: "Notes are cut.",
+            },
+          ],
+        },
+        // A skill at the mount's root names its files by their paths, which are in its folder.
+        {
+          ...skillItem("root", "The pack's own skill."),
+          directory: path(""),
+          files: [{ path: path("references/root.md"), title: undefined, summary: undefined }],
+        },
+      ],
+      totals: undefined,
+      diagnostics: [],
+    };
+    const lines = renderFindResult(found).split("\n");
+    // The start of the description, as far as the bound, for a skill and for a document alike.
+    expect(lines[3]).toBe(`   ${long.slice(0, SEARCH_BRIEF_DESCRIPTION_MAX_LENGTH - 1)}…`);
+    expect(lines[6]).toBe(lines[3]);
+    // The first matching files by their paths in the skill's folder, the rest counted.
+    expect(lines[4]).toBe(
+      "   Matching files in its folder: references/style.md, references/areas.md, references/voice.md (4 more)",
+    );
+    // A document's sections are where it is read next: they stay as they are.
+    expect(lines.slice(7, 9)).toEqual([
+      "   Sections:",
+      "   - Releasing > Notes (offset 120, limit 400): Notes are cut.",
+    ]);
+    expect(lines.slice(9, 12)).toEqual([
+      "3. skill: root (SKILL.md)",
+      "   The pack's own skill.",
+      "   Matching files in its folder: references/root.md",
+    ]);
+    const full = renderFindResult(found, undefined, { full: true });
+    expect(full).toContain(`   ${long.trim().slice(0, SEARCH_DESCRIPTION_MAX_LENGTH - 1)}…`);
+    expect(full).toContain("   - skills/release-notes/references/links.md - About links");
+    expect(full).toContain("   - ... (2 more)");
+    expect(full.length).toBeGreaterThan(renderFindResult(found).length * 1.5);
+    // A listing has no words to choose by: every skill is said with its description, as before.
+    const listed = renderFindResult({ ...found, query: undefined });
+    expect(listed).toContain(`   ${long.trim().slice(0, SEARCH_DESCRIPTION_MAX_LENGTH - 1)}…`);
+  });
+
+  it("says the next step once after a search that found a skill, where a line loads one (ADR-0136)", () => {
+    const words = { ...MCP_TOOL_WORDS, loadFound: "skillcdn skill ./pack <its path>" };
+    const next =
+      "Load the one that fits, or go on without one where none does: skillcdn skill ./pack <its path>";
+    const document = {
+      kind: "document" as const,
+      path: path("docs/getting-started.md"),
+      title: "Getting started",
+      summary: undefined,
+      skillDirectory: undefined,
+      sections: [{ heading: ["Getting started"], offset: 0, length: 90, excerpt: undefined }],
+    };
+    const found = {
+      mount,
+      query: "release",
+      items: [skillItem("release-notes"), skillItem("changelog"), document],
+      totals: undefined,
+      diagnostics: [],
+      ranking: { meaning: true, reranked: false },
+    };
+    const text = renderFindResult(found, words);
+    // Once, right under the results, before what is said of sections and of the ranking.
+    expect(text.split("Load the one that fits").length).toBe(2);
+    expect(text).toContain(
+      `3. document: docs/getting-started.md - Getting started\n   Sections:\n   - Getting started (offset 0, limit 90)\n\n${next}\n\nA section is read with read_repo_file`,
+    );
+    expect(renderFindResult(found, words, { full: true })).toContain(next);
+    // A tool's description has told a client of the load already: its result says nothing more.
+    expect(renderFindResult(found)).not.toContain("Load the one");
+    // Nothing to load among documents alone, among no results, or in a listing.
+    expect(renderFindResult({ ...found, items: [document] }, words)).not.toContain("Load the one");
+    expect(renderFindResult({ ...found, items: [] }, words)).not.toContain("Load the one");
+    expect(renderFindResult({ ...found, query: undefined }, words)).not.toContain("Load the one");
   });
 
   it("says whose a file is when it could not be folded under its skill", () => {

@@ -4,7 +4,7 @@ import { findBody } from "../rest/bodies.js";
 import { restFindSchema } from "../rest/contracts.js";
 import { findResultOf } from "../rest/results.js";
 import type { FindMatch } from "../search/match.js";
-import { renderFindResult } from "./render.js";
+import { MCP_TOOL_WORDS, renderFindResult } from "./render.js";
 import type { FindItem, FindResult, MountSummary } from "./results.js";
 
 // How a search says which of its results answer the query (ADR-0138): a close match says so
@@ -251,6 +251,46 @@ describe("the match of a result in the find body", () => {
     const back = findResultOf(parsed, mount);
     expect(back.items.map((item) => item.match)).toEqual(result.items.map((item) => item.match));
     expect(renderFindResult(back)).toBe(renderFindResult(result));
+  });
+
+  it("says the next step only where a skill is not loose, and a loose match in full below its line (ADR-0136)", () => {
+    const words = { ...MCP_TOOL_WORDS, loadFound: "my skill <its path>" };
+    const next =
+      "Load the one that fits, or go on without one where none does: my skill <its path>";
+    const loose = skill("instagram-post", {
+      strength: "loose",
+      by: ["reranker"],
+      relevance: 0.001,
+    });
+    // A close match and a loose one: the step follows the results.
+    const mixed = renderFindResult(
+      found([skill("minutes", { strength: "close", by: ["words"], words: 1 }), loose]),
+      words,
+    );
+    expect(mixed).toContain(
+      `2. skill: instagram-post (skills/instagram-post/SKILL.md); judged irrelevant\n\n${next}`,
+    );
+    // A skill the search could not judge is one to choose among as well.
+    expect(renderFindResult(found([skill("minutes"), loose]), words)).toContain(next);
+    // Where the search has grounds against every skill it found, the first sentence says so,
+    // and no line says to load one, whatever documents stand beside them.
+    const none = renderFindResult(found([loose]), words);
+    expect(none).toContain('No close match for "minutes"');
+    expect(none).not.toContain("Load the one that fits");
+    const besideADocument = renderFindResult(
+      found([document("docs/leave.md", { strength: "close", by: ["words"] }), loose]),
+      words,
+    );
+    expect(besideADocument).toContain("; no skill among them matches closely:");
+    expect(besideADocument).not.toContain("Load the one that fits");
+    // In full a loose match keeps its line and says below it what the search knows of it.
+    const full = renderFindResult(found([skill("minutes"), loose]), words, { full: true });
+    expect(full).toContain(
+      "2. skill: instagram-post (skills/instagram-post/SKILL.md); judged irrelevant\n   Does instagram-post.\n",
+    );
+    expect(renderFindResult(found([skill("minutes"), loose]), words)).not.toContain(
+      "Does instagram-post.",
+    );
   });
 
   it("reads an answer of a deployment older than the field, and refuses a strength it does not know", () => {

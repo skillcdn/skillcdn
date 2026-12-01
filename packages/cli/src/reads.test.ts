@@ -176,6 +176,51 @@ describe("the reads of a directory", () => {
     expect(found.code).toBe(0);
     expect(found.out).toMatch(/1\. skill: ads \(marketing\/ads\/SKILL\.md\)/);
     expect(found.out).toContain("document: docs/guide.md");
+    // The next step is said once, as the line that loads a skill from the pack as it was given,
+    // and with nothing to look for it is not said (ADR-0136).
+    const load = `Load the one that fits, or go on without one where none does: skillcdn skill ${shellLine([root])} <its path>\n`;
+    expect(found.out.split("Load the one that fits").length).toBe(2);
+    expect(found.out).toContain(load);
+    // A result says what choosing needs: a skill's matching files on one line, by their paths
+    // in its folder. --full prints a line a file, with its title, and the same next step.
+    const voice = await run(["find", root, "superlatives"]);
+    expect(voice.out).toContain(
+      "1. skill: ads (marketing/ads/SKILL.md); a close match by words\n   Writes ad copy for a product page.\n   Matching files in its folder: references/voice.md\n",
+    );
+    const full = await run(["find", root, "superlatives", "--full"]);
+    expect(full.code).toBe(0);
+    expect(full.out).toContain(
+      "   Matching files:\n   - marketing/ads/references/voice.md - Voice\n",
+    );
+    expect(full.out).toContain(load);
+    // The next page is asked for as this one was, and does not say the next step again.
+    const paged = await run(["find", root, "writes", "--full", "--limit", "1"]);
+    expect(paged.out).toContain(load);
+    const line = /\nNext page: skillcdn find \S+ writes --limit 1 --full --cursor (\S+)\n$/.exec(
+      paged.out,
+    );
+    expect(line).not.toBeNull();
+    const second = await run([
+      "find",
+      root,
+      "writes",
+      "--full",
+      "--limit",
+      "1",
+      "--cursor",
+      line?.[1] ?? "",
+    ]);
+    expect(second.code).toBe(0);
+    expect(second.out).toContain("1. skill: ");
+    expect(second.out).not.toContain("Load the one that fits");
+    // Among documents alone there is nothing to load.
+    expect((await run(["find", root, "copy", "--path", "docs"])).out).not.toContain(
+      "Load the one that fits",
+    );
+    // --full is the search's: another read refuses it.
+    const stray = await run(["browse", root, "--full"]);
+    expect(stray.code).toBe(EXIT_USAGE);
+    expect(stray.err).toContain("skillcdn browse takes no --full.");
     const scoped = await run(["find", root, "copy", "--path", "docs", "--json"]);
     const body = restFindSchema.parse(JSON.parse(scoped.out));
     if (body.status !== "ready") throw new Error("not ready");
