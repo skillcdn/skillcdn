@@ -1,4 +1,5 @@
-// Public surface of @skillcdn/core. Other workspaces import from this entry point only.
+// Public surface of @skillcdn/core. Other workspaces import from this entry point, or from one of
+// the narrow ones in `entries/`, which export parts of it and load less (ADR-0140).
 
 export { isAnonymouslyReadable } from "./access.js";
 export {

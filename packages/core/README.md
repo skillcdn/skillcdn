@@ -70,6 +70,21 @@ For the MCP skills extension: `skillDocumentInput` and `assembleSkillDocument` t
 
 Everything public is exported from `src/index.ts`. There are no deep imports.
 
+## Entry points
+
+The main entry point exports everything. Two narrow ones export parts of it, for a program that starts often, a command run once per step of an agent, and needs only that part: importing the main one loads zod and yaml, which are most of the time it takes ([ADR-0140](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0140-the-address-scheme-and-the-rest-contracts-have-entry-points-that-load-only-what-they-need.md)). A name a narrow entry point exports is the same value the main one exports, so a program may import from both.
+
+| Import | What it is |
+|---|---|
+| `@skillcdn/core` | Everything this page describes. |
+| `@skillcdn/core/address` | The address scheme alone: `parseAddress` and `formatAddress`, the page of an account (`parseOwnerPath`), repository paths (`parseRepoPath` and the rest of `RepoPath`), git refs, skill URIs (`parseSkillUri`, `formatSkillUri`) and `Result`. Loads neither zod nor yaml. |
+| `@skillcdn/core/rest` | The contracts of the REST API: `REST_ROUTES` and `restPath`, the schemas of what it answers and is sent (`restMountSchema` and the rest, with those of what a signed-in person has, of the legal documents and of the showcase) and their types. Loads the mini build of zod, which they are made of, and neither the full build nor yaml. The bodies made from a reader's answers (`mountBody` and the rest) and the results read back from them stay in the main entry point. |
+
+```ts
+import { parseAddress } from "@skillcdn/core/address";
+import { restMountSchema } from "@skillcdn/core/rest";
+```
+
 ## Status
 
 Pre-1.0: the surface may change between minor versions, and the changelog says what changed. The specifications linked above describe the contracts; the code follows them.
@@ -82,6 +97,7 @@ For whoever changes this package: read the root [`AGENTS.md`](https://github.com
 - **Deterministic.** No `Date.now()`, `Math.random()` or `crypto.randomUUID()`. Take a clock or an id source as a parameter (a port).
 - **Parsers are total.** Every input yields a typed result or a typed error. They never throw on hostile input and never loop or allocate without a bound. Reject bad input; do not repair it.
 - **Exported types are public contract.** Changing what `src/index.ts` exports for addresses, tool schemas or the skill-repo convention is a spec change: update `docs/specs/` in the same change, and keep it additive.
+- **The narrow entry points stay narrow.** A public name of a module that an entry point of `src/entries/` stands for is exported there too, and those modules import nothing that loads yaml, nor zod for `address`, nor the full build of zod for `rest`: the tests beside the entry points fail when one does. A module that needs more belongs to the main entry point alone.
 - **Ports are small.** An interface describes what the domain needs, in domain terms. It never mirrors a vendor SDK.
 - **Runtime dependencies are nearly forbidden.** This package also ships to browsers. A new dependency here needs a stronger case than anywhere else.
 - **The YAML library resolves well-known tags (`!!timestamp`, `!!binary`, `!!set`) under every schema**, including `failsafe`. `parseFrontMatter` rejects tagged nodes for that reason; keep it that way when touching the parser options.

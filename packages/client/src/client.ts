@@ -1,11 +1,9 @@
+import { type Address, formatAddress, type OwnerPath } from "@skillcdn/core/address";
 import {
-  type Address,
   AUTH_ROUTES,
   CONSENT_REQUEST_PARAM,
-  formatAddress,
   type LegalDocumentKind,
   legalPath,
-  type OwnerPath,
   ownerRestPath,
   REST_ROUTES,
   type RestAuthorization,
@@ -66,7 +64,7 @@ import {
   restSearchSchema,
   restShowcaseSchema,
   restSkillSchema,
-} from "@skillcdn/core";
+} from "@skillcdn/core/rest";
 
 // The REST API of a deployment (docs/specs/rest.md) as typed functions: every answer parsed with
 // the schemas of @skillcdn/core, which the server is tested against, and every failure an

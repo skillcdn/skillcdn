@@ -2,11 +2,7 @@
 import { readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import process from "node:process";
-import { runCli } from "./cli.js";
-import { createFileStore, defaultConfigDir } from "./credentials.js";
-import { createDirectoryStore } from "./directory.js";
 import { guardBrokenPipe } from "./pipe.js";
-import { createFileVectorCache, defaultCacheDir } from "./vectors.js";
 
 // The only place that touches the process: everything else takes what it needs as arguments.
 guardBrokenPipe(process.stdout, (code) => process.exit(code));
@@ -114,23 +110,46 @@ function hold(): Promise<void> {
   });
 }
 
+/** Runs the command with what this process gives it, loading the command first. */
+async function run(args: readonly string[], version: string | undefined): Promise<number> {
+  const [
+    { runCli },
+    { createFileStore, defaultConfigDir },
+    { createDirectoryStore },
+    { createFileVectorCache, defaultCacheDir },
+  ] = await Promise.all([
+    import("./cli.js"),
+    import("./credentials.js"),
+    import("./directory.js"),
+    import("./vectors.js"),
+  ]);
+  return runCli(args, {
+    environment: process.env,
+    stdout: (text) => {
+      process.stdout.write(text);
+    },
+    stderr: (text) => {
+      process.stderr.write(text);
+    },
+    cwd: process.cwd(),
+    fetch: (input, init) => fetch(input, init),
+    readStdin,
+    store: createFileStore(defaultConfigDir(process.env, homedir()), process.pid),
+    directory: createDirectoryStore(process.cwd()),
+    vectors: createFileVectorCache(defaultCacheDir(process.env, homedir()), process.pid),
+    userAgent: `skillcdn-cli/${version ?? "0"} (node ${process.versions.node}; ${process.platform})`,
+    agentName: agentName(),
+    hold,
+    streams: { stdin: process.stdin, stdout: process.stdout },
+  });
+}
+
 const version = versionOf();
-process.exitCode = await runCli(process.argv.slice(2), {
-  environment: process.env,
-  stdout: (text) => {
-    process.stdout.write(text);
-  },
-  stderr: (text) => {
-    process.stderr.write(text);
-  },
-  cwd: process.cwd(),
-  fetch: (input, init) => fetch(input, init),
-  readStdin,
-  store: createFileStore(defaultConfigDir(process.env, homedir()), process.pid),
-  directory: createDirectoryStore(process.cwd()),
-  vectors: createFileVectorCache(defaultCacheDir(process.env, homedir()), process.pid),
-  userAgent: `skillcdn-cli/${version ?? "0"} (node ${process.versions.node}; ${process.platform})`,
-  agentName: agentName(),
-  hold,
-  streams: { stdin: process.stdin, stdout: process.stdout },
-});
+const args = process.argv.slice(2);
+// The version is printed before the command is loaded, which is most of what its start takes
+// (ADR-0140): the line `runCli` prints for it, from the same manifest.
+if (version !== undefined && (args[0] === "--version" || args[0] === "-v")) {
+  process.stdout.write(`${version}\n`);
+} else {
+  process.exitCode = await run(args, version);
+}

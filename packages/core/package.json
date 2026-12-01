@@ -25,6 +25,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./address": {
+      "types": "./dist/entries/address.d.ts",
+      "default": "./dist/entries/address.js"
+    },
+    "./rest": {
+      "types": "./dist/entries/rest.d.ts",
+      "default": "./dist/entries/rest.js"
     }
   },
   "files": [
