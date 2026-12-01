@@ -694,6 +694,16 @@ export {
   TOOL_NAMES,
   type ToolContract,
 } from "./tools/contracts.js";
+export {
+  firstSentence,
+  fitKinds,
+  KINDS_MAX_LENGTH,
+  type KindsFit,
+  kindsOf,
+  type PackKind,
+  type PackKinds,
+  renderKinds,
+} from "./tools/kinds.js";
 export { joinSkillPages } from "./tools/pages.js";
 export type {
   FileLookup,

@@ -82,6 +82,61 @@ describe("the reads of a directory", () => {
     expect(out).not.toContain("Unverified repository content");
   });
 
+  it("says the kinds of work the pack has skills for in one read (ADR-0137)", async () => {
+    const root = await repository({
+      ...PACK,
+      "marketing/SKILLCDN.md":
+        "---\nname: Marketing\ndescription: Ad copy and launch plans for a product page. Use when a campaign starts.\n---\n",
+      "marketing/launch/SKILL.md":
+        "---\nname: launch\ndescription: Plans a launch.\n---\n# Launch\n\nList the steps.\n",
+      "legal/SKILLCDN.md":
+        "---\nname: 법무\ndescription: 계약서와 약관을 검토하고 위험한 조항을 찾습니다. 서명하기 전에 쓰세요. 법률 자문을 대신하지 않습니다.\n---\n",
+      "legal/contract/SKILL.md":
+        "---\nname: contract\ndescription: 계약서를 검토합니다.\n---\n# 계약서\n\n조항을 하나씩 읽습니다.\n",
+    });
+    const { code, out, err } = await run(["skills", root, "--kinds"]);
+    expect(err).toBe("");
+    expect(code).toBe(0);
+    // A folder that says what it is for is a line, in the pack's words, whatever its script;
+    // a skill in a folder that says nothing of itself is a line of its own.
+    expect(out).toBe(
+      `${[
+        "The pack has skills for these kinds of work (4 skills); read once, the kinds hold for the conversation:",
+        "legal/: 계약서와 약관을 검토하고 위험한 조항을 찾습니다",
+        "marketing/: Ad copy and launch plans for a product page",
+        "engineering/release-notes/SKILL.md: Writes release notes from merged pull requests",
+        "A job of one of these kinds begins with its skill: skillcdn find finds it by two or three nouns of the job, kept to the kind's folder, and skillcdn skill loads it by the path of its SKILL.md. A job of none of them needs no search.",
+      ].join("\n")}\n`,
+    );
+
+    const data = await run(["skills", root, "--kinds", "--json"]);
+    expect(data.code).toBe(0);
+    expect(JSON.parse(data.out)).toEqual({
+      kinds: [
+        { path: "legal/", jobs: "계약서와 약관을 검토하고 위험한 조항을 찾습니다", skills: 1 },
+        { path: "marketing/", jobs: "Ad copy and launch plans for a product page", skills: 2 },
+        {
+          path: "engineering/release-notes/SKILL.md",
+          jobs: "Writes release notes from merged pull requests",
+          skills: 1,
+        },
+      ],
+      skillCount: 4,
+      beyond: 0,
+    });
+
+    const paged = await run(["skills", root, "--kinds", "--cursor", "abc"]);
+    expect(paged.code).toBe(EXIT_USAGE);
+    expect(paged.err).toContain("--kinds is one read: it takes no --cursor.");
+    const elsewhere = await run(["find", root, "ads", "--kinds"]);
+    expect(elsewhere.code).toBe(EXIT_USAGE);
+
+    const empty = await repository({ "docs/guide.md": "# Guide\n\nNothing to do.\n" });
+    expect((await run(["skills", empty, "--kinds"])).out).toBe(
+      "The pack has no skill: a job is done without one.\n",
+    );
+  });
+
   it("tells an agent where the pack says to start, when its manifest names a page (ADR-0119)", async () => {
     const root = await repository({
       ...PACK,

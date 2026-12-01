@@ -27,6 +27,8 @@ describe("the table of a pack's skills (ADR-0121)", () => {
     );
     expect(firstSentence("No end mark")).toBe("No end mark");
     expect(firstSentence("Is it done? Ask.")).toBe("Is it done?");
+    // The sentence ends as core says it does, in a script without capitals too (ADR-0137).
+    expect(firstSentence("광고 문안을 씁니다. 출시 전에 쓰세요.")).toBe("광고 문안을 씁니다.");
     const long = firstSentence(`${"word ".repeat(80)}end.`);
     expect(long.length).toBe(200);
     expect(long.endsWith("…")).toBe(true);

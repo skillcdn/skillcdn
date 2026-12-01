@@ -17,6 +17,7 @@ import {
   findResultOf,
   hasForbiddenCodePoint,
   joinSkillPages,
+  kindsOf,
   type MountSummary,
   mountSummaryOf,
   READ_FILE_MAX_LIMIT,
@@ -28,6 +29,7 @@ import {
   renderFileResult,
   renderFindResult,
   renderInstructions,
+  renderKinds,
   renderSkillResult,
   rowsCsv,
   type SkillResult,
@@ -181,6 +183,12 @@ export type PackRead =
    * the page before it ended (ADR-0124).
    */
   | { readonly read: "skills"; readonly cursor?: string | undefined }
+  /**
+   * The kinds of work the pack has skills for (ADR-0137): a line a folder of skills, within
+   * `KINDS_MAX_LENGTH` of `@skillcdn/core`, read once in a conversation; with `json`, the kinds
+   * as data, each first sentence whole.
+   */
+  | { readonly read: "kinds" }
   /** What a folder holds, or the outline of a file: a page. */
   | {
       readonly read: "browse";
@@ -705,6 +713,16 @@ export async function readPack(
         text: print(listed),
         ...(listed.nextCursor === undefined ? {} : { next: { cursor: listed.nextCursor } }),
       };
+    }
+    case "kinds": {
+      // One answer of the pack, the one that introduces it, and no search. An index that is not
+      // there to read is said as that, never as a pack with no skill.
+      const state = catalogStateOf(await pack.mount());
+      if (state.status !== "ready") {
+        throw notReady(state.status);
+      }
+      const found = kindsOf(state.catalog);
+      return { text: json ? asJson(found) : renderKinds(found, words) };
     }
     case "browse": {
       const limit = readNumber(read.limit, "limit", BROWSE_MAX_LIMIT);

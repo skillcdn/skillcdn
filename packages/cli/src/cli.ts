@@ -18,6 +18,7 @@ import {
   hubResultOf,
   type IndexLimits,
   isGitHostAddress,
+  KINDS_MAX_LENGTH,
   parseAddress,
   parseSkillUri,
   READ_FILE_DEFAULT_LIMIT,
@@ -171,7 +172,7 @@ const TABLE = {
     group: "read",
     takes: "[<pack>]",
     summary: "What a client is told on connect, then every skill.",
-    options: ["as", "url", "json", "cursor"],
+    options: ["as", "url", "json", "cursor", "kinds"],
   },
   find: {
     group: "read",
@@ -376,6 +377,7 @@ asked about is not there, 2 when the directory cannot
 be read. The INDEX_* and READ_MAX_FILE_BYTES variables set the limits a deployment would apply.
 `,
   skills: `usage: skillcdn skills [<pack>] [--cursor <cursor>] [--url <origin>] [--as <address>] [--json]
+       skillcdn skills [<pack>] --kinds [--url <origin>] [--as <address>] [--json]
 
 What a client is told when it connects to the pack, within its 2,000 characters, then every
 skill with its description and its SKILL.md path, which skillcdn skill takes. The documents
@@ -383,6 +385,11 @@ outside the skills are counted and not listed: skillcdn browse lists a folder wi
 holds, and skillcdn find finds them by what they say. A listing longer than one read prints,
 ${COMMAND_OUTPUT_MAX_BYTES} bytes, ends with the command that lists the rest, with its --cursor. --json prints the
 mount as the REST API answers it.
+
+With --kinds, the kinds of work the pack has skills for instead, read once in a conversation:
+a line a folder that holds skills, the first sentence of its description, and a line a skill
+no such folder holds, within ${KINDS_MAX_LENGTH} characters, each line cut to one length where they do not
+fit. A job of none of the kinds has no skill in the pack. --json prints the kinds as data.
 
 ${READ_OPTIONS}
 `,
@@ -627,6 +634,7 @@ const OPTIONS = {
   url: { type: "string" },
   json: { type: "boolean" },
   cursor: { type: "string" },
+  kinds: { type: "boolean" },
   limit: { type: "string" },
   offset: { type: "string" },
   path: { type: "string" },
@@ -1217,6 +1225,12 @@ async function readCommand(
       case "skills":
         if (positionals.length > 0) {
           throw new Misuse("skills takes the pack and nothing else.");
+        }
+        if (values.kinds === true) {
+          if (values.cursor !== undefined) {
+            throw new Misuse("--kinds is one read: it takes no --cursor.");
+          }
+          return { read: { read: "kinds" } };
         }
         return {
           read: { read: "skills", cursor: values.cursor },

@@ -3,6 +3,8 @@
 // command and held to what the pack has: a region between two comments is written again, or
 // checked against what would be written. Nothing here reads a file or the network.
 
+import { firstSentence as sentenceOf } from "@skillcdn/core";
+
 /** A skill as the table names it. */
 export interface CatalogSkill {
   /** The repository-root path of its `SKILL.md`. */
@@ -23,11 +25,8 @@ const MAX_CELL_LENGTH = 200;
  * to say what the skill does, on one line and no longer than a row reads well.
  */
 export function firstSentence(description: string): string {
-  const flat = description.replaceAll(/\s+/g, " ").trim();
-  // A sentence ends at a mark followed by a space and a capital, a digit or a quote, or at the
-  // end: a mark inside a name, `v1.2` or `e.g. this`, does not end one.
-  const end = /[.!?](?=\s+["'(\p{Lu}\p{N}]|\s*$)/u.exec(flat);
-  const sentence = end === null ? flat : flat.slice(0, end.index + 1);
+  // Where a sentence ends is core's to say, for the kinds of work as for this table (ADR-0137).
+  const sentence = sentenceOf(description);
   return sentence.length <= MAX_CELL_LENGTH
     ? sentence
     : `${sentence.slice(0, MAX_CELL_LENGTH - 1).trimEnd()}…`;

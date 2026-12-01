@@ -258,6 +258,10 @@ describe("checking a working tree", () => {
     expect(connection).toContain("Optional overview: read_repo_file README.md");
     expect(connection).not.toContain("Detailed setup stays optional");
     expect(connection).not.toContain("team/README.md:");
+    // The kinds of work are said before it, each folder by its first sentence (ADR-0137).
+    expect(report).toContain(
+      "The kinds of work it has skills for, a folder's by the first sentence of its description (30 of 1500 characters):\n  team/: Team writing workflows\n\n",
+    );
   });
 
   it("says what the bound of the instructions cost the folders (ADR-0112)", async () => {

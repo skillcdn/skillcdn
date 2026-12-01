@@ -13,11 +13,14 @@ import {
   describeLicense,
   FIND_LIST_SKILLS_MAX,
   fitInstructions,
+  fitKinds,
   folderOverview,
   INSTRUCTIONS_MAX_LENGTH,
   type IndexDiagnostic,
   type IndexLimits,
   isWithinRepoPath,
+  KINDS_MAX_LENGTH,
+  kindsOf,
   MCP_RESULT_MAX_BYTES,
   type MountCatalog,
   outlineMarkdown,
@@ -508,6 +511,22 @@ export async function checkDirectory(options: CheckOptions): Promise<number> {
     documentCount: documents.length,
     diagnostics,
   };
+  // The kinds of work as `skillcdn skills --kinds` says them (ADR-0137): an author sees here
+  // which sentence of a folder's description an agent chooses by, and what the bound cost it.
+  const kinds = fitKinds(kindsOf(catalog));
+  const kindLines = kinds.text.split("\n").slice(1, -1);
+  if (kindLines.length > 0) {
+    const kindsCost =
+      kinds.left > 0
+        ? `; ${kinds.left} are counted and not said, for want of room`
+        : kinds.shortened
+          ? "; the lines say less, to fit"
+          : "";
+    write(
+      `The kinds of work it has skills for, a folder's by the first sentence of its description (${kinds.length} of ${KINDS_MAX_LENGTH} characters${kindsCost}):\n` +
+        `${kindLines.map((line) => `  ${line}`).join("\n")}\n\n`,
+    );
+  }
   const told = fitInstructions({ status: "ready", catalog });
   const instructions = told.text;
   // What the bound cost the folders (ADR-0112): an author sees it here before a client does.
