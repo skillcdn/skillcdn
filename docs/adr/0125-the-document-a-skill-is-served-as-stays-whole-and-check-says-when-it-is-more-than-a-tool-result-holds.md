@@ -1,6 +1,6 @@
 # ADR-0125: The document a skill is served as stays whole, and `check` says when it is more than a tool result holds
 
-- Status: Accepted
+- Status: Accepted; the open question of point 4 is decided by [ADR-0143](0143-after-a-first-host-of-the-skills-extension-was-run-the-document-stays-whole-and-the-listing-in-path-order.md): the document is not bounded
 - Date: 2026-11-23
 - Builds on [ADR-0025](0025-a-skill-on-the-wire-is-assembled-from-its-sources.md) (the document), [ADR-0044](0044-a-skill-may-include-a-page-of-a-shared-document-set.md) (shared pages) and [ADR-0124](0124-what-reaches-an-agent-is-bounded-in-bytes-on-either-route-and-a-part-says-what-a-page-says.md) (the bound of a tool result). It changes none of them.
 

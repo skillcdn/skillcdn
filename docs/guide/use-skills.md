@@ -26,10 +26,11 @@ A few things to know as you use them:
 - **Search matches words**, in the language the pack is written in, so ask for what you want in the plain words a description would use ([browse and search](../specs/tools.md#browse-and-search)). Where a deployment also searches by meaning, a question in your own words finds its answer too, and the page of the repository says which of the two it is ([words and meaning](../specs/tools.md#words-and-meaning)).
 - **A search says when nothing fits.** It answers with the nearest the pack has, so it says which results match closely and lists the loose ones on a line each; where none is close it says `No close match`, or that no skill among the results matches, and your agent goes on without a skill instead of reading what does not fit ([how a result matches](../specs/tools.md#how-a-result-matches)).
 - **Many skills call tools.** A skill that makes a video or an image says which tool it needs and what to do when the app does not have it. The skill carries the know-how; the app brings the tools.
+- **An app that shows skills as commands names them after the connection.** In Claude Code a skill is `/<server>:<skill>`, the server being the name you gave the connection when you added it, so a short name keeps every command short ([what one host does](../specs/tools.md#what-one-host-does-with-it)).
 
 ## Choose a version or a folder
 
-An address names a repository and may add a ref, a folder or both, as `/gh/<owner>/<repo>@v1.2.0/marketing` does ([addresses](../specs/address.md)). A tag or a full commit hash gives you exactly what was reviewed, every time. A folder gives an app only that area of a large repository; connect the repository root when the skills share references across folders, which the page of the repository suggests where it matters.
+An address names a repository and may add a ref, a folder or both, as `/gh/<owner>/<repo>@v1.2.0/marketing` does ([addresses](../specs/address.md)). A tag or a full commit hash gives you exactly what was reviewed, every time. A folder gives an app only that area of a large repository; connect the repository root when the skills share references across folders, which the page of the repository suggests where it matters. An app may show only the first skills of a large pack, the first hundred in the one that was run: the address of a folder shows it that folder's skills ([what one host does](../specs/tools.md#what-one-host-does-with-it)).
 
 ## From a shell, without MCP
 

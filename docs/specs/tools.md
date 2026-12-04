@@ -187,7 +187,7 @@ Run on 2026-12-01 against the hosted service: Claude Code 2.1.333 in its termina
 | Scan | A skill of a directory connector, or of a custom connector of an organization that keeps scanning on, loads after a scan: 100 KB a text file, 400 KB a skill, none with an archive, WebP, OTF or text under `dist/`; the custom connectors run loaded unscanned | read; the limits untested |
 | Approval | None in auto mode, its default; in manual mode once per version of a skill, and again when a file changes | verified in auto mode; read |
 
-So a mount of more than 100 skills reaches this host with the first 100 of its path order, and the address of a folder of it mounts the rest. A description may not reach the model at all, even of a pack of 35: in both tasks the skill it chose had none in its listing, and it chose by the name.
+So a mount of more than 100 skills reaches this host with the first 100 of its path order, and the address of a folder of it mounts the rest. A description may not reach the model at all, even of a pack of 35: in both tasks the skill it chose had none in its listing, and it chose by the name. Its documentation, read again on 2026-12-04, states the same count of skills a server, the same scan limits and the same names. What follows for the server is decided: the document stays whole, the listing in path order, and neither `check` nor the connection instructions name a host's limit or its commands ([ADR-0143](../adr/0143-after-a-first-host-of-the-skills-extension-was-run-the-document-stays-whole-and-the-listing-in-path-order.md)).
 
 ## Across every pack of a deployment
 

@@ -21,6 +21,8 @@ my-pack/
 
 An agent that connects browses the folders, searches the words and the meaning of everything, loads a skill whole with the rules in front of it, and reads a document by its sections. A person opens the page of the address and sees the same.
 
+A pack of many skills keeps each area of work in a folder of its own. An app that receives the skills as skills may show the first hundred of an address, in the order of their paths, and no more ([what one host does](../specs/tools.md#what-one-host-does-with-it)); the address of a folder gives it that folder's skills, so a pack laid out by area stays within reach folder by folder.
+
 ## The manifest and the shared rules
 
 Rules that hold for every skill go in `SKILLCDN.md` at the repository root. Its front-matter names and describes the pack, and its body is delivered to the agent with every skill:
