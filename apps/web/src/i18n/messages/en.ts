@@ -328,9 +328,9 @@ export const en = {
     search: {
       label: "Search this folder and its subfolders",
       placeholder: "Search in this folder…",
-      hint: "Searches the original text of skills and documents; display translations are not searched.",
+      hint: "Searches the original text of skills and documents, and the translations of skills when you search in their language.",
       hintMeaning:
-        "Searches the original text of skills and documents by words and by meaning; display translations are not searched.",
+        "Searches the original text of skills and documents by words and by meaning, and the translations of skills when you search in their language.",
       /** The fact under the name: what a search of the repository matches, and how far its embedding has come. */
       mode: "Search",
       words: "words",

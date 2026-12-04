@@ -174,4 +174,17 @@ What it says. The search does not say of a fitting question that nothing matches
 
 What follows for a deployment is a recommendation dated 2026-12-01, no more, from one machine, these model files and these packs: the bounds above for the four models measured ([the deployment contract](../../../../deploy/README.md#what-the-numbers-of-a-model-mean)), and for every other model its own, read with the same command on the deployment's own packs before they are set.
 
+### How a query in another language was measured
+
+A query in another language than the pack's finds a skill by its translations as well ([ADR-0146](../../../../docs/adr/0146-a-query-in-another-language-than-the-packs-finds-a-skill-by-its-translations.md)). The reference pack of skills as it was on 2026-12-04 (36 skills, 89 documents) was asked the 60 queries above that a skill of the pack answers, a page of five, with Qwen3-Embedding-0.6B and no reranker. How many had a skill that does the job first, among the first three and on the page:
+
+| Configuration | Korean (38): first | first three | on the page | English (22): first | first three | on the page |
+|---|---|---|---|---|---|---|
+| words alone, as it was | 9 | 11 | 11 | 21 | 22 | 22 |
+| words alone, with the translations | 20 | 35 | 37 | 21 | 22 | 22 |
+| words and meaning, as it was | 20 | 34 | 37 | 22 | 22 | 22 |
+| words and meaning, with the translations | 31 | 38 | 38 | 22 | 22 | 22 |
+
+The first set and the second answer as they did, since their documents carry no translations: 57 of 60 and 121 of 180 answering documents first by words and meaning, before and after. What the pages say of their results is the same where the meaning is searched; by words alone, 26 pages of the 38 Korean queries hold a close match where 12 did.
+
 Everything here is invented: neither pack describes a real product, company, institute, force, unit or person.

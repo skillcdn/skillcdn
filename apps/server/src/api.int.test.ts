@@ -662,6 +662,19 @@ describe("a repository with a manifest", () => {
     await client.close();
   });
 
+  it("finds a skill by its translation for a query in another language than the pack's (ADR-0146)", async () => {
+    const client = await connectIndexed(harness(), "/gh/acme/with-manifest");
+    // Korean, of a pack written in English: no word of the index holds it, the skill's Korean
+    // title and description do.
+    const found = await call(client, "search_repo", { query: "환영 메시지" });
+    expect(found.text).toContain("skills/greeting/SKILL.md");
+    // A query no translation says finds nothing, as before.
+    expect((await call(client, "search_repo", { query: "급여 정산" })).text).toContain(
+      "No results for",
+    );
+    await client.close();
+  });
+
   it("governs a sub-path mount from above it", async () => {
     const client = await connectIndexed(harness(), "/gh/acme/with-manifest@main/skills");
     expect(client.getInstructions()).toContain("Acme playbooks");

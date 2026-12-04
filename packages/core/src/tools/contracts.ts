@@ -116,7 +116,7 @@ export const searchTool: ToolContract<typeof searchInputSchema> = {
   name: "search_repo",
   title: "Search the repository",
   description:
-    "Search words in original content, usually English; display translations are excluded. Optional path scopes results. Matching files appear under their skill; a document names the sections that matched, each with the offset and limit that read it. Follow nextCursor for more; load the returned SKILL.md path with load_skill.",
+    "Search words in original content, usually English. Optional path scopes results. Matching files appear under their skill; a document names the sections that matched, each with the offset and limit that read it. Follow nextCursor for more; load the returned SKILL.md path with load_skill.",
   inputSchema: searchInputSchema,
 };
 export const getSkillTool: ToolContract<typeof getSkillInputSchema> = {

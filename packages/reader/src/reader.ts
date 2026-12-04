@@ -106,6 +106,7 @@ import {
   type SkillsPage,
   type SkillTranslation,
   type StoredTranslation,
+  saidLexemes,
   saidShare,
   sectionExcerpt,
   sectionsMatching,
@@ -113,6 +114,7 @@ import {
   skillDocumentInput,
   skillUriPrefix,
   splitFrontMatter,
+  translationSearch,
   WORDS_CLOSE,
   writtenIn,
 } from "@skillcdn/core";
@@ -312,12 +314,15 @@ function cutChars(text: string, max: number): string {
  * list there is. An entry of `waiting`, which the embedding of the index has still to reach,
  * could not have been found by meaning: where the meaning leaves it out, its place among the
  * words counts for both lists, so that it is not put behind everything both found (ADR-0126).
+ * The skills a query in another language found by their translations (`translated`, ADR-0146)
+ * are a list of their own, fused with the others.
  */
 function fuseEntries(
   entries: readonly IndexEntry[],
   words: readonly IndexEntry[],
   nearest: readonly MeaningMatch[] | undefined,
   waiting: ReadonlySet<string>,
+  translated: readonly IndexEntry[],
 ): IndexEntry[] {
   const byPath = new Map<string, IndexEntry>(words.map((row) => [row.path, row]));
   const byMeaning: string[] = [];
@@ -334,11 +339,21 @@ function fuseEntries(
     }
     byMeaning.push(match.path);
   }
-  const wordsOrder = words.map((row) => row.path);
-  const fused = fuseRanks(nearest === undefined ? [wordsOrder] : [wordsOrder, byMeaning], {
+  for (const row of translated) {
+    if (!byPath.has(row.path)) {
+      byPath.set(row.path, row);
+    }
+  }
+  const lists = [words.map((row) => row.path)];
+  // The list the embedding of an index is waited for: the meaning's, where it answered.
+  const meaningList = nearest === undefined ? -1 : lists.push(byMeaning) - 1;
+  if (translated.length > 0) {
+    lists.push(translated.map((row) => row.path));
+  }
+  const fused = fuseRanks(lists, {
     boost: (path) => (byPath.get(path)?.kind === "skill" ? SKILL_RANK_BOOST : 1),
     compare: compareByteOrder,
-    unplaced: (path, list) => list === 1 && waiting.has(path),
+    unplaced: (path, list) => list === meaningList && waiting.has(path),
   });
   return fused.flatMap((path) => {
     const row = byPath.get(path);
@@ -545,6 +560,13 @@ export class Reader<M extends MountContext = MountContext> {
   readonly #catalogs = new Map<string, Promise<Omit<MountCatalog, "mount">>>();
   /** The manifest of each mount, by index and mounted path. Read once, kept while wanted. */
   readonly #manifests = new Map<string, Promise<MountManifest | undefined>>();
+  /**
+   * The lexemes of the translations of an index's skills (ADR-0146), by index and by the
+   * language whose word rules read them, each under its skill's path and its language tag: read
+   * when a query first asks for one, and kept, so that a query costs a pack its skills' count
+   * in lookups and not in texts read.
+   */
+  readonly #translations = new Map<string, Promise<Map<string, ReadonlySet<string>>>>();
 
   constructor(dependencies: ReaderDependencies<M>) {
     this.#dependencies = dependencies;
@@ -1009,6 +1031,65 @@ export class Reader<M extends MountContext = MountContext> {
   /** Whether a search of this index could be answered by meaning as well as by words. */
   #meaningAtHand(index: ReadableIndex): boolean {
     return this.#dependencies.meaning !== undefined && index.store.searchByMeaning !== undefined;
+  }
+
+  /**
+   * The skills under a path that a query in another language than the folder's finds by their
+   * translations (ADR-0146), the one whose translation holds the most of the query first and
+   * path order among equals: the findable skills, as the words find them. None for a query the
+   * words of the index could have been written for.
+   */
+  async #translatedFor(
+    index: ReadableIndex,
+    entries: readonly IndexEntry[],
+    path: RepoPath,
+    lexemes: readonly string[],
+    weights: readonly number[] | undefined,
+    language: string | undefined,
+  ): Promise<IndexEntry[]> {
+    const shareOf = translationSearch(lexemes, weights, language);
+    if (shareOf === undefined) {
+      return [];
+    }
+    const key = `${index.id} ${index.version} ${language ?? ""}`;
+    let reading = this.#translations.get(key);
+    if (reading === undefined) {
+      reading = Promise.resolve(new Map<string, ReadonlySet<string>>());
+      remember(this.#translations, key, MAX_CACHED_TREES, reading);
+    }
+    const read = await reading;
+    const found: { readonly row: IndexEntry; readonly share: number }[] = [];
+    for (const row of entries) {
+      const translations = row.frontMatter?.translations;
+      if (
+        row.kind !== "skill" ||
+        !row.searchable ||
+        translations === undefined ||
+        !isWithinRepoPath(path, row.path as RepoPath)
+      ) {
+        continue;
+      }
+      const share = shareOf(
+        Object.entries(translations).map(([tag, text]) => ({
+          language: tag,
+          lexemes: () => {
+            const at = `${row.path}\n${tag}`;
+            let held = read.get(at);
+            if (held === undefined) {
+              held = saidLexemes({ name: text.title, description: text.description }, language);
+              read.set(at, held);
+            }
+            return held;
+          },
+        })),
+      );
+      if (share > 0) {
+        found.push({ row, share });
+      }
+    }
+    return found
+      .sort((a, b) => b.share - a.share || compareByteOrder(a.row.path, b.row.path))
+      .map((held) => held.row);
   }
 
   /**
@@ -1832,7 +1913,13 @@ export class Reader<M extends MountContext = MountContext> {
         progress?.status === "in_progress"
           ? await this.#waitingOf(index, entries, words)
           : new Set<string>();
-      const fused = fuseEntries(entries, words, meaning.nearest, waiting);
+      // A query in another language than the folder's finds a skill by its translations as
+      // well (ADR-0146): the words of the index are not that query's. A query of identifiers
+      // alone stays the words' (ADR-0079).
+      const translated = wordsAlone
+        ? []
+        : await this.#translatedFor(index, entries, path, lexemes, weights, language);
+      const fused = fuseEntries(entries, words, meaning.nearest, waiting, translated);
       // The documents one of whose headings names the identifier the query begins with
       // stand first, in the words' order, whatever else was found.
       const headed =

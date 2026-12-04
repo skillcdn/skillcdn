@@ -114,7 +114,7 @@ describe("tool contracts", () => {
 
   it("tells the model that search is by words, in the language of the content", () => {
     expect(searchTool.description).toContain("original content");
-    expect(searchTool.description).toContain("translations are excluded");
+    expect(searchTool.description).toContain("original content, usually English");
     expect(getSkillTool.description).toContain("inherited rules and required files");
   });
 

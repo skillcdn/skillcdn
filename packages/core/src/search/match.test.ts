@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { queryLexemes } from "./lexemes.js";
-import { heldShare, matchOf, saidShare, WORDS_CLOSE, WORDS_LOOSE, writtenIn } from "./match.js";
+import {
+  heldShare,
+  matchOf,
+  type SaidTranslation,
+  saidLexemes,
+  saidShare,
+  translationSearch,
+  WORDS_CLOSE,
+  WORDS_LOOSE,
+  writtenIn,
+} from "./match.js";
 import { sectionsMatching } from "./sections.js";
 
 // How a result matches its query (ADR-0138): each layer of a search vouches for a result, has
@@ -213,6 +223,72 @@ describe("whether a query could have been written in a result's languages", () =
     expect(could("\u{1F600} \u{10FFFF}", ["en"])).toBe(false);
     expect(could("ሰላም", ["en"])).toBe(false);
     expect(writtenIn(["a"], undefined, ["x".repeat(10_000), "", "--", "en-"])).toBe(true);
+  });
+});
+
+describe("what a query in another language finds a skill by", () => {
+  /** A translation, and how many times its text was read. */
+  const translation = (language: string, name: string, description: string) => {
+    const read = { times: 0 };
+    const said: SaidTranslation = {
+      language,
+      lexemes: () => {
+        read.times += 1;
+        return saidLexemes({ name, description });
+      },
+    };
+    return { said, read };
+  };
+  const search = (query: string, language?: string) =>
+    translationSearch(queryLexemes(query, language), undefined, language);
+
+  it("is the share its translation in the query's language holds, for a query not in the folder's", () => {
+    const korean = translation("ko", "재고 실사 보고서", "창고의 재고 실사 보고서를 만든다.");
+    const german = translation("de", "Inventur", "재고 실사 보고서");
+    const shareOf = search("재고 실사 보고서");
+    expect(shareOf?.([korean.said, german.said])).toBe(1);
+    // The translation in a language the query could not be in is not read, whatever it says.
+    expect(german.read.times).toBe(0);
+    expect(shareOf?.([german.said])).toBe(0);
+    expect(shareOf?.([])).toBe(0);
+    // A word in another form shares only some of its pairs of characters: four of six here.
+    expect(search("재고 실사 보고서 만들기")?.([korean.said])).toBeCloseTo(4 / 6);
+  });
+
+  it("finds nothing by a translation that holds a quarter of the query or less", () => {
+    const korean = translation("ko", "캐러셀 게시물 제작", "캐러셀 게시물을 만든다.");
+    // One pair of four: a quarter, which is what counts against a skill.
+    expect(search("제작 일정 예산 검토")?.([korean.said])).toBe(0);
+    // One of three is more.
+    expect(search("제작 일정 예산")?.([korean.said])).toBeCloseTo(1 / 3);
+    expect(1 / 3).toBeGreaterThan(WORDS_LOOSE);
+  });
+
+  it("leaves a query that could be in the folder's language to the words of the index", () => {
+    // In English, of a pack in English; and whatever the translations hold in Latin letters.
+    expect(search("postlane carousel post")).toBeUndefined();
+    expect(search("postlane carousel post", "en")).toBeUndefined();
+    // In Korean, of a pack in Korean.
+    expect(search("캐러셀 만들기", "ko")).toBeUndefined();
+    // Two languages of one script are not told apart: German of a pack in English.
+    expect(search("Urlaubsantrag bearbeiten", "en")).toBeUndefined();
+    // And a query without words finds nothing by anything.
+    expect(translationSearch([], undefined, "en")).toBeUndefined();
+  });
+
+  it("reads the translations of a pack in Korean for a query in English", () => {
+    const english = translation("en", "Carousel post", "Makes a carousel post from a brief.");
+    const shareOf = search("carousel post", "ko");
+    expect(shareOf?.([english.said])).toBe(1);
+  });
+
+  it("weighs the words as the mount weighs them", () => {
+    const korean = translation("ko", "캐러셀", "캐러셀");
+    const lexemes = queryLexemes("캐러셀 일정");
+    // Every pair the same: two of three. The pair the translation lacks weighing as the two
+    // together, a half.
+    expect(translationSearch(lexemes, undefined, "en")?.([korean.said])).toBeCloseTo(2 / 3);
+    expect(translationSearch(lexemes, [1, 1, 2], "en")?.([korean.said])).toBeCloseTo(1 / 2);
   });
 });
 

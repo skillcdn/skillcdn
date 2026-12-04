@@ -1,6 +1,6 @@
 # ADR-0018: What SkillCDN adds to `SKILL.md` lives under one key: files that come with the skill, and translations
 
-- Status: Accepted; the hidden-file restriction on includes in point 2 is superseded by ADR-0022, ADR-0025 strips the key from what is served, and ADR-0044 lets an include name a shared page outside the skill directory
+- Status: Accepted; the hidden-file restriction on includes in point 2 is superseded by ADR-0022, ADR-0025 strips the key from what is served, ADR-0044 lets an include name a shared page outside the skill directory, and a skill's translations also find it for a query in their language since [ADR-0146](0146-a-query-in-another-language-than-the-packs-finds-a-skill-by-its-translations.md)
 - Date: 2026-09-23
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR-0138: A search says which of its results match closely, and says so when none does
 
-- Status: Accepted
+- Status: Accepted; where it says that a translation finds nothing, a query in another language than the pack's finds a skill by one since [ADR-0146](0146-a-query-in-another-language-than-the-packs-finds-a-skill-by-its-translations.md)
 - Date: 2026-12-01
 - Builds on [ADR-0063](0063-packs-of-documents-are-served-to-agents-through-structure-words-and-meaning.md) (words and meaning, fused by rank), [ADR-0064](0064-meaning-search-runs-on-pgvector-and-pg-boss-behind-an-embedder-port.md) and [ADR-0065](0065-meaning-search-runs-on-open-weight-models-served-beside-the-image.md) (the embedder and the reranker), [ADR-0069](0069-a-word-of-a-query-weighs-by-its-rarity-among-the-entries-searched.md) (a word weighs by its rarity), [ADR-0079](0079-a-query-of-identifiers-alone-is-ranked-by-its-words.md) (a query of identifiers) [ADR-0094](0094-a-skill-is-embedded-as-its-name-and-description-as-well-as-its-sections.md) (a skill is chosen by its name and description) and [ADR-0018](0018-skillcdn-fields-in-skill-md-under-one-key.md) (translations are the author's and for people, which they stay: here one is evidence, and finds and shows nothing).
 

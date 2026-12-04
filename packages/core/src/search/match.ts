@@ -162,10 +162,32 @@ export interface SaidText {
 const MAX_SAID_LENGTH = 8_000;
 
 /**
+ * The lexemes of what a skill is called and described as in one language, read with the word
+ * rules of `language`, the ones a query of the searched folder is read with.
+ */
+export function saidLexemes(text: SaidText, language?: string | undefined): ReadonlySet<string> {
+  const held = new Set<string>();
+  for (const { lexeme } of searchLexemes(
+    (text.name ?? "").slice(0, MAX_SAID_LENGTH),
+    language,
+    true,
+  )) {
+    held.add(lexeme);
+  }
+  for (const { lexeme } of searchLexemes(
+    (text.description ?? "").slice(0, MAX_SAID_LENGTH),
+    language,
+  )) {
+    held.add(lexeme);
+  }
+  return held;
+}
+
+/**
  * The largest share of a query's weight that one of `said` holds: what a skill is called and
  * described as in the original and in each translation, each read with the word rules the query
- * was read with. A translation is for people and finds nothing (docs/specs/tools.md); here it
- * only says whether a skill that was found answers a query written in its language.
+ * was read with. This is what a skill that was found is judged by (ADR-0138); what a query in
+ * another language finds a skill by is `translationSearch`.
  */
 export function saidShare(
   lexemes: readonly string[],
@@ -178,20 +200,7 @@ export function saidShare(
   }
   let best = 0;
   for (const text of said) {
-    const held = new Set<string>();
-    for (const { lexeme } of searchLexemes(
-      (text.name ?? "").slice(0, MAX_SAID_LENGTH),
-      language,
-      true,
-    )) {
-      held.add(lexeme);
-    }
-    for (const { lexeme } of searchLexemes(
-      (text.description ?? "").slice(0, MAX_SAID_LENGTH),
-      language,
-    )) {
-      held.add(lexeme);
-    }
+    const held = saidLexemes(text, language);
     best = Math.max(
       best,
       heldShare(lexemes, weights, (lexeme) => held.has(lexeme)),
@@ -300,4 +309,56 @@ export function writtenIn(
       return script === undefined || scripts.has(script);
     }) >= 0.5
   );
+}
+
+/** One translation of a skill, as a query in its language finds the skill by it. */
+export interface SaidTranslation {
+  /** The language tag the translation is declared under. */
+  readonly language: string;
+  /** Its lexemes, as `saidLexemes` reads them: asked only of a translation the query could be in. */
+  readonly lexemes: () => ReadonlySet<string>;
+}
+
+/**
+ * How a query finds a skill through its translations (ADR-0146). The words of an index are
+ * those of the language its pack is written in, so a query in another script finds by them
+ * what happens to hold a fragment of it, and not what answers it. For such a query, one that
+ * could not have been written in `language`, the language of the searched folder, this answers
+ * the function that says how much of the query's weight the translations of one skill hold: the
+ * largest share among those in a language the query could have been written in, and 0 where
+ * that is a quarter or less, which is what counts against a skill and finds none (ADR-0138).
+ * `undefined` for every other query: the words of the index are its own, and the words of a
+ * translation that are written as the original's, a product's name, would only be counted twice.
+ */
+export function translationSearch(
+  lexemes: readonly string[],
+  weights: readonly number[] | undefined,
+  language: string | undefined,
+): ((translations: readonly SaidTranslation[]) => number) | undefined {
+  if (lexemes.length === 0 || writtenIn(lexemes, weights, [language])) {
+    return undefined;
+  }
+  const could = new Map<string, boolean>();
+  const couldBeIn = (tag: string): boolean => {
+    let answer = could.get(tag);
+    if (answer === undefined) {
+      answer = writtenIn(lexemes, weights, [tag]);
+      could.set(tag, answer);
+    }
+    return answer;
+  };
+  return (translations) => {
+    let best = 0;
+    for (const translation of translations) {
+      if (!couldBeIn(translation.language)) {
+        continue;
+      }
+      const held = translation.lexemes();
+      best = Math.max(
+        best,
+        heldShare(lexemes, weights, (lexeme) => held.has(lexeme)),
+      );
+    }
+    return best > WORDS_LOOSE ? best : 0;
+  };
 }

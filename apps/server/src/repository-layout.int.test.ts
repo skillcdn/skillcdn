@@ -77,7 +77,7 @@ async function tool(client: Client, name: string, args: Record<string, unknown>)
 }
 
 describe("repository-root publication and progressive loading", () => {
-  it("searches canonical metadata and bodies while translations stay display-only", async () => {
+  it("searches canonical metadata and bodies, and a skill's translation for a query in its language alone", async () => {
     const translated = String.fromCodePoint(0xd64d, 0xbcf4, 0x20, 0xc601, 0xc0c1);
     const original = String.fromCodePoint(0xd68c, 0xc758);
     const path = "media/compose/SKILL.md";
@@ -96,17 +96,30 @@ describe("repository-root publication and progressive loading", () => {
       expect(found.error).toBe(false);
       expect(listedPaths(found.text)).toEqual([path]);
     }
-    for (const query of [translated, "presentationonlyquartz"]) {
+    // A query in Korean, of a pack read as English, finds the skill by its Korean title
+    // (ADR-0146). A word in Latin letters that only a translation holds finds nothing, in a
+    // skill's translation and in a document's front-matter alike: the words of the index are
+    // the original's, and such a query is theirs.
+    for (const [query, paths] of [
+      [translated, [path]],
+      ["presentationonlyquartz", []],
+    ] as const) {
       const found = await tool(client, "search_repo", { query, path: "media" });
       expect(found.error).toBe(false);
-      expect(found.text).toContain("No results for");
+      expect(listedPaths(found.text)).toEqual(paths);
       const params = new URLSearchParams({ query, path: "media" });
       const human = restFindSchema.parse(
         await (await h.request(`/api/v1/find${address}?${params}`)).json(),
       );
       expect(human.status).toBe("ready");
-      if (human.status === "ready") expect(human.items).toEqual([]);
+      if (human.status === "ready") {
+        expect(human.items.map((item) => (item.kind === "skill" ? item.path : undefined))).toEqual(
+          paths,
+        );
+      }
     }
+    const none = await tool(client, "search_repo", { query: "presentationonlyquartz" });
+    expect(none.text).toContain("No results for");
     expect((await load(h, address, path)).translations.ko?.title).toBe(translated);
     await client.close();
   });
