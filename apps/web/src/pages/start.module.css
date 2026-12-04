@@ -23,10 +23,14 @@
   pointer-events: none;
 }
 
+/* The large one keeps to the screen with its glow, which reaches 35% of it past its edge
+   (`.face::before` of start-faces.module.css): on a screen too narrow for the whole gap between it
+   and the question, the gap gives. The last term is the room a scrollbar may take of `100vw`. */
 .driftA {
   --drift: 4.5rem;
+  --room: calc((100vw - var(--width-prose)) / 2 - var(--drift) * 1.35 - var(--space-2));
   top: calc(-1 * var(--space-4));
-  right: calc(100% + var(--space-8));
+  right: calc(100% + min(var(--space-8), var(--room)));
 }
 
 .driftB {
