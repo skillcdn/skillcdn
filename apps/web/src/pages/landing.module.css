@@ -314,7 +314,9 @@
    planet parts from the middle across, on `transform`, since its place is on `translate` and its
    own drift on the elements inside it: how far is the middle less where it stands, in widths of
    the screen, as its place says (`.floater-heroA` and `.floater-heroB`). All of it waits, unseen,
-   while the page waits for the visitor's language (base.css). */
+   while the page waits for the visitor's language (base.css). It plays once a page load: a front
+   page come back to inside the app is given none of these classes (`useArrival` in landing.tsx)
+   and stands where it rests. */
 @media (prefers-reduced-motion: no-preference) {
   .arrive {
     --drop: max(0px, calc((100svh - var(--header-height)) / 2 - var(--hero-top) - 50%));

@@ -1,5 +1,5 @@
 import type { LandingSection, RestFeatured } from "@skillcdn/core";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { track } from "../analytics.js";
 import { api } from "../api/client.js";
 import { resourceKeys } from "../api/keys.js";
@@ -187,6 +187,29 @@ function useStepsPlay() {
   return ref;
 }
 
+/**
+ * Whether the first screen has come in since the page was loaded. Its arrival plays once a load,
+ * as the steps do: a return to the front page inside the app, from the start page say, shows the
+ * first screen where it rests.
+ */
+let arrived = false;
+
+/** Notes that the first screen has come in: the front page does once it is on the page. */
+export function noteArrival(): void {
+  arrived = true;
+}
+
+/**
+ * Whether this front page plays the arrival: the first one of a page load, which the server
+ * rendered so and the browser's first render must too. It keeps the answer for as long as it
+ * stands, since the arrival ends where the page rests.
+ */
+function useArrival(): boolean {
+  const [arrives] = useState(() => !arrived);
+  useEffect(noteArrival, []);
+  return arrives;
+}
+
 /** Where on the page a planet floats, which planet it is, and whether a moon goes round it. */
 const FLOATERS = {
   heroA: [0, "violet", true],
@@ -331,6 +354,8 @@ export function LandingPage(props: { readonly origin: string }) {
   const organizations = showcaseOrganizations(loaded);
   const shows = (section: LandingSection) => features.landingSections.includes(section);
   const stepsRef = useStepsPlay();
+  // Where the scene follows, the first screen comes in, once a page load.
+  const arrives = useArrival() && shows("agents");
 
   // The head describes the showcase the page shows: the same head the server writes.
   useEffect(() => {
@@ -342,14 +367,14 @@ export function LandingPage(props: { readonly origin: string }) {
       <PlanetShapes />
       <section className={styles.hero}>
         {/* The planets and stars of the first screen, which come in with the promise. */}
-        <div className={cx(styles.sky, shows("agents") && styles.skyArrive)}>
+        <div className={cx(styles.sky, arrives && styles.skyArrive)}>
           <Floater at="heroA" />
           <Floater at="heroB" />
           <Twinkle at="heroA" />
           <Twinkle at="heroB" />
         </div>
         {/* Where the scene follows, the promise comes in alone first and makes room for it. */}
-        <Container className={cx(shows("agents") && styles.arrive)}>
+        <Container className={cx(arrives && styles.arrive)}>
           <p className={styles.eyebrow}>{copy.eyebrow}</p>
           <h1 className={styles.title}>
             {copy.title}
@@ -364,7 +389,7 @@ export function LandingPage(props: { readonly origin: string }) {
       </section>
 
       {shows("agents") && (
-        <section id="agents" className={cx(styles.agents, styles.rise)}>
+        <section id="agents" className={cx(styles.agents, arrives && styles.rise)}>
           <div className={styles.agentsStage}>
             {/* Remounted per language, since what is typed and where lines break is measured. */}
             <AgentsStage key={language} />
