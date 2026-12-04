@@ -313,7 +313,8 @@
    (`--hero-half`), so the planets keep to it. Never upward, on a screen too short for it. A
    planet parts from the middle across, on `transform`, since its place is on `translate` and its
    own drift on the elements inside it: how far is the middle less where it stands, in widths of
-   the screen, as its place says (`.floater-heroA` and `.floater-heroB`). All of it waits, unseen,
+   the screen, from the numbers its place is set by (`--reach` and `--edge` of `.floater-heroA`
+   and `.floater-heroB`; on a narrow screen the page's own margin). All of it waits, unseen,
    while the page waits for the visitor's language (base.css). It plays once a page load: a front
    page come back to inside the app is given none of these classes (`useArrival` in landing.tsx)
    and stands where it rests. */
@@ -359,11 +360,11 @@
   }
 
   .skyArrive > .floater-heroA {
-    --part: calc(50vw - 1.75rem - max(4rem, 50vw - 33rem) - var(--size) / 2);
+    --part: calc(50vw - 1.75rem - max(var(--edge), 50vw - var(--reach)) - var(--size) / 2);
   }
 
   .skyArrive > .floater-heroB {
-    --part: calc(1.75rem + var(--size) / 2 - 30rem);
+    --part: calc(1.75rem + var(--size) / 2 - var(--reach));
   }
 
   @media (max-width: 64rem) {
@@ -1668,14 +1669,19 @@
 }
 
 /* Beside the first line of the title: at the top of the page its lift has already carried it
-   up, so it is set low enough that its orbit keeps clear of the header. */
+   up, so it is set low enough that its orbit keeps clear of the header. How far from the middle
+   of the screen a planet of the first screen stands (`--reach`), and how near the screen's edge
+   it may come (`--edge`), are said once: its place and where it parts from as the screen comes
+   in (`--part`) are both reckoned from them. */
 .floater-heroA {
   --size: 5.25rem;
   --bob: 10s;
   --sway: 16s;
   --lift: 4rem;
+  --reach: 33rem;
+  --edge: 4rem;
   top: 28%;
-  left: max(4rem, calc(50% - 33rem));
+  left: max(var(--edge), calc(50% - var(--reach)));
 }
 
 .floater-heroB {
@@ -1685,8 +1691,9 @@
   --delay: -3s;
   --halo: var(--agents-indigo-1);
   --lift: 3rem;
+  --reach: 30rem;
   top: 44%;
-  right: calc(50% - 30rem);
+  right: calc(50% - var(--reach));
 }
 
 .showcaseStage {
