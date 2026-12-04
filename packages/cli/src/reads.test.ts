@@ -98,16 +98,40 @@ describe("the reads of a directory", () => {
     expect(err).toBe("");
     expect(code).toBe(0);
     // A folder that says what it is for is a line, in the pack's words, whatever its script;
-    // a skill in a folder that says nothing of itself is a line of its own.
+    // a skill in a folder that says nothing of itself is a line of its own. How a job of one
+    // goes on is said by the lines to run, in the pack as it was given: the search with the
+    // flag that keeps it to the kind's folder, which no sentence above it names, and the load.
+    const given = shellLine([root]);
     expect(out).toBe(
       `${[
         "The pack has skills for these kinds of work (4 skills); read once, the kinds hold for the conversation:",
         "legal/: 계약서와 약관을 검토하고 위험한 조항을 찾습니다",
         "marketing/: Ad copy and launch plans for a product page",
         "engineering/release-notes/SKILL.md: Writes release notes from merged pull requests",
-        "A job of one of these kinds begins with its skill: skillcdn find finds it by two or three nouns of the job, kept to the kind's folder, and skillcdn skill loads it by the path of its SKILL.md. A job of none of them needs no search.",
+        `A job of one of these kinds begins with its skill. Find it by two or three nouns of the job, kept to the kind's folder: skillcdn find ${given} <words> --path <the kind's folder>`,
+        `Load it by the path of its SKILL.md: skillcdn skill ${given} <its path>`,
+        "A job of none of these kinds needs no search.",
       ].join("\n")}\n`,
     );
+    // The line runs as it stands with the words and the folder in their places, the folder as
+    // its line above names it, with its closing slash; and a folder typed after the words,
+    // as a reader who was not told the flag types it, is a word of the search.
+    const typed = await run(["find", root, "launch", "plans", "--path", "marketing/"]);
+    expect(typed.err).toBe("");
+    expect(typed.code).toBe(0);
+    expect(typed.out).toMatch(/^\d+ results? for "launch plans" under marketing\/ in /);
+    expect(typed.out).toContain("skill: launch (marketing/launch/SKILL.md)");
+    expect(typed.out).toBe(
+      (await run(["find", root, "launch", "plans", "--path", "marketing"])).out,
+    );
+    expect((await run(["find", root, "launch", "plans", "marketing"])).out).toMatch(
+      /^\d+ results? for "launch plans marketing" in /,
+    );
+    // Only the slash a folder is named with: a path that is no path is refused as it was.
+    expect((await run(["find", root, "launch", "--path", "marketing//"])).code).toBe(EXIT_USAGE);
+    expect((await run(["find", root, "launch", "--path", "/"])).code).toBe(EXIT_USAGE);
+    const loaded = await run(["skill", root, "marketing/launch/SKILL.md"]);
+    expect(loaded.code).toBe(0);
 
     const data = await run(["skills", root, "--kinds", "--json"]);
     expect(data.code).toBe(0);

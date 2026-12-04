@@ -133,6 +133,35 @@ describe("the kinds of work a pack has skills for (ADR-0137)", () => {
     );
   });
 
+  it("says how a job goes on by the lines to run, where its reader runs a line", () => {
+    // Whoever reads the kinds from a command was told by no schema how a search is kept to a
+    // folder: the search of a kind's folder is the line to type, and the load beside it.
+    const lines = {
+      ...WORDS,
+      searchKind: "pack find ./acme <words> --in <the kind's folder>",
+      loadFound: "pack skill ./acme <its path>",
+    };
+    expect(renderKinds(kindsOf(catalog), lines).split("\n").slice(5)).toEqual([
+      "A job of one of these kinds begins with its skill. Find it by two or three nouns of the job, kept to the kind's folder: pack find ./acme <words> --in <the kind's folder>",
+      "Load it by the path of its SKILL.md: pack skill ./acme <its path>",
+      "A job of none of these kinds needs no search.",
+    ]);
+    // Without a line of its own for the load, the word for it and where the path goes.
+    expect(
+      renderKinds(kindsOf(catalog), { ...WORDS, searchKind: lines.searchKind })
+        .split("\n")
+        .at(-2),
+    ).toBe("Load it by the path of its SKILL.md: pack skill <its path>");
+    // That a job of none of the kinds needs no search is said only where every skill is
+    // behind a line, as without the lines.
+    const beyond = renderKinds(kindsOf({ ...catalog, skillCount: 9 }), lines).split("\n");
+    expect(beyond.at(-1)).toBe("Load it by the path of its SKILL.md: pack skill ./acme <its path>");
+    // The line that loads a skill a search found changes nothing where no search is a line.
+    expect(renderKinds(kindsOf(catalog), { ...WORDS, loadFound: lines.loadFound })).toBe(
+      renderKinds(kindsOf(catalog), WORDS),
+    );
+  });
+
   it("says every kind of a pack written in a script without capitals by its first sentence", () => {
     const sentence = "계약서와 약관을 검토하고 위험한 조항을 찾습니다.";
     const groups = Array.from({ length: 8 }, (_, at) =>

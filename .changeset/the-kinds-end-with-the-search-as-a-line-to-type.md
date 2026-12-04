@@ -1,0 +1,6 @@
+---
+"@skillcdn/core": patch
+"@skillcdn/cli": patch
+---
+
+`skillcdn skills <pack> --kinds` ends with the lines a job of one of the kinds goes on with, each to type as it stands, with the pack as it was given and where it is read: `Find it by two or three nouns of the job, kept to the kind's folder: skillcdn find <pack> <words> --path <the kind's folder>`, then `Load it by the path of its SKILL.md: skillcdn skill <pack> <its path>`. It named the two commands in one sentence, which said neither the flag that keeps a search to a folder nor the pack: a folder typed after the words was searched for as a word, and the commands as printed were a usage error in a directory bound to no pack. `skillcdn find --path` takes a folder as the kinds name it, with its closing slash (`--path design/`), which was refused; so does the `find` read of `readPack`. `ToolWords` of `@skillcdn/core` takes `searchKind`, the line that searches a kind's folder, and `readPack` of `@skillcdn/cli` an option of the same name, beside `loadFound`: a program with commands of its own gives its line, with its own flag for the folder. Without it the kinds name the search and the load by their words in one sentence, as before, so a program that gives no line prints what it printed, and the text that names the tools is unchanged.

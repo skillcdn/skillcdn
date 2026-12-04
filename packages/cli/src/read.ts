@@ -110,7 +110,8 @@ export type PackRead =
     }
   /**
    * What the words find: a page, each result with what choosing needs, or with `full` everything
-   * the search knows of it (ADR-0136).
+   * the search knows of it (ADR-0136). The folder that keeps the search is taken as the kinds
+   * name one too, with its closing slash.
    */
   | {
       readonly read: "find";
@@ -178,6 +179,14 @@ export interface ReadOptions {
    * (ADR-0136). By default `<words.load> <its path>`, which names no pack. It is the line alone.
    */
   readonly loadFound?: string | undefined;
+  /**
+   * The command that searches a kind's folder, whole but for the words and the folder, which
+   * stand in it as `<words>` and `<the kind's folder>`: the kinds of work then end with it and
+   * with `loadFound`, a line each, so that their reader types the search as it stands, the flag
+   * that keeps it to the folder with it (ADR-0137). Without it the kinds name the search and
+   * the load by `words`, in one sentence that says no flag. It is the line alone.
+   */
+  readonly searchKind?: string | undefined;
   /**
    * The bytes of UTF-8 the caller prints in the same output beside the text, a line of its own
    * above or below it: the read keeps that much of the bound free, so that the whole output is
@@ -634,7 +643,19 @@ export async function readPack(
         throw notReady(state.status);
       }
       const found = kindsOf(state.catalog);
-      return { text: json ? asJson(found) : renderKinds(found, words) };
+      // How a job of a kind goes on is said by lines to run where the caller makes the one that
+      // searches a kind's folder, and the load is then a line beside it, the caller's or the
+      // one that names no pack, as after a search.
+      const searchKind = options.searchKind ?? words.searchKind;
+      const said: ToolWords =
+        searchKind === undefined
+          ? words
+          : {
+              ...words,
+              searchKind,
+              loadFound: options.loadFound ?? words.loadFound ?? `${words.load} <its path>`,
+            };
+      return { text: json ? asJson(found) : renderKinds(found, said) };
     }
     case "browse": {
       const limit = readNumber(read.limit, "limit", BROWSE_MAX_LIMIT);
@@ -677,9 +698,13 @@ export async function readPack(
         throw new ReadMisuse("Say the words to find.");
       }
       const limit = readNumber(read.limit, "limit", FIND_MAX_LIMIT);
+      // A folder is taken as the kinds name it, `marketing/`: the line they end with is typed
+      // with the folder of a kind in it, and a pack refuses a path that ends with a slash. The
+      // one slash a folder is named with and no other: what is no path is still refused.
+      const path = read.path?.replace(/(?<=[^/])\/$/, "");
       const summary = json ? undefined : await summarized();
       const ask = async (count: number | undefined): Promise<ReadyFind> => {
-        const body = await pack.find({ query, path: read.path, cursor: read.cursor, limit: count });
+        const body = await pack.find({ query, path, cursor: read.cursor, limit: count });
         if (body.status !== "ready") {
           throw notReady(body.status);
         }

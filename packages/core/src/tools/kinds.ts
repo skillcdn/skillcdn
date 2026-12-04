@@ -144,10 +144,32 @@ export interface KindsFit {
 }
 
 /**
+ * How a job of one of the kinds goes on, and that a job of none needs no search where every
+ * skill is behind a line that was said (`covered`). A reader that calls tools is named the
+ * search and the load in one sentence: the schema of the search says how it is kept to a
+ * folder. A reader that runs a line has no schema, so where its words carry the line that
+ * searches a kind's folder (`searchKind`) the search and the load are each a line to type,
+ * which ends its own line of the text and is followed by no full stop.
+ */
+function goingOn(words: ToolWords, covered: boolean): readonly string[] {
+  if (words.searchKind === undefined) {
+    return [
+      `A job of one of these kinds begins with its skill: ${words.search} finds it by two or three nouns of the job, kept to the kind's folder, and ${words.load} loads it by the path of its SKILL.md.${covered ? " A job of none of them needs no search." : ""}`,
+    ];
+  }
+  return [
+    `A job of one of these kinds begins with its skill. Find it by two or three nouns of the job, kept to the kind's folder: ${words.searchKind}`,
+    `Load it by the path of its SKILL.md: ${words.loadFound ?? `${words.load} <its path>`}`,
+    ...(covered ? ["A job of none of these kinds needs no search."] : []),
+  ];
+}
+
+/**
  * What the read of the kinds says: that these are the kinds and hold for a conversation, a
  * line a kind within `most` characters, then how a job of one of them goes on, with the reads
- * named as the reader calls them. That a job of none of them needs no search is said only where
- * every skill is behind a line that was said.
+ * named as the reader calls them, or by the lines it runs where its words carry them. That a
+ * job of none of them needs no search is said only where every skill is behind a line that was
+ * said.
  */
 export function fitKinds(
   found: PackKinds,
@@ -171,7 +193,7 @@ export function fitKinds(
       : [
           `${found.beyond} more ${found.beyond === 1 ? "skill is" : "skills are"} behind none of these lines: ${words.browse} lists every folder.`,
         ]),
-    `A job of one of these kinds begins with its skill: ${words.search} finds it by two or three nouns of the job, kept to the kind's folder, and ${words.load} loads it by the path of its SKILL.md.${left === 0 && found.beyond === 0 ? " A job of none of them needs no search." : ""}`,
+    ...goingOn(words, left === 0 && found.beyond === 0),
   ].join("\n");
   return {
     text,

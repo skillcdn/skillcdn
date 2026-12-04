@@ -74,14 +74,17 @@ describe("the reads of a pack as a library", () => {
       ],
       [["file", root, "docs/codes.md"], { read: "file", path: "docs/codes.md" }],
       [["browse", root, "docs"], { read: "browse", path: "docs" }],
+      [["skills", root, "--kinds"], { read: "kinds" }],
     ] as const) {
       // The command names a file by the line that reads it in the pack it was given, and the
-      // pack in the line that loads a skill a search found, which are the caller's to make; a
-      // program says its own line, or is given the one that names no pack (ADR-0136).
+      // pack in the line that loads a skill a search found and in the one that searches a
+      // kind's folder, which are the caller's to make; a program says its own line, or is
+      // given the one that names no pack (ADR-0136).
       const output = await readPack(pack, read, {
         words: COMMAND_WORDS,
         readFile: (path) => shellLine(["skillcdn", "file", root, path]) ?? "",
         loadFound: `${shellLine(["skillcdn", "skill", root])} <its path>`,
+        searchKind: `${shellLine(["skillcdn", "find", root])} <words> --path <the kind's folder>`,
       });
       expect(`${output.text}\n`).toBe(await printed([...args]));
     }
@@ -110,6 +113,36 @@ describe("the reads of a pack as a library", () => {
       `1. skill: ads (marketing/ads/SKILL.md); a close match by words\n   ${long}\n`,
     );
     expect(everything.text).toContain("none does: console skill <its path>, its rules first");
+    // The kinds end with the search of a kind's folder as the program's own line to type, with
+    // its own flag for the folder and whatever else it asks a search with, and with its line
+    // that loads a skill; a folder is taken as the kinds name it, with its closing slash.
+    const kinds = await readPack(
+      pack,
+      { read: "kinds" },
+      {
+        words: CONSOLE_WORDS,
+        searchKind: 'console skills --search "<words>" --path <the kind\'s folder> --limit 5',
+        loadFound: "console skill <its path>",
+      },
+    );
+    expect(kinds.text.split("\n").slice(1)).toEqual([
+      "marketing/ads/SKILL.md: Writes ad copy for a product page",
+      "A job of one of these kinds begins with its skill. Find it by two or three nouns of the job, kept to the kind's folder: console skills --search \"<words>\" --path <the kind's folder> --limit 5",
+      "Load it by the path of its SKILL.md: console skill <its path>",
+      "A job of none of these kinds needs no search.",
+    ]);
+    const inFolder = await readPack(
+      pack,
+      { read: "find", words: "ad copy", path: "marketing/" },
+      { words: CONSOLE_WORDS },
+    );
+    expect(inFolder.text).toMatch(/^1 result for "ad copy" under marketing\/ in /);
+    // Without the line the search and the load are named by their words, in one sentence, as
+    // a program that gives none has printed them.
+    const named = await readPack(pack, { read: "kinds" }, { words: CONSOLE_WORDS });
+    expect(named.text.split("\n").at(-1)).toBe(
+      "A job of one of these kinds begins with its skill: console skills --search finds it by two or three nouns of the job, kept to the kind's folder, and console skill loads it by the path of its SKILL.md. A job of none of them needs no search.",
+    );
     // Another command's words, wherever the text names a read.
     const listed = await readPack(pack, { read: "skills" }, { words: CONSOLE_WORDS });
     expect(listed.text).toContain("console skills");
