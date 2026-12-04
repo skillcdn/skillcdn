@@ -1,5 +1,13 @@
 # @skillcdn/serve
 
+## 0.6.5
+
+### Patch Changes
+
+- Updated dependencies [[`c8de508`](https://github.com/skillcdn/skillcdn/commit/c8de5085283d8cdf0b6306984152a6999166ab17), [`bb49ac0`](https://github.com/skillcdn/skillcdn/commit/bb49ac05e00ca9e259af248a0aaaff9b5c416ead), [`48cbee0`](https://github.com/skillcdn/skillcdn/commit/48cbee0bb8f14e6ebcc62ca37f71b831dbcbd63a)]:
+  - @skillcdn/core@0.6.5
+  - @skillcdn/reader@0.6.5
+
 ## 0.6.4
 
 ### Patch Changes

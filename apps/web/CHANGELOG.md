@@ -1,5 +1,25 @@
 # @skillcdn/web
 
+## 0.6.5
+
+### Patch Changes
+
+- [`e9d7172`](https://github.com/skillcdn/skillcdn/commit/e9d7172318edb888f135d4128f373104a3fd59a8) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The front page's first screen comes in once a page load: a front page come back to inside the app, from the start page say, stands where it rests instead of playing its arrival again.
+  
+  The stars and moons of the front page that still wore the sunset, mint and ocean ramps wear peach, aqua and indigo, as does the line between the planets of the social-preview card, whose two pictures are retaken. The three old ramps (`--agents-sunset-*`, `--agents-mint-*`, `--agents-ocean-*`) are gone from `tokens.css`.
+  
+  On the start page the large planet beside the question keeps inside the screen with its glow on a screen just wider than 64rem, where its left side used to be cut.
+  
+  On a phone the header's link to the start page keeps to one line. From 26rem down the language picker shows its globe alone to make the room, and keeps its name for assistive technology.
+
+- [`48cbee0`](https://github.com/skillcdn/skillcdn/commit/48cbee0bb8f14e6ebcc62ca37f71b831dbcbd63a) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A query in another language than the pack's finds a skill by its translations: where a query could not have been written in the searched folder's language, the skills whose `skillcdn.translations` hold more than a quarter of it, in a language the query could have been written in, are a list of their own, fused with the words' results and the meaning's. A Korean query of a pack written in English with Korean translations now finds the skill that does the job, with an embeddings server and without one; a query in the pack's own language is ranked as before, and nothing is indexed again. `@skillcdn/core` exports the rule (`translationSearch`, `saidLexemes`), the description of `search_repo` no longer says that translations are excluded, and the explorer's search box says what it searches now.
+
+- [`bb49ac0`](https://github.com/skillcdn/skillcdn/commit/bb49ac05e00ca9e259af248a0aaaff9b5c416ead) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The pages say why an address is not shown to a browser that names itself a crawler: a server from this release on answers such a request from what it has already read, and with `mount.not_read` where it has read nothing, which the pages now put in words in each language.
+- Updated dependencies [[`c8de508`](https://github.com/skillcdn/skillcdn/commit/c8de5085283d8cdf0b6306984152a6999166ab17), [`48cbee0`](https://github.com/skillcdn/skillcdn/commit/48cbee0bb8f14e6ebcc62ca37f71b831dbcbd63a)]:
+  - @skillcdn/core@0.6.5
+  - @skillcdn/brand@0.6.5
+  - @skillcdn/client@0.6.5
+
 ## 0.6.4
 
 ### Patch Changes
