@@ -28,7 +28,8 @@ import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "./testi
 // own and its entries a batch at a time, the bodies and vectors only it named with it and those
 // another repository names kept; a pass bounded by its number or told to stop goes on where it
 // ended at the next; an index whose removal fails is kept whole and does not stay first in line;
-// and what ADR-0086 keeps is left alone. Each test dates its snapshots unread in a month of its
+// and what ADR-0086 keeps is left alone, a ref's commit where its repository is a pack and no
+// other (ADR-0145). Each test dates its snapshots unread in a month of its
 // own, long past, and removes what was unread before the end of that month, so that the tests of
 // the file, which share a database, do not reach each other's snapshots. The listing of what is
 // kept says, by repository, what those rules hold.
@@ -49,15 +50,15 @@ const KEY: VectorKey = { model: "retention-model", dimensions: 4, sectioningVers
 
 let nextHostId = 7000;
 
-/** A repository of its own. */
-async function repository(): Promise<RepoScope> {
+/** A repository of its own, public unless said. */
+async function repository(visibility: "public" | "private" = "public"): Promise<RepoScope> {
   nextHostId += 1;
   const host: HostRepository = {
     hostRepoId: String(nextHostId),
     name: "docs",
     defaultBranch: "main",
     description: undefined,
-    visibility: "public",
+    visibility,
     owner: { hostAccountId: `7${nextHostId}`, login: `owner${nextHostId}`, kind: "organization" },
   };
   const saved = await saveRepository(
@@ -150,9 +151,16 @@ describe("removing the indexes nothing keeps", () => {
       files[`own-${n}.md`] = sha;
     }
     const going = await snapshotOf(await repository(), commitOf(1), files, unread);
-    // Another repository names one of its bodies, at the commit its default branch points at.
+    // Another repository, a pack, names one of its bodies, at the commit its default branch
+    // points at.
     const other = await repository();
-    const keeping = await snapshotOf(other, commitOf(2), { "README.md": "ret1-shared" }, unread);
+    const keeping = await snapshotOf(
+      other,
+      commitOf(2),
+      { "README.md": "ret1-shared", "SKILLCDN.md": "ret1-manifest" },
+      unread,
+      { "SKILLCDN.md": "manifest" },
+    );
     await saveCachedRef(database, other, "", commitOf(2), new Date());
     const vectors = await supportsSectionVectors(database);
     if (vectors) {
@@ -184,7 +192,7 @@ describe("removing the indexes nothing keeps", () => {
     expect(await entriesOf(going)).toBe(0);
     expect(await storedOf([...own, "ret1-twice", "ret1-shared"])).toEqual(["ret1-shared"]);
     expect((await getSnapshot(database, keeping))?.status).toBe("ready");
-    expect(await entriesOf(keeping)).toBe(1);
+    expect(await entriesOf(keeping)).toBe(2);
     if (vectors) {
       expect(await blobsWithoutVectors(database, KEY, ["ret1-own-0", "ret1-shared"])).toEqual(
         new Set(["ret1-own-0"]),
@@ -283,11 +291,18 @@ describe("removing the indexes nothing keeps", () => {
     }
   });
 
-  it("leaves alone what a ref points at or pointed at last, what is being indexed and what was read since", async () => {
+  it("leaves alone what a ref of a pack points at or pointed at last, what is being indexed and what was read since", async () => {
     const unread = new Date("2020-07-01T00:00:00Z");
+    // A pack by the skill the newer of its commits holds: any index of a repository says so.
     const repo = await repository();
     const before = await snapshotOf(repo, commitOf(31), { "README.md": "ret4-a" }, unread);
-    const pointed = await snapshotOf(repo, commitOf(32), { "README.md": "ret4-b" }, unread);
+    const pointed = await snapshotOf(
+      repo,
+      commitOf(32),
+      { "skills/a/SKILL.md": "ret4-b" },
+      unread,
+      { "skills/a/SKILL.md": "skill" },
+    );
     await saveCachedRef(database, repo, "", commitOf(31), new Date());
     // The branch moves on: the commit it was at is what answers while the new one is not ready.
     await saveCachedRef(database, repo, "", commitOf(32), new Date());
@@ -334,6 +349,69 @@ describe("removing the indexes nothing keeps", () => {
       "ret4-c",
       "ret4-d",
     ]);
+  });
+
+  it("keeps what a ref points at for a pack alone: the index of any other repository lives by being read (ADR-0145)", async () => {
+    const unread = new Date("2020-10-01T00:00:00Z");
+    const before = new Date("2020-11-01T00:00:00Z");
+    const docs = (name: string) => ({ "README.md": `ret5-${name}` });
+    /** A repository with its default branch at a commit of documents alone, or of what is said. */
+    const served = async (
+      n: number,
+      name: string,
+      more: {
+        readonly visibility?: "public" | "private";
+        readonly readAt?: Date;
+        readonly files?: Readonly<Record<string, string>>;
+        readonly kinds?: Readonly<Record<string, IndexEntry["kind"]>>;
+      } = {},
+    ) => {
+      const repo = await repository(more.visibility);
+      const owner = `owner${nextHostId}`;
+      const scope = await snapshotOf(
+        repo,
+        commitOf(n),
+        more.files ?? docs(name),
+        more.readAt ?? unread,
+        more.kinds,
+      );
+      await saveCachedRef(database, repo, "", commitOf(n), new Date());
+      return { repo, owner, scope };
+    };
+    // No pack, and nobody read it for the time; the same, read since.
+    const idle = await served(51, "idle");
+    const read = await served(52, "read", { readAt: new Date("2020-11-15T00:00:00Z") });
+    // Packs, each for a reason of its own: a manifest, a skill, not public, on the operator's list.
+    const declared = await served(53, "declared", {
+      files: { "SKILLCDN.md": "ret5-declared" },
+      kinds: { "SKILLCDN.md": "manifest" },
+    });
+    const skilled = await served(54, "skilled", {
+      files: { "skills/a/SKILL.md": "ret5-skilled" },
+      kinds: { "skills/a/SKILL.md": "skill" },
+    });
+    const secret = await served(55, "secret", { visibility: "private" });
+    const listed = await served(56, "listed");
+    const pass = (names: readonly string[]) =>
+      pruneSnapshots(database, { now: new Date(), before, limit: 50, listed: names });
+
+    // The operator's list names it as a git host would, whatever the case.
+    const first = await pass([`/gh/${listed.owner.toUpperCase()}/docs`]);
+    expect(first.failures).toEqual([]);
+    expect(await getSnapshot(database, idle.scope)).toBeUndefined();
+    expect(await storedOf(["ret5-idle"])).toEqual([]);
+    // Its ref stays remembered: the next request asks the host and reads the commit again.
+    expect((await findCachedRef(database, idle.repo, ""))?.commitSha).toBe(commitOf(51));
+    for (const kept of [read, declared, skilled, secret, listed]) {
+      expect((await getSnapshot(database, kept.scope))?.status).toBe("ready");
+    }
+
+    // Off the list, it is a repository like any other.
+    await pass([]);
+    expect(await getSnapshot(database, listed.scope)).toBeUndefined();
+    for (const kept of [read, declared, skilled, secret]) {
+      expect((await getSnapshot(database, kept.scope))?.status).toBe("ready");
+    }
   });
 });
 

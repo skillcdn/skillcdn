@@ -18,14 +18,17 @@ import { createWorker, type Worker } from "./jobs/worker.js";
 import { createFixtureHost } from "./testing/fixture-host.js";
 import { makeSnapshot } from "./testing/made-snapshot.js";
 
-// Which indexes are kept (ADR-0086), against the fixture git host: the commit a ref points at
-// and the one it pointed at last stay whatever their age; a commit a ref moved on from, and a
+// Which indexes are kept (ADR-0086, ADR-0145), against the fixture git host: the commit a ref of
+// a pack points at and the one it pointed at last stay whatever their age, and a ref of any other
+// repository keeps nothing; a commit a ref moved on from, and a
 // pinned commit, stay while they are read and go once nobody has read them for the time
 // configured, with the bodies nothing else names; an index being built is left alone; and a
 // read notes itself, at most once an hour, without the reader waiting.
 
 const DAY_MS = 86_400_000;
 const logger = pino({ level: "silent" });
+/** An operator who lists nothing. */
+const lists = { listedKeys: async (): Promise<readonly string[]> => [] };
 const noQueue: JobQueue = {
   ensureQueue: async () => {},
   send: async () => undefined,
@@ -135,6 +138,7 @@ describe("which indexes are kept", () => {
       database: testDatabase.database,
       clock: s.clock,
       retentionMs: 30 * DAY_MS,
+      lists,
       logger,
     });
     expect(kept.snapshots).toBe(0);
@@ -147,6 +151,7 @@ describe("which indexes are kept", () => {
       database: testDatabase.database,
       clock: s.clock,
       retentionMs: 30 * DAY_MS,
+      lists,
       logger,
     });
     expect(removed.snapshots).toBeGreaterThanOrEqual(1);
@@ -184,6 +189,7 @@ describe("which indexes are kept", () => {
       database: testDatabase.database,
       clock: s.clock,
       retentionMs: 30 * DAY_MS,
+      lists,
       logger,
     });
     expect(await stateOf(moving.repo, moving.commit)).toBe("ready");
@@ -197,6 +203,7 @@ describe("which indexes are kept", () => {
       database: testDatabase.database,
       clock: s.clock,
       retentionMs: 30 * DAY_MS,
+      lists,
       logger,
     });
     expect(await stateOf(moving.repo, moving.commit)).toBeUndefined();
@@ -267,6 +274,7 @@ describe("which indexes are kept", () => {
         database: testDatabase.database,
         clock,
         retentionMs: 30 * DAY_MS,
+        lists,
         logger,
         signal,
       });
@@ -287,7 +295,7 @@ describe("which indexes are kept", () => {
     const made = await makeSnapshot(testDatabase.database, {
       visibility: "public",
       served: true,
-      files: [{ path: "README.md", text: "# Four\n" }],
+      files: [{ path: "skills/four/SKILL.md", text: "# Four\n", kind: "skill" }],
     });
     const soon = new Date(Date.now() + 30 * 60_000);
     const later = new Date(Date.now() + 2 * 3_600_000);
@@ -296,12 +304,55 @@ describe("which indexes are kept", () => {
     expect(await touchSnapshot(testDatabase.database, made.scope, later, 3_600_000)).toBe(true);
     expect(await touchSnapshot(testDatabase.database, made.scope, later, 3_600_000)).toBe(false);
     expect((await getSnapshot(testDatabase.database, made.scope))?.readAt).toEqual(later);
-    // A ref points at it: it stays, however long ago it was read.
+    // A ref points at it, and it is a pack: it stays, however long ago it was read.
     await pruneSnapshots(testDatabase.database, {
       now: new Date(),
       before: new Date(Date.now() + 400 * DAY_MS),
       limit: 100,
     });
     expect((await getSnapshot(testDatabase.database, made.scope))?.status).toBe("ready");
+  });
+
+  it("keeps the commit a ref points at for a pack alone, the operator's list making one (ADR-0145)", async () => {
+    const documents = [{ path: "README.md", text: "# Six, documents alone" }];
+    // Two repositories of documents alone, each with its default branch at its commit, and a
+    // pack by its skill.
+    const plain = await makeSnapshot(testDatabase.database, {
+      visibility: "public",
+      served: true,
+      files: documents,
+    });
+    const vouched = await makeSnapshot(testDatabase.database, {
+      visibility: "public",
+      served: true,
+      files: documents,
+    });
+    const pack = await makeSnapshot(testDatabase.database, {
+      visibility: "public",
+      served: true,
+      files: [{ path: "skills/six/SKILL.md", text: "# Six, a skill", kind: "skill" }],
+    });
+    const listing = {
+      listedKeys: async () => [
+        `/gh/${vouched.repository.owner.login}/${vouched.repository.name}`.toLowerCase(),
+      ],
+    };
+    const later = { now: () => new Date(Date.now() + 400 * DAY_MS) };
+    const removed = await pruneIndexes({
+      database: testDatabase.database,
+      clock: later,
+      retentionMs: 30 * DAY_MS,
+      lists: listing,
+      logger,
+    });
+    expect(removed.failures).toEqual([]);
+    // Nobody read the repository that is no pack for the time: its index goes and its ref stays,
+    // for the next request to ask the host by.
+    expect(await getSnapshot(testDatabase.database, plain.scope)).toBeUndefined();
+    expect((await findCachedRef(testDatabase.database, plain.repo, ""))?.commitSha).toBe(
+      plain.commit,
+    );
+    expect((await getSnapshot(testDatabase.database, vouched.scope))?.status).toBe("ready");
+    expect((await getSnapshot(testDatabase.database, pack.scope))?.status).toBe("ready");
   });
 });

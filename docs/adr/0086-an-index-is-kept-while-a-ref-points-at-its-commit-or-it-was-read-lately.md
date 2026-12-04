@@ -1,6 +1,6 @@
 # ADR-0086: An index is kept while a ref points at its commit or it was read lately
 
-- Status: Accepted; in point 3, how the worker removes what nothing keeps (one transaction for a bounded number of indexes) is replaced by [ADR-0139](0139-an-index-nothing-keeps-is-removed-in-a-transaction-of-its-own-a-batch-of-entries-at-a-time.md) (each index in a transaction of its own, a batch of entries at a time, a pass bounded by its time)
+- Status: Accepted; points 1 and 5 hold for a pack alone since [ADR-0145](0145-a-ref-keeps-the-index-of-its-commit-for-a-pack-alone.md) (every index of a repository that is no pack is kept by being read); in point 3, how the worker removes what nothing keeps (one transaction for a bounded number of indexes) is replaced by [ADR-0139](0139-an-index-nothing-keeps-is-removed-in-a-transaction-of-its-own-a-batch-of-entries-at-a-time.md) (each index in a transaction of its own, a batch of entries at a time, a pass bounded by its time)
 - Date: 2026-11-11
 - Builds on point 6 of [ADR-0068](0068-a-mount-serves-the-last-indexed-commit-while-the-newest-is-not-ready.md) (whatever rule keeps indexes keeps, per ref, the last commit that has one), on [ADR-0085](0085-the-worker-indexes-a-pack-ahead-of-the-requests-for-it.md) (the worker indexes ahead of requests) and on [ADR-0039](0039-an-address-serves-only-what-is-the-repositorys-own.md) (a pinned commit).
 

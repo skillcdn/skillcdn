@@ -2,14 +2,15 @@ import { and, eq, notExists, sql } from "drizzle-orm";
 import { type Database, type Drizzle, drizzleOf } from "../client.js";
 import { accounts, blobs, indexEntries, repoRefs, repos, snapshots } from "../schema.js";
 import { rankOfRepository, tierAt } from "./ahead.js";
-import type { EmbedTier } from "./embeddings.js";
+import { EMBED_TIERS, type EmbedTier } from "./embeddings.js";
 import { PINNED_REF_PREFIX } from "./repos.js";
 import type { SnapshotScope } from "./snapshots.js";
 import { deleteUnreferencedSectionVectors } from "./vectors.js";
 
-// Which indexes are kept (ADR-0086): the index of a commit a ref of its repository points at, or
-// pointed at last, for as long as the ref is remembered; any other index, a pinned commit's and
-// a commit a ref moved on from, for a time after it was last read. What goes takes its entries
+// Which indexes are kept (ADR-0086, ADR-0145): the index of a commit a ref of its repository
+// points at, or pointed at last, for as long as the ref is remembered, where the repository is a
+// pack; any other index, a pinned commit's, a commit a ref moved on from and every index of a
+// repository that is no pack, for a time after it was last read. What goes takes its entries
 // and its embedding progress with it, and then the bodies and vectors nothing names any more.
 // How it goes (ADR-0139): each index in a transaction of its own, its entries a batch at a time,
 // so that no statement grows with how many indexes a pass removes or how large one is.
@@ -47,6 +48,11 @@ export interface PruneOptions {
   readonly before: Date;
   /** How many snapshots one pass removes at most, the longest unread first. */
   readonly limit: number;
+  /**
+   * The repositories the operator lists, `/gh/owner/repo` each: packs whatever they hold, so
+   * that their refs keep their indexes (ADR-0145). None unless said.
+   */
+  readonly listed?: readonly string[] | undefined;
   /** How many entries one statement removes: {@link PRUNE_ENTRY_BATCH} unless said. */
   readonly batch?: number | undefined;
   /** Asked before each snapshot: the pass ends there once it answers true. */
@@ -71,14 +77,18 @@ export interface PruneResult {
 }
 
 /**
- * The snapshots nothing keeps (ADR-0086): no moving ref of their repository points at their
+ * The snapshots nothing keeps (ADR-0086, ADR-0145): no moving ref of a pack points at their
  * commit or pointed at it last, nobody read them and nothing wrote them since `before`, and no
- * process is indexing them as of `now`.
+ * process is indexing them as of `now`. A pack is what the worker ranks as one (ADR-0072): a
+ * ref of any other repository keeps nothing, and its indexes live by being read.
  */
-function unkept(now: Date, before: Date) {
+function unkept(now: Date, before: Date, listed: readonly string[]) {
   const at = sql`${now.toISOString()}::timestamptz`;
   const since = sql`${before.toISOString()}::timestamptz`;
-  const kept = sql`exists (select 1 from ${repoRefs} where ${repoRefs.repoId} = ${snapshots.repoId} and ${repoRefs.ref} not like ${`${PINNED_REF_PREFIX}%`} and (${repoRefs.commitSha} = ${snapshots.commitSha} or ${repoRefs.previousCommitSha} = ${snapshots.commitSha}))`;
+  const held = sql`exists (select 1 from ${repoRefs} where ${repoRefs.repoId} = ${snapshots.repoId} and ${repoRefs.ref} not like ${`${PINNED_REF_PREFIX}%`} and (${repoRefs.commitSha} = ${snapshots.commitSha} or ${repoRefs.previousCommitSha} = ${snapshots.commitSha}))`;
+  // Asked of the repository, as the indexing ahead asks it: any index of it says what it holds.
+  const pack = sql`exists (select 1 from ${repos} inner join ${accounts} on ${accounts.id} = ${repos.accountId} where ${repos.id} = ${snapshots.repoId} and ${rankOfRepository(listed)} < ${EMBED_TIERS.indexOf("other")})`;
+  const kept = sql`(${held} and ${pack})`;
   return and(
     sql`not ${kept}`,
     sql`${snapshots.readAt} < ${since}`,
@@ -105,7 +115,7 @@ export async function pruneSnapshots(
   const going = await db
     .select({ id: snapshots.id, repoId: snapshots.repoId, commitSha: snapshots.commitSha })
     .from(snapshots)
-    .where(unkept(options.now, options.before))
+    .where(unkept(options.now, options.before, options.listed ?? []))
     .orderBy(snapshots.readAt, snapshots.id)
     .limit(Math.max(0, options.limit));
   let removed = 0;
@@ -147,7 +157,7 @@ async function removeSnapshot(
     const [row] = await tx
       .select({ repoId: snapshots.repoId, commitSha: snapshots.commitSha })
       .from(snapshots)
-      .where(and(eq(snapshots.id, id), unkept(options.now, options.before)))
+      .where(and(eq(snapshots.id, id), unkept(options.now, options.before, options.listed ?? [])))
       // Whoever claims or reads it meanwhile waits for this transaction, and finds the row gone;
       // a reader that came before sees the whole index until then.
       .for("update", { skipLocked: true });
@@ -231,7 +241,10 @@ export interface KeptRepository {
   readonly tier: EmbedTier;
   /** The indexes kept of it, whatever their state. */
   readonly snapshots: number;
-  /** Those of a commit a remembered ref points at, or pointed at last. */
+  /**
+   * Those of a commit a remembered ref points at, or pointed at last: kept whatever their age
+   * where the repository is a pack, and by being read like the rest where it is not (ADR-0145).
+   */
   readonly held: number;
   /** The index entries of those indexes: one per file of each commit that was read. */
   readonly entries: number;

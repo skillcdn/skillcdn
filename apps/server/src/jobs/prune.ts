@@ -1,11 +1,13 @@
 import type { Clock } from "@skillcdn/core";
 import { type Database, type PruneResult, pruneSnapshots } from "@skillcdn/db";
 import type { Logger } from "../logger.js";
+import type { OperatorLists } from "../operator/lists.js";
 
-// Which indexes go (ADR-0086): the index of a commit that no ref of its repository points at or
-// pointed at last, once nobody has read it for the configured time. A ref somebody asked for
-// keeps its commit and the one before it for as long as it is remembered; a pinned commit, and
-// a commit a ref moved on from, live by being read. Run hourly by the worker, each index in a
+// Which indexes go (ADR-0086, ADR-0145): the index of a commit that no ref of a pack points at
+// or pointed at last, once nobody has read it for the configured time. A ref somebody asked for
+// keeps its commit and the one before it for as long as it is remembered, where the repository
+// is a pack; a pinned commit, a commit a ref moved on from, and every commit of a repository
+// that is no pack, live by being read. Run hourly by the worker, each index in a
 // transaction of its own, for a bounded time and number at a time (ADR-0139), so that a backlog
 // drains over the hours after it is turned on, however large the indexes in it are.
 
@@ -23,6 +25,8 @@ export interface PruneDependencies {
   readonly clock: Clock;
   /** How long an index nothing points at is kept after it was last read. */
   readonly retentionMs: number;
+  /** The operator's lists: a repository listed is a pack whatever it holds (ADR-0072). */
+  readonly lists: Pick<OperatorLists, "listedKeys">;
   readonly logger: Logger;
   readonly limit?: number | undefined;
   /** Aborted when the worker stops: the pass ends after the index it is at. */
@@ -36,6 +40,7 @@ export async function pruneIndexes(deps: PruneDependencies): Promise<PruneResult
     now,
     before: new Date(started - deps.retentionMs),
     limit: deps.limit ?? PRUNE_LIMIT,
+    listed: await deps.lists.listedKeys(),
     stop: () =>
       deps.signal?.aborted === true || deps.clock.now().getTime() - started >= PRUNE_PASS_MS,
   });
