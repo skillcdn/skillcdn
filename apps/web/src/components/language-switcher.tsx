@@ -54,7 +54,7 @@ export function LanguageSwitcher() {
             <ellipse cx="12" cy="12" rx="4" ry="9" />
             <path d="M3 12h18" />
           </svg>
-          {LANGUAGE_INFO[language].label}
+          <span className={styles.label}>{LANGUAGE_INFO[language].label}</span>
           <svg
             className={styles.caret}
             viewBox="0 0 16 16"

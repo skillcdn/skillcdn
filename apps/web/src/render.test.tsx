@@ -33,6 +33,7 @@ import {
   TEMPLATE_MARKERS,
 } from "./entry-server.js";
 import { messagesFor } from "./i18n/index.js";
+import { LANGUAGE_INFO } from "./i18n/languages.js";
 import { START_STEPS } from "./router.js";
 import { defaultShowcase } from "./showcase.js";
 import {
@@ -604,6 +605,19 @@ describe("prerendered pages", () => {
     const english = renderPage("/", "en").body;
     expect(english).toContain('href="/explore"');
     expect(english).not.toContain('href="/explore?lang=');
+  });
+
+  it("name the language list for whoever does not see it, where its globe may stand alone", () => {
+    // On a narrow phone the header shows the globe without the language's name
+    // (language-switcher.module.css): the name is an element of its own, which is what is
+    // hidden there, and the control keeps the name its summary carries.
+    for (const language of LANGUAGES) {
+      const name = `${messagesFor(language).language.label}: ${LANGUAGE_INFO[language].label}`;
+      const shown = `<span class="[^"]+">${LANGUAGE_INFO[language].label}</span>`;
+      expect(renderPage("/", language).body).toMatch(
+        new RegExp(`<summary aria-label="${name}">(?:(?!</summary>).)*${shown}`),
+      );
+    }
   });
 
   it("keep their links clean in a visitor's own language and in a forced one alike", () => {

@@ -273,6 +273,13 @@
     gap: var(--space-3);
   }
 
+  /* The one link the header keeps here stays on one line: where the bar is short of room the
+     language picker gives its name up (language-switcher.module.css), and the link never breaks
+     in two. */
+  .nav a {
+    white-space: nowrap;
+  }
+
   /* Links that leave the site are in the footer as well; the header keeps what navigates it. */
   .nav a:not(:first-child) {
     display: none;

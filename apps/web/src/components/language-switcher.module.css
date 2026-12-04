@@ -85,3 +85,17 @@
     padding-inline: var(--space-2) calc(var(--space-2) - var(--language-pad-trim));
   }
 }
+/* On a narrow phone the header has no room for the language's name beside the way to the start
+   page, so the globe stands alone, a square to press. The control keeps its name, which the
+   summary carries for whoever does not see it. */
+@media (max-width: 26rem) {
+  .picker summary {
+    justify-content: center;
+    width: var(--control-size);
+    padding-inline: 0;
+  }
+  .label,
+  .caret {
+    display: none;
+  }
+}
