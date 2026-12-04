@@ -969,7 +969,9 @@ export class Reader<M extends MountContext = MountContext> {
    * The sections of a mount nearest in meaning to a query (ADR-0064), where the index keeps the
    * vectors of its sections and an embedder is at hand: `attempted` says whether it was asked,
    * and `nearest` is undefined when the embedder, or the store, did not answer, which is the
-   * words' moment to answer alone. Nothing here throws: the layer is one a search does without.
+   * words' moment to answer alone. `vector` is the query as the embedder read it, where the
+   * index answered: what a skill the sections say nothing of is asked for by (`#nearestUnder`).
+   * Nothing here throws: the layer is one a search does without.
    */
   async #meaningOf(
     index: ReadableIndex,
@@ -978,6 +980,7 @@ export class Reader<M extends MountContext = MountContext> {
   ): Promise<{
     readonly attempted: boolean;
     readonly nearest: readonly MeaningMatch[] | undefined;
+    readonly vector?: Float32Array | undefined;
   }> {
     const meaning = this.#dependencies.meaning;
     const search = index.store.searchByMeaning;
@@ -996,9 +999,34 @@ export class Reader<M extends MountContext = MountContext> {
         vector,
         meaning.sectionCandidates ?? MEANING_SECTION_CANDIDATES,
       );
-      return { attempted: true, nearest };
+      return { attempted: true, nearest, vector };
     } catch {
       return { attempted: true, nearest: undefined };
+    }
+  }
+
+  /**
+   * The sections under one skill's folder nearest in meaning to a query already embedded
+   * (ADR-0147): what the meaning says of a skill that stands on a page and is not among the
+   * sections the index answered for the mount, which are the nearest of everything in it.
+   * None where the store does not answer: the skill is then judged without the meaning, as it
+   * was.
+   */
+  async #nearestUnder(
+    index: ReadableIndex,
+    directory: RepoPath,
+    vector: Float32Array,
+  ): Promise<readonly MeaningMatch[]> {
+    try {
+      return (
+        (await index.store.searchByMeaning?.(
+          directory,
+          vector,
+          this.#dependencies.meaning?.sectionCandidates ?? MEANING_SECTION_CANDIDATES,
+        )) ?? []
+      );
+    } catch {
+      return [];
     }
   }
 
@@ -1977,10 +2005,38 @@ export class Reader<M extends MountContext = MountContext> {
       // How each of them matches the query (ADR-0138): by the similarity of the nearest section
       // of a document, or of a skill and its files, beside its words and the reranker's score.
       const nearest = new Map<string, number>();
-      for (const near of meaning.nearest ?? []) {
-        const owner = getEntry(entries, near.path)?.skillDir;
-        for (const key of owner === undefined ? [near.path] : [near.path, owner]) {
-          nearest.set(key, Math.max(nearest.get(key) ?? near.similarity, near.similarity));
+      const near = (matches: readonly MeaningMatch[]): void => {
+        for (const match of matches) {
+          const owner = getEntry(entries, match.path)?.skillDir;
+          for (const key of owner === undefined ? [match.path] : [match.path, owner]) {
+            nearest.set(key, Math.max(nearest.get(key) ?? match.similarity, match.similarity));
+          }
+        }
+      };
+      near(meaning.nearest ?? []);
+      // A skill of the page that is not among those sections is asked for under its own folder
+      // (ADR-0147): the sections the index answered are the nearest of the whole mount, and a
+      // skill the words or a translation found beside them would stand on the page with nothing
+      // said of how near it is, which keeps the page from saying that no skill matches. Asked
+      // only where the meaning can judge, a bound of the model's scale being said, and not
+      // while the index is still being embedded, when a skill may have only some of its vectors.
+      const scales = this.#dependencies.meaning?.scales;
+      const vector = meaning.vector;
+      if (
+        vector !== undefined &&
+        (scales?.near !== undefined || scales?.far !== undefined) &&
+        progress?.status !== "in_progress"
+      ) {
+        const unsaid = new Set<RepoPath>();
+        for (const { item } of detailed.slice(offset, offset + limit)) {
+          if (item.kind === "skill" && !nearest.has(item.directory)) {
+            unsaid.add(item.directory);
+          }
+        }
+        for (const matches of await Promise.all(
+          [...unsaid].map((directory) => this.#nearestUnder(index, directory, vector)),
+        )) {
+          near(matches);
         }
       }
       // Where the words alone searched, a query that could not have been written in the

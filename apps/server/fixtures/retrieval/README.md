@@ -185,6 +185,16 @@ A query in another language than the pack's finds a skill by its translations as
 | words and meaning, as it was | 20 | 34 | 37 | 22 | 22 | 22 |
 | words and meaning, with the translations | 31 | 38 | 38 | 22 | 22 | 22 |
 
-The first set and the second answer as they did, since their documents carry no translations: 57 of 60 and 121 of 180 answering documents first by words and meaning, before and after. What the pages say of their results is the same where the meaning is searched; by words alone, 26 pages of the 38 Korean queries hold a close match where 12 did.
+The first set and the second answer as they did, since their documents carry no translations: 57 of 60 and 121 of 180 answering documents first by words and meaning, before and after. By words alone, 26 pages of the 38 Korean queries hold a close match where 12 did.
+
+Where the meaning is searched, the translations put skills on the pages of which the search said nothing, neither that they match nor that they do not: found by a translation that holds a quarter to two thirds of the query, and with no section among the forty the index answered. A page says that no skill matches only where every skill of it is loose, so fewer pages said it. A skill of a page that is not among those sections is therefore asked for under its own folder and judged by the meaning as every result is ([ADR-0147](../../../../docs/adr/0147-a-skill-of-a-page-that-the-nearest-sections-leave-out-is-asked-for-under-its-own-folder.md)). The same pack and queries, with near from 0.60 and far under 0.45: the first pages told that no skill matches, either sentence counted, and the skills of the 65 Korean pages of which nothing is said.
+
+| Configuration | Korean, a skill does the job (38): told so | Korean, none does (27): told so | skills nothing is said of | English, none does (25): told so |
+|---|---|---|---|---|
+| words and meaning, as it was | 2 | 18 | 42 | 16 |
+| with the translations | 0 | 13 | 103 | 16 |
+| with the translations, a skill asked for under its own folder | 1 | 16 | 77 | 16 |
+
+The pages hold the same results in the same order, and no skill that does the job of a query became loose. The two Korean pages that are not told so again each hold a skill between the two bounds, found by one common word of the query.
 
 Everything here is invented: neither pack describes a real product, company, institute, force, unit or person.

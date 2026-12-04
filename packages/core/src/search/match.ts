@@ -28,7 +28,10 @@ export interface FindMatch {
    * holds the most of them.
    */
   readonly words?: number | undefined;
-  /** The cosine similarity of the result's nearest section to the query, where the meaning found it. */
+  /**
+   * The cosine similarity of the result's nearest section to the query, where the meaning found
+   * it or, for a skill of the page, was asked for it under the skill's own folder (ADR-0147).
+   */
   readonly similarity?: number | undefined;
   /** What the reranker scored the result, in the reranker's own scale, where it scored it. */
   readonly relevance?: number | undefined;

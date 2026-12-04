@@ -1,6 +1,6 @@
 # ADR-0146: A query in another language than the pack's finds a skill by its translations
 
-- Status: Accepted
+- Status: Accepted; where it says that the pages say the same of how their results match, fewer of them said that no skill matches, which [ADR-0147](0147-a-skill-of-a-page-that-the-nearest-sections-leave-out-is-asked-for-under-its-own-folder.md) measured and mended
 - Date: 2026-12-04
 - Builds on [ADR-0063](0063-packs-of-documents-are-served-to-agents-through-structure-words-and-meaning.md) (words and meaning, fused by rank), [ADR-0069](0069-a-word-of-a-query-weighs-by-its-rarity-among-the-entries-searched.md) (a word weighs by its rarity), [ADR-0095](0095-a-skill-is-boosted-over-a-document-once-where-the-results-are-put-in-one-order.md) (a skill is boosted once) and [ADR-0138](0138-a-search-says-which-of-its-results-match-closely-and-says-so-when-none-does.md) (a skill is judged by its name and description, a translation among them, and what a query could have been written in). Changes [ADR-0018](0018-skillcdn-fields-in-skill-md-under-one-key.md), point 3, and ADR-0138 where they say that a translation finds nothing: inside a pack it finds a skill for a query in its language.
 
