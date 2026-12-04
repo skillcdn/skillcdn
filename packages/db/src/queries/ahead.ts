@@ -11,7 +11,7 @@ import { PINNED_REF_PREFIX } from "./repos.js";
 // refs somebody asked for are remembered, so nothing here names a repository no request ever did.
 
 /** The place of a tier in {@link EMBED_TIERS}, as the rank computed in SQL names it. */
-const tierAt = (rank: number): EmbedTier => EMBED_TIERS[Number(rank)] ?? "other";
+export const tierAt = (rank: number): EmbedTier => EMBED_TIERS[Number(rank)] ?? "other";
 const OTHER = EMBED_TIERS.indexOf("other");
 const LISTED = EMBED_TIERS.indexOf("listed");
 
@@ -22,7 +22,7 @@ const LISTED = EMBED_TIERS.indexOf("listed");
  * skill; the rest. Any index of the repository says what it holds: a repository is a pack or it
  * is not, whichever commit was read.
  */
-function rankOfRepository(listed: readonly string[]): SQL<number> {
+export function rankOfRepository(listed: readonly string[]): SQL<number> {
   const keys = sql.param(listed.map((key) => key.toLowerCase()));
   const key = sql`lower('/' || ${repos.host} || '/' || ${accounts.login} || '/' || ${repos.name})`;
   const holds = (kind: "manifest" | "skill") =>

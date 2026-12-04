@@ -260,6 +260,32 @@ describe("the admin API", () => {
     await h.snapshots.idle();
     expect((await h.request(`/api/v1/mounts/gh/acme/single-skill@${commit}`)).status).toBe(200);
 
+    // What the deployment keeps of it, as the operator reads it: one index, of a pinned commit,
+    // which no ref that moves holds.
+    const kept = async () => {
+      const listing = await h.request("/admin/v1/indexes/repositories?limit=500", {
+        headers: authorized,
+      });
+      expect(listing.status).toBe(200);
+      const { items } = (await listing.json()) as { items: Record<string, unknown>[] };
+      return items.find((item) => item.address === "/gh/acme/single-skill");
+    };
+    const item = await kept();
+    expect(item).toMatchObject({
+      address: "/gh/acme/single-skill",
+      visibility: "public",
+      tier: "skills",
+      snapshots: 1,
+      held: 0,
+      refs: 0,
+    });
+    expect(item?.entries).toBeGreaterThan(0);
+    expect(Date.parse(String(item?.lastReadAt))).not.toBeNaN();
+    expect(
+      (await h.request("/admin/v1/indexes/repositories?limit=0", { headers: authorized })).status,
+    ).toBe(400);
+    expect((await h.request("/admin/v1/indexes/repositories")).status).toBe(401);
+
     const unknown = await h.request("/admin/v1/purge/gh/acme/never-seen", {
       method: "POST",
       headers: authorized,
@@ -271,6 +297,7 @@ describe("the admin API", () => {
     });
     expect(purged.status).toBe(200);
     expect(await purged.json()).toMatchObject({ snapshots: 1 });
+    expect(await kept()).toBeUndefined();
     // The next request indexes the repository again, unless it is blocked as well.
     await h.lists.add("blocked", "/gh/acme/single-skill");
     expect((await h.request(`/api/v1/mounts/gh/acme/single-skill@${commit}`)).status).toBe(404);

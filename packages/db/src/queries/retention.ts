@@ -1,6 +1,8 @@
 import { and, eq, notExists, sql } from "drizzle-orm";
 import { type Database, type Drizzle, drizzleOf } from "../client.js";
-import { blobs, indexEntries, repoRefs, snapshots } from "../schema.js";
+import { accounts, blobs, indexEntries, repoRefs, repos, snapshots } from "../schema.js";
+import { rankOfRepository, tierAt } from "./ahead.js";
+import type { EmbedTier } from "./embeddings.js";
 import { PINNED_REF_PREFIX } from "./repos.js";
 import type { SnapshotScope } from "./snapshots.js";
 import { deleteUnreferencedSectionVectors } from "./vectors.js";
@@ -216,4 +218,67 @@ async function removeSnapshot(
       );
     return { entries, blobs: removed };
   });
+}
+
+/** What a deployment keeps of one repository: its indexes, what holds them and what they weigh. */
+export interface KeptRepository {
+  readonly host: string;
+  /** The account's login, as the host spells it. */
+  readonly owner: string;
+  readonly name: string;
+  readonly visibility: "public" | "private";
+  /** The rank of the repository as the worker ranks it (ADR-0072): `other` is no pack. */
+  readonly tier: EmbedTier;
+  /** The indexes kept of it, whatever their state. */
+  readonly snapshots: number;
+  /** Those of a commit a remembered ref points at, or pointed at last. */
+  readonly held: number;
+  /** The index entries of those indexes: one per file of each commit that was read. */
+  readonly entries: number;
+  /** The bytes of the bodies they index, counted for each index that names a body. */
+  readonly bytes: number;
+  /** The moving refs remembered of it. */
+  readonly refs: number;
+  /** When one of its indexes was last read, as a read notes it. */
+  readonly lastReadAt: Date;
+}
+
+/**
+ * The repositories a deployment keeps indexes of, the most index entries first, at most `limit`:
+ * what the operator reads of where the indexes went and what keeps them (ADR-0086). `listed`
+ * holds the repositories the operator lists, `/gh/owner/repo` each, which rank first.
+ */
+export async function listKeptRepositories(
+  database: Database,
+  options: { readonly listed: readonly string[]; readonly limit: number },
+): Promise<KeptRepository[]> {
+  const moving = sql`${repoRefs.repoId} = ${repos.id} and ${repoRefs.ref} not like ${`${PINNED_REF_PREFIX}%`}`;
+  const held = sql`exists (select 1 from ${repoRefs} where ${moving} and (${repoRefs.commitSha} = ${snapshots.commitSha} or ${repoRefs.previousCommitSha} = ${snapshots.commitSha}))`;
+  const rows = await drizzleOf(database)
+    .select({
+      host: repos.host,
+      owner: accounts.login,
+      name: repos.name,
+      visibility: repos.visibility,
+      rank: rankOfRepository(options.listed),
+      snapshots: sql<number>`count(*)::integer`,
+      held: sql<number>`(count(*) filter (where ${held}))::integer`,
+      entries: sql<string>`coalesce(sum(${snapshots.fileCount}), 0)`,
+      bytes: sql<string>`coalesce(sum(${snapshots.indexedBytes}), 0)`,
+      refs: sql<number>`(select count(*) from ${repoRefs} where ${moving})::integer`,
+      lastReadAt: sql<Date>`max(${snapshots.readAt})`,
+    })
+    .from(snapshots)
+    .innerJoin(repos, eq(repos.id, snapshots.repoId))
+    .innerJoin(accounts, eq(accounts.id, repos.accountId))
+    .groupBy(repos.id, repos.host, accounts.login, repos.name, repos.visibility)
+    .orderBy(sql`sum(${snapshots.fileCount}) desc`, repos.host, accounts.login, repos.name)
+    .limit(Math.max(0, options.limit));
+  return rows.map(({ rank, ...row }) => ({
+    ...row,
+    tier: tierAt(rank),
+    entries: Number(row.entries),
+    bytes: Number(row.bytes),
+    lastReadAt: new Date(row.lastReadAt),
+  }));
 }

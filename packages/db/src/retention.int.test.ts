@@ -10,6 +10,7 @@ import {
   ensureSnapshot,
   findCachedRef,
   getSnapshot,
+  listKeptRepositories,
   pruneSnapshots,
   type RepoScope,
   type SnapshotScope,
@@ -29,7 +30,8 @@ import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "./testi
 // ended at the next; an index whose removal fails is kept whole and does not stay first in line;
 // and what ADR-0086 keeps is left alone. Each test dates its snapshots unread in a month of its
 // own, long past, and removes what was unread before the end of that month, so that the tests of
-// the file, which share a database, do not reach each other's snapshots.
+// the file, which share a database, do not reach each other's snapshots. The listing of what is
+// kept says, by repository, what those rules hold.
 
 let testDatabase: TestDatabase;
 let database: Database;
@@ -69,13 +71,15 @@ async function repository(): Promise<RepoScope> {
 
 /**
  * A ready snapshot of a commit of the repository, with a body of its own text at each path, the
- * bodies stored; nobody read it or wrote it since `unreadSince`.
+ * bodies stored; nobody read it or wrote it since `unreadSince`. A path is a document unless
+ * `kinds` says what else it is.
  */
 async function snapshotOf(
   repo: RepoScope,
   commit: string,
   files: Readonly<Record<string, string>>,
   unreadSince: Date,
+  kinds: Readonly<Record<string, IndexEntry["kind"]>> = {},
 ): Promise<SnapshotScope> {
   const now = new Date();
   const snapshot = await ensureSnapshot(database, repo, commit, 1, now);
@@ -87,7 +91,7 @@ async function snapshotOf(
     await store.write(blobSha, new TextEncoder().encode(`# ${blobSha}\n`));
     entries.push({
       path,
-      kind: "markdown",
+      kind: kinds[path] ?? "markdown",
       size: 10,
       blobSha,
       skillDir: undefined,
@@ -330,5 +334,73 @@ describe("removing the indexes nothing keeps", () => {
       "ret4-c",
       "ret4-d",
     ]);
+  });
+});
+
+describe("the repositories a deployment keeps indexes of", () => {
+  it("lists each with its indexes, those a ref holds, their entries and its rank, the most entries first", async () => {
+    const unread = new Date("2020-09-01T00:00:00Z");
+    const files = (name: string) => ({
+      "README.md": `${name}-readme`,
+      "docs/a.md": `${name}-a`,
+      "docs/b.md": `${name}-b`,
+    });
+    // No pack: three commits read, two of them where its default branch is and was, and a
+    // second branch at the same commit; the pinned commit's ref is not one that moves.
+    const plain = await repository();
+    const plainOwner = `owner${nextHostId}`;
+    await snapshotOf(plain, commitOf(41), files("kept1"), unread);
+    await snapshotOf(plain, commitOf(42), files("kept2"), new Date("2020-09-03T00:00:00Z"));
+    await snapshotOf(plain, commitOf(43), files("kept3"), unread);
+    await saveCachedRef(database, plain, "", commitOf(41), new Date());
+    await saveCachedRef(database, plain, "", commitOf(42), new Date());
+    await saveCachedRef(database, plain, "next", commitOf(42), new Date());
+    await saveCachedRef(database, plain, `commit:${commitOf(43)}`, commitOf(43), new Date());
+    // A pack by its skill, one by its manifest, and a repository the operator lists.
+    const skilled = await repository();
+    const skilledOwner = `owner${nextHostId}`;
+    await snapshotOf(skilled, commitOf(44), { "skills/a/SKILL.md": "kept4" }, unread, {
+      "skills/a/SKILL.md": "skill",
+    });
+    const declared = await repository();
+    const declaredOwner = `owner${nextHostId}`;
+    await snapshotOf(declared, commitOf(45), { "SKILLCDN.md": "kept5" }, unread, {
+      "SKILLCDN.md": "manifest",
+    });
+    const listed = await repository();
+    const listedOwner = `owner${nextHostId}`;
+    await snapshotOf(listed, commitOf(46), { "README.md": "kept6" }, unread);
+
+    const rows = await listKeptRepositories(database, {
+      listed: [`/gh/${listedOwner.toUpperCase()}/docs`],
+      limit: 500,
+    });
+    const at = (owner: string) => rows.findIndex((row) => row.owner === owner);
+
+    expect(rows[at(plainOwner)]).toEqual({
+      host: "gh",
+      owner: plainOwner,
+      name: "docs",
+      visibility: "public",
+      tier: "other",
+      snapshots: 3,
+      held: 2,
+      entries: 9,
+      bytes: 0,
+      refs: 2,
+      lastReadAt: new Date("2020-09-03T00:00:00Z"),
+    });
+    expect(rows[at(skilledOwner)]).toMatchObject({
+      tier: "skills",
+      snapshots: 1,
+      held: 0,
+      refs: 0,
+    });
+    expect(rows[at(declaredOwner)]).toMatchObject({ tier: "declared", entries: 1 });
+    expect(rows[at(listedOwner)]).toMatchObject({ tier: "listed", entries: 1 });
+    expect(at(plainOwner)).toBeLessThan(at(skilledOwner));
+    // Cut at its limit, the most entries first.
+    const [first] = await listKeptRepositories(database, { listed: [], limit: 1 });
+    expect(first?.entries).toBe(Math.max(...rows.map((row) => row.entries)));
   });
 });

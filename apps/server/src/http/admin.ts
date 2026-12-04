@@ -1,6 +1,13 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { LOCAL_HOST_KEY, MAX_MEDIA_BYTES, parseAddress, ROOT_PATH } from "@skillcdn/core";
 import {
+  formatAddress,
+  LOCAL_HOST_KEY,
+  MAX_MEDIA_BYTES,
+  parseAddress,
+  ROOT_PATH,
+} from "@skillcdn/core";
+import {
+  type KeptRepository,
   OPERATOR_LIST_KINDS,
   type OperatorListKind,
   type PackTokenRecord,
@@ -48,6 +55,8 @@ export interface AdminDependencies {
   readonly usage: UsageReads;
   /** The search by meaning: its state, where the embedding went, what it took, and what the operator asks of it (ADR-0064). */
   readonly embeddings: EmbeddingReads;
+  /** The repositories the deployment keeps indexes of, the most index entries first (ADR-0086). */
+  readonly indexes: (limit: number) => Promise<KeptRepository[]>;
   /** The tokens of the directory's packs, where the deployment reads them with a token only. */
   readonly packTokens?: PackTokens | undefined;
   readonly logger: Logger;
@@ -617,6 +626,28 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
       ...item,
       lastEmbeddedAt: item.lastEmbeddedAt.toISOString(),
     }));
+    return c.json({ items });
+  });
+
+  // Where the indexes went and what keeps them: the table that grows with what is read, said by
+  // repository, so that an operator need not read it out of the database's own logs.
+  app.get(`${ADMIN_PREFIX}/indexes/repositories`, async (c) => {
+    const limit = repositoriesLimit.safeParse(c.req.query("limit"));
+    if (!limit.success) {
+      return c.json(
+        errorBody("usage.invalid_limit", `limit is a number from 1 to ${MAX_REPOSITORIES}.`),
+        400,
+      );
+    }
+    const items = (await dependencies.indexes(limit.data)).map((item) => {
+      const written = `/${item.host}/${item.owner}/${item.name}`;
+      const parsed = parseAddress(written);
+      return {
+        address: parsed.ok ? formatAddress(parsed.value) : written,
+        ...item,
+        lastReadAt: item.lastReadAt.toISOString(),
+      };
+    });
     return c.json({ items });
   });
 

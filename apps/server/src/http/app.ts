@@ -45,7 +45,13 @@ import {
   searchTermOfPath,
   skillOutcome,
 } from "@skillcdn/core";
-import { type Database, getSchemaStatus, isStatementTimeout, type UserRecord } from "@skillcdn/db";
+import {
+  type Database,
+  getSchemaStatus,
+  isStatementTimeout,
+  listKeptRepositories,
+  type UserRecord,
+} from "@skillcdn/db";
 import { type Reader, ReaderInputError } from "@skillcdn/reader";
 import { createHubServer, SURFACE_TTL_MS } from "@skillcdn/serve";
 import { type Context, Hono } from "hono";
@@ -749,6 +755,8 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       purge: purgeByAddress(database),
       usage: new UsageReads({ database, clock: dependencies.tools.clock }),
       embeddings: dependencies.admin.embeddings,
+      indexes: async (limit) =>
+        listKeptRepositories(database, { listed: await dependencies.lists.listedKeys(), limit }),
       packTokens: dependencies.packTokens,
       logger,
     });
