@@ -11,7 +11,7 @@ import {
 } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
 import { EXIT_MISSING, EXIT_UNREADABLE, EXIT_USAGE, FILE_PAGE_CHARS, runCli } from "./cli.js";
-import { shellLine } from "./read.js";
+import { shellLine } from "./line.js";
 
 /** What a host counts of an output: its bytes of UTF-8. The command prints a line end after a read. */
 const bytesOf = (out: string): number => Buffer.byteLength(out.trimEnd(), "utf8");

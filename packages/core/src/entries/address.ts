@@ -1,5 +1,6 @@
-// `@skillcdn/core/address` (ADR-0140): the address scheme alone, for a program that starts often
-// and reads addresses, a command run once per step of an agent. It loads neither zod nor yaml,
+// `@skillcdn/core/address` (ADR-0140): the address scheme alone, with the check of the characters
+// it refuses in a name (ADR-0142), for a program that starts often and reads addresses, a
+// command run once per step of an agent. It loads neither zod nor yaml,
 // which are most of what importing `@skillcdn/core` costs. Every name here is also exported by
 // the main entry point, from the same module, so a value from either is the same value.
 
@@ -46,3 +47,5 @@ export {
   type SkillUriAddress,
   skillUriPrefix,
 } from "../skill-uri.js";
+// What no part of an address may hold: a control character, or one that does not show.
+export { hasForbiddenCodePoint } from "../text-safety.js";

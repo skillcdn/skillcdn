@@ -25,6 +25,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./line": {
+      "types": "./dist/line.d.ts",
+      "default": "./dist/line.js"
     }
   },
   "types": "./dist/index.d.ts",

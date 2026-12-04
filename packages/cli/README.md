@@ -117,7 +117,8 @@ A program with commands of its own that reads packs at a deployment prints them 
 What such a program brings is its pack, the names of its commands (`words`), the command line that reads on from a cursor (`nextPart`), the one that lists a folder (`browseFolder`) and the one that reads a file (`readFile`); what a read says, how long it may be and where it ends are this package's. It prints the text as it is and adds nothing to it: a read is made to fit what a host shows of one output with the text it says, and a sentence added after it may pass that bound, or say again or otherwise what the read already says ([ADR-0124](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0124-what-reaches-an-agent-is-bounded-in-bytes-on-either-route-and-a-part-says-what-a-page-says.md)). Where it acts on a read, as a program, it reads `next`, never the text.
 
 ```ts
-import { openDeployment, readPack, shellLine, PackError, ReadMisuse, wroteLine } from "@skillcdn/cli";
+import { openDeployment, readPack, PackError, ReadMisuse, wroteLine } from "@skillcdn/cli";
+import { lineWithout, readOnWithoutLine, shellLine } from "@skillcdn/cli/line";
 import { parseAddress } from "@skillcdn/core";
 
 const address = parseAddress("/gh/acme/skills");
@@ -135,14 +136,16 @@ const part = await readPack(pack, { read: "skill", path: "marketing/ads/SKILL.md
   words,
   nextPart: (cursor) =>
     shellLine(["my", "skill", "marketing/ads/SKILL.md", "--cursor", cursor]) ??
-    `my skill marketing/ads/SKILL.md with --cursor ${JSON.stringify(cursor)}, quoted for your shell`,
+    readOnWithoutLine(cursor),
   browseFolder: (path) =>
-    shellLine(["my", "skills", path]) ?? "my skills with this skill's folder, quoted for your shell",
+    shellLine(["my", "skills", path]) ?? lineWithout("my skills", "this skill's folder,"),
   readFile: (path) =>
-    shellLine(["my", "skill", "--file", path]) ?? "my skill --file with this file, quoted for your shell",
+    shellLine(["my", "skill", "--file", path]) ?? lineWithout("my skill --file", "this file,"),
 });
 console.log(part.text);
 ```
+
+The package has two entry points. `@skillcdn/cli` is everything in the table below. `@skillcdn/cli/line` is the line alone, `shellLine` with `readOnWithoutLine` and `lineWithout`, for a command that starts often and prints a line to run without reading a pack: it loads the address scheme of `@skillcdn/core` and nothing else, where the main entry point loads the reads with zod and yaml ([ADR-0142](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0142-the-line-an-agent-is-given-to-run-has-an-entry-point-of-its-own.md)). A name it exports is the same value the main one exports.
 
 The entry points, and what each is for. The table names what you start from, not every export: the constants, helpers and types beside them are in the declarations the package ships, with the doc comments they carry, which an editor shows.
 
@@ -151,6 +154,7 @@ The entry points, and what each is for. The table names what you start from, not
 | `readPack(pack, read, options)` | One read, as the command prints it, within `COMMAND_OUTPUT_MAX_BYTES` of `@skillcdn/core`: `skills` (the skills, and the documents outside them counted; in pages where `nextPart` says how to read on, else whole), `browse` and `find` (a page, which ends with the line `nextPart` makes where it goes on, else names its cursor), `skill` (in parts, each saying how many pages follow it and ending with the line `nextPart` makes, the last saying that the skill is complete), `file` (`FILE_PAGE_CHARS` ended at a line unless a limit is given, and fewer where they do not fit), `rows` and `code`, and `kinds` (the kinds of work the pack has skills for, as `skillcdn skills --kinds` prints them, in your words; with `json` the kinds as data). It answers `{ text }`, `next` where the read goes on (the `cursor` of the next part or page, with `pagesLeft` for a skill, or the `offset` of a file), and for the data reads `holds` as well, what the text holds, for `wroteLine` when you write it to a file. `room` keeps as many bytes of the bound free for what you print beside the text. Print the text as it is: it says in your words what to read next, and when a skill is complete ([ADR-0124](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0124-what-reaches-an-agent-is-bounded-in-bytes-on-either-route-and-a-part-says-what-a-page-says.md)). `json` gives the REST API's JSON instead. `words` names the reads in the text, `COMMAND_WORDS` by default, and may name what the next read of a long skill is called (`piece`, "part" by default). `browseFolder` makes the line that lists a folder, which a skill names for its own files where it does not list them all or resolve every link: `<words.browse> <path>` by default, which names no pack. `readFile` makes the line that reads a file: what a client is told on connect names the page to start from, the overview and the manifest by it, a folder its overview, and a skill its own source; without it they are named by `<words.read> <path>`, which names no pack. `loadFound` is the line that loads a skill a search found, with `<its path>` where the path goes, which the first page of a `find` that found a skill says once as the next step: `<words.load> <its path>` by default; `full: true` of the `find` read prints everything the search knows of a result, as `--full` does ([ADR-0136](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0136-a-search-says-of-a-result-what-choosing-needs-and-the-next-step-once.md)). The mount is asked for once by a read that prints the pack and its commit, and not at all by `rows`, `code` and the reads with `json`; a pack that pages a skill or its listing without end is given up on as `invalid_response`. |
 | `openDeployment(options)` | A `Pack` at a deployment: its REST API through the client, with a token as the bearer. A read asks for what it reads and nothing first; where the deployment answers that the commit is being indexed, it waits up to `waitMs` for the index and asks again. |
 | `shellLine(words)` | The words of a command line an agent is given to run, each spelled so that bash, zsh and PowerShell all take it whole, since an agent runs the line in whichever it has: as it is, in single quotes, or in double quotes where it holds a single quote. For a `nextPart` or a `browseFolder` of your own. It answers nothing where a word has no spelling they all take (a single quote beside a `$`, a backtick, a backslash or a `!`; a double quote; a character that does not show): say what to run in a sentence then, and print no line ([ADR-0135](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0135-a-line-printed-to-run-is-spelled-for-bash-zsh-and-powershell-alike-or-not-printed.md)). |
+| `readOnWithoutLine(cursor)`, `lineWithout(command, given)` | That sentence, as the command says it, so that a reader meets the same words under either command: what stands in place of the line that reads on from a cursor, and in place of a line that names one thing of the pack (`lineWithout("my skills", "this skill's folder,")`). |
 | `PackError`, `ReadMisuse` | What the pack does not have or refuses, with the API's status and code (`skill.not_found` lists the skills there are, in your words); and what was not asked right, a number out of its range or a pattern that does not parse, worded for a flag (`--limit takes an integer between 1 and 200`). Printing them, and the exit code, are yours. |
 | `readNumber(value, name, max)` | A flag's number as the command checks it, with the same words. |
 

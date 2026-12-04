@@ -77,7 +77,7 @@ The main entry point exports everything. Two narrow ones export parts of it, for
 | Import | What it is |
 |---|---|
 | `@skillcdn/core` | Everything this page describes. |
-| `@skillcdn/core/address` | The address scheme alone: `parseAddress` and `formatAddress`, the page of an account (`parseOwnerPath`), repository paths (`parseRepoPath` and the rest of `RepoPath`), git refs, skill URIs (`parseSkillUri`, `formatSkillUri`) and `Result`. Loads neither zod nor yaml. |
+| `@skillcdn/core/address` | The address scheme alone: `parseAddress` and `formatAddress`, the page of an account (`parseOwnerPath`), repository paths (`parseRepoPath` and the rest of `RepoPath`), git refs, skill URIs (`parseSkillUri`, `formatSkillUri`) and `Result`, with `hasForbiddenCodePoint`, the check of the characters no part of an address may hold. Loads neither zod nor yaml. |
 | `@skillcdn/core/rest` | The contracts of the REST API: `REST_ROUTES` and `restPath`, the schemas of what it answers and is sent (`restMountSchema` and the rest, with those of what a signed-in person has, of the legal documents and of the showcase) and their types. Loads the mini build of zod, which they are made of, and neither the full build nor yaml. The bodies made from a reader's answers (`mountBody` and the rest) and the results read back from them stay in the main entry point. |
 
 ```ts

@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { catalogTable, firstSentence, relativeLink, writeCatalogRegions } from "./catalog.js";
 import { EXIT_MISSING, EXIT_UNREADABLE, EXIT_USAGE, runCli } from "./cli.js";
-import { shellLine } from "./read.js";
+import { shellLine } from "./line.js";
 
 const SKILLS = [
   {

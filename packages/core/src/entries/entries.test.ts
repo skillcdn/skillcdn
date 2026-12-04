@@ -9,6 +9,7 @@ import * as legalModule from "../rest/legal.js";
 import * as showcaseModule from "../rest/showcase.js";
 import * as resultModule from "../result.js";
 import * as skillUriModule from "../skill-uri.js";
+import * as textSafetyModule from "../text-safety.js";
 import * as addressEntry from "./address.js";
 import * as restEntry from "./rest.js";
 
@@ -19,7 +20,14 @@ const ENTRIES = [
   {
     name: "address",
     entry: addressEntry,
-    modules: [addressModule, gitRefModule, repoPathModule, resultModule, skillUriModule],
+    modules: [
+      addressModule,
+      gitRefModule,
+      repoPathModule,
+      resultModule,
+      skillUriModule,
+      textSafetyModule,
+    ],
   },
   {
     name: "rest",

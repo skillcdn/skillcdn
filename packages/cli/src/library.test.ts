@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { INDEX_LIMIT_DEFAULTS } from "@skillcdn/indexer";
 import { describe, expect, it } from "vitest";
 import { runCli } from "./cli.js";
+import * as library from "./index.js";
 import {
   COMMAND_WORDS,
   type Pack,
@@ -15,6 +16,7 @@ import {
   shellWord,
   wroteLine,
 } from "./index.js";
+import * as line from "./line.js";
 import { openDirectory } from "./local.js";
 
 // The reads as a library (ADR-0110): what another program with commands of its own prints of a
@@ -504,6 +506,19 @@ describe("the reads of a pack as a library", () => {
       expect(shellWord("it's")).toBe(`"it's"`);
       // Where the line has none, the word as bash and zsh take it, as before.
       expect(shellWord("it's $x")).toBe(`'it'\\''s $x'`);
+    });
+
+    it("is what `@skillcdn/cli/line` exports, as the same values (ADR-0142)", () => {
+      const main: Readonly<Record<string, unknown>> = library;
+      expect(Object.keys(line).sort()).toEqual([
+        "lineWithout",
+        "readOnWithoutLine",
+        "shellLine",
+        "shellWord",
+      ]);
+      for (const [name, value] of Object.entries(line)) {
+        expect(main[name], name).toBe(value);
+      }
     });
   });
 

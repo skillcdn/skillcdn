@@ -2,6 +2,9 @@
 // prints them, for a program with commands of its own that reads packs at a deployment. The
 // command itself is `bin.js`; nothing here reads the process or the file system.
 
+// The line an agent is given to run is also `@skillcdn/cli/line`, which loads none of the reads
+// (ADR-0142).
+export { lineWithout, readOnWithoutLine, shellLine, shellWord } from "./line.js";
 export type {
   BrowseQuery,
   CodePage,
@@ -22,8 +25,6 @@ export {
   type ReadOutput,
   readNumber,
   readPack,
-  shellLine,
-  shellWord,
   wroteLine,
 } from "./read.js";
 export { DEFAULT_WAIT_MS, openDeployment, type RemoteOptions } from "./remote.js";

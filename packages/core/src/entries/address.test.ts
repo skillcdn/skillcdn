@@ -19,6 +19,8 @@ describe("@skillcdn/core/address", () => {
     expect(entry.parseSkillUri("skill://gh/acme/skills/marketing/ads/SKILL.md")?.path).toBe(
       "marketing/ads/SKILL.md",
     );
+    expect(entry.hasForbiddenCodePoint(`a${String.fromCodePoint(0x200b)}b`)).toBe(true);
+    expect(entry.hasForbiddenCodePoint("marketing/ads")).toBe(false);
   });
 
   it("would notice a module that loads them", async () => {

@@ -55,6 +55,7 @@ import {
   withoutLogin,
 } from "./credentials.js";
 import { createMemoryDirectoryStore, DIRECTORY_FILE, type DirectoryStore } from "./directory.js";
+import { lineWithout, readOnWithoutLine, shellLine } from "./line.js";
 import {
   type LocalMeaning,
   type LocalMount,
@@ -69,13 +70,10 @@ import { type Pack, PackError } from "./pack.js";
 import {
   COMMAND_WORDS,
   FILE_PAGE_CHARS,
-  lineWithout,
   type PackRead,
   ReadMisuse,
   readNumber,
-  readOnWithoutLine,
   readPack,
-  shellLine,
   wroteLine,
 } from "./read.js";
 import { asPackError, openDeployment } from "./remote.js";

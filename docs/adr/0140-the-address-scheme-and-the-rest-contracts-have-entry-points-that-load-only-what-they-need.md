@@ -1,6 +1,6 @@
 # ADR-0140: The address scheme and the REST contracts have entry points that load only what they need
 
-- Status: Accepted
+- Status: Accepted; `@skillcdn/core/address` (point 1) also exports the check of the characters no part of an address may hold, by [ADR-0142](0142-the-line-an-agent-is-given-to-run-has-an-entry-point-of-its-own.md)
 - Date: 2026-12-01
 - Builds on [ADR-0056](0056-the-rest-api-has-a-client-and-the-command-reads-a-deployment-through-it.md) (the REST API has a client) and [ADR-0110](0110-the-reads-of-the-command-are-a-library-for-other-commands.md) (the reads of the command are a library). Concerns [ADR-0047](0047-the-console-is-a-separate-repository-built-on-the-published-packages.md) (the console is built on the published packages).
 
