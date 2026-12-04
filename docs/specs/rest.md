@@ -23,6 +23,7 @@ The API shows a person what an agent gets from an address, and gives a program t
 | 404 | `mount.repo_not_found` | The repository does not exist, or the caller may not see it; these are indistinguishable. |
 | 404 | `mount.ref_not_found` | The ref does not exist in the repository. |
 | 403 | `mount.not_allowed` | The deployment does not serve this repository. |
+| 403 | `mount.not_read` | The request names itself a crawler and presents nothing, and the deployment holds no index to answer it from ([crawlers](#index-state-and-paging)). |
 | 503 | `mount.rate_limited`, `mount.unavailable` | The git host cannot be asked now; `retry-after` is set when known. |
 | 503 | `skill.unavailable` | Indexed skill content cannot be read now. |
 | 503 | `index.indexing`, `index.failed` | A file read cannot establish the publication policy until indexing is ready. Retry later. |
@@ -46,6 +47,8 @@ The API shows a person what an agent gets from an address, and gives a program t
 ## Index state and paging
 
 Resolving an address starts indexing. REST never waits: endpoints needing the index answer `200` with `status: "indexing"`, or `status: "failed"` and `errorCode`, instead of their usual `status: "ready"` result. Failed indexing retries after backoff.
+
+A request that names itself a crawler in its `User-Agent`, as the pages read one, and presents neither a token nor a session, starts nothing ([ADR-0144](../adr/0144-a-crawlers-request-to-the-rest-api-starts-nothing.md)). It is answered from what the deployment holds, the index of the commit or of the one before, with a search ranked by words alone, and its read keeps no index. Where the deployment holds nothing to answer from, a name it has not read, a repository that is not public or a commit without an index, the answer is `403` with `mount.not_read`, and the git host is not asked about a name never read. A program that is no crawler names itself otherwise, or presents a token.
 
 While the newest commit of a moving ref is being indexed, or could not be, the routes answer from the last indexed commit of the same ref, and from the same commit's index under the previous reading rules while it is being rebuilt ([ADR-0068](../adr/0068-a-mount-serves-the-last-indexed-commit-while-the-newest-is-not-ready.md)): `commit` then names the commit answered from, and the `mounts` route says in `newest` which commit is the newest and why it is not served. An address pinned to a commit is answered from that commit alone.
 

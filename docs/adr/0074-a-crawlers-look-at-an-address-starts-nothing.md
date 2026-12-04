@@ -1,6 +1,6 @@
 # ADR-0074: A crawler's look at an address starts nothing
 
-- Status: Accepted
+- Status: Accepted; for the REST API, points 3 and 4 are changed by [ADR-0144](0144-a-crawlers-request-to-the-rest-api-starts-nothing.md): a request that names itself a crawler starts nothing there either, and a person taken for a crawler is no longer shown through it what the deployment has not read
 - Date: 2026-10-26
 - Builds on [ADR-0011](0011-address-pages-rendered-on-the-server.md) (the page of an address rendered with what it serves), [ADR-0032](0032-social-previews-are-drawn-by-the-server-for-each-address.md) (the social preview), [ADR-0037](0037-an-account-has-a-page-made-from-what-the-git-host-shows-everyone.md) (the page of an account) and [ADR-0068](0068-a-mount-serves-the-last-indexed-commit-while-the-newest-is-not-ready.md) (the commit before, served in place of one not ready).
 

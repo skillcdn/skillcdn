@@ -1858,8 +1858,13 @@ export class Reader<M extends MountContext = MountContext> {
         fixed += 1;
       }
       // The sections that matched, for the documents of this page and for the first results the
-      // reranker scores: their texts are read for it.
-      const reranker = wordsAlone ? undefined : this.#dependencies.meaning?.reranker;
+      // reranker scores: their texts are read for it. An index that keeps no vectors is ranked
+      // by its words and asks no model, the reranker included: its result says nothing of a
+      // ranking, and whoever hands the reader such an index means the words alone (ADR-0144).
+      const reranker =
+        wordsAlone || !this.#meaningAtHand(index)
+          ? undefined
+          : this.#dependencies.meaning?.reranker;
       const candidates =
         reranker === undefined
           ? 0

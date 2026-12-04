@@ -218,6 +218,22 @@ describe("a search by words and by meaning", () => {
     expect(embed.calls.filter((call) => call.as === "query").length).toBeGreaterThan(0);
   });
 
+  it("answers a request that names itself a crawler by the words alone, asking no model (ADR-0144)", async () => {
+    // The same question as above, which only the meaning finds.
+    const asked = embed.calls.length;
+    const scored = rerank.calls.length;
+    const response = await h.request(
+      `/api/v1/find${ADDRESS}?query=${encodeURIComponent("pardon tardy penalties")}`,
+      { headers: { "user-agent": "Mozilla/5.0 (compatible; AhrefsBot/7.0)" } },
+    );
+    const body = restFindSchema.parse(await response.json());
+    if (body.status !== "ready") throw new Error(`not ready: ${body.status}`);
+    expect(body.items.map((item) => item.path)).not.toContain("docs/invoicing.md");
+    expect(body.ranking).toBeUndefined();
+    expect(embed.calls.length).toBe(asked);
+    expect(rerank.calls.length).toBe(scored);
+  });
+
   it("fuses the words' results with the meaning's, a document's sections among them", async () => {
     const body = await find("waive a late fee");
     expect(body.ranking).toEqual({ meaning: true, reranked: true });

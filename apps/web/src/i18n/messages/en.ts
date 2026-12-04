@@ -448,6 +448,10 @@ export const en = {
         title: "Not served here",
         body: "This deployment does not serve this repository.",
       },
+      "mount.not_read": {
+        title: "Not read yet",
+        body: "This deployment has not read this repository, and this browser names itself a crawler, for which nothing is read. Open the address in another browser, or connect an agent to it.",
+      },
       "mount.rate_limited": {
         title: "The git host is rate limiting requests",
         body: "Try again in a little while.",

@@ -251,6 +251,14 @@ const STATUS_BY_REASON = {
 } as const;
 
 /**
+ * What a request that names itself a crawler is told about an address the deployment holds no
+ * index of (ADR-0144): why, and what gets the address read, so that a tool taken for a crawler
+ * by its name knows what to change.
+ */
+const NOT_READ_MESSAGE =
+  "This deployment holds no index of the address, and a request that names itself a crawler starts none. A request under another User-Agent, or one that presents a token, has it read.";
+
+/**
  * The sitemap lists the pages of the build, the featured addresses and the repositories the
  * operator vouches for (ADR-0026): asking for an address puts nothing into it.
  */
@@ -574,9 +582,34 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
   };
 
   /**
+   * The mount a request that names itself a crawler, and is nobody's, reads on the REST API
+   * (ADR-0144): what the deployment holds of the address, starting nothing, the reading
+   * included; and where it holds nothing to answer from, the answer that says so. A name the
+   * deployment has not read is not asked of the git host, and a repository that is not public
+   * answers like one.
+   */
+  const crawlerMountAt = async (
+    c: Context<AppEnv>,
+    address: Address,
+  ): Promise<Mount | Response> => {
+    const notRead = (): Response => c.json(errorBody("mount.not_read", NOT_READ_MESSAGE), 403);
+    if (!(await mounts.knowsPublicly(address))) {
+      return notRead();
+    }
+    try {
+      const mount: Mount = { ...(await mounts.resolve(address)), startsIndexing: false };
+      // Not `indexing`, which would have a tool wait for an index nobody is building.
+      return (await snapshots.serving(mount, 0)).status === "ready" ? mount : notRead();
+    } catch (error) {
+      return resolutionFailure(c, address, error);
+    }
+  };
+
+  /**
    * Resolves the address in the request path after `prefix`, or answers with the error. Asking
-   * about an address is enough to start indexing it, so the next question finds it done or underway.
-   * A token presented wins over a session sent with the same request.
+   * about an address is enough to start indexing it, so the next question finds it done or
+   * underway, unless the request names itself a crawler and presents nothing (ADR-0144). A token
+   * presented wins over a session sent with the same request.
    */
   const mountAt = async (c: Context<AppEnv>, prefix: string): Promise<Mount | Response> => {
     // The raw path, percent-escapes included: the address parser decodes exactly once.
@@ -592,8 +625,13 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     if (auth !== undefined && header !== undefined && header.trim() !== "") {
       return tokenMountAt(c, auth, address, header);
     }
+    const viewer = sessionViewer(c);
+    // Whoever signed in or presents a token is a person or a program, whatever it calls itself.
+    if (viewer === undefined && isCrawler(c.req.header("user-agent"))) {
+      return crawlerMountAt(c, address);
+    }
     try {
-      const mount = await resolveFor(address, sessionViewer(c));
+      const mount = await resolveFor(address, viewer);
       startIndexing(mount);
       return mount;
     } catch (error) {

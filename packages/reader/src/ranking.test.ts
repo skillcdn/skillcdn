@@ -337,3 +337,58 @@ describe("a search while the embedding of the index goes on", () => {
     expect(found.result.items.map((item) => item.path)).toEqual(["docs/b.md"]);
   });
 });
+
+describe("a search of an index that keeps no vectors", () => {
+  it("is ranked by its words and asks no model, though the reader has them at hand (ADR-0144)", async () => {
+    let embedded = 0;
+    let reranked = 0;
+    const meaning = {
+      embedder: {
+        embed: async (texts: readonly string[]) => {
+          embedded += 1;
+          return { vectors: texts.map(() => Float32Array.from([1, 0])), tokens: 0 };
+        },
+      },
+      reranker: {
+        model: "counting",
+        maxCandidates: 10,
+        rerank: async (_query: string, candidates: readonly string[]) => {
+          reranked += 1;
+          return candidates.map(() => 1);
+        },
+      },
+    };
+    const section = { heading: [], offset: 0, length: 3, section: 0 };
+    const over = (vectors: boolean) =>
+      new Reader<MountContext>({
+        limits: LIMITS,
+        index: async () => ({
+          status: "ready",
+          index: createMemoryIndex({
+            index,
+            blobs,
+            ...(vectors
+              ? {
+                  vectors: {
+                    sectionsOf: () => [{ ...section, vector: Float32Array.from([1, 0]) }],
+                  },
+                }
+              : {}),
+          }),
+        }),
+        meaning,
+      });
+
+    const words = await over(false).find(mountOf(), { query: "standard list" }, 0);
+    if (words.status !== "ready") throw new Error("not ready");
+    expect(words.result.items.map((item) => item.path)).toEqual(["docs/b.md"]);
+    expect(words.result.ranking).toBeUndefined();
+    expect([embedded, reranked]).toEqual([0, 0]);
+
+    // The same reader over an index with vectors asks both.
+    const both = await over(true).find(mountOf(), { query: "standard list" }, 0);
+    if (both.status !== "ready") throw new Error("not ready");
+    expect(both.result.ranking).toEqual({ meaning: true, reranked: true });
+    expect([embedded, reranked]).toEqual([1, 1]);
+  });
+});

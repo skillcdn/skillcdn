@@ -65,7 +65,9 @@ export function createMountReader(options: MountReaderOptions): Reader<Mount> {
       const base = createIndexStore(
         database,
         { accountId: snapshot.accountId, snapshotId: snapshot.id },
-        { vectors },
+        // A look that starts nothing searches by words alone (ADR-0144): a search by meaning
+        // embeds its query, and queues the embedding of a repository never embedded.
+        { vectors: mount.startsIndexing === false ? undefined : vectors },
       );
       const search = base.searchByMeaning;
       const onSearched = meaning?.onSearched;
