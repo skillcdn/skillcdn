@@ -72,6 +72,14 @@ export interface ToolWords {
    * its results (ADR-0136). It is the line alone; without it nothing is said.
    */
   readonly loadFound?: string | undefined;
+  /**
+   * The line that searches a kind's folder, where a reader runs a line and the schema of no
+   * tool has told it how a search is kept to a folder: the command, whole but for the words and
+   * the folder, which stand in it as `<words>` and `<the kind's folder>`. The read of the kinds
+   * of work then says how a job of one goes on by lines to run, this one and `loadFound`, where
+   * it names the reads in one sentence without it (ADR-0137). It is the line alone.
+   */
+  readonly searchKind?: string | undefined;
 }
 
 /** How a search is printed (ADR-0136). */

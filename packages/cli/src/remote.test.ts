@@ -710,6 +710,111 @@ describe("a pack at a deployment", () => {
     );
   });
 
+  it("ends the kinds with the lines that go on where the read ran, bound or not", async () => {
+    const root = await repository(
+      {
+        ...PACK,
+        "marketing/SKILLCDN.md":
+          "---\nname: Marketing\ndescription: Ad copy for a product page. Use when a campaign starts.\n---\n",
+      },
+      "acme",
+    );
+    const deployment = await deploymentOf(root);
+    const closing = (out: string): string[] => out.trimEnd().split("\n").slice(-3);
+    // A directory bound to no pack: the search of a kind's folder and the load name the pack
+    // as it was given. The commands without it ended as usage errors there.
+    const unbound = { cwd: root };
+    const told = await run(["skills", ".", "--kinds"], deployment, unbound);
+    expect(told.code).toBe(0);
+    expect(closing(told.out)).toEqual([
+      "A job of one of these kinds begins with its skill. Find it by two or three nouns of the job, kept to the kind's folder: skillcdn find . <words> --path <the kind's folder>",
+      "Load it by the path of its SKILL.md: skillcdn skill . <its path>",
+      "A job of none of these kinds needs no search.",
+    ]);
+    const found = await run(
+      ["find", ".", "ad", "copy", "--path", "marketing/"],
+      deployment,
+      unbound,
+    );
+    expect(found.code).toBe(0);
+    expect(found.out).toContain("1. skill: ads (marketing/ads/SKILL.md)");
+    const bare = await run(["find", "ad", "copy", "--path", "marketing/"], deployment, unbound);
+    expect(bare.code).toBe(EXIT_USAGE);
+    expect(bare.err).toContain("Say which pack");
+    // Where the pack is read under another name, or at a deployment, the lines say so as the
+    // read did, after what its reader puts in.
+    const named = await run(
+      ["skills", ".", "--kinds", "--as", "local/acme/skills"],
+      deployment,
+      unbound,
+    );
+    expect(closing(named.out).slice(0, 2)).toEqual([
+      "A job of one of these kinds begins with its skill. Find it by two or three nouns of the job, kept to the kind's folder: skillcdn find . <words> --path <the kind's folder> --as local/acme/skills",
+      "Load it by the path of its SKILL.md: skillcdn skill . <its path> --as local/acme/skills",
+    ]);
+    const remote = await run(
+      ["skills", "gh/acme/skills", "--kinds", "--url", "https://skillcdn.example"],
+      deployment,
+    );
+    expect(closing(remote.out).slice(0, 2)).toEqual([
+      "A job of one of these kinds begins with its skill. Find it by two or three nouns of the job, kept to the kind's folder: skillcdn find gh/acme/skills <words> --path <the kind's folder> --url https://skillcdn.example",
+      "Load it by the path of its SKILL.md: skillcdn skill gh/acme/skills <its path> --url https://skillcdn.example",
+    ]);
+    // The folder is asked of the deployment as a read takes it, without the slash it was typed with.
+    const before = deployment.requests.length;
+    const there = await run(
+      [
+        "find",
+        "gh/acme/skills",
+        "ad",
+        "copy",
+        "--path",
+        "marketing/",
+        "--url",
+        "https://skillcdn.example",
+      ],
+      deployment,
+    );
+    expect(there.code).toBe(0);
+    expect(there.out).toContain("1. skill: ads (marketing/ads/SKILL.md)");
+    const asked = deployment.requests
+      .slice(before)
+      .map((request) => new URL(request.url))
+      .find((url) => url.pathname.startsWith("/api/v1/find/"));
+    expect(asked?.searchParams.get("path")).toBe("marketing");
+
+    // A directory bound to the pack: none is given, the lines name none, and they run there.
+    const here = { directory: createMemoryDirectoryStore(), cwd: root };
+    expect((await run(["use", "."], deployment, here)).code).toBe(0);
+    const bound = await run(["skills", "--kinds"], deployment, here);
+    expect(closing(bound.out).slice(0, 2)).toEqual([
+      "A job of one of these kinds begins with its skill. Find it by two or three nouns of the job, kept to the kind's folder: skillcdn find <words> --path <the kind's folder>",
+      "Load it by the path of its SKILL.md: skillcdn skill <its path>",
+    ]);
+    expect((await run(["find", "ad", "copy", "--path", "marketing/"], deployment, here)).code).toBe(
+      0,
+    );
+
+    // A pack whose name has no spelling every shell takes: a sentence says what to give the
+    // command, the flag for the folder with it, and no line is printed (ADR-0135).
+    const odd = await repository(PACK, "it's $HOME");
+    const unspelled = await run(
+      ["skills", odd, "--kinds", "--as", "local/acme/skills"],
+      await deploymentOf(odd),
+    );
+    expect(unspelled.err).toBe("");
+    expect(unspelled.code).toBe(0);
+    const why =
+      "no line is printed to run: a word of it has no one spelling that bash, zsh and PowerShell all take whole";
+    expect(unspelled.out).toContain(
+      `kept to the kind's folder: skillcdn find with the pack, the words and the kind's folder after --path, each quoted for your shell (${why})\n`,
+    );
+    expect(unspelled.out).toContain(
+      `\nLoad it by the path of its SKILL.md: skillcdn skill with the pack and the path of its SKILL.md, each quoted for your shell (${why})\n`,
+    );
+    expect(unspelled.out).not.toContain("<words>");
+  });
+
   it("says what this directory reads, and whether a token is kept for it", async () => {
     const root = await repository(PACK);
     const deployment = await deploymentOf(root);

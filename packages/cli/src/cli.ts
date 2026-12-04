@@ -387,7 +387,9 @@ mount as the REST API answers it.
 With --kinds, the kinds of work the pack has skills for instead, read once in a conversation:
 a line a folder that holds skills, the first sentence of its description, and a line a skill
 no such folder holds, within ${KINDS_MAX_LENGTH} characters, each line cut to one length where they do not
-fit. A job of none of the kinds has no skill in the pack. --json prints the kinds as data.
+fit. It ends with the lines a job of one of the kinds goes on with: skillcdn find kept to the
+kind's folder with --path, then skillcdn skill. A job of none of the kinds has no skill in the
+pack. --json prints the kinds as data.
 
 ${READ_OPTIONS}
 `,
@@ -409,10 +411,10 @@ and EMBEDDINGS_MODEL name an embeddings server for a directory (skillcdn help se
 a skill comes with the files of it that matched, in order of relevance, and skills outrank
 documents. A result says what choosing needs: the start of its description, and the next step
 once after them; --full prints each description as far as the search keeps it and a matching
-file a line. --path keeps the search to a folder. A page of ${FIND_DEFAULT_LIMIT}
-results unless --limit says otherwise (up to ${FIND_MAX_LIMIT}), and of fewer where they would not print
-within ${COMMAND_OUTPUT_MAX_BYTES} bytes; a page that ends before the results do ends with the command that
-reads the next, with its --cursor.
+file a line. --path keeps the search to a folder, named with or without its closing slash. A
+page of ${FIND_DEFAULT_LIMIT} results unless --limit says otherwise (up to ${FIND_MAX_LIMIT}), and of fewer where they would
+not print within ${COMMAND_OUTPUT_MAX_BYTES} bytes; a page that ends before the results do ends with the command
+that reads the next, with its --cursor.
 
 ${READ_OPTIONS}
 `,
@@ -1212,12 +1214,30 @@ async function readCommand(
   // has no spelling every shell takes, a sentence stands in its place, with the cursor (ADR-0135).
   const readOn = (asked: readonly string[], cursor: string): string =>
     shellLine([...asked, "--cursor", cursor]) ?? readOnWithoutLine(cursor);
+  // A line that names the pack as it was given and where it is read, around what its reader
+  // puts in, which stands in it as `placed`. Where a word of the pack has no spelling every
+  // shell takes, a sentence says what to give the command (ADR-0135).
+  const lineAround = (read: string, placed: readonly string[], given: string): string => {
+    const before = shellLine(["skillcdn", read, ...named]);
+    const after = shellLine(origin);
+    return before === undefined || after === undefined
+      ? lineWithout(`skillcdn ${read}`, given)
+      : [before, ...placed, ...(after.length === 0 ? [] : [after])].join(" ");
+  };
+  // A skill the search found is loaded from the pack as it was given and where it is read; its
+  // path is the one the result names.
+  const loadFound = lineAround(
+    "skill",
+    ["<its path>"],
+    "the pack and the path of its SKILL.md, each",
+  );
   /** The read the arguments ask for, checked for what the command takes of them. */
   const asked = ((): {
     read: PackRead;
     nextPart?: (cursor: string) => string;
     browseFolder?: (path: string) => string;
     loadFound?: string;
+    searchKind?: string;
   } => {
     const [argument, ...more] = positionals;
     switch (command) {
@@ -1229,7 +1249,19 @@ async function readCommand(
           if (values.cursor !== undefined) {
             throw new Misuse("--kinds is one read: it takes no --cursor.");
           }
-          return { read: { read: "kinds" } };
+          // How a job of a kind goes on is the search of the kind's folder as the line to
+          // type, with the flag that keeps it there, and the load: in the pack as it was
+          // given, since the commands alone name none and say no flag. The line names no
+          // --limit: a page of a search is as long as a search prints it (ADR-0136).
+          return {
+            read: { read: "kinds" },
+            searchKind: lineAround(
+              "find",
+              ["<words>", "--path", "<the kind's folder>"],
+              "the pack, the words and the kind's folder after --path, each",
+            ),
+            loadFound,
+          };
         }
         return {
           read: { read: "skills", cursor: values.cursor },
@@ -1278,16 +1310,7 @@ async function readCommand(
               ],
               cursor,
             ),
-          // A skill the search found is loaded from the pack as it was given and where it is
-          // read; its path is the one the result names. Where a word of the pack has no
-          // spelling every shell takes, a sentence says what to give the command (ADR-0135).
-          loadFound: ((): string => {
-            const before = shellLine(["skillcdn", "skill", ...named]);
-            const after = shellLine(origin);
-            return before === undefined || after === undefined
-              ? lineWithout("skillcdn skill", "the pack and the path of its SKILL.md, each")
-              : [before, "<its path>", ...(after.length === 0 ? [] : [after])].join(" ");
-          })(),
+          loadFound,
         };
       case "skill": {
         if (more.length > 0 || (argument === undefined && skillPath === undefined)) {
@@ -1362,6 +1385,7 @@ async function readCommand(
           : `the pack and ${JSON.stringify(path)}, each`,
       ),
     loadFound: asked.loadFound,
+    searchKind: asked.searchKind,
   });
   if (output.holds !== undefined) {
     // What a data read made goes to the output, or to the file `--out` names.
