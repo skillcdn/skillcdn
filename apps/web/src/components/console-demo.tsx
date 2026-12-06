@@ -25,7 +25,10 @@ import { useInView } from "./use-in-view.js";
 // ground and its own tokens. It is alive in two ways: as it comes into view a hand plays a few
 // moments of a working day on the board, taking a card and carrying it to another column, a
 // task arriving, each with its line in the feed; and a card can be dragged to another column,
-// the way the console's cards are. The play ends once the visitor takes the board, since the
+// the way the console's cards are. Each moment plays where it can be seen: on a board narrower
+// than its columns, what the hand reaches for and where a card goes come into view first. A
+// moment under way plays to its end if the board leaves the view, and the next waits for the
+// board to come back. The play ends once the visitor takes the board, since the
 // hand is then theirs: by a mouse's press anywhere on the window, or by a finger that takes a
 // card or pans the board sideways. A finger that scrolls the page past the board leaves it
 // playing. Nothing here talks to a console: it is an illustration, hidden from assistive
@@ -110,6 +113,94 @@ export function edgeScroll(
 interface Point {
   readonly x: number;
   readonly y: number;
+}
+
+/** A stretch along one axis of the screen: where a box or a scroller's view begins and ends. */
+interface Span {
+  readonly start: number;
+  readonly end: number;
+}
+
+/**
+ * How far a scroller goes to bring a box into its view, a margin clear of the edge the box comes
+ * in at: nothing for a box in view already, back for one before the view or longer than it,
+ * which then shows from its start, and on for one past it; never further than the scroller can
+ * go either way (`room`). Negative is back.
+ */
+export function intoView(
+  box: Span,
+  view: Span,
+  room: { readonly back: number; readonly on: number },
+  margin = SCROLL_MARGIN,
+): number {
+  let by = 0;
+  if (box.start < view.start || box.end - box.start > view.end - view.start - 2 * margin) {
+    by = box.start - margin - view.start;
+  } else if (box.end > view.end) {
+    by = box.end + margin - view.end;
+  }
+  return Math.max(-room.back, Math.min(room.on, by));
+}
+
+/**
+ * Scrolls the board sideways, or a column's cards up or down, smoothly, to bring a box of it into
+ * view (`intoView`), and says how far it goes: a box measured before the scroll will stand that
+ * much further back once it is done.
+ */
+function bring(scroller: HTMLElement, box: Element, axis: "x" | "y", margin: number): number {
+  const outer = scroller.getBoundingClientRect();
+  const inner = box.getBoundingClientRect();
+  const by =
+    axis === "x"
+      ? intoView(
+          { start: inner.left, end: inner.right },
+          { start: outer.left, end: outer.left + scroller.clientWidth },
+          {
+            back: scroller.scrollLeft,
+            on: scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft,
+          },
+          margin,
+        )
+      : intoView(
+          { start: inner.top, end: inner.bottom },
+          { start: outer.top, end: outer.top + scroller.clientHeight },
+          {
+            back: scroller.scrollTop,
+            on: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+          },
+          margin,
+        );
+  if (by !== 0) {
+    scroller.scrollBy(
+      axis === "x" ? { left: by, behavior: "smooth" } : { top: by, behavior: "smooth" },
+    );
+  }
+  return by;
+}
+
+/**
+ * Turns the board to a column, its cards from the top, where a card dropped on it lands and a
+ * task arriving in it stands, and says how far the board goes sideways; null where the board
+ * has no open column of that state.
+ */
+function turnTo(
+  boardNode: HTMLElement,
+  state: DemoTaskState,
+): { readonly cards: HTMLElement; readonly across: number } | null {
+  const cards = boardNode.querySelector<HTMLElement>(`[data-column="${state}"] [data-cards]`);
+  if (cards === null) {
+    return null;
+  }
+  const across = bring(boardNode, cards.parentElement ?? cards, "x", SCROLL_MARGIN);
+  if (cards.scrollTop > 0) {
+    cards.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  return { cards, across };
+}
+
+/** The padding at the top of a column's cards, where the first of them stands. */
+function paddingOf(cards: Element): number {
+  return Number.parseFloat(getComputedStyle(cards).paddingTop) || 0;
 }
 
 /**
@@ -333,8 +424,9 @@ export function ConsoleDemo() {
   const [stopped, setStopped] = useState(false);
   const [hand, setHand] = useState<Hand | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
-  const { ref: root, inView } = useInView<HTMLDivElement>(0.4);
-  const board = useRef<HTMLDivElement>(null);
+  // The board is what the play is watched on: on a phone the panes under it are on screen
+  // without it, and are no reason to play.
+  const { ref: board, inView } = useInView<HTMLDivElement>(0.5);
   const ghost = useRef<HTMLDivElement>(null);
   const carried = useRef<HTMLDivElement>(null);
   const pointer = useRef<HTMLDivElement>(null);
@@ -369,27 +461,30 @@ export function ConsoleDemo() {
       return;
     }
     const timer = window.setTimeout(() => {
+      // A moment the hand began before the board last left the view plays on, and is not
+      // begun again.
+      if (latest.current?.moment === moment) {
+        return;
+      }
       const task =
         moment.kind === "move"
           ? onBoard.current.find((candidate) => candidate.number === moment.task)
           : undefined;
       if (moment.kind === "add" || task === undefined) {
+        // A task arrives where it can be seen: the board turns to its column first.
+        if (moment.kind === "add" && board.current !== null) {
+          turnTo(board.current, moment.task.state);
+        }
         apply(moment);
         return;
       }
       setHand({ moment, task, phase: "approach", near: false });
     }, momentDelay(played));
     return () => window.clearTimeout(timer);
-  }, [inView, played, stopped, words, apply]);
+  }, [inView, played, stopped, words, apply, board]);
 
-  // Out of view, the hand goes with whatever it was doing; the moment plays again from the start
-  // when the board is back.
-  useEffect(() => {
-    if (!inView) {
-      play.clear();
-      setHand(null);
-    }
-  }, [inView, play]);
+  // A moment under way plays to its end when the board leaves the view, out of sight, rather
+  // than go back and play again when the board is back; the next one waits for it.
   useEffect(() => () => play.clear(), [play]);
 
   // Each part of the hand's work, as the board stands after the render that began it: the
@@ -426,12 +521,22 @@ export function ConsoleDemo() {
     const held = { x: at.x + grip.x, y: at.y + grip.y };
     switch (phase) {
       case "approach": {
-        const from = { x: at.x + cardRect.width * FROM.x, y: at.y + cardRect.height * FROM.y };
+        // What the hand reaches for comes into view as it sets out, the card's column on the
+        // board and the card among the column's cards, and the hand goes to where it will be.
+        const column = origin.closest("[data-column]");
+        const cards = origin.closest("[data-cards]");
+        const across = column === null ? 0 : bring(boardNode, column, "x", SCROLL_MARGIN);
+        const down = cards instanceof HTMLElement ? bring(cards, origin, "y", paddingOf(cards)) : 0;
+        const there = { x: at.x - across, y: at.y - down };
+        const from = {
+          x: there.x + cardRect.width * FROM.x,
+          y: there.y + cardRect.height * FROM.y,
+        };
         run(
           pointerNode,
           [
             { transform: translate(from), opacity: 0 },
-            { transform: translate(held), opacity: 1 },
+            { transform: translate({ x: there.x + grip.x, y: there.y + grip.y }), opacity: 1 },
           ],
           HAND.approach,
         );
@@ -449,35 +554,19 @@ export function ConsoleDemo() {
         return;
       }
       case "carry": {
-        const cards = boardNode.querySelector(`[data-column="${now.moment.to}"] [data-cards]`);
-        if (cards === null) {
+        // The column the card heads for comes into view as it goes, its cards from the top, and
+        // the card lands where the column will be.
+        const column = turnTo(boardNode, now.moment.to);
+        if (column === null) {
           apply(now.moment);
           setHand(null);
           return;
         }
-        // A column the board has to scroll to comes into view as the card heads there, and the
-        // card lands where the column will be.
-        const boardRect = boardNode.getBoundingClientRect();
-        const columnRect = (cards.parentElement ?? cards).getBoundingClientRect();
-        let scroll = 0;
-        if (columnRect.right > boardRect.right) {
-          scroll = Math.min(
-            columnRect.right - boardRect.right + SCROLL_MARGIN,
-            boardNode.scrollWidth - boardNode.clientWidth - boardNode.scrollLeft,
-          );
-        } else if (columnRect.left < boardRect.left) {
-          scroll = Math.max(
-            columnRect.left - boardRect.left - SCROLL_MARGIN,
-            -boardNode.scrollLeft,
-          );
-        }
-        if (scroll !== 0) boardNode.scrollBy({ left: scroll, behavior: "smooth" });
-        const style = getComputedStyle(cards);
-        const cardsRect = cards.getBoundingClientRect();
+        const cardsRect = column.cards.getBoundingClientRect();
         const to = landing(
           { left: cardsRect.left - rootRect.left, top: cardsRect.top - rootRect.top },
-          Number.parseFloat(style.paddingTop) || 0,
-          scroll,
+          paddingOf(column.cards),
+          column.across,
         );
         run(
           carried.current,
@@ -513,7 +602,7 @@ export function ConsoleDemo() {
         return;
       }
     }
-  }, [phase, apply, play]);
+  }, [phase, apply, play, board]);
 
   /** The visitor has taken the board: it is theirs now, and the hand goes. */
   const stop = useCallback(() => {
@@ -669,7 +758,7 @@ export function ConsoleDemo() {
       document.removeEventListener("contextmenu", quiet);
       loose.current = false;
     };
-  }, [held]);
+  }, [held, board]);
 
   /** The drag under way, once the card has come loose; nothing while a card is merely pressed. */
   const dragging = drag?.moving === true ? drag : null;
@@ -683,7 +772,7 @@ export function ConsoleDemo() {
   // The card in hand follows the pointer by its transform, set on the element itself: the
   // pages carry no inline styles, and a transform costs no layout. It stands in the root, as the
   // hand does, and is placed from there: a fixed position would be measured from the nearest
-  // transformed ancestor instead, which the section's scroll-driven motion is.
+  // transformed ancestor instead, wherever the page comes to move the window by a transform.
   useLayoutEffect(() => {
     const node = ghost.current;
     const rootNode = node?.parentElement ?? null;
@@ -701,7 +790,7 @@ export function ConsoleDemo() {
   const inHand = hand !== null && (hand.phase === "hold" || hand.phase === "carry") ? hand : null;
 
   return (
-    <div ref={root} className={styles.root}>
+    <div className={styles.root}>
       <div
         className={cx(styles.window, dragging !== null && styles.windowDragging)}
         aria-hidden="true"

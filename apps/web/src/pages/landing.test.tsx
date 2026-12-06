@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import glass from "../components/glass.module.css";
 import { renderPage } from "../entry-server.js";
 import { noteArrival } from "./landing.js";
 import styles from "./landing.module.css";
@@ -33,5 +34,18 @@ describe("the front page's first screen", () => {
       expect(classesOf(back)).not.toContain(name);
     }
     expect(classesOf(back)).toEqual(expect.arrayContaining([styles.sky, styles.agents]));
+  });
+});
+
+describe("the console's window on the front page", () => {
+  it("stands where it is as the page scrolls past it, whichever way", () => {
+    // A block the scroll brings in sinks out again when the page goes back up. The window's
+    // entrance is its hand's play, which starts as it comes into view and does not go back.
+    const body = renderPage("/", "en").body;
+    const stage = [...body.matchAll(/<div class="([^"]*)"/g)]
+      .map((match) => (match[1] ?? "").split(" "))
+      .find((classes) => classes.includes(styles.consoleStage ?? "no class"));
+    expect(stage).toBeDefined();
+    expect(stage).not.toContain(glass.reveal);
   });
 });

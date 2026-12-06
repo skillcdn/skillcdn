@@ -5,6 +5,7 @@ import type { DemoTask } from "../i18n/messages/landing-en.js";
 import {
   afterMoment,
   edgeScroll,
+  intoView,
   landing,
   momentDelay,
   moved,
@@ -105,6 +106,25 @@ describe("the moments of the console on the front page", () => {
     expect(edgeScroll(560, 100, 500)).toBe(14);
     // The zone and the speed are the caller's to set.
     expect(edgeScroll(10, 0, 100, 20, 10)).toBe(-5);
+  });
+
+  it("bring what the hand reaches for into view first, and leave alone what is in view", () => {
+    // A board that shows 0 to 348 of its columns, scrolled 100 along, with 600 more to go.
+    const view = { start: 0, end: 348 };
+    const room = { back: 100, on: 600 };
+    // In view, even close to an edge: the board stays.
+    expect(intoView({ start: 20, end: 220 }, view, room)).toBe(0);
+    expect(intoView({ start: 146, end: 346 }, view, room)).toBe(0);
+    // Past the end, or before the start: it comes in a margin clear of the edge it comes in at.
+    expect(intoView({ start: 212, end: 412 }, view, room)).toBe(412 + 12 - 348);
+    expect(intoView({ start: -60, end: 140 }, view, room)).toBe(-60 - 12);
+    // Longer than the view: it shows from its start.
+    expect(intoView({ start: 200, end: 700 }, view, room)).toBe(200 - 12);
+    // Never further than the scroller can go, either way.
+    expect(intoView({ start: -300, end: -100 }, view, room)).toBe(-100);
+    expect(intoView({ start: 900, end: 1100 }, view, room)).toBe(600);
+    // The margin is the caller's to set: a list of cards keeps its own padding.
+    expect(intoView({ start: 380, end: 460 }, { start: 0, end: 393 }, room, 8)).toBe(460 + 8 - 393);
   });
 
   it("go on playing under a finger that scrolls the page past the board, and end for a mouse's press", () => {

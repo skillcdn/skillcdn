@@ -429,7 +429,9 @@ export function LandingPage(props: { readonly origin: string }) {
               lead={copy.console.lead}
               centered
             />
-            <div className={cx(styles.consoleStage, glass.reveal)}>
+            {/* No reveal: one that the scroll drives sinks out again whenever the page goes back
+                up, and the window's entrance is its hand's play, which does not go back. */}
+            <div className={styles.consoleStage}>
               {/* Remounted per language, since the board's words become its state. */}
               <ConsoleDemo key={language} />
             </div>
