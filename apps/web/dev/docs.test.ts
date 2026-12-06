@@ -401,7 +401,10 @@ describe("the files the navigation publishes", () => {
     const files = published();
     expect(files.length).toBeGreaterThan(5);
     expect(files.filter((file) => leftOutOfTheImage(rules, file))).toEqual([]);
-  });
+    // The first test to ask renders every page of the documentation: past the default of five
+    // seconds where the other tests run beside it and no task is answered from the cache, as
+    // in the check of a release.
+  }, 30_000);
 
   it("travel in the published package, and make the same pages there (ADR-0101)", () => {
     // In a checkout the pages read the repository; the package carries a copy, which its
@@ -421,7 +424,8 @@ describe("the files the navigation publishes", () => {
     const packaged = loadDocs(root, { complete: false });
     expect(packaged.catalog).toEqual(checkout().catalog);
     expect(packaged.content).toEqual(checkout().content);
-  });
+    // The packaged copy is rendered as well, so this one takes as long as the one above.
+  }, 30_000);
 
   it("are inputs of the web build and its tests in turbo.json, so that a change rebuilds the pages", () => {
     for (const task of ["@skillcdn/web#build", "@skillcdn/web#test"]) {
