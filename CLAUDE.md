@@ -6,4 +6,6 @@ The working agreement for this repository is [`AGENTS.md`](AGENTS.md), for every
 
 Do not duplicate rules into this file. Change `AGENTS.md` instead.
 
-What is in `.claude/` is Claude Code's own and holds no rule of its own: `.claude/rules/workspaces.md` is given to it when it opens a file of a workspace, and points at that workspace's Rules in its `README.md`; `.claude/settings.json` keeps the secret files from it and allows the checks.
+Import nothing else here: an imported file costs every session what it would cost written in this one.
+
+What is in `.claude/` is Claude Code's own and holds no rule of its own: `.claude/rules/workspaces.md` is given to it when it opens a file of a workspace, and points at the `AGENTS.md` of that workspace; `.claude/settings.json` keeps the secret files from it and allows the checks.

@@ -1,6 +1,6 @@
 # ADR-0111: The working agreement is AGENTS.md, and a workspace's rules are in its README
 
-- Status: Accepted
+- Status: Accepted; points 3 and 4 (a workspace's rules in its README, and the rule that points at them) are superseded by ADR-0149
 - Date: 2026-11-15
 - Amends [ADR-0002](0002-toolchain.md) and [ADR-0046](0046-packages-are-published-to-npm-through-trusted-publishing.md) where they name `CLAUDE.md` as the file of the rules. Concerns [ADR-0047](0047-the-console-is-a-separate-repository-built-on-the-published-packages.md) (the reference console beside this repository).
 

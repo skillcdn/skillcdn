@@ -23,8 +23,8 @@ What exists, what is being built and what comes next, at a glance. This page say
 |---|---|
 | **More git hosts** | GitLab and Gitea behind the git-host port, each a package of its own, with signing in through them. The address grammar for nested namespaces is decided first, before the [address spec](specs/address.md) becomes normative. |
 | **A blob store on S3-compatible storage** | Behind the blob-store port that PostgreSQL implements today, for bodies that do not belong in rows ([ADR-0004](adr/0004-postgresql-only-state.md)). |
-| **Revalidation of a moving ref** | A read of a branch or a tag revalidated by its commit hash as the `ETag`. A read pinned to a commit is kept by a cache for a day already ([caching](architecture.md#caching-and-cost-posture)). |
-| **Metrics and tracing** | Through OpenTelemetry, with nothing of one vendor in the code ([observability](architecture.md#observability)). |
+| **Revalidation of a moving ref** | A read of a branch or a tag revalidated by its commit hash as the `ETag`. A read pinned to a commit is kept by a cache for a day already ([caching](architecture/requests.md#caching-and-cost-posture)). |
+| **Metrics and tracing** | Through OpenTelemetry, with nothing of one vendor in the code ([observability](architecture/runtime.md#observability)). |
 | **An approximate index over the vectors** | For the search across packs, when picking the parts nearest in meaning exactly becomes too slow ([ADR-0092](adr/0092-a-search-across-the-packs-picks-the-parts-nearest-in-meaning-and-compares-their-sections.md)). |
 
 ## Undecided
@@ -46,7 +46,7 @@ Built, and tested in this repository.
 
 | Area | What works | Where it is specified |
 |---|---|---|
-| **Serving a repository** | An MCP client that connects to `/gh/<owner>/<repo>[@ref][/path]` gets the pack of a GitHub repository, on github.com or a GitHub Enterprise Server: indexed on the first request and ahead of requests, exact at a pinned commit, and answered from the last indexed commit while the newest is being read. An address serves only what is its repository's own. | [addresses](specs/address.md), [request paths](architecture.md#request-paths) |
+| **Serving a repository** | An MCP client that connects to `/gh/<owner>/<repo>[@ref][/path]` gets the pack of a GitHub repository, on github.com or a GitHub Enterprise Server: indexed on the first request and ahead of requests, exact at a pinned commit, and answered from the last indexed commit while the newest is being read. An address serves only what is its repository's own. | [addresses](specs/address.md), [request paths](architecture/requests.md#request-paths) |
 | **What an agent gets** | Four read-only tools, a prompt and connection instructions that introduce the pack and its folders; the same skills through the MCP skills extension, each assembled from its sources with a digest per file; a long skill in pages; every result one text written for the model. | [tools](specs/tools.md) |
 | **The format** | A pack is skills, documents and rules in a repository. `SKILLCDN.md` manifests name it, describe its folders, add rules that arrive with every skill, declare document roots, translations and the page an agent reads first, and keep files out. A skill includes shared pages and links files of another pack. A repository without a manifest is served by its folders. | [the SkillCDN Format](specs/skill-repo.md), [writing a pack](guide/write-a-repository.md), [writing skills](guide/write-skills.md) |
 | **Document packs** | A handbook or a body of specifications is browsed by its maps and outlines, searched down to the section and read by sections. Originals travel beside the documents, a long original is laid out by its own numbers, tables and code blocks are had as data, and a note made from the documents has its quotations checked. | [document packs](specs/skill-repo.md#document-packs), [writing documents](guide/write-documents.md) |
@@ -58,7 +58,7 @@ Built, and tested in this repository.
 | **Operating a public deployment** | Serving follows the license a skill carries. The operator keeps verified, featured and blocked lists, purges a repository and writes the showcase and the legal pages through an admin API. Analytics ask first where the visitor's region asks. Usage is counted per repository and for the deployment without identifying a client. | [operating a public deployment](../deploy/README.md#operating-a-public-deployment), [the admin API](../deploy/README.md#the-admin-api) |
 | **Self-hosting** | One image with the roles `api`, `worker`, `migrate`, `check` and `purge`, and one PostgreSQL. A compose bundle with an install script, on the image published with each release. A bundle carried to a host without internet, which its maker can add packs and images to. Packs from a directory of the host, with no git host at all, read with a token only where the operator says so. | [deploy](../deploy/README.md) |
 | **Packages** | Nine packages on npm under `@skillcdn`, at one shared version, published with provenance by the release workflow. | [the packages](../README.md#packages), [ADR-0058](adr/0058-the-published-packages-share-one-version.md) |
-| **Extension points** | The `Entitlements` and `UsageSink` ports bound and meter what an account does without a plan in the code; the `Embedder` and `Reranker` ports take any server that speaks the common APIs. | [extension points](architecture.md#extension-points) |
+| **Extension points** | The `Entitlements` and `UsageSink` ports bound and meter what an account does without a plan in the code; the `Embedder` and `Reranker` ports take any server that speaks the common APIs. | [extension points](architecture/extension-points.md#extension-points) |
 
 ## Beside this repository
 

@@ -7,6 +7,8 @@ documents:
   - deploy
   - packages/cli
 exclude:
+  - deploy/AGENTS.md
+  - packages/cli/AGENTS.md
   - packages/cli/CHANGELOG.md
   - packages/cli/package.json
   - packages/cli/src
