@@ -1,5 +1,15 @@
 # @skillcdn/reader
 
+## 0.6.6
+
+### Patch Changes
+
+- [`bd37a6c`](https://github.com/skillcdn/skillcdn/commit/bd37a6c06ec8487106ff5e3e425b67d546e203b2) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A read that takes a folder takes it as it is written, with its closing slash: `path: "design/"` for `browse_repo` and `search_repo`, `?path=design/` on the REST routes `browse`, `find`, `files`, `rows` and `code`, and `skillcdn browse <pack> design/`, `file`, `rows` and `code` as `find --path` already did. The instructions of a connection, the kinds of work and the first line of a search kept to a folder all write a folder that way, and a read given the folder as it was named answered `Use a repository-root path inside the mounted folder.`, or that the path holds an empty segment. The path is read without the slash and a result names it as before. Nothing else of a path is repaired: `design//` and a leading slash are refused as they were, the path of an address takes no closing slash, and neither does a read of a file alone, `load_skill` and the bytes of a file ([ADR-0148](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0148-a-read-takes-a-folder-as-it-is-written-with-its-closing-slash.md)).
+
+- [`40346b5`](https://github.com/skillcdn/skillcdn/commit/40346b53fbbb95b8463ad0a42af1b0d0dd36fa5c) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A search by meaning says of every skill of a page how near it is: a skill that the words or a translation found, and that has no section among the nearest the index answered for the mount, is asked for under its own folder and judged by `EMBEDDINGS_NEAR` and `EMBEDDINGS_FAR` as every result is, so its `match` carries a `similarity`. Such a skill stood on the page unjudged, which kept the page from saying that no skill matches closely: since 0.6.5 a query in another language than the pack's was told so less often. The results of a page and their order are the same; a store is asked once more for each such skill, where a bound is said and the index is embedded.
+- Updated dependencies [[`40346b5`](https://github.com/skillcdn/skillcdn/commit/40346b53fbbb95b8463ad0a42af1b0d0dd36fa5c), [`1deb9d2`](https://github.com/skillcdn/skillcdn/commit/1deb9d22ef8752b6e067721a094993f7baef75df)]:
+  - @skillcdn/core@0.6.6
+
 ## 0.6.5
 
 ### Patch Changes

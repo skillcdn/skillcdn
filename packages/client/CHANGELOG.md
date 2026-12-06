@@ -1,5 +1,12 @@
 # @skillcdn/client
 
+## 0.6.6
+
+### Patch Changes
+
+- Updated dependencies [[`40346b5`](https://github.com/skillcdn/skillcdn/commit/40346b53fbbb95b8463ad0a42af1b0d0dd36fa5c), [`1deb9d2`](https://github.com/skillcdn/skillcdn/commit/1deb9d22ef8752b6e067721a094993f7baef75df)]:
+  - @skillcdn/core@0.6.6
+
 ## 0.6.5
 
 ### Patch Changes

@@ -1,5 +1,20 @@
 # @skillcdn/cli
 
+## 0.6.6
+
+### Patch Changes
+
+- [`bd37a6c`](https://github.com/skillcdn/skillcdn/commit/bd37a6c06ec8487106ff5e3e425b67d546e203b2) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A read that takes a folder takes it as it is written, with its closing slash: `path: "design/"` for `browse_repo` and `search_repo`, `?path=design/` on the REST routes `browse`, `find`, `files`, `rows` and `code`, and `skillcdn browse <pack> design/`, `file`, `rows` and `code` as `find --path` already did. The instructions of a connection, the kinds of work and the first line of a search kept to a folder all write a folder that way, and a read given the folder as it was named answered `Use a repository-root path inside the mounted folder.`, or that the path holds an empty segment. The path is read without the slash and a result names it as before. Nothing else of a path is repaired: `design//` and a leading slash are refused as they were, the path of an address takes no closing slash, and neither does a read of a file alone, `load_skill` and the bytes of a file ([ADR-0148](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0148-a-read-takes-a-folder-as-it-is-written-with-its-closing-slash.md)).
+
+- [#71](https://github.com/skillcdn/skillcdn/pull/71) [`1deb9d2`](https://github.com/skillcdn/skillcdn/commit/1deb9d22ef8752b6e067721a094993f7baef75df) Thanks [@kdxlabs-io](https://github.com/kdxlabs-io)! - `skillcdn skills <pack> --kinds` ends with the lines a job of one of the kinds goes on with, each to type as it stands, with the pack as it was given and where it is read: `Find it by two or three nouns of the job, kept to the kind's folder: skillcdn find <pack> <words> --path <the kind's folder>`, then `Load it by the path of its SKILL.md: skillcdn skill <pack> <its path>`. It named the two commands in one sentence, which said neither the flag that keeps a search to a folder nor the pack: a folder typed after the words was searched for as a word, and the commands as printed were a usage error in a directory bound to no pack. `skillcdn find --path` takes a folder as the kinds name it, with its closing slash (`--path design/`), which was refused; so does the `find` read of `readPack`. `ToolWords` of `@skillcdn/core` takes `searchKind`, the line that searches a kind's folder, and `readPack` of `@skillcdn/cli` an option of the same name, beside `loadFound`: a program with commands of its own gives its line, with its own flag for the folder. Without it the kinds name the search and the load by their words in one sentence, as before, so a program that gives no line prints what it printed, and the text that names the tools is unchanged.
+- Updated dependencies [[`bd37a6c`](https://github.com/skillcdn/skillcdn/commit/bd37a6c06ec8487106ff5e3e425b67d546e203b2), [`40346b5`](https://github.com/skillcdn/skillcdn/commit/40346b53fbbb95b8463ad0a42af1b0d0dd36fa5c), [`1deb9d2`](https://github.com/skillcdn/skillcdn/commit/1deb9d22ef8752b6e067721a094993f7baef75df)]:
+  - @skillcdn/reader@0.6.6
+  - @skillcdn/serve@0.6.6
+  - @skillcdn/core@0.6.6
+  - @skillcdn/client@0.6.6
+  - @skillcdn/indexer@0.6.6
+  - @skillcdn/inference@0.6.6
+
 ## 0.6.5
 
 ### Patch Changes
