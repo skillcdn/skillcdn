@@ -397,9 +397,10 @@ ${READ_OPTIONS}
 
 What a folder holds, as browse_repo lists it: its skills, its folders with what each holds and
 the README that introduces it, and its files, with the canonical path of each. The pack's root
-when no folder is given. A page of ${BROWSE_DEFAULT_LIMIT} entries unless --limit says otherwise (up to
-${BROWSE_MAX_LIMIT}), and of fewer where they would not print within ${COMMAND_OUTPUT_MAX_BYTES} bytes; a page that ends
-before the folder does ends with the command that reads the next, with its --cursor.
+when no folder is given; a folder is named with or without its closing slash. A page of ${BROWSE_DEFAULT_LIMIT}
+entries unless --limit says otherwise (up to ${BROWSE_MAX_LIMIT}), and of fewer where they would not print
+within ${COMMAND_OUTPUT_MAX_BYTES} bytes; a page that ends before the folder does ends with the command that reads
+the next, with its --cursor.
 
 ${READ_OPTIONS}
 `,

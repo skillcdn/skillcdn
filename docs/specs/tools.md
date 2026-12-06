@@ -9,11 +9,11 @@ A mounted address serves a pack ([the format](skill-repo.md)) through four read-
 
 | Tool | Argument | Rule |
 |---|---|---|
-| `browse_repo` | `path` | Optional directory path. Omitted: the mounted directory. Lists immediate entries, not the entire subtree. A file path answers the file's outline instead ([the outline of a file](#the-outline-of-a-file)). |
+| `browse_repo` | `path` | Optional directory path. Omitted: the mounted directory. Lists immediate entries, not the entire subtree. A file path answers the file's outline instead ([the outline of a file](#the-outline-of-a-file)). A folder may be written with its closing slash, `marketing/`, as the instructions and a search write it, and is read as the path without it; nothing else of a path is repaired ([ADR-0148](../adr/0148-a-read-takes-a-folder-as-it-is-written-with-its-closing-slash.md)). |
 | | `cursor` | Optional opaque continuation from the preceding page of this request. |
 | | `limit` | Optional integer, 1 to 200. Default 20 over MCP, where a page also has to fit the response budget below; the [REST API](rest.md) defaults to 50. |
 | `search_repo` | `query` | Required nonblank text, at most 500 characters. Use words in the original content's language, usually English; a query in another language also finds the skills whose translation says it ([a query in another language](#a-query-in-another-language)). |
-| | `path` | Optional directory path restricting search to that subtree; omitted: the mounted directory. |
+| | `path` | Optional directory path restricting search to that subtree, with or without its closing slash; omitted: the mounted directory. |
 | | `cursor` | Optional continuation of the same search. |
 | | `limit` | Optional integer, 1 to 25, after folding supporting files under skills. Default 5 over MCP; the REST API defaults to 10. |
 | `load_skill` | `path` | Required exact path of a `SKILL.md`, such as `marketing/skills/ad-copy/SKILL.md`. A name or directory is not a skill identifier. |

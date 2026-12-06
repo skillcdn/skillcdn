@@ -699,8 +699,10 @@ export async function readPack(
       }
       const limit = readNumber(read.limit, "limit", FIND_MAX_LIMIT);
       // A folder is taken as the kinds name it, `marketing/`: the line they end with is typed
-      // with the folder of a kind in it, and a pack refuses a path that ends with a slash. The
-      // one slash a folder is named with and no other: what is no path is still refused.
+      // with the folder of a kind in it. A pack takes that slash itself now (ADR-0148); it is
+      // dropped here all the same, since the line is typed at whichever deployment the pack is
+      // read at, and one of an earlier release refuses a path that ends with a slash. The one
+      // slash a folder is named with and no other: what is no path is still refused.
       const path = read.path?.replace(/(?<=[^/])\/$/, "");
       const summary = json ? undefined : await summarized();
       const ask = async (count: number | undefined): Promise<ReadyFind> => {

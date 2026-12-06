@@ -573,6 +573,73 @@ describe("a directory served from a machine", () => {
     expect(home.status).toBe(200);
     expect(await home.text()).toContain("/local/packs/acme  packs/acme");
   });
+  it("takes a folder as the instructions and a listing name it, with its closing slash (ADR-0148)", async () => {
+    const { mount } = await pack();
+    const app = appOf(mount);
+    const client = new Client({ name: "skillcdn-test", version: "0.0.0" });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL("http://local.test/local/packs/acme"), {
+        fetch: async (input, init) => app.fetch(new Request(input, init)),
+      }),
+    );
+    // What a client is told on connect names a folder with its closing slash: the path a model
+    // has in front of it when it asks for the folder.
+    expect(client.getInstructions()).toContain("\nmarketing/: 1 skill\n");
+    const browsed = await client.callTool({
+      name: "browse_repo",
+      arguments: { path: "marketing/" },
+    });
+    expect(browsed.isError).not.toBe(true);
+    expect(text(browsed)).toContain("marketing/ads/SKILL.md");
+    expect(text(browsed)).toBe(
+      text(await client.callTool({ name: "browse_repo", arguments: { path: "marketing" } })),
+    );
+    const found = await client.callTool({
+      name: "search_repo",
+      arguments: { query: "ad copy", path: "marketing/" },
+    });
+    expect(found.isError).not.toBe(true);
+    expect(text(found)).toContain("under marketing/ ");
+    expect(text(found)).toContain("1. skill: ads (marketing/ads/SKILL.md)");
+    // The read of a file says of a folder what it says of one named without the slash.
+    const folder = await client.callTool({ name: "read_repo_file", arguments: { path: "docs/" } });
+    expect(text(folder)).toContain('This path is a folder. Call browse_repo with path "docs".');
+    // The one slash a folder is written with, and no other.
+    const doubled = await client.callTool({
+      name: "browse_repo",
+      arguments: { path: "marketing//" },
+    });
+    expect(doubled.isError).toBe(true);
+    expect(text(doubled)).toContain("Use a repository-root path inside the mounted folder.");
+    await client.close();
+
+    const listed = restBrowseSchema.parse(
+      await (await app.request("/api/v1/browse/local/packs/acme?path=marketing%2F")).json(),
+    );
+    if (listed.status !== "ready") throw new Error("not ready");
+    expect(listed.path).toBe("marketing");
+    expect(listed.entries.map((entry) => entry.path)).toEqual(["marketing/ads/SKILL.md"]);
+    const searched = await app.request(
+      "/api/v1/find/local/packs/acme?query=ad%20copy&path=marketing%2F",
+    );
+    expect(searched.status).toBe(200);
+    // The read of a file sends a folder to the listing, named with the slash or without: it
+    // said that the path was no path.
+    const files = await (await app.request("/api/v1/files/local/packs/acme?path=docs%2F")).text();
+    expect(files).toBe(
+      await (await app.request("/api/v1/files/local/packs/acme?path=docs")).text(),
+    );
+    expect(files).toContain("Use browse for directories.");
+    const rows = await app.request("/api/v1/rows/local/packs/acme?path=docs%2F");
+    expect(rows.status).toBe(200);
+    expect((await app.request("/api/v1/browse/local/packs/acme?path=marketing%2F%2F")).status).toBe(
+      400,
+    );
+    // The bytes of a file are asked for by the file's path: the slash is a folder's.
+    expect((await app.request("/api/v1/raw/local/packs/acme?path=docs%2Fguide.md%2F")).status).toBe(
+      400,
+    );
+  });
   it("serves one mount to the client at the other end of standard input and output", async () => {
     const { mount } = await pack();
     const stdin = new PassThrough();

@@ -249,6 +249,28 @@ describe("the reads of a directory", () => {
     expect(inner.out).toContain("- skill: marketing/ads/SKILL.md (ads)");
   });
 
+  it("takes a folder as it is written, with its closing slash (ADR-0148)", async () => {
+    const root = await repository(PACK);
+    // What a client is told on connect writes a folder `marketing/`, and so does the listing a
+    // file read makes of a folder: typed as written, the folder is read as without the slash.
+    expect((await run(["skills", root])).out).toContain("\nmarketing/: 1 skill\n");
+    const listed = await run(["file", root, "marketing/"]);
+    expect(listed.err).toBe("");
+    expect(listed.out).toContain("Directory: marketing/ (1 entry)");
+    expect(listed.out).toContain("- marketing/ads/");
+    expect(listed.out).toBe((await run(["file", root, "marketing"])).out);
+    for (const read of ["browse", "rows", "code"]) {
+      const named = await run([read, root, "docs/"]);
+      expect(named.err).toBe("");
+      expect(named.code).toBe(0);
+      expect(named.out).toBe((await run([read, root, "docs"])).out);
+    }
+    expect((await run(["browse", root, "marketing/ads/"])).out).toContain("Folder: marketing/ads");
+    // The one slash and no other: what is no path is refused as it was.
+    expect((await run(["browse", root, "marketing//"])).code).toBe(EXIT_USAGE);
+    expect((await run(["file", root, "marketing//"])).code).not.toBe(0);
+  });
+
   it("finds by words, skills first with their matching files, and folds a bad cursor", async () => {
     const root = await repository(PACK);
     const found = await run(["find", root, "ad", "copy"]);

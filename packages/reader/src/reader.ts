@@ -493,6 +493,18 @@ function indexedOf(entry: IndexEntry): IndexedFile {
   return { path: entry.path, kind: entry.kind, skillDir: entry.skillDir ?? null };
 }
 
+/**
+ * A path a caller gave where a folder may be named, without the slash a folder is written with.
+ * A pack is introduced with its folders written `design/`, by the instructions of a connection,
+ * the kinds of work, the first line of a search and the listing a file read makes of a folder,
+ * so a read that takes a folder takes it as it was named (ADR-0148). The one slash and no
+ * other: `design//` and `/` are no paths, and are refused as they were. The path of an address
+ * is not read here, and keeps its one spelling.
+ */
+function asFolderNamed(path: string): string {
+  return path.replace(/(?<=[^/])\/$/, "");
+}
+
 /** A path stored by the indexer, relative to the mounted root. */
 function belowMount(mount: MountContext, stored: string | undefined): RepoPath | undefined {
   const parsed = stored === undefined ? undefined : parseRepoPath(stored);
@@ -582,8 +594,9 @@ export class Reader<M extends MountContext = MountContext> {
     return loading;
   }
 
+  /** The folder, or the file, a read is kept to: the one the caller named, else the mount. */
   #scopePath(mount: M, wanted: string | undefined): RepoPath {
-    const parsed = parseRepoPath(wanted ?? mount.address.path);
+    const parsed = parseRepoPath(wanted === undefined ? mount.address.path : asFolderNamed(wanted));
     if (!parsed.ok || !isWithinRepoPath(mount.address.path, parsed.value)) {
       throw new ReaderInputError("Use a repository-root path inside the mounted folder.");
     }
@@ -2463,7 +2476,8 @@ export class Reader<M extends MountContext = MountContext> {
     fits?: (result: FileResult) => boolean,
   ): Promise<FileLookup> {
     const limits = { ...this.#dependencies.limits, ...asked.limits };
-    const wanted = input.path;
+    // The read lists a folder too, so a folder is taken as it is written.
+    const wanted = asFolderNamed(input.path);
     let below: RepoPath;
     if (wanted === "." || wanted === "/") {
       // Nothing else can name the mounted root, since an empty path is not a path.
