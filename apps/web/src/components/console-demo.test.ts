@@ -9,6 +9,7 @@ import {
   landing,
   momentDelay,
   moved,
+  OPEN_STATES,
   pansSideways,
   pressEndsPlay,
   WORKERS,
@@ -71,6 +72,45 @@ describe("the moments of the console on the front page", () => {
     }
     const once = afterMoment(words.tasks, add);
     expect(afterMoment(once, add)).toEqual(once);
+  });
+
+  it("hold no more than three cards in a column at any point of the play, in every language", () => {
+    // The board is as tall as a head and three English cards in the narrowest column
+    // (`--console-board-height`): a fourth card scrolls inside the column, where a finger
+    // scrolling the page past it is caught.
+    for (const language of LANGUAGES) {
+      const words = messagesFor(language).landing.console.window;
+      let tasks: readonly DemoTask[] = words.tasks;
+      for (const moment of [undefined, ...words.play]) {
+        tasks = moment === undefined ? tasks : afterMoment(tasks, moment);
+        for (const state of OPEN_STATES) {
+          const held = tasks.filter((task) => task.state === state).length;
+          expect(held, `${language}: ${state}`).toBeLessThanOrEqual(3);
+        }
+      }
+    }
+  });
+
+  it("play from the board's first column onwards, so that a board narrower than its columns only turns on", () => {
+    // On a phone the board shows its first column and turns to each column a moment plays in: a
+    // moment back to a column it has turned past sends it back and on again for nothing.
+    for (const language of LANGUAGES) {
+      const words = messagesFor(language).landing.console.window;
+      let tasks: readonly DemoTask[] = words.tasks;
+      let reached = 0;
+      for (const moment of words.play) {
+        const states =
+          moment.kind === "add"
+            ? [moment.task.state]
+            : [tasks.find((task) => task.number === moment.task)?.state, moment.to];
+        for (const state of states) {
+          const column = OPEN_STATES.findIndex((open) => open === state);
+          expect(column, `${language}: ${state}`).toBeGreaterThanOrEqual(reached);
+          reached = column;
+        }
+        tasks = afterMoment(tasks, moment);
+      }
+    }
   });
 
   it("play the first moment soon after the board is in view, and the rest at a reading pace", () => {

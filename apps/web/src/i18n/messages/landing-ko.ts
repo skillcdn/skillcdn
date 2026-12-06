@@ -260,15 +260,6 @@ export const landingKo: LandingMessages = {
           working: true,
         },
         {
-          number: 23,
-          title: "결제 붙이기",
-          category: "engineering",
-          priority: "urgent",
-          due: "내일",
-          state: "in_progress",
-          working: true,
-        },
-        {
           number: 22,
           title: "소개 덱 초안",
           category: "design",
@@ -308,7 +299,7 @@ export const landingKo: LandingMessages = {
         /** When a line the board adds as it plays happened. */
         now: "방금",
         items: [
-          { when: "방금", text: "에이전트가 #23 ‘결제 붙이기’를 가져갔습니다." },
+          { when: "방금", text: "#19 ‘고객 미팅 회의록’이 완료로 옮겨졌습니다." },
           {
             when: "3분 전",
             text: "#24 보고: 첫 장면과 예상 크레딧을 올렸습니다. 확인을 기다립니다.",
@@ -317,14 +308,11 @@ export const landingKo: LandingMessages = {
           { when: "1시간 전", text: "#27 ‘이번 주 카드뉴스 2건’이 올라왔습니다." },
         ],
       },
-      /** What happens on the board as it comes into view, one moment after another. */
+      /**
+       * What happens on the board as it comes into view, one moment after another, from its first
+       * column onwards, and never more than three cards to a column.
+       */
       play: [
-        {
-          kind: "move",
-          task: 27,
-          to: "in_progress",
-          feed: "에이전트가 #27 ‘이번 주 카드뉴스 2건’을 가져갔습니다.",
-        },
         {
           kind: "add",
           task: {
@@ -335,6 +323,12 @@ export const landingKo: LandingMessages = {
             state: "idea",
           },
           feed: "#32 ‘제품 소개 영상 30초’가 올라왔습니다.",
+        },
+        {
+          kind: "move",
+          task: 27,
+          to: "in_progress",
+          feed: "에이전트가 #27 ‘이번 주 카드뉴스 2건’을 가져갔습니다.",
         },
         {
           kind: "move",

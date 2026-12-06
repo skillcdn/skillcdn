@@ -303,15 +303,6 @@ export const landingEn = {
           working: true,
         },
         {
-          number: 23,
-          title: "Add payments",
-          category: "engineering",
-          priority: "urgent",
-          due: "Tomorrow",
-          state: "in_progress",
-          working: true,
-        },
-        {
           number: 22,
           title: "Intro deck, first draft",
           category: "design",
@@ -351,7 +342,7 @@ export const landingEn = {
         /** When a line the board adds as it plays happened. */
         now: "Just now",
         items: [
-          { when: "Just now", text: "An agent took #23 Add payments." },
+          { when: "Just now", text: "#19 Client meeting minutes moved to Done." },
           {
             when: "3 min ago",
             text: "#24 report: first frame and estimated credits are up. Waiting for a look.",
@@ -360,14 +351,11 @@ export const landingEn = {
           { when: "1 hour ago", text: "#27 Two card news posts this week was added." },
         ],
       },
-      /** What happens on the board as it comes into view, one moment after another. */
+      /**
+       * What happens on the board as it comes into view, one moment after another, from its first
+       * column onwards, and never more than three cards to a column.
+       */
       play: [
-        {
-          kind: "move",
-          task: 27,
-          to: "in_progress",
-          feed: "An agent took #27 Two card news posts this week.",
-        },
         {
           kind: "add",
           task: {
@@ -378,6 +366,12 @@ export const landingEn = {
             state: "idea",
           },
           feed: "#32 30-second product video was added.",
+        },
+        {
+          kind: "move",
+          task: 27,
+          to: "in_progress",
+          feed: "An agent took #27 Two card news posts this week.",
         },
         {
           kind: "move",

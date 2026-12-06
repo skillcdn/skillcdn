@@ -34,8 +34,11 @@ import { useInView } from "./use-in-view.js";
 // playing. Nothing here talks to a console: it is an illustration, hidden from assistive
 // technology, with one paragraph that says what it shows.
 
-/** The columns the board shows open; the last one is folded, as the console folds it. */
-const OPEN_STATES: readonly DemoTaskState[] = ["idea", "ready", "in_progress", "in_review"];
+/**
+ * The columns the board shows open, in their order from the left; the last one is folded, as
+ * the console folds it.
+ */
+export const OPEN_STATES: readonly DemoTaskState[] = ["idea", "ready", "in_progress", "in_review"];
 /**
  * The agents at work on the board, each on the cards of its own trade: the three hired in the
  * scene of the first screen, with the faces they have there (`LOOKS` in agents-stage.tsx), and
