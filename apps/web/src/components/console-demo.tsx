@@ -1,5 +1,6 @@
 import {
   type PointerEvent as ReactPointerEvent,
+  type TouchEvent as ReactTouchEvent,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -24,9 +25,11 @@ import { useInView } from "./use-in-view.js";
 // ground and its own tokens. It is alive in two ways: as it comes into view a hand plays a few
 // moments of a working day on the board, taking a card and carrying it to another column, a
 // task arriving, each with its line in the feed; and a card can be dragged to another column,
-// the way the console's cards are. A press anywhere on the window ends the play, since the hand
-// is then the visitor's. Nothing here talks to a console: it is an illustration, hidden from
-// assistive technology, with one paragraph that says what it shows.
+// the way the console's cards are. The play ends once the visitor takes the board, since the
+// hand is then theirs: by a mouse's press anywhere on the window, or by a finger that takes a
+// card or pans the board sideways. A finger that scrolls the page past the board leaves it
+// playing. Nothing here talks to a console: it is an illustration, hidden from assistive
+// technology, with one paragraph that says what it shows.
 
 /** The columns the board shows open; the last one is folded, as the console folds it. */
 const OPEN_STATES: readonly DemoTaskState[] = ["idea", "ready", "in_progress", "in_review"];
@@ -107,6 +110,26 @@ export function edgeScroll(
 interface Point {
   readonly x: number;
   readonly y: number;
+}
+
+/**
+ * Whether a press on the window ends the play at once. A mouse is pressed there only to take the
+ * board. A finger or a pen is pressed there to scroll the page past it as well, and on a phone
+ * every scroll of the page begins with a press: theirs ends the play only once it takes the
+ * board, by a card that comes loose under it or by panning the board sideways.
+ */
+export function pressEndsPlay(pointerType: string): boolean {
+  return pointerType === "mouse";
+}
+
+/**
+ * Whether a finger that went down at `from` and is at `to` now pans sideways, as one does that
+ * takes the board to its other columns: further across than up or down, and past the slack a
+ * tap is allowed. Up or down, even at a slant, it is scrolling the page past the board.
+ */
+export function pansSideways(from: Point, to: Point, slack = HOLD_SLACK): boolean {
+  const across = Math.abs(to.x - from.x);
+  return across > slack && across > Math.abs(to.y - from.y);
 }
 
 /** A card on its way to another column. */
@@ -306,7 +329,7 @@ export function ConsoleDemo() {
   const [feed, setFeed] = useState(words.feed.items);
   const [arrived, setArrived] = useState<number | null>(null);
   const [played, setPlayed] = useState(0);
-  /** The visitor has taken the board, by a press anywhere on the window: the play is over. */
+  /** The visitor has taken the board (`pressEndsPlay`): the play is over. */
   const [stopped, setStopped] = useState(false);
   const [hand, setHand] = useState<Hand | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -492,12 +515,32 @@ export function ConsoleDemo() {
     }
   }, [phase, apply, play]);
 
-  /** A press anywhere on the window: the board is the visitor's now, and the hand goes. */
-  const stop = () => {
-    if (stopped && latest.current === null) return;
+  /** The visitor has taken the board: it is theirs now, and the hand goes. */
+  const stop = useCallback(() => {
     play.clear();
     setHand(null);
     setStopped(true);
+  }, [play]);
+
+  /** Where a finger went down on the board, while it may yet pan the board sideways. */
+  const swipe = useRef<Point | null>(null);
+  const touchStart = (event: ReactTouchEvent<HTMLElement>) => {
+    const touch = event.touches.length === 1 ? event.touches[0] : undefined;
+    swipe.current = touch === undefined ? null : { x: touch.clientX, y: touch.clientY };
+  };
+  // Touch events go on arriving while the page scrolls under the finger, where the pointer's
+  // end at the browser's `pointercancel`, so the way a finger goes is read from them.
+  const touchMove = (event: ReactTouchEvent<HTMLElement>) => {
+    const from = swipe.current;
+    const touch = event.touches[0];
+    if (from === null || touch === undefined) {
+      return;
+    }
+    if (pansSideways(from, { x: touch.clientX, y: touch.clientY })) {
+      // The board moves under the hand, whose places were measured before: it goes.
+      swipe.current = null;
+      stop();
+    }
   };
 
   const press = (task: DemoTask, event: ReactPointerEvent<HTMLElement>) => {
@@ -630,6 +673,13 @@ export function ConsoleDemo() {
 
   /** The drag under way, once the card has come loose; nothing while a card is merely pressed. */
   const dragging = drag?.moving === true ? drag : null;
+  // A card come loose under a finger takes the board, as a mouse's press already has.
+  const taken = dragging !== null;
+  useEffect(() => {
+    if (taken) {
+      stop();
+    }
+  }, [taken, stop]);
   // The card in hand follows the pointer by its transform, set on the element itself: the
   // pages carry no inline styles, and a transform costs no layout. It stands in the root, as the
   // hand does, and is placed from there: a fixed position would be measured from the nearest
@@ -655,7 +705,11 @@ export function ConsoleDemo() {
       <div
         className={cx(styles.window, dragging !== null && styles.windowDragging)}
         aria-hidden="true"
-        onPointerDownCapture={stop}
+        onPointerDownCapture={(event) => {
+          if (pressEndsPlay(event.pointerType)) {
+            stop();
+          }
+        }}
       >
         <div className={styles.chrome}>
           <BrandSymbol className={styles.symbol} />
@@ -673,7 +727,12 @@ export function ConsoleDemo() {
           </span>
         </div>
         <div className={styles.field}>
-          <div ref={board} className={styles.board}>
+          <div
+            ref={board}
+            className={styles.board}
+            onTouchStart={touchStart}
+            onTouchMove={touchMove}
+          >
             {OPEN_STATES.map((state) => {
               const inColumn = tasks.filter((task) => task.state === state);
               const over =

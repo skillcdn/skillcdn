@@ -2,7 +2,16 @@ import { describe, expect, it } from "vitest";
 import { messagesFor } from "../i18n/index.js";
 import { LANGUAGES } from "../i18n/languages.js";
 import type { DemoTask } from "../i18n/messages/landing-en.js";
-import { afterMoment, edgeScroll, landing, momentDelay, moved, WORKERS } from "./console-demo.js";
+import {
+  afterMoment,
+  edgeScroll,
+  landing,
+  momentDelay,
+  moved,
+  pansSideways,
+  pressEndsPlay,
+  WORKERS,
+} from "./console-demo.js";
 
 // The console on the front page plays a few moments of a working day as it comes into view;
 // each is a change of the board that a language pack describes.
@@ -96,5 +105,24 @@ describe("the moments of the console on the front page", () => {
     expect(edgeScroll(560, 100, 500)).toBe(14);
     // The zone and the speed are the caller's to set.
     expect(edgeScroll(10, 0, 100, 20, 10)).toBe(-5);
+  });
+
+  it("go on playing under a finger that scrolls the page past the board, and end for a mouse's press", () => {
+    // A mouse is pressed on the window only to take the board. On a phone every scroll of the
+    // page begins with a press, so a finger's or a pen's ends nothing by itself.
+    expect(pressEndsPlay("mouse")).toBe(true);
+    expect(pressEndsPlay("touch")).toBe(false);
+    expect(pressEndsPlay("pen")).toBe(false);
+  });
+
+  it("tell a finger that pans the board sideways from one that scrolls the page or only taps", () => {
+    const from = { x: 100, y: 300 };
+    // Up or down, even at a slant, is the page going past; a few pixels either way is a tap.
+    expect(pansSideways(from, { x: 100, y: 180 })).toBe(false);
+    expect(pansSideways(from, { x: 130, y: 200 })).toBe(false);
+    expect(pansSideways(from, { x: 106, y: 302 })).toBe(false);
+    // Further across than up or down, past the slack, is the board taken to its other columns.
+    expect(pansSideways(from, { x: 60, y: 310 })).toBe(true);
+    expect(pansSideways(from, { x: 140, y: 290 })).toBe(true);
   });
 });
