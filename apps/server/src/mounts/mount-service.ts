@@ -374,9 +374,12 @@ export class MountService {
         : address.ref.kind === "commit"
           ? `${PINNED_REF_PREFIX}${address.ref.hash}`
           : address.ref.name;
+    // Lookups are shared only between mounts that read with the same credential: one resolved
+    // as the public resolves never waits on, or is answered from, the installation's question.
+    const credential = coordinates.credential ?? "deployment";
     let resolved: ResolvedCommit;
     try {
-      resolved = await this.#singleFlight(`ref ${repo.id} ${refKey}`, () =>
+      resolved = await this.#singleFlight(`ref ${credential} ${repo.id} ${refKey}`, () =>
         this.#resolveCommit(address, coordinates, repo, refKey),
       );
     } catch (error) {

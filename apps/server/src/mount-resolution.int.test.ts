@@ -3,6 +3,7 @@ import {
   allowEverything,
   type GitHost,
   GitHostError,
+  type HostRepository,
   parseAddress,
 } from "@skillcdn/core";
 import {
@@ -192,5 +193,58 @@ describe("a public repository while the git host cannot be asked", () => {
     // What was written meanwhile wins over what was read before the host was asked.
     closedMeanwhile = true;
     await expect(mounts.resolve(address)).rejects.toMatchObject({ reason: "unavailable" });
+  });
+});
+
+describe("where a ref points", () => {
+  it("is asked with the credential each mount reads with, and one never answers the other", async () => {
+    const fixture = createFixtureHost("resolution-ref-credential");
+    let visibility: HostRepository["visibility"] = "private";
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let noteAsked = (): void => {};
+    const asked = new Promise<void>((resolve) => {
+      noteAsked = resolve;
+    });
+    const refAsked: (string | undefined)[] = [];
+    const host: GitHost = {
+      ...fixture,
+      async getRepository() {
+        return {
+          hostRepoId: "resolution-turning",
+          owner: { hostAccountId: "42", login: "Acme", kind: "organization" },
+          name: "turning-skills",
+          defaultBranch: "main",
+          description: undefined,
+          visibility,
+        };
+      },
+      async resolveRef(coordinates) {
+        refAsked.push(coordinates.credential);
+        noteAsked();
+        await held;
+        return "a".repeat(40);
+      },
+    };
+    const mounts = mountService(host, {
+      permissions: { ...seesNothing, visibleRepository: async () => "resolution-turning" },
+    });
+    const address = addressOf("/gh/acme/turning-skills");
+
+    // A person who may see the private repository asks, and the app is asked where its default
+    // branch points. Before it answers, the owner makes the repository public, and nobody in
+    // particular asks: that is asked as the public asks, not answered from the app's question.
+    const theirs = mounts.resolve(address, async () => person);
+    await asked;
+    visibility = "public";
+    const anyones = mounts.resolve(address);
+    // Both questions are out before either is answered.
+    await expect.poll(() => refAsked.length).toBe(2);
+    release();
+    expect((await theirs).coordinates.credential).toBe("installation");
+    expect((await anyones).coordinates.credential).toBeUndefined();
+    expect(refAsked).toEqual(["installation", undefined]);
   });
 });
