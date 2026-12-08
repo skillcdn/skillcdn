@@ -27,7 +27,7 @@ import {
   snapshots,
   unfinishedBodies,
 } from "../schema.js";
-import type { RepoScope } from "./repos.js";
+import type { RepoScope, RepoVisibility } from "./repos.js";
 import type { SnapshotScope } from "./snapshots.js";
 import type { UsageDay } from "./usage.js";
 import { blobsWithoutVectors, partVectorsPresent, type VectorKey } from "./vectors.js";
@@ -337,6 +337,7 @@ function rankOf(listed: readonly string[]): SQL<number> {
   const holds = (kind: "manifest" | "skill") =>
     sql`exists (select 1 from ${indexEntries} where ${indexEntries.snapshotId} = ${snapshots.id} and ${indexEntries.kind} = ${kind})`;
   return sql<number>`case
+    when ${repos.visibility} = 'withdrawn' then 3
     when ${repos.host} = ${LOCAL_HOST_KEY} or ${key} = any(${keys}::text[]) then 0
     when ${repos.visibility} = 'private' or ${holds("manifest")} then 1
     when ${holds("skill")} then 2
@@ -466,7 +467,7 @@ export interface EmbeddedRepository {
   /** The account's login, as the host spells it. */
   readonly owner: string;
   readonly name: string;
-  readonly visibility: "public" | "private";
+  readonly visibility: RepoVisibility;
   /** Snapshots with an embedding under the key, and how many of them are complete. */
   readonly snapshots: number;
   readonly completed: number;

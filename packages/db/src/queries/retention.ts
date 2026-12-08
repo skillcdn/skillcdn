@@ -3,7 +3,7 @@ import { type Database, type Drizzle, drizzleOf } from "../client.js";
 import { accounts, blobs, indexEntries, repoRefs, repos, snapshots } from "../schema.js";
 import { rankOfRepository, tierAt } from "./ahead.js";
 import { EMBED_TIERS, type EmbedTier } from "./embeddings.js";
-import { PINNED_REF_PREFIX } from "./repos.js";
+import { PINNED_REF_PREFIX, type RepoVisibility } from "./repos.js";
 import type { SnapshotScope } from "./snapshots.js";
 import { deleteUnreferencedSectionVectors } from "./vectors.js";
 
@@ -236,7 +236,7 @@ export interface KeptRepository {
   /** The account's login, as the host spells it. */
   readonly owner: string;
   readonly name: string;
-  readonly visibility: "public" | "private";
+  readonly visibility: RepoVisibility;
   /** The rank of the repository as the worker ranks it (ADR-0072): `other` is no pack. */
   readonly tier: EmbedTier;
   /** The indexes kept of it, whatever their state. */

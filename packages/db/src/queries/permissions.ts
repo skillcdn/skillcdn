@@ -1,7 +1,7 @@
 import { and, eq, inArray, lt } from "drizzle-orm";
 import { type Database, drizzleOf } from "../client.js";
 import { accounts, repoAliases, repoPermissions, repos } from "../schema.js";
-import type { RepoAlias, RepoAliasRecord } from "./repos.js";
+import { hostVisibility, type RepoAlias, type RepoAliasRecord } from "./repos.js";
 
 // The permission cache (docs/specs/permissions.md): what the git host last answered when asked
 // whether a user can see a repository. The host owns permissions; a row only saves asking again
@@ -83,7 +83,7 @@ export async function findReadableRepo(
         name: row.repo.name,
         defaultBranch: row.repo.defaultBranch,
         description: row.repo.description ?? undefined,
-        visibility: row.repo.visibility,
+        visibility: hostVisibility(row.repo.visibility),
         owner: {
           hostAccountId: row.account.hostAccountId,
           login: row.account.login,

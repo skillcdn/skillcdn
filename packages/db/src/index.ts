@@ -200,6 +200,7 @@ export {
   type RepoAliasRecord,
   type RepoRecord,
   type RepoScope,
+  type RepoVisibility,
   saveCachedRef,
   saveMissingRepo,
   saveRepository,

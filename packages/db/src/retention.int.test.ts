@@ -11,6 +11,7 @@ import {
   findCachedRef,
   getSnapshot,
   listKeptRepositories,
+  markRepositoryNotPublic,
   pruneSnapshots,
   type RepoScope,
   type SnapshotScope,
@@ -412,6 +413,54 @@ describe("removing the indexes nothing keeps", () => {
     for (const kept of [read, declared, skilled, secret]) {
       expect((await getSnapshot(database, kept.scope))?.status).toBe("ready");
     }
+  });
+
+  it("keeps nothing by its refs of a repository the host stopped showing to everyone", async () => {
+    const unread = new Date("2020-12-01T00:00:00Z");
+    const before = new Date("2021-01-01T00:00:00Z");
+    // A pack by its skill and one on the operator's list, each closed since: gone or private,
+    // which nobody who can see it has said since.
+    const closed = async (n: number, name: string) => {
+      const repo = await repository();
+      const owner = `owner${nextHostId}`;
+      const scope = await snapshotOf(repo, commitOf(n), { "skills/a/SKILL.md": name }, unread, {
+        "skills/a/SKILL.md": "skill",
+      });
+      await saveCachedRef(database, repo, "", commitOf(n), new Date());
+      await markRepositoryNotPublic(database, repo, new Date());
+      return { repo, owner, scope };
+    };
+    const skilled = await closed(61, "ret6-skilled");
+    const listed = await closed(62, "ret6-listed");
+    // Private, as someone who can see it said: a pack, as before.
+    const secret = await repository("private");
+    const secretScope = await snapshotOf(
+      secret,
+      commitOf(63),
+      { "README.md": "ret6-secret" },
+      unread,
+    );
+    await saveCachedRef(database, secret, "", commitOf(63), new Date());
+
+    const names = [`/gh/${listed.owner}/docs`];
+    const kept = await listKeptRepositories(database, { listed: names, limit: 500 });
+    for (const { owner } of [skilled, listed]) {
+      expect(kept.find((row) => row.owner === owner)).toMatchObject({
+        visibility: "withdrawn",
+        tier: "other",
+        held: 1,
+      });
+    }
+    const result = await pruneSnapshots(database, {
+      now: new Date(),
+      before,
+      limit: 50,
+      listed: names,
+    });
+    expect(result.failures).toEqual([]);
+    expect(await getSnapshot(database, skilled.scope)).toBeUndefined();
+    expect(await getSnapshot(database, listed.scope)).toBeUndefined();
+    expect((await getSnapshot(database, secretScope))?.status).toBe("ready");
   });
 });
 

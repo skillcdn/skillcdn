@@ -24,6 +24,22 @@ export interface RepoAlias {
   readonly repo: string;
 }
 
+/**
+ * What is written down of who may read a repository: what the host reported, `public` or
+ * `private`, or `withdrawn` for one the host stopped showing to everyone while nobody who can
+ * see it has said since whether it is private or gone (ADR-0154). Nothing serves a withdrawn
+ * repository to everyone, and nothing keeps or looks at it as a pack.
+ */
+export type RepoVisibility = "public" | "private" | "withdrawn";
+
+/**
+ * The visibility a domain record carries: anything not public is answered only to whoever the
+ * host lets see it, which is what a withdrawn repository is to everyone who asks.
+ */
+export function hostVisibility(visibility: RepoVisibility): HostRepository["visibility"] {
+  return visibility === "public" ? "public" : "private";
+}
+
 /** Tenant-scoped arguments: every query on tenant data names the account. */
 export interface RepoScope {
   readonly accountId: string;
@@ -61,7 +77,7 @@ export async function findRepoByAlias(
       name: row.repo.name,
       defaultBranch: row.repo.defaultBranch,
       description: row.repo.description ?? undefined,
-      visibility: row.repo.visibility,
+      visibility: hostVisibility(row.repo.visibility),
       owner: {
         hostAccountId: row.account.hostAccountId,
         login: row.account.login,
@@ -156,15 +172,16 @@ export async function saveRepository(
       id: repo.id,
       accountId: account.id,
       host: alias.host,
-      repository: { ...repository, visibility: repo.visibility },
+      repository: { ...repository, visibility: hostVisibility(repo.visibility) },
     };
   });
 }
 
 /**
  * Records that the host stopped showing a repository to everyone: it is gone or it is private,
- * which a look without the right to see it cannot tell apart. Either way nothing may list it as
- * public any longer. A later look by someone who can see it writes down what it really is.
+ * which a look without the right to see it cannot tell apart, so it is written down as
+ * `withdrawn`. Nothing may list it as public any longer, nor keep it as a pack (ADR-0154). A
+ * later look by someone who can see it writes down what it really is.
  */
 export async function markRepositoryNotPublic(
   database: Database,
@@ -173,7 +190,7 @@ export async function markRepositoryNotPublic(
 ): Promise<void> {
   await drizzleOf(database)
     .update(repos)
-    .set({ visibility: "private", updatedAt: now })
+    .set({ visibility: "withdrawn", updatedAt: now })
     .where(
       and(
         eq(repos.accountId, scope.accountId),
@@ -190,8 +207,8 @@ export interface HostRepoKey {
 }
 
 export interface KnownRepo extends RepoScope {
-  /** What the host last reported. */
-  readonly visibility: "public" | "private";
+  /** What is written down of it. */
+  readonly visibility: RepoVisibility;
 }
 
 /** The repository the host knows by this id, when it was ever seen here. */
@@ -230,7 +247,7 @@ export async function getRepo(
       name: row.repo.name,
       defaultBranch: row.repo.defaultBranch,
       description: row.repo.description ?? undefined,
-      visibility: row.repo.visibility,
+      visibility: hostVisibility(row.repo.visibility),
       owner: {
         hostAccountId: row.account.hostAccountId,
         login: row.account.login,

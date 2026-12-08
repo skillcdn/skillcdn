@@ -1,0 +1,2 @@
+ALTER TABLE "repos" DROP CONSTRAINT "repos_visibility_check";--> statement-breakpoint
+ALTER TABLE "repos" ADD CONSTRAINT "repos_visibility_check" CHECK ("repos"."visibility" in ('public', 'private', 'withdrawn'));

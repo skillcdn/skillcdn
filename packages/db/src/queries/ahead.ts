@@ -18,9 +18,11 @@ const LISTED = EMBED_TIERS.indexOf("listed");
 /**
  * The rank of a repository as the worker ranks it (ADR-0072), over `repos` joined with
  * `accounts`: a pack of the deployment's directory or a repository the operator lists; a
- * repository that is not public, or one whose index holds a manifest; one whose index holds a
+ * repository that is private, or one whose index holds a manifest; one whose index holds a
  * skill; the rest. Any index of the repository says what it holds: a repository is a pack or it
- * is not, whichever commit was read.
+ * is not, whichever commit was read. A repository the host stopped showing to everyone is among
+ * the rest, whatever it holds or whoever lists it, until someone who can see it says what it is
+ * (ADR-0154).
  */
 export function rankOfRepository(listed: readonly string[]): SQL<number> {
   const keys = sql.param(listed.map((key) => key.toLowerCase()));
@@ -28,6 +30,7 @@ export function rankOfRepository(listed: readonly string[]): SQL<number> {
   const holds = (kind: "manifest" | "skill") =>
     sql`exists (select 1 from ${indexEntries} inner join ${snapshots} on ${snapshots.id} = ${indexEntries.snapshotId} where ${snapshots.repoId} = ${repos.id} and ${indexEntries.kind} = ${kind})`;
   return sql<number>`case
+    when ${repos.visibility} = 'withdrawn' then 3
     when ${repos.host} = ${LOCAL_HOST_KEY} or ${key} = any(${keys}::text[]) then 0
     when ${repos.visibility} = 'private' or ${holds("manifest")} then 1
     when ${holds("skill")} then 2

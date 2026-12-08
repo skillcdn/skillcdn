@@ -20,6 +20,7 @@ import {
   getRepo,
   getSnapshotEmbedding,
   listSnapshotsToEmbed,
+  markRepositoryNotPublic,
   recordSnapshotEmbedding,
   type SectionVector,
   type SnapshotScope,
@@ -313,6 +314,14 @@ describe("snapshot embeddings", () => {
     expect(await tierOf(listed)).toBe("listed");
     expect(await tierOf(listed, [])).toBe("declared");
     expect(await tierOf(local, [])).toBe("listed");
+    // A pack the host stopped showing to everyone is none, whatever its index holds and whoever
+    // lists it, until someone who can see it says what it is.
+    const gone = await readySnapshot({ served: true, entries: [SKILL, DOCUMENT], name: "Gone" });
+    await markRepositoryNotPublic(database, gone.repo, T2);
+    expect(await tierOf(gone, ["/gh/ACME/gone"])).toBe("other");
+    expect(
+      (await listSnapshotsToEmbed(database, KEY, 100)).map((item) => item.snapshotId),
+    ).not.toContain(gone.scope.snapshotId);
     expect(
       await tierOfSnapshot(
         database,

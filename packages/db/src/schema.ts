@@ -90,14 +90,19 @@ export const repos = pgTable(
     defaultBranch: text().notNull(),
     /** The host's description of the repository, when it has one. */
     description: text(),
-    visibility: text({ enum: ["public", "private"] }).notNull(),
+    /**
+     * What the host reported, or `withdrawn`: public until the host stopped showing it to
+     * everyone, gone or private since, and nobody who can see it has said which (ADR-0154).
+     */
+    visibility: text({ enum: ["public", "private", "withdrawn"] }).notNull(),
     createdAt: createdAt(),
+    /** When the newest answer of the host written down here was asked. */
     updatedAt: instant().notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex("repos_host_repo_key").on(table.host, table.hostRepoId),
     index("repos_account_idx").on(table.accountId),
-    check("repos_visibility_check", sql`${table.visibility} in ('public', 'private')`),
+    check("repos_visibility_check", sql`${table.visibility} in ('public', 'private', 'withdrawn')`),
   ],
 );
 
