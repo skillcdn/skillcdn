@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createWebBuild, WEB_BUILD_MANIFEST, type WebBuildFixture } from "../testing/web-build.js";
 import {
@@ -390,12 +391,22 @@ describe("the tags an operator configures", () => {
     );
     expect(html).toContain("window.skillcdnAnalytics=state;");
     expect(html).toContain('gtag("config",id,{send_page_view:false})');
+    // Before the pages send their first view, the script is told of a page that names nothing,
+    // with a referrer of this origin named the same way, so that nothing it sends carries the
+    // document's own URL, title or referrer (ADR-0050); the pages tell it each page they send.
+    const unnamed =
+      'var o=location.origin,r=document.referrer;if(r===o||r.indexOf(o+"/")===0){r=o+"/-"}gtag("set",{page_location:o+"/-",page_title:"-",page_referrer:r});';
+    expect(html).toContain(`${unnamed}gtag("js",new Date());gtag("config",id,`);
     expect(html).toContain('window.dispatchEvent(new Event("skillcdn:analytics"))');
     expect(html).not.toContain('<script async src="https://www.googletagmanager.com');
     const policy = response?.headers.get("content-security-policy") ?? "";
     expect(policy).toMatch(
       /script-src 'self' https:\/\/\*\.googletagmanager\.com 'sha256-[A-Za-z0-9+/=]+'/,
     );
+    // The hash in the policy is the hash of the bootstrap as the page carries it.
+    const bootstrap = /<script>(window\.dataLayer=[^<]*)<\/script>/.exec(html)?.[1] ?? "";
+    expect(bootstrap).toContain(unnamed);
+    expect(policy).toContain(`'sha256-${createHash("sha256").update(bootstrap).digest("base64")}'`);
     expect(policy).toContain("connect-src 'self' https://*.google-analytics.com");
     expect(policy).not.toContain("unsafe");
     // The page of an address is rendered into the same document, tags included.

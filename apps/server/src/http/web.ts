@@ -248,8 +248,12 @@ function headTags(tags: PageTags): { readonly html: string; readonly inlineScrip
     // it. An answer the visitor gave holds either way, and a browser that signals Global Privacy
     // Control is never asked and never loads it. The script sends no page view of its own: the
     // pages send theirs, with only what is public (ADR-0050), once `active` says they may, which
-    // the event announces to a page already open. One line, so that its hash in the policy is
-    // stable; the banner and the footer talk to `skillcdnAnalytics`.
+    // the event announces to a page already open. Until they do, the script is told of a page
+    // that names nothing (`/-`, titled `-`, as `UNNAMED_PAGE` of the web UI's `analytics.ts`)
+    // with a referrer of this origin named the same way, since it would otherwise send the
+    // document's own URL, title and referrer with whatever it sends; each view the pages send
+    // replaces that. One line, so that its hash in the policy is stable; the banner and the
+    // footer talk to `skillcdnAnalytics`.
     const regions = tags.analyticsConsentRegions ?? DEFAULT_CONSENT_REGIONS;
     const denied = 'ad_storage:"denied",ad_user_data:"denied",ad_personalization:"denied"';
     const defaults =
@@ -272,7 +276,7 @@ function headTags(tags: PageTags): { readonly html: string; readonly inlineScrip
       "var stored=null;try{stored=localStorage.getItem(key)}catch(e){}",
       "var loaded=false;",
       "var state={ask:!refused&&asks&&stored===null,active:false,refused:refused,decide:decide};",
-      'function start(){if(!loaded){loaded=true;var s=document.createElement("script");s.async=true;s.src="https://www.googletagmanager.com/gtag/js?id="+encodeURIComponent(id);document.head.appendChild(s);gtag("js",new Date());gtag("config",id,{send_page_view:false})}state.active=true;state.ask=false;window.dispatchEvent(new Event("skillcdn:analytics"))}',
+      'function start(){if(!loaded){loaded=true;var s=document.createElement("script");s.async=true;s.src="https://www.googletagmanager.com/gtag/js?id="+encodeURIComponent(id);document.head.appendChild(s);var o=location.origin,r=document.referrer;if(r===o||r.indexOf(o+"/")===0){r=o+"/-"}gtag("set",{page_location:o+"/-",page_title:"-",page_referrer:r});gtag("js",new Date());gtag("config",id,{send_page_view:false})}state.active=true;state.ask=false;window.dispatchEvent(new Event("skillcdn:analytics"))}',
       'function decide(granted){try{localStorage.setItem(key,granted?"granted":"denied")}catch(e){}if(granted){if(refused){return}gtag("consent","update",{analytics_storage:"granted"});start()}else{gtag("consent","update",{analytics_storage:"denied"});state.active=false;state.ask=false}}',
       "window.skillcdnAnalytics=state;",
       'if(refused){return}if(stored==="granted"){gtag("consent","update",{analytics_storage:"granted"});start()}else if(stored===null&&!asks){start()}})()',

@@ -69,36 +69,64 @@ function gtagOf(): ((...args: unknown[]) => void) | undefined {
 }
 
 /**
- * Sends an event while analytics run; otherwise nothing, and nothing is kept for later. The
- * parameters are words from a short list of the caller's own: never an address that is not
- * public, never text a visitor typed.
+ * Where a page that has sent no view yet is said to be, and what it is: a name for no page.
+ * The server's bootstrap tells the script the same before the pages send anything
+ * (`apps/server/src/http/web.ts`).
  */
-export function track(name: string, params: AnalyticsParams = {}): void {
-  gtagOf()?.("event", name, params);
+export const UNNAMED_PAGE = { path: "/-", title: "-" } as const;
+
+/** The page as analytics are told of it, in the parameters that name it on every event. */
+interface DescribedPage {
+  readonly page_location: string;
+  readonly page_title: string;
+  readonly page_referrer: string;
 }
 
-let lastView: { readonly location: string; readonly key: string } | undefined;
+let lastView: { readonly page: DescribedPage; readonly key: string } | undefined;
 
 /** Forgets the last page view, between tests. */
 export function resetAnalyticsForTests(): void {
   lastView = undefined;
 }
 
-/** The page the visitor came from, when it is another site's: a page of this site may be private. */
-function outsideReferrer(): string | undefined {
-  if (typeof document === "undefined" || document.referrer === "") {
-    return undefined;
-  }
+/**
+ * The page the visitor came from, as analytics are told of it: another site's as it is, none as
+ * none, and a page of this site, which may be private, as the page that names nothing.
+ */
+function cleanReferrer(origin: string): string {
+  const referrer = typeof document === "undefined" ? "" : document.referrer;
   const own = window.location.origin;
-  return document.referrer === own || document.referrer.startsWith(`${own}/`)
-    ? undefined
-    : document.referrer;
+  return referrer === own || referrer.startsWith(`${own}/`)
+    ? `${origin}${UNNAMED_PAGE.path}`
+    : referrer;
+}
+
+/**
+ * Sends an event while analytics run; otherwise nothing, and nothing is kept for later. The
+ * parameters are words from a short list of the caller's own: never an address that is not
+ * public, never text a visitor typed. The event names its page as the last page view did, or as
+ * the page that names nothing before the first: the script would otherwise send the document's
+ * own URL, title and referrer with it.
+ */
+export function track(name: string, params: AnalyticsParams = {}): void {
+  const gtag = gtagOf();
+  if (gtag === undefined) {
+    return;
+  }
+  const origin = window.location.origin;
+  const page = lastView?.page ?? {
+    page_location: `${origin}${UNNAMED_PAGE.path}`,
+    page_title: UNNAMED_PAGE.title,
+    page_referrer: cleanReferrer(origin),
+  };
+  gtag("event", name, { ...params, ...page });
 }
 
 /**
  * Sends a page view with the page's own description of itself in place of the URL and the
- * title. The same page twice in a row is one view. The referrer is the page before, as it was
- * sent, or for the first view the site the visitor came from.
+ * title, and tells the script the same for everything it sends of its own until the next view.
+ * The same page twice in a row is one view. The referrer is the page before, as it was sent, or
+ * for the first view the site the visitor came from.
  */
 export function trackPage(page: AnalyticsPage, origin: string): void {
   const gtag = gtagOf();
@@ -110,14 +138,14 @@ export function trackPage(page: AnalyticsPage, origin: string): void {
   if (lastView?.key === key) {
     return;
   }
-  const referrer = lastView?.location ?? outsideReferrer();
-  gtag("event", "page_view", {
+  const described: DescribedPage = {
     page_location: location,
     page_title: page.title,
-    ...(referrer === undefined ? {} : { page_referrer: referrer }),
-    ...page.params,
-  });
-  lastView = { location, key };
+    page_referrer: lastView?.page.page_location ?? cleanReferrer(origin),
+  };
+  gtag("set", described);
+  gtag("event", "page_view", { ...described, ...page.params });
+  lastView = { page: described, key };
 }
 
 /**
