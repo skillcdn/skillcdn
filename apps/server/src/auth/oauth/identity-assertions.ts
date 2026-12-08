@@ -29,9 +29,10 @@ const ALGORITHMS = ["ES256", "RS256"] as const;
 export const CLOCK_SKEW_MS = 60_000;
 /**
  * How far ahead an assertion may end. An assertion is spent once, and remembered until it ends:
- * this bounds how long that is.
+ * this bounds how long that is, and so how many are remembered at once. Assertions live for
+ * seconds or minutes; an app presents a new one for each token.
  */
-const MAX_ASSERTION_LIFETIME_MS = 24 * 60 * 60_000;
+const MAX_ASSERTION_LIFETIME_MS = 10 * 60_000;
 /** An assertion is a few hundred bytes; this is far more than any is. */
 export const MAX_ASSERTION_LENGTH = 16 * 1024;
 const MAX_ISSUER_LENGTH = 512;

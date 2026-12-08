@@ -332,6 +332,7 @@ describe("verifying an assertion", () => {
     await verifyAssertion(await sign(claims({ exp: SECONDS - 50 })), keys, expected);
     await verifyAssertion(await sign(claims({ iat: SECONDS + 50 })), keys, expected);
     await verifyAssertion(await sign(claims({ nbf: SECONDS + 50 })), keys, expected);
+    await verifyAssertion(await sign(claims({ exp: SECONDS + 600 })), keys, expected);
     for (const [overrides, message] of [
       [{ exp: SECONDS - 61 }, /expired/],
       [{ exp: undefined }, /expired/],
@@ -340,6 +341,7 @@ describe("verifying an assertion", () => {
       [{ iat: undefined }, /future/],
       [{ nbf: SECONDS + 61 }, /not valid yet/],
       [{ nbf: "now" }, /not valid yet/],
+      [{ exp: SECONDS + 601 }, /too far/],
       [{ exp: SECONDS + 2 * 86_400 }, /too far/],
     ] as const) {
       const error = await refusal(verifyAssertion(await sign(claims(overrides)), keys, expected));
