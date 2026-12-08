@@ -510,11 +510,9 @@ describe("the tags an operator configures", () => {
       request("/search/decks"),
       { results: { ready: { status: "ready", query: "decks", packs: 1, items: [] } } },
       200,
-      { "cache-control": "public, max-age=60, s-maxage=300, stale-while-revalidate=300" },
+      { "cache-control": "public, max-age=60, s-maxage=300" },
     );
-    expect(searched.headers.get("cache-control")).toBe(
-      "public, max-age=60, s-maxage=300, stale-while-revalidate=300",
-    );
+    expect(searched.headers.get("cache-control")).toBe("public, max-age=60, s-maxage=300");
     expect(searched.headers.get("vary")).toBe("accept-language");
     expect(await searched.text()).toContain("<title>Rendered search /search/decks</title>");
     // Everything as the build assumed: the prerendered pages answer, with nothing in the head.

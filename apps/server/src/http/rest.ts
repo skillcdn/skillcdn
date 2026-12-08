@@ -44,16 +44,17 @@ import { answeredInFull, type HubSearch } from "../search/hub.js";
 import type { AppEnv } from "./request-context.js";
 
 /**
- * What a search's answer tells the caches (ADR-0075): a cache in front of the deployment may
- * keep it for the time configured and serve it stale while it asks again, a browser for a
- * minute; or nothing at all, where the deployment keeps nothing.
+ * What a search's answer tells the caches (ADR-0075, ADR-0161): a cache in front of the
+ * deployment may keep it for the time configured and no longer, a browser for a minute; or
+ * nothing at all, where the deployment keeps nothing. Not stale while it asks again: a pack
+ * made private or blocked leaves the answers within the time configured.
  */
 export function searchCacheControl(cacheMs: number): string {
   if (cacheMs <= 0) {
     return "no-store";
   }
   const seconds = Math.round(cacheMs / 1000);
-  return `public, max-age=60, s-maxage=${seconds}, stale-while-revalidate=${seconds}`;
+  return `public, max-age=60, s-maxage=${seconds}`;
 }
 
 export interface RestDependencies {

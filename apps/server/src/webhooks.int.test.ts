@@ -1,5 +1,5 @@
 import { createHmac, randomUUID } from "node:crypto";
-import { restMeSchema, restMountSchema } from "@skillcdn/core";
+import { restMeSchema, restMountSchema, restSearchSchema } from "@skillcdn/core";
 import {
   findRepoByAlias,
   findUserByHostAccount,
@@ -9,6 +9,7 @@ import {
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { createGitHubEvents } from "@skillcdn/github";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { HUB_DEFAULTS } from "./config/config.js";
 import { createFixtureHost, fixtureCommits, fixtureRepoId } from "./testing/fixture-host.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
@@ -239,6 +240,35 @@ describe("what an event ends", () => {
       repo: "single-skill",
     });
     expect(known?.repository.visibility ?? "private").toBe("private");
+  });
+
+  it("a repository made private: the search across packs of this process gives no answer it kept of it", async () => {
+    const host = createFixtureHost("webhook-private-search");
+    // A clock that stands still: without the event, both the answer and the packs searched
+    // would be kept for as long as this test runs.
+    const now = new Date(Date.parse("2026-02-01T00:00:00Z"));
+    const h = harness({
+      host,
+      clock: { now: () => now },
+      hub: { ...HUB_DEFAULTS, cacheMs: 60_000 },
+    });
+    await expect.poll(() => indexOf(h, "document-pack"), INDEXED_WITHIN).toBe("ready");
+    const shows = async (): Promise<boolean> => {
+      const response = await h.request("/api/v1/search?query=release+notes");
+      expect(response.status).toBe(200);
+      return restSearchSchema
+        .parse(await response.json())
+        .items.some((item) => item.address === "/gh/acme/document-pack");
+    };
+    expect(await shows()).toBe(true);
+
+    host.hide("document-pack");
+    const response = await deliver(h, "repository", {
+      action: "privatized",
+      repository: { ...repository("document-pack"), private: true },
+    });
+    expect(response.status).toBe(204);
+    expect(await shows()).toBe(false);
   });
 
   it("an event that would open something opens nothing: the host is asked", async () => {

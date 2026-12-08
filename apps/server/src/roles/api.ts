@@ -455,6 +455,8 @@ export function createApi(
               host: ports.events.host,
               repoTtlMs: config.mounts.repoTtlMs,
               refTtlMs: config.mounts.refTtlMs,
+              // The answers kept of a repository made private are given no more (ADR-0161).
+              onClosed: hub === undefined ? undefined : () => hub.forget(),
             }),
           },
     owners,

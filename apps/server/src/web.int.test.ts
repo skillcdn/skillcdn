@@ -584,9 +584,7 @@ describe("a server with a web build", () => {
     const page = await h.request("/search/release%20notes", { headers: BROWSER });
     expect(page.status).toBe(200);
     expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
-    expect(page.headers.get("cache-control")).toBe(
-      "public, max-age=60, s-maxage=300, stale-while-revalidate=300",
-    );
+    expect(page.headers.get("cache-control")).toBe("public, max-age=60, s-maxage=300");
     expect(page.headers.get("vary")).toBe("accept-language");
     const input = await inputOf(page);
     expect(input).toMatchObject({

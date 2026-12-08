@@ -91,6 +91,11 @@ export interface HubSearch {
   search(query: string, limit: number): Promise<HubAnswer>;
   /** How many packs a search covers right now. */
   packs(): Promise<number>;
+  /**
+   * Forgets what this process keeps of the packs searched, and of the answers given, so that
+   * the next search reads them again: a repository was just made private or removed (ADR-0161).
+   */
+  forget(): void;
 }
 
 /** An answer of the search, with what tells a cache not to keep it beside its ranking. */
@@ -268,6 +273,9 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
   return {
     async packs() {
       return (await packsOf()).length;
+    },
+    forget() {
+      cached = undefined;
     },
     async search(query, limit) {
       const started = clock.now().getTime();

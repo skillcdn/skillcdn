@@ -173,9 +173,7 @@ describe("the search across every pack", () => {
     h.later();
     const first = await h.request("/api/v1/search?query=release+notes");
     expect(first.status).toBe(200);
-    expect(first.headers.get("cache-control")).toBe(
-      "public, max-age=60, s-maxage=60, stale-while-revalidate=60",
-    );
+    expect(first.headers.get("cache-control")).toBe("public, max-age=60, s-maxage=60");
     const inPack = (found: { items: { address: string }[] }) =>
       found.items.some((item) => item.address === "/gh/acme/document-pack");
     expect(inPack(restSearchSchema.parse(await first.json()))).toBe(true);
@@ -345,9 +343,7 @@ describe("the search across every pack", () => {
     expect(answer.headers.get("cache-control")).toBe("no-store");
     const answered = await h.request("/api/v1/search?query=skill&limit=1");
     expect(restSearchSchema.parse(await answered.json()).items).toHaveLength(1);
-    expect(answered.headers.get("cache-control")).toBe(
-      "public, max-age=60, s-maxage=60, stale-while-revalidate=60",
-    );
+    expect(answered.headers.get("cache-control")).toBe("public, max-age=60, s-maxage=60");
   });
 
   it("is not there when the operator turns it off", async () => {

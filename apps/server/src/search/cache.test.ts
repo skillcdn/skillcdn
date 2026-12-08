@@ -14,6 +14,7 @@ function slowHub() {
   const waiting: (() => void)[] = [];
   const hub: HubSearch = {
     packs: async () => 1,
+    forget: () => {},
     search: (query) =>
       new Promise((resolve) => {
         asked.push(query);
@@ -61,6 +62,7 @@ describe("withSearchCache", () => {
     let whole = false;
     const hub: HubSearch = {
       packs: async () => 1,
+      forget: () => {},
       search: async (query) => {
         asked.push(query);
         return {
@@ -90,6 +92,7 @@ describe("withSearchCache", () => {
     let ranking: HubResult["ranking"] = { meaning: false, reranked: false };
     const hub: HubSearch = {
       packs: async () => 1,
+      forget: () => {},
       search: async (query) => {
         asked.push(query);
         return { ...answer(query), ...(ranking === undefined ? {} : { ranking }) };
@@ -183,10 +186,62 @@ describe("withSearchCache", () => {
     expect(asked).toEqual(["a", "b", "c", "b"]);
   });
 
+  it("forgets every answer it kept, and the one under way, when told to, and tells the search the same", async () => {
+    const { hub, asked, release } = slowHub();
+    let forgotten = 0;
+    const cached = withSearchCache(
+      {
+        ...hub,
+        forget: () => {
+          forgotten += 1;
+        },
+      },
+      { ttlMs: 60_000, entries: 10, concurrency: 4, clock: { now: () => new Date(0) } },
+    );
+    const kept = cached.search("card news", 10);
+    release();
+    await kept;
+    // Under way when the process is told to forget: its answer is given to whoever waits on it,
+    // and kept for nobody after.
+    const underWay = cached.search("decks", 10);
+    cached.forget();
+    expect(forgotten).toBe(1);
+    release();
+    await underWay;
+    const again = cached.search("card news", 10);
+    const decks = cached.search("decks", 10);
+    release();
+    await Promise.all([again, decks]);
+    expect(asked).toEqual(["card news", "decks", "card news", "decks"]);
+    // What is answered after it is kept as before.
+    await cached.search("decks", 10);
+    expect(asked).toHaveLength(4);
+  });
+
+  it("asks a question again, once told to forget, rather than wait on the search under way", async () => {
+    const { hub, asked, release } = slowHub();
+    const cached = withSearchCache(hub, {
+      ttlMs: 60_000,
+      entries: 10,
+      concurrency: 4,
+      clock: { now: () => new Date(0) },
+    });
+    const before = cached.search("card news", 10);
+    cached.forget();
+    const after = cached.search("card news", 10);
+    release();
+    await Promise.all([before, after]);
+    expect(asked).toEqual(["card news", "card news"]);
+    // The first to end does not take the place of the second.
+    await cached.search("card news", 10);
+    expect(asked).toHaveLength(2);
+  });
+
   it("keeps nothing of a search that failed", async () => {
     let fail = true;
     const hub: HubSearch = {
       packs: async () => 1,
+      forget: () => {},
       search: async (query) => {
         if (fail) {
           throw new Error("timeout");

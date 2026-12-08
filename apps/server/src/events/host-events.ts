@@ -25,6 +25,12 @@ export interface HostEventsOptions {
   readonly repoTtlMs: number;
   /** How long a moving ref is believed, as the mounts have it. */
   readonly refTtlMs: number;
+  /**
+   * Told when a repository was made private or removed, once the database says so: what this
+   * process keeps in memory of it, the answers of the search across packs, is let go of
+   * (ADR-0161).
+   */
+  readonly onClosed?: (() => void) | undefined;
 }
 
 /**
@@ -34,7 +40,9 @@ export interface HostEventsOptions {
  * for asking again, and what was read of a repository the app was taken off is removed. The
  * host is asked again by the next request that needs to know, so an event that comes twice or
  * late costs a question and nothing else. Everything ended is in the database, where every
- * process reads it: the process that received the event needs to tell no other.
+ * process reads it: the process that received the event needs to tell no other. What a process
+ * keeps in memory of the search across packs, the one that received the event lets go of at
+ * once; the others keep for no longer than they were configured to (ADR-0161).
  */
 export class HostEvents {
   readonly #options: HostEventsOptions;
@@ -71,6 +79,7 @@ export class HostEvents {
         // Closing first: from here on nothing serves it as public, whatever else fails below.
         if (event.closed !== undefined) {
           await markRepositoryNotPublic(database, repo, clock.now());
+          this.#options.onClosed?.();
         }
         await expireRepoAliases(database, repo, this.#due(this.#options.repoTtlMs));
         await expireRepoRefs(database, repo, this.#due(this.#options.refTtlMs));

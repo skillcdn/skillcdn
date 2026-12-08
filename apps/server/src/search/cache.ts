@@ -41,7 +41,9 @@ interface Kept<T> {
  * were spaced, at the same limit. Only a search that answered in full is kept; one that failed,
  * or that answered without its words or without its meaning (ADR-0091, ADR-0096), or without a
  * result whose pack the git host was not asked about in time (ADR-0097), is asked again by the
- * next who asks. `packs()` goes through as it is: the search keeps its own count.
+ * next who asks. `packs()` goes through as it is: the search keeps its own count. `forget()`
+ * lets go of every answer kept, and of the searches under way for whoever asks next, and tells
+ * the search to forget too (ADR-0161).
  */
 export function withSearchCache(hub: HubSearch, options: SearchCacheOptions): HubSearch {
   const { ttlMs, entries, concurrency, clock } = options;
@@ -49,6 +51,8 @@ export function withSearchCache(hub: HubSearch, options: SearchCacheOptions): Hu
   const kept = new Map<string, Kept<Answer>>();
   const pending = new Map<string, Promise<Answer>>();
   let active = 0;
+  /** Counts the times this process was told to forget: an answer asked for before is not kept. */
+  let generation = 0;
 
   const keyOf = (query: string, limit: number): string =>
     `${normalizeSearchTerm(query)}\u0000${limit}`;
@@ -70,6 +74,12 @@ export function withSearchCache(hub: HubSearch, options: SearchCacheOptions): Hu
 
   return {
     packs: () => hub.packs(),
+    forget() {
+      generation += 1;
+      kept.clear();
+      pending.clear();
+      hub.forget();
+    },
     async search(query, limit) {
       const key = keyOf(query, limit);
       const found = kept.get(key);
@@ -90,9 +100,12 @@ export function withSearchCache(hub: HubSearch, options: SearchCacheOptions): Hu
         throw new SearchBusyError();
       }
       active += 1;
+      const asked = generation;
       const answer = hub.search(query, limit).then(
         (value) => {
-          remember(key, value);
+          if (asked === generation) {
+            remember(key, value);
+          }
           return value;
         },
         (error: unknown) => {
@@ -104,7 +117,9 @@ export function withSearchCache(hub: HubSearch, options: SearchCacheOptions): Hu
         return await answer;
       } finally {
         active -= 1;
-        pending.delete(key);
+        if (pending.get(key) === answer) {
+          pending.delete(key);
+        }
       }
     },
   };

@@ -24,7 +24,7 @@ function appOver(search: HubSearch["search"]): Hono<AppEnv> {
     showcase: unused,
     legal: unused,
     owners: undefined,
-    hub: { search, packs: async () => 0 },
+    hub: { search, packs: async () => 0, forget: () => {} },
     searchCacheMs: 300_000,
     now: () => 0,
   };
@@ -37,9 +37,7 @@ describe("what a search across packs tells the caches", () => {
     const app = appOver(async (query) => ({ query, packs: 0, items: [] }));
     const response = await app.request("/api/v1/search?query=kettle");
     expect(response.status).toBe(200);
-    expect(response.headers.get("cache-control")).toBe(
-      "public, max-age=60, s-maxage=300, stale-while-revalidate=300",
-    );
+    expect(response.headers.get("cache-control")).toBe("public, max-age=60, s-maxage=300");
   });
 
   it("lets them keep nothing of an answer by meaning alone, given when the words ran out of time", async () => {

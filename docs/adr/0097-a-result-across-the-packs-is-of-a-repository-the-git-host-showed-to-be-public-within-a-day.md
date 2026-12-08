@@ -1,6 +1,6 @@
 # ADR-0097: A result across the packs is of a repository the git host showed to be public within a day
 
-- Status: Accepted
+- Status: Accepted; [ADR-0161](0161-an-answer-across-the-packs-is-kept-no-longer-than-configured-and-a-repository-made-private-leaves-it-at-once.md) qualifies "where the app is installed it still closes at once": the answers kept of the search across packs are let go of at once by the process that received the event, and kept by the others and by a cache in front for no longer than `SEARCH_CACHE_SECONDS`
 - Date: 2026-11-14
 - Builds on [ADR-0037](0037-an-account-has-a-page-made-from-what-the-git-host-shows-everyone.md) (only what is public now is shown to everyone), [ADR-0038](0038-the-git-hosts-events-end-what-is-remembered.md) (what the host announces ends what is remembered) and [ADR-0070](0070-a-deployment-is-searched-across-every-pack-it-serves.md) (the search across packs).
 
