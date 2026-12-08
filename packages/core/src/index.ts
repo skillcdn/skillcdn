@@ -595,6 +595,7 @@ export {
   serializeSearchQuery,
   serializeSearchVector,
 } from "./search/vector.js";
+export { shellLine } from "./shell-line.js";
 export {
   assembleSkillDocument,
   COMMITLESS_DOCUMENT_INDEX_VERSION,

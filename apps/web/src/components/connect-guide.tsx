@@ -1,4 +1,10 @@
-import { type Address, compactSummary, formatAddress, type RestMount } from "@skillcdn/core";
+import {
+  type Address,
+  compactSummary,
+  formatAddress,
+  type RestMount,
+  shellLine,
+} from "@skillcdn/core";
 import { useState } from "react";
 import { track } from "../analytics.js";
 import { useI18n } from "../i18n/index.js";
@@ -17,7 +23,6 @@ import {
 } from "./connect-clients.js";
 import styles from "./connect-guide.module.css";
 import { ConnectWalkthrough } from "./connect-walkthrough.js";
-import { shellWord } from "./shell-word.js";
 import { Tabs } from "./tabs.js";
 import { Callout, cx } from "./ui.js";
 import ui from "./ui.module.css";
@@ -94,7 +99,7 @@ export function ClientGuide({
    * for every shell in the line to run, since a ref or a path may hold `( ) ' ! *`, or, where no
    * spelling is taken by all of them, no line and the pack in quotes for the agent to spell.
    */
-  const packWord = shellWord(packName);
+  const packWord = shellLine([packName]);
   const shellMessage = signIn
     ? t.connect.shell.privateMessage(packName, packWord, origin)
     : t.connect.shell.message(packName, packWord);

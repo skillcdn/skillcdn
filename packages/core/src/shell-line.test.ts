@@ -1,10 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { shellWord } from "./shell-word.js";
+import { shellLine } from "./shell-line.js";
 
-// A word of a line the pages give someone to run, spelled as bash, zsh and PowerShell all take it
-// whole (ADR-0135), or not at all.
+// A line given to someone to run, each word spelled as bash, zsh and PowerShell all take it whole
+// (ADR-0135), or no line at all.
 
-describe("shellWord", () => {
+const shellWord = (word: string): string | undefined => shellLine([word]);
+
+describe("shellLine", () => {
+  it("joins the words, and gives no line where one word has no spelling", () => {
+    expect(shellLine(["skillcdn", "use", "gh/acme/skills@feat(x)"])).toBe(
+      "skillcdn use 'gh/acme/skills@feat(x)'",
+    );
+    expect(shellLine(["skillcdn", "file", "it's $HOME"])).toBeUndefined();
+    expect(shellLine([])).toBe("");
+  });
+
   it("leaves a word of letters as it is, and quotes anything else", () => {
     expect(shellWord("gh/acme/skills@main")).toBe("gh/acme/skills@main");
     expect(shellWord("https://skills.example/gh/acme/skills")).toBe(

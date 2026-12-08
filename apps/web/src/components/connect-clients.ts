@@ -1,4 +1,4 @@
-import { shellWord } from "./shell-word.js";
+import { shellLine } from "@skillcdn/core";
 
 export const CONNECT_CLIENTS = [
   "chatgpt",
@@ -108,7 +108,7 @@ export function tokenSetup(
  * says that the server asks its clients to sign in, as a private repository does: Codex CLI is
  * then told which address the sign-in is for, because the server issues a token for one address
  * and not every version of the client says which by itself. A terminal client's command spells
- * the endpoint for every shell, whose ref or path may hold `( ) ' ! *` (`shellWord`), and is
+ * the endpoint for every shell, whose ref or path may hold `( ) ' ! *` (`shellLine`), and is
  * `undefined` where no spelling is taken by all of them: the guide then gives the endpoint alone.
  */
 export function clientConfiguration(
@@ -129,7 +129,7 @@ export function clientConfiguration(
   url: string,
   signIn = false,
 ): string | undefined {
-  const word = shellWord(url);
+  const word = shellLine([url]);
   switch (client) {
     case "claudeCode":
       return word === undefined ? undefined : `claude mcp add --transport http ${name} ${word}`;

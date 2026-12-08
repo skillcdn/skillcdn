@@ -39,6 +39,8 @@ export {
   resolveRepoPath,
 } from "../repo-path.js";
 export { err, ok, type Result } from "../result.js";
+// The line a person or an agent is given to run, which names an address and a path (ADR-0152).
+export { shellLine } from "../shell-line.js";
 export {
   formatSkillUri,
   type ParsedSkillUri,

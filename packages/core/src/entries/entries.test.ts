@@ -8,6 +8,7 @@ import * as contractsModule from "../rest/contracts.js";
 import * as legalModule from "../rest/legal.js";
 import * as showcaseModule from "../rest/showcase.js";
 import * as resultModule from "../result.js";
+import * as shellLineModule from "../shell-line.js";
 import * as skillUriModule from "../skill-uri.js";
 import * as textSafetyModule from "../text-safety.js";
 import * as addressEntry from "./address.js";
@@ -25,6 +26,7 @@ const ENTRIES = [
       gitRefModule,
       repoPathModule,
       resultModule,
+      shellLineModule,
       skillUriModule,
       textSafetyModule,
     ],
