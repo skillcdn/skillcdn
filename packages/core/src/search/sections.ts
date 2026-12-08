@@ -369,6 +369,19 @@ export function embeddedTextsOf(entry: EmbeddedEntry, text: string): EmbeddedTex
     : [{ heading: [], offset: 0, length: 0, section: HEAD_SECTION, text: head }, ...sections];
 }
 
+/** The marks of an ATX heading and the blank after them, the start of what `HEADING` matches. */
+const HEADING_START = /^ {0,3}#{1,6}[ \t]/;
+/** A text that `.` matches to its end: no line terminator in it. */
+const ONE_LINE = /^.*$/;
+
+/**
+ * Whether `HEADING` matches a line, answered in linear time: the pattern itself, on a long line
+ * that holds a terminator other than a line feed (a carriage return, a line separator), tries
+ * every share of the blanks after the marks between the two parts of it that can take them. The
+ * first line of a setext heading can be of any length.
+ */
+const isHeadingLine = (line: string): boolean => HEADING_START.test(line) && ONE_LINE.test(line);
+
 /** The characters of the heading at the start of a section: one line, two for a setext heading, none for a preamble. */
 function headingLineLength(body: string, headed: boolean): number {
   if (!headed) {
@@ -376,7 +389,7 @@ function headingLineLength(body: string, headed: boolean): number {
   }
   const firstBreak = body.indexOf("\n");
   const firstLine = firstBreak < 0 ? body : body.slice(0, firstBreak);
-  if (HEADING.test(firstLine) || firstBreak < 0) {
+  if (isHeadingLine(firstLine) || firstBreak < 0) {
     return firstBreak < 0 ? body.length : firstBreak + 1;
   }
   const secondBreak = body.indexOf("\n", firstBreak + 1);

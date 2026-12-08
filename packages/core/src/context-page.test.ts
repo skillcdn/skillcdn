@@ -9,6 +9,16 @@ import {
   tableHeadAt,
 } from "./context-page.js";
 
+/** Far more than a line of any document: 256 KiB. */
+const LONG = 256 * 1024;
+
+/** What `work` answers, and how long it took to answer, in milliseconds. */
+function timed<T>(work: () => T): { readonly value: T; readonly ms: number } {
+  const started = Date.now();
+  const value = work();
+  return { value, ms: Date.now() - started };
+}
+
 describe("contextPage", () => {
   it("bounds mixed-language text by bytes without splitting characters", () => {
     const text = `ab${String.fromCodePoint(0xac00)}${String.fromCodePoint(0x1f642)}z`;
@@ -405,5 +415,31 @@ describe("a page in every script, and a line whole (ADR-0123)", () => {
       }
       expect(pages.join("")).toBe(text);
     }
+  });
+});
+
+describe("the row under a table's names", () => {
+  it.each([
+    ["| --- | :-: |", true],
+    ["---|---", true],
+    [" |:--:| ", true],
+    ["|:-:|-|", true],
+    ["|-| x", false],
+    ["| - | x |", false],
+  ])("%j makes a table: %s", (row, table) => {
+    const head = `a | b\n${row}\n`;
+    const text = `${head}1 | 2\n3 | 4\n`;
+    expect(tableHeadAt(text, text.indexOf("3 | 4"))).toBe(table ? head : undefined);
+  });
+
+  it.each([
+    ["blanks after a dash", `|-${" ".repeat(LONG)}x`],
+    ["blanks before a bar", `${" ".repeat(LONG)}|x`],
+  ])("is read fast on a line of %s that makes no table", (_, line) => {
+    const texts = [`a|b\n${line}\nend\n`];
+    const { value, ms } = timed(() => pageOfContext(texts, 0, 16_384));
+    expect(ms).toBeLessThan(500);
+    expect(value.consumed).toBeGreaterThan(0);
+    expect(timed(() => countContextPages(texts, 200 * 1024)).ms).toBeLessThan(500);
   });
 });

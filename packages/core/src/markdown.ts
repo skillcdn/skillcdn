@@ -17,8 +17,8 @@ const MAX_SUMMARY_LENGTH = 500;
 const MAX_SNIPPET_LENGTH = 200;
 /**
  * How much of a paragraph the glimpse is taken from. Stripping markup can shorten text, so more
- * than the snippet is read, but not the whole paragraph: the patterns below cost quadratic time
- * on a paragraph made of brackets that never close.
+ * than the snippet is read, but not the whole paragraph, which can be as long as the lines the
+ * scan reads.
  */
 const MAX_SNIPPET_SOURCE_LENGTH = 4096;
 /** A title and an introduction are near the top or they are not that; this also bounds the scan. */

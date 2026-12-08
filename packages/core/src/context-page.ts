@@ -38,7 +38,12 @@ const JOINED_BACK = 32;
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
-const DELIMITER_ROW = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+/**
+ * The row under a table's names, `| --- | :-: |`. Each run of blanks has one place in the pattern,
+ * with the bar that may stand beside it: written as two runs beside an optional bar, a long run
+ * on a line that is no such row was split between them in every way before the line was refused.
+ */
+const DELIMITER_ROW = /^[ \t]*(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?$/;
 /** A line that ends in a colon announces what the next lines hold: a list, an example, a table. */
 const ANNOUNCES = /[:：][*_]*[ \t]*$/;
 

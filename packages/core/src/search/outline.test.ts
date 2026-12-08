@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { headingPaths, MAX_OUTLINE_HEADINGS, outlineMarkdown } from "./outline.js";
 
+/** Far more than a line or a paragraph of any document: 256 KiB. */
+const LONG = 256 * 1024;
+
+/** What `work` answers, and how long it took to answer, in milliseconds. */
+function timed<T>(work: () => T): { readonly value: T; readonly ms: number } {
+  const started = Date.now();
+  const value = work();
+  return { value, ms: Date.now() - started };
+}
+
 const DOCUMENT = [
   "---",
   "title: The Guide",
@@ -89,6 +99,18 @@ describe("outlineMarkdown", () => {
     const invisible = `# Title${String.fromCodePoint(0x200b)}\n`;
     expect(outlineMarkdown(invisible).headings[0]?.text).toBe("");
     expect(outlineMarkdown(`# ${"x".repeat(5000)}\n`).headings).toEqual([]);
+  });
+
+  it("stays fast on a setext heading whose lines never close a bracket", () => {
+    // Each line is under the bound of a heading line; together they make one long heading.
+    const line = "[".repeat(999);
+    const paragraph = Array.from({ length: Math.ceil(LONG / line.length) }, () => line).join("\n");
+    const { value, ms } = timed(() => outlineMarkdown(`# Title\n\n${paragraph}\n===\n`));
+    expect(ms).toBeLessThan(500);
+    expect(value.headings.map((heading) => [heading.level, heading.text])).toEqual([
+      [1, "Title"],
+      [1, "[".repeat(200)],
+    ]);
   });
 });
 

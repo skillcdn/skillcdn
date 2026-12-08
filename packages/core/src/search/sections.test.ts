@@ -9,8 +9,19 @@ import {
   matchSections,
   SECTIONING_VERSION,
   sectionBody,
+  sectionsMatching,
   sectionsOf,
 } from "./sections.js";
+
+/** Far more than a line or a paragraph of any document: 256 KiB. */
+const LONG = 256 * 1024;
+
+/** What `work` answers, and how long it took to answer, in milliseconds. */
+function timed<T>(work: () => T): { readonly value: T; readonly ms: number } {
+  const started = Date.now();
+  const value = work();
+  return { value, ms: Date.now() - started };
+}
 
 const DOCUMENT = [
   "---",
@@ -307,5 +318,31 @@ describe("matchSections", () => {
     const [section] = matchSections(text, queryLexemes("invoices"));
     expect(section?.heading).toEqual(["Title"]);
     expect(section?.excerpt).toBe("The body mentions invoices.");
+  });
+});
+
+describe("sections of hostile input", () => {
+  it.each([
+    ["a run of underscores between two letters", `alpha a${"_".repeat(LONG)}a`],
+    ["brackets that never close", `alpha ${"[".repeat(LONG)}`],
+    ["pictures that never close", `alpha ${"![".repeat(LONG / 2)}`],
+  ])("excerpts a line of %s fast", (_, line) => {
+    const text = `# Guide\n\n${line}\n`;
+    const { value, ms } = timed(() => sectionsMatching(text, queryLexemes("alpha")));
+    // The words of the line are read as well, which a loaded runner takes its time over; the
+    // excerpt of such a line took minutes when every bracket and underscore was read again.
+    expect(ms).toBeLessThan(2000);
+    expect(value.sections[0]?.excerpt).toBe("alpha…");
+  });
+
+  it("finds where a setext heading ends fast, whatever its first line holds", () => {
+    // Longer than a heading line, so the outline reads it as a paragraph that the underline heads.
+    const text = `# ${" ".repeat(LONG)}\rx\n===\n\nThe body.\n`;
+    const { value, ms } = timed(() =>
+      sectionsOf(text).map((section) => sectionBody(text, section)),
+    );
+    expect(ms).toBeLessThan(500);
+    expect(value).toEqual(["\nThe body.\n"]);
+    expect(timed(() => embeddedTextsOf({ kind: "document" }, text)).ms).toBeLessThan(500);
   });
 });

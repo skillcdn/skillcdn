@@ -8,7 +8,7 @@ import {
   openBlocks,
   plainText,
 } from "../markdown-blocks.js";
-import { hasForbiddenCodePoint } from "../text-safety.js";
+import { cutWhole, hasForbiddenCodePoint } from "../text-safety.js";
 
 // The outline of a Markdown document: its headings, each with the character offset of its line
 // and the length of its section, so that a long document is walked by its structure and a section
@@ -48,9 +48,13 @@ const SETEXT_TWO = /^ {0,3}-+[ \t]*$/;
 /** Lines that are not paragraph text, so an underline after them is not a heading. */
 const NOT_PARAGRAPH = /^ {0,3}(?:[>|]|[-*+][ \t]|\d{1,9}[.)][ \t]|(?:[-*_][ \t]*){3,}$)/;
 
-/** A heading's text as the outline shows it: plain, on one line, bounded, and safe to display. */
+/**
+ * A heading's text as the outline shows it: plain, on one line, bounded, and safe to display. It
+ * is read from the start of the heading's lines, as much as a heading line may hold: a setext
+ * heading heads a paragraph of any length, of which the outline keeps less still.
+ */
 function headingText(raw: string): string {
-  const text = plainText(raw.replace(/[ \t]+#+$/, ""))
+  const text = plainText(cutWhole(raw, MAX_HEADING_LINE_LENGTH).replace(/[ \t]+#+$/, ""))
     .replaceAll(/\s+/g, " ")
     .trim();
   if (text.length === 0 || hasForbiddenCodePoint(text)) {

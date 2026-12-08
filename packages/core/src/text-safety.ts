@@ -25,3 +25,17 @@ export function hasForbiddenCodePoint(value: string): boolean {
   }
   return false;
 }
+
+/**
+ * The start of `text` that is at most `length` UTF-16 code units long, and a unit shorter where
+ * that length would end between the two halves of a character outside the Basic Multilingual
+ * Plane: a text cut at a limit stays as well formed as the text it was cut from, which encoding it
+ * in a URL and storing it in a JSON column of the database both need.
+ */
+export function cutWhole(text: string, length: number): string {
+  if (text.length <= length) {
+    return text;
+  }
+  const last = text.charCodeAt(length - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? length - 1 : length);
+}

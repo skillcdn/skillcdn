@@ -71,11 +71,54 @@ export function consumeBlockLine(state: BlockState, head: string): boolean {
   return false;
 }
 
-/** Inline markup that gets in the way of a one-line glimpse: links become their text. */
+/**
+ * Inline markup that gets in the way of a one-line glimpse: links become their text. Linear in
+ * the text, whatever it holds.
+ */
 export function plainText(markdown: string): string {
-  return markdown
-    .replaceAll(/!\[([^\]]*)\]\([^)]*\)/g, "")
-    .replaceAll(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replaceAll(/[`*]+/g, "")
-    .replaceAll(/(?<!\w)_+|_+(?!\w)/g, "");
+  return (
+    withoutLinks(withoutLinks(markdown, true), false)
+      .replaceAll(/[`*]+/g, "")
+      // A run of underscores is read from its first one only: read from each of them, a long run
+      // between two letters was read to its end once for every underscore in it.
+      .replaceAll(/(?<!\w)_+|(?<!_)_+(?!\w)/g, "")
+  );
+}
+
+/**
+ * `text` with every picture, `![alt](target)`, taken out, or every link, `[label](target)`, read
+ * as its label: what the patterns `!\[[^\]]*\]\([^)]*\)` and `\[([^\]]+)\]\([^)]*\)` replace, in
+ * linear time. The patterns read on to the end of the text from every opening bracket that is
+ * never closed, which a line of such brackets turns into a quadratic cost; here the next closing
+ * bracket and parenthesis are found once and reused, as `bracketedLabels` does for links.
+ */
+function withoutLinks(text: string, pictures: boolean): string {
+  const opener = pictures ? "![" : "[";
+  // The end of the text stands for "none", so that a search that found nothing is not repeated.
+  const nextOrEnd = (needle: string, from: number): number => {
+    const found = text.indexOf(needle, from);
+    return found < 0 ? text.length : found;
+  };
+  const parts: string[] = [];
+  let copied = 0;
+  let bracket = -1;
+  let parenthesis = -1;
+  let at = text.indexOf(opener);
+  while (at >= 0) {
+    const label = at + opener.length;
+    if (bracket < label) bracket = nextOrEnd("]", label);
+    if (bracket === text.length) break;
+    // A picture may have no words; a link needs some.
+    if ((pictures || bracket > label) && text[bracket + 1] === "(") {
+      if (parenthesis < bracket + 2) parenthesis = nextOrEnd(")", bracket + 2);
+      if (parenthesis === text.length) break;
+      parts.push(text.slice(copied, at), pictures ? "" : text.slice(label, bracket));
+      copied = parenthesis + 1;
+      at = text.indexOf(opener, copied);
+    } else {
+      at = text.indexOf(opener, at + 1);
+    }
+  }
+  parts.push(text.slice(copied));
+  return parts.join("");
 }
