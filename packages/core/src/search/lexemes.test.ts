@@ -346,6 +346,23 @@ describe("searchLexemes", () => {
     LONG_INPUT_TIMEOUT_MS,
   );
 
+  it(
+    "reads a URL whose host ends in a long run of dots in time that grows with its length",
+    () => {
+      // The dots at the end of a host were looked for again from every dot of the run.
+      const text = `word http://${".".repeat(256 * 1024)}a`;
+      const started = Date.now();
+      // The host is longer than a lexeme may be, so the word before it is all there is.
+      expect(searchLexemes(text).map(({ lexeme }) => lexeme)).toEqual(["word"]);
+      expect(Date.now() - started).toBeLessThan(2000);
+      expect(searchLexemes("see http://example.com... now").map(({ lexeme }) => lexeme)).toEqual([
+        "see",
+        "example.com",
+      ]);
+    },
+    LONG_INPUT_TIMEOUT_MS,
+  );
+
   it("reads a sign before digits wherever it stands, and a version up to its hyphen", () => {
     expect(vectorText("-5 -foo --10 foo--10 - -")).toBe("'-10':3,5 '-5':1 'foo':2,4");
     expect(vectorText("Version 2.0.1-beta.3 of the 3D-viewer (x86_64, arm64)")).toBe(

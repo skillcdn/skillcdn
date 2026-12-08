@@ -330,8 +330,9 @@ function tokensOf(text: string, names: boolean): Token[] {
     if (host !== undefined) {
       // A URL: the host with its path, the host, and the path, when there is one. A host of dots
       // alone, as a placeholder is written (`https://...`), is no word: the parser reads the
-      // scheme and a blank there, and the path after it as a file on its own.
-      const site = host.replace(/\.+$/u, "");
+      // scheme and a blank there, and the path after it as a file on its own. The dots at the end
+      // are looked for from the first of a run only, or a long run is read again from each dot.
+      const site = host.replace(/(?<!\.)\.+$/u, "");
       const file = path !== undefined && path.length > 1 ? path : undefined;
       if (site.length > 0) {
         if (file !== undefined) {

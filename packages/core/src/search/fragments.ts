@@ -15,8 +15,11 @@ export interface SectionRange {
 /** A fragment longer than this names nothing. */
 const MAX_FRAGMENT_LENGTH = 300;
 
-/** What stands around a word of a heading without being part of it. */
-const EDGES = /^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu;
+/**
+ * What stands around a word of a heading without being part of it. The run at the end is looked
+ * for from its first mark only: from every mark of a long run inside a word, it was read again.
+ */
+const EDGES = /^[^\p{L}\p{N}]+|(?<![^\p{L}\p{N}])[^\p{L}\p{N}]+$/gu;
 /** What a word of a slug keeps inside it: letters, digits, and the dots, hyphens and underscores that join them. */
 const NOT_SLUG = /[^\p{L}\p{N}._-]+/gu;
 

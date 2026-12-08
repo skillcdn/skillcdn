@@ -54,6 +54,12 @@ describe("headingSlug", () => {
   ])("writes %j as %j", (heading, slug) => {
     expect(headingSlug(heading)).toBe(slug);
   });
+
+  it("writes a long word of marks between two letters fast", () => {
+    const started = Date.now();
+    expect(headingSlug(`a${"!".repeat(256 * 1024)}b`)).toBe("ab");
+    expect(Date.now() - started).toBeLessThan(500);
+  });
 });
 
 describe("sectionOfFragment", () => {

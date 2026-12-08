@@ -53,6 +53,14 @@ describe("queryIdentifiers", () => {
     expect(queryIdentifiers(long)).toEqual({ only: false, leading: "x1 x1 x1 x1" });
     expect(queryIdentifiers("(".repeat(100_000))).toEqual({ only: false, leading: undefined });
   });
+
+  it("reads a long token of marks between two letters fast", () => {
+    const token = `a${"!".repeat(256 * 1024)}a`;
+    const started = Date.now();
+    expect(queryIdentifiers(token)).toEqual({ only: false, leading: undefined });
+    expect(headingNames(token, "4.2")).toBe(false);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
 });
 
 describe("headingNames", () => {

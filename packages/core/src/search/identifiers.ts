@@ -41,8 +41,11 @@ const KIND_WORDS: ReadonlySet<string> = new Set([
   "chapter",
 ]);
 
-/** What stands around a token without being part of it: quotes, brackets, the marks that end a clause. */
-const EDGES = /^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu;
+/**
+ * What stands around a token without being part of it: quotes, brackets, the marks that end a
+ * clause. The run at the end is looked for from its first mark only, as in `fragments.ts`.
+ */
+const EDGES = /^[^\p{L}\p{N}]+|(?<![^\p{L}\p{N}])[^\p{L}\p{N}]+$/gu;
 const DIGIT = /\p{N}/u;
 /** An upper-case letter after the first character: `maxRetries`, `ResumeGuardTimes`, `TABLE`. */
 const INNER_CAPITAL = /.\p{Lu}/u;
