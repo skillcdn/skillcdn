@@ -1,4 +1,8 @@
-import { CONSENT_ERROR_PARAM, CONSENT_REQUEST_PARAM } from "@skillcdn/core";
+import {
+  AUTO_CONNECT_SETUP_SCOPE,
+  CONSENT_ERROR_PARAM,
+  CONSENT_REQUEST_PARAM,
+} from "@skillcdn/core";
 import { useEffect, useState } from "react";
 import { track } from "../analytics.js";
 import { ApiError, api } from "../api/client.js";
@@ -38,6 +42,8 @@ const REQUEST_ERRORS: ReadonlySet<string> = new Set([
   "invalid_request",
   "unsupported_response_type",
   "invalid_target",
+  // A scope nobody may ask for here, or express setup asked for by another client.
+  "invalid_scope",
 ]);
 
 /** How much of a link the page shows: past it, the middle of the link gives way to an ellipsis. */
@@ -195,7 +201,9 @@ export function ConsentPage(props: ConsentPageProps) {
     );
   }
 
-  const { client, address, user, visible, installUrl } = asked.value;
+  const { client, address, user, visible, installUrl, scope } = asked.value;
+  // Express setup (ADR-0153): the app asks to set auto-connect up, not to read for this person.
+  const setup = scope.includes(AUTO_CONNECT_SETUP_SCOPE);
   const here = `${location.pathname}${location.search}`;
 
   if (user === null) {
@@ -257,7 +265,11 @@ export function ConsentPage(props: ConsentPageProps) {
     <Container className={styles.page}>
       <div className={styles.card}>
         <h1 className={styles.title}>
-          {openable ? t.authorize.title(client.name) : t.authorize.refused.title(client.name)}
+          {!openable
+            ? t.authorize.refused.title(client.name)
+            : setup
+              ? t.authorize.setup.title(client.name)
+              : t.authorize.title(client.name)}
         </h1>
         <dl className={styles.facts}>
           <dt>{t.authorize.labels.app}</dt>
@@ -277,7 +289,14 @@ export function ConsentPage(props: ConsentPageProps) {
         </dl>
         {openable ? (
           <>
-            <p className={styles.text}>{t.authorize.what}</p>
+            {setup ? (
+              <>
+                <p className={styles.text}>{t.authorize.setup.what}</p>
+                <p className={styles.text}>{t.authorize.setup.replaces}</p>
+              </>
+            ) : (
+              <p className={styles.text}>{t.authorize.what}</p>
+            )}
             <p className={styles.returns}>
               {t.authorize.returns(client.redirectHost)}
               {client.loopback && ` ${t.authorize.loopback}`}
@@ -308,7 +327,11 @@ export function ConsentPage(props: ConsentPageProps) {
           </Callout>
         )}
         {failure !== undefined &&
-          (failure.status === 400 ? (
+          (failure.code === "oauth.public_repository" ? (
+            <Callout tone="warning" title={t.authorize.publicRepository.title}>
+              {t.authorize.publicRepository.body}
+            </Callout>
+          ) : failure.status === 400 ? (
             <Callout tone="warning" title={t.authorize.errors.expired.title}>
               {t.authorize.errors.expired.body}
             </Callout>

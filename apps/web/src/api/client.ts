@@ -23,6 +23,14 @@ export const api = {
   /** Makes a token and answers with its secret, which the server shows this once. */
   makeToken: (request: Parameters<typeof client.makeToken>[0]) => client.makeToken(request),
   removeToken: (id: string) => client.removeToken(id),
+  // Auto-connect (ADR-0153): each change answers with the grant as it is now.
+  myAutoConnect: (signal: AbortSignal) => client.myAutoConnect(signal),
+  makeAutoConnect: (address: string) => client.makeAutoConnect({ address }),
+  changeAutoConnect: (id: string, enabled: boolean) => client.changeAutoConnect(id, { enabled }),
+  removeAutoConnect: (id: string) => client.removeAutoConnect(id),
+  addAutoConnectIssuer: (id: string, issuer: string) => client.addAutoConnectIssuer(id, { issuer }),
+  removeAutoConnectIssuer: (id: string, issuerId: string) =>
+    client.removeAutoConnectIssuer(id, issuerId),
   /** Whether the person signed in administers the repository at the host, and so may have it indexed now. */
   myIndex: (address: Address, signal: AbortSignal) => client.myIndex(address, signal),
   /** Asks, as an administrator, that the repository be indexed now; answers whether it was queued. */

@@ -18,6 +18,8 @@ import {
   REST_ROUTES,
   RETURN_TO_PARAM,
   type RestAuthorization,
+  type RestAutoConnectItem,
+  type RestAutoConnects,
   type RestBrowse,
   type RestBrowseEntry,
   type RestConnectClaimed,
@@ -41,6 +43,10 @@ import {
   type RestSearch,
   type RestShowcase,
   type RestSkill,
+  ROOT_PATH,
+  restAutoConnectChangeSchema,
+  restAutoConnectIssuerRequestSchema,
+  restAutoConnectRequestSchema,
   restConnectClaimSchema,
   restConnectDecisionSchema,
   restConnectRequestSchema,
@@ -50,6 +56,7 @@ import {
 } from "@skillcdn/core";
 import {
   FIXTURE_AUTHORIZATIONS,
+  FIXTURE_AUTO_CONNECT,
   FIXTURE_AVATAR,
   FIXTURE_CONNECTIONS,
   FIXTURE_FAILURES,
@@ -95,6 +102,12 @@ const removedGrants = new Set<string>();
 /** The tokens the fixture person made since the server started, newest first, and took back. */
 const madeTokens: RestRepoTokens["items"][number][] = [];
 const removedTokens = new Set<string>();
+/** The fixture person's auto-connect as it stands, changed by what they did since the start. */
+let autoConnects: RestAutoConnects["items"][number][] = structuredClone([...FIXTURE_AUTO_CONNECT]);
+let autoConnectsMade = 0;
+/** The bounds the fixture says, as the server does. */
+const AUTO_CONNECT_LIMIT = 20;
+const AUTO_CONNECT_ISSUER_LIMIT = 10;
 /** How many tokens the fixture says a person may hold, as the server does. */
 const TOKEN_LIMIT = 50;
 /** The commands that asked to connect since the server started, by code, and what was decided. */
@@ -122,6 +135,8 @@ export function resetFixtureState(): void {
   removedGrants.clear();
   madeTokens.length = 0;
   removedTokens.clear();
+  autoConnects = structuredClone([...FIXTURE_AUTO_CONNECT]);
+  autoConnectsMade = 0;
   startedConnections.clear();
   decidedConnections.clear();
   connectionsStarted = 0;
@@ -844,7 +859,7 @@ function authorizationAnswer(params: URLSearchParams): FixtureAnswer {
   const body: RestAuthorization = {
     client: asked.client,
     address: asked.address,
-    scope: ["read"],
+    scope: [...(asked.scope ?? ["read"])],
     user: signedIn ? FIXTURE_USER : null,
     visible: signedIn && asked.unknown !== true ? FIXTURE_REPOSITORIES[key] !== undefined : null,
     installUrl: signedIn ? FIXTURE_INSTALL_URL : null,
@@ -926,6 +941,141 @@ function tokensAnswer(
     return { status: 200, body: { id, removed: true } };
   }
   return undefined;
+}
+
+/**
+ * The fixture person's auto-connect (ADR-0153): listing, making, turning on and off, removing,
+ * and the issuers each trusts. An issuer whose URL says `unreadable` cannot be read, so the
+ * page's refusal can be seen.
+ */
+function autoConnectAnswer(
+  url: URL,
+  method: string,
+  now: number,
+  body: unknown,
+): FixtureAnswer | undefined {
+  const route = `${REST_ROUTES.me}/auto-connect`;
+  if (url.pathname !== route && !url.pathname.startsWith(`${route}/`)) {
+    return undefined;
+  }
+  if (!signedIn) {
+    return signInRequired();
+  }
+  const at = new Date(now).toISOString();
+  const answer = (item: RestAutoConnects["items"][number], status = 200): FixtureAnswer => {
+    const value: RestAutoConnectItem = { item };
+    return { status, body: value };
+  };
+  if (url.pathname === route && method === "GET") {
+    const listed: RestAutoConnects = {
+      items: autoConnects,
+      limit: AUTO_CONNECT_LIMIT,
+      issuerLimit: AUTO_CONNECT_ISSUER_LIMIT,
+    };
+    return { status: 200, body: listed };
+  }
+  if (url.pathname === route && method === "POST") {
+    const request = restAutoConnectRequestSchema.safeParse(body);
+    const address = request.success ? parseAddress(request.data.address) : undefined;
+    if (address === undefined || !address.ok) {
+      return problem(400, "auto_connect.invalid", "Auto-connect needs a repository.");
+    }
+    if (address.value.ref !== undefined || address.value.path !== ROOT_PATH) {
+      return problem(400, "auto_connect.not_a_repository", "Name the repository alone.");
+    }
+    const repository = myRepositoriesBody()
+      .installations.flatMap((installation) => installation.repositories)
+      .find((candidate) => candidate.address === formatAddress(address.value));
+    if (repository === undefined) {
+      return problem(404, "mount.repo_not_found", "The repository was not found.");
+    }
+    if (repository.visibility === "public") {
+      return problem(400, "auto_connect.public_repository", "A public repository needs none.");
+    }
+    const existing = autoConnects.find((grant) => grant.address === repository.address);
+    if (existing !== undefined) {
+      return answer(existing);
+    }
+    if (autoConnects.length >= AUTO_CONNECT_LIMIT) {
+      return problem(409, "auto_connect.limit", "An account allows a limited number.");
+    }
+    autoConnectsMade += 1;
+    const number = String(autoConnectsMade).padStart(12, "0");
+    const item = {
+      id: `99999999-9999-4999-8999-${number}`,
+      address: repository.address,
+      tenant: `aaaaaaaa-aaaa-4aaa-8aaa-${number}`,
+      enabled: false,
+      createdAt: at,
+      lastUsedAt: null,
+      issuers: [],
+    };
+    autoConnects.unshift(item);
+    return answer(item, 201);
+  }
+  const [id, part, issuerId, ...rest] = url.pathname
+    .slice(route.length + 1)
+    .split("/")
+    .map((segment) => decodeURIComponent(segment));
+  const index = autoConnects.findIndex((grant) => grant.id === id);
+  const grant = autoConnects[index];
+  if (grant === undefined || rest.length > 0) {
+    return problem(404, "auto_connect.not_found", "No such auto-connect.");
+  }
+  if (part === undefined && method === "PATCH") {
+    const change = restAutoConnectChangeSchema.safeParse(body);
+    if (!change.success) {
+      return problem(400, "auto_connect.invalid", "Say whether it is enabled.");
+    }
+    const changed = { ...grant, enabled: change.data.enabled };
+    autoConnects[index] = changed;
+    return answer(changed);
+  }
+  if (part === undefined && method === "DELETE") {
+    autoConnects.splice(index, 1);
+    return { status: 200, body: { id: grant.id, removed: true } };
+  }
+  if (part === "issuers" && issuerId === undefined && method === "POST") {
+    const request = restAutoConnectIssuerRequestSchema.safeParse(body);
+    const issuer = request.success ? request.data.issuer.trim() : "";
+    if (!issuer.startsWith("https://") || issuer.includes("?") || issuer.includes("#")) {
+      return problem(400, "auto_connect.invalid_issuer", "An issuer is an https URL.");
+    }
+    if (issuer.includes("unreadable")) {
+      return problem(400, "auto_connect.issuer_unreadable", "The issuer cannot be used.");
+    }
+    if (grant.issuers.some((trusted) => trusted.issuer === issuer)) {
+      return answer(grant);
+    }
+    if (grant.issuers.length >= AUTO_CONNECT_ISSUER_LIMIT) {
+      return problem(409, "auto_connect.issuer_limit", "No room for another issuer.");
+    }
+    const added = {
+      ...grant,
+      issuers: [
+        ...grant.issuers,
+        {
+          id: `bbbbbbbb-bbbb-4bbb-8bbb-${String(grant.issuers.length + 1).padStart(12, "0")}`,
+          issuer,
+          createdAt: at,
+        },
+      ],
+    };
+    autoConnects[index] = added;
+    return answer(added, 201);
+  }
+  if (part === "issuers" && issuerId !== undefined && method === "DELETE") {
+    if (!grant.issuers.some((trusted) => trusted.id === issuerId)) {
+      return problem(404, "auto_connect.issuer_not_found", "No such issuer.");
+    }
+    const removed = {
+      ...grant,
+      issuers: grant.issuers.filter((trusted) => trusted.id !== issuerId),
+    };
+    autoConnects[index] = removed;
+    return answer(removed);
+  }
+  return problem(404, "auto_connect.not_found", "No such auto-connect.");
 }
 
 /** How long a fixture connection waits for the person, as the server's does. */
@@ -1188,6 +1338,10 @@ function accountAnswer(
   const tokens = tokensAnswer(url, method, now, body);
   if (tokens !== undefined) {
     return tokens;
+  }
+  const autoConnect = autoConnectAnswer(url, method, now, body);
+  if (autoConnect !== undefined) {
+    return autoConnect;
   }
   if (url.pathname === REST_ROUTES.authorization) {
     return authorizationAnswer(url.searchParams);

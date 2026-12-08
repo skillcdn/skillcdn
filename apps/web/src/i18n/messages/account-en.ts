@@ -99,6 +99,7 @@ export const accountEn = {
       repositories: "Private repositories",
       apps: "Connected apps",
       tokens: "Tokens",
+      "auto-connect": "Auto-connect",
     },
     overview: {
       lead: "You are signed in with GitHub. SkillCDN only ever asks GitHub what you can see; it cannot change anything there.",
@@ -111,6 +112,9 @@ export const accountEn = {
       appsAction: "See connected apps",
       tokensBody: "For an agent that cannot sign in, such as a scheduled job or a server.",
       tokensAction: "Manage tokens",
+      autoConnectBody:
+        "Let an organization's members read a private repository through their AI app, as you, without each of them signing in.",
+      autoConnectAction: "Set up auto-connect",
       signOutBody:
         "Signing out ends this browser's session. Apps you connected keep working until you remove them.",
     },
@@ -213,6 +217,57 @@ export const accountEn = {
       removeLabel: (label: string, address: string) => `Remove the token ${label} for ${address}`,
       removed: "Removed. The token stopped working.",
     },
+    autoConnect: {
+      lead: "Auto-connect lets the members of an organization read one of your private repositories through their AI app, as you, without each of them signing in. An issuer the organization uses, the app's own or its identity provider, vouches for who they are; whoever it vouches for reads what you can read of that repository, and nothing else.",
+      fromApp:
+        "The quickest way is from the app's own settings: its administrator chooses to connect, and you approve once. The same can be done here, by hand.",
+      guide: "Read the guide",
+      form: {
+        title: "Allow a repository",
+        repository: "Repository",
+        make: "Add",
+        making: "Adding…",
+        hint: "It is added turned off. Add the issuer, give the tenant ID where it is asked for, then turn it on.",
+      },
+      noRepositories: {
+        title: "No private repository to allow",
+        body: "Auto-connect is set up for a private repository that the SkillCDN GitHub app is installed on, one you have not allowed already. A public repository needs none.",
+        action: "Set up private repositories",
+      },
+      list: "Your auto-connect",
+      none: {
+        title: "Nothing allowed yet",
+        body: "The repositories you allow are listed here, with the issuers they trust.",
+      },
+      on: "On",
+      off: "Off",
+      turnOn: "Turn on",
+      turnOff: "Turn off",
+      turnOnHint:
+        "It reads as you, so turning it on checks with GitHub that you can still open the repository.",
+      tenant: "Tenant ID",
+      tenantHint:
+        "Give it where the app or the identity provider asks for a tenant ID, so that its assertions name this repository.",
+      issuers: "Trusted issuers",
+      noIssuers:
+        "No issuer yet. Add the issuer URL the app's setup shows, or your identity provider's issuer URL.",
+      issuer: "Issuer URL",
+      issuerHint:
+        "It is checked before it is added: its discovery document and keys must be readable.",
+      addIssuer: "Add issuer",
+      addingIssuer: "Adding…",
+      removeIssuer: "Remove",
+      removeIssuerLabel: (issuer: string) => `Stop trusting ${issuer}`,
+      madeAt: (iso: string) => `Made ${day(iso)}`,
+      lastUsed: (iso: string) => `Last used ${day(iso)}`,
+      neverUsed: "Not used yet",
+      remove: "Remove",
+      removeLabel: (repository: string) => `Remove auto-connect for ${repository}`,
+      turnOnLabel: (repository: string) => `Turn on auto-connect for ${repository}`,
+      turnOffLabel: (repository: string) => `Turn off auto-connect for ${repository}`,
+      removed: "Removed. Its members can no longer read through it.",
+      changed: "Changed.",
+    },
   },
 
   authorize: {
@@ -246,6 +301,18 @@ export const accountEn = {
     unknown: {
       title: "GitHub could not be asked right now",
       body: "Whether this account can open the repository could not be checked, so there is nothing to allow yet. Look again in a moment.",
+    },
+    /** In place of the question and `what`, when the app asks to set auto-connect up. */
+    setup: {
+      title: (client: string) => `Set up auto-connect with ${client}?`,
+      what: "Members of the organization whose issuer the app sends will read this repository through the app, as you, without signing in. They read what you can read of it, and nothing else, until you turn it off or remove it under Auto-connect on your account.",
+      replaces:
+        "The issuers your auto-connect for this repository trusts now are replaced by the one the app sends.",
+    },
+    /** When the app asked to set auto-connect up for a repository everyone reads. */
+    publicRepository: {
+      title: "This repository is public",
+      body: "Anyone reads it without auto-connect, so there is nothing to set up. Go back to the app and connect it to a private repository.",
     },
     allow: "Allow",
     deny: "Cancel",

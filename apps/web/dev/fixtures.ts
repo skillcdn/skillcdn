@@ -1,15 +1,17 @@
-import type {
-  LegalDocumentKind,
-  RestAuthorization,
-  RestDiagnostic,
-  RestDocumentSummary,
-  RestGrants,
-  RestLegalDocument,
-  RestRepoTokens,
-  RestRepoTranslation,
-  RestSkill,
-  RestSkillSummary,
-  RestUser,
+import {
+  AUTO_CONNECT_SETUP_SCOPE,
+  type LegalDocumentKind,
+  type RestAuthorization,
+  type RestAutoConnects,
+  type RestDiagnostic,
+  type RestDocumentSummary,
+  type RestGrants,
+  type RestLegalDocument,
+  type RestRepoTokens,
+  type RestRepoTranslation,
+  type RestSkill,
+  type RestSkillSummary,
+  type RestUser,
 } from "@skillcdn/core";
 
 // Made-up repositories for working on the UI without a server. Every state a page can be in has
@@ -812,6 +814,28 @@ export const FIXTURE_GRANTS: RestGrants["items"] = [
   },
 ];
 
+/**
+ * What the fixture person lets an organization's members read through apps, as them (ADR-0153):
+ * one repository, turned on, trusting one issuer.
+ */
+export const FIXTURE_AUTO_CONNECT: RestAutoConnects["items"] = [
+  {
+    id: "66666666-6666-4666-8666-666666666666",
+    address: "/gh/acme/private-skills",
+    tenant: "77777777-7777-4777-8777-777777777777",
+    enabled: true,
+    createdAt: "2026-12-01T09:00:00.000Z",
+    lastUsedAt: "2026-12-07T16:20:00.000Z",
+    issuers: [
+      {
+        id: "88888888-8888-4888-8888-888888888888",
+        issuer: "https://idp.example/oauth2/acme",
+        createdAt: "2026-12-01T09:05:00.000Z",
+      },
+    ],
+  },
+];
+
 /** The tokens the fixture person made for agents that have nobody to sign in. */
 export const FIXTURE_TOKENS: RestRepoTokens["items"] = [
   {
@@ -854,6 +878,8 @@ export const FIXTURE_AUTHORIZATIONS: Readonly<
       readonly address: string;
       /** The git host could not be asked whether the person can open the address. */
       readonly unknown?: true;
+      /** What the client asks for; reading, unless it asks to set auto-connect up. */
+      readonly scope?: readonly string[];
     }
   >
 > = {
@@ -888,6 +914,16 @@ export const FIXTURE_AUTHORIZATIONS: Readonly<
       loopback: false,
     },
     address: "/gh/acme/no-such-repository",
+  },
+  "auto-connect": {
+    client: {
+      name: "Example Assistant",
+      uri: "https://assistant.example",
+      redirectHost: "assistant.example",
+      loopback: false,
+    },
+    address: "/gh/acme/private-skills",
+    scope: [AUTO_CONNECT_SETUP_SCOPE],
   },
   "host-down": {
     client: { name: "Example CLI", uri: null, redirectHost: "127.0.0.1", loopback: true },

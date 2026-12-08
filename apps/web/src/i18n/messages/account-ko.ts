@@ -89,6 +89,7 @@ export const accountKo: typeof accountEn = {
       repositories: "비공개 저장소",
       apps: "연결된 앱",
       tokens: "토큰",
+      "auto-connect": "자동 연결",
     },
     overview: {
       lead: "GitHub로 로그인되어 있어요. SkillCDN은 내가 무엇을 볼 수 있는지만 GitHub에 물어보고, 거기서 아무것도 바꾸지 못해요.",
@@ -101,6 +102,9 @@ export const accountKo: typeof accountEn = {
       appsAction: "연결된 앱 보기",
       tokensBody: "예약 작업이나 서버처럼 로그인할 수 없는 에이전트에 쓰는 토큰이에요.",
       tokensAction: "토큰 관리하기",
+      autoConnectBody:
+        "조직의 구성원이 각자 로그인하지 않아도 자기 AI 앱에서 비공개 저장소를 내 이름으로 읽게 해요.",
+      autoConnectAction: "자동 연결 설정하기",
       signOutBody:
         "로그아웃하면 이 브라우저의 로그인만 끝나요. 연결한 앱은 직접 삭제하기 전까지 계속 동작해요.",
     },
@@ -200,6 +204,56 @@ export const accountKo: typeof accountEn = {
       removeLabel: (label: string, address: string) => `${address}의 토큰 ${label} 삭제`,
       removed: "삭제했어요. 이 토큰은 더 이상 쓸 수 없어요.",
     },
+    autoConnect: {
+      lead: "자동 연결을 켜면 조직의 구성원이 각자 로그인하지 않아도 자기 AI 앱에서 내 비공개 저장소 하나를 내 이름으로 읽을 수 있어요. 조직이 쓰는 발급자, 곧 앱 자체나 조직의 ID 공급자가 구성원이 누구인지 보증하고, 보증받은 사람은 그 저장소에서 내가 읽을 수 있는 것만 읽어요.",
+      fromApp:
+        "가장 빠른 방법은 앱의 설정에서 하는 거예요. 앱의 관리자가 연결을 고르고 내가 한 번 승인하면 끝나요. 여기서 같은 일을 직접 할 수도 있어요.",
+      guide: "안내 읽기",
+      form: {
+        title: "저장소 허용하기",
+        repository: "저장소",
+        make: "추가",
+        making: "추가하는 중…",
+        hint: "꺼진 상태로 추가돼요. 발급자를 추가하고, 테넌트 ID를 묻는 곳에 넣은 뒤 켜세요.",
+      },
+      noRepositories: {
+        title: "허용할 비공개 저장소가 없어요",
+        body: "자동 연결은 SkillCDN GitHub 앱이 설치된 비공개 저장소 가운데 아직 허용하지 않은 저장소에 설정해요. 공개 저장소에는 필요 없어요.",
+        action: "비공개 저장소 설정하기",
+      },
+      list: "내 자동 연결",
+      none: {
+        title: "아직 허용한 저장소가 없어요",
+        body: "허용한 저장소가 신뢰하는 발급자와 함께 여기에 나타나요.",
+      },
+      on: "켜짐",
+      off: "꺼짐",
+      turnOn: "켜기",
+      turnOff: "끄기",
+      turnOnHint:
+        "내 이름으로 읽기 때문에, 켤 때 내가 아직 그 저장소를 열 수 있는지 GitHub에 확인해요.",
+      tenant: "테넌트 ID",
+      tenantHint:
+        "앱이나 ID 공급자가 테넌트 ID를 물으면 이 값을 넣으세요. 그래야 보증이 이 저장소를 가리켜요.",
+      issuers: "신뢰하는 발급자",
+      noIssuers:
+        "아직 발급자가 없어요. 앱의 설정 화면이 보여 주는 발급자 URL이나 조직 ID 공급자의 발급자 URL을 추가하세요.",
+      issuer: "발급자 URL",
+      issuerHint: "추가하기 전에 확인해요. 발급자의 디스커버리 문서와 키를 읽을 수 있어야 해요.",
+      addIssuer: "발급자 추가",
+      addingIssuer: "추가하는 중…",
+      removeIssuer: "삭제",
+      removeIssuerLabel: (issuer: string) => `${issuer} 신뢰 그만하기`,
+      madeAt: (iso: string) => `${day(iso)} 만듦`,
+      lastUsed: (iso: string) => `${day(iso)} 마지막 사용`,
+      neverUsed: "아직 사용한 적 없음",
+      remove: "삭제",
+      removeLabel: (repository: string) => `${repository}의 자동 연결 삭제`,
+      turnOnLabel: (repository: string) => `${repository}의 자동 연결 켜기`,
+      turnOffLabel: (repository: string) => `${repository}의 자동 연결 끄기`,
+      removed: "삭제했어요. 구성원은 더 이상 이 연결로 읽지 못해요.",
+      changed: "바꿨어요.",
+    },
   },
 
   authorize: {
@@ -228,6 +282,15 @@ export const accountKo: typeof accountEn = {
     unknown: {
       title: "지금은 GitHub에 확인할 수 없어요",
       body: "이 계정이 저장소를 열 수 있는지 확인하지 못해서 아직 허용할 것이 없어요. 잠시 뒤에 다시 확인해 주세요.",
+    },
+    setup: {
+      title: (client: string) => `${client} 앱과 자동 연결을 설정할까요?`,
+      what: "앱이 보내는 발급자의 조직 구성원이 로그인하지 않고도 앱에서 이 저장소를 내 이름으로 읽게 돼요. 내가 계정의 자동 연결에서 끄거나 삭제하기 전까지, 이 저장소에서 내가 읽을 수 있는 것만 읽어요.",
+      replaces: "이 저장소의 자동 연결이 지금 신뢰하는 발급자는 앱이 보내는 발급자로 바뀌어요.",
+    },
+    publicRepository: {
+      title: "공개 저장소예요",
+      body: "누구나 자동 연결 없이 읽을 수 있어서 설정할 것이 없어요. 앱으로 돌아가 비공개 저장소에 연결하세요.",
     },
     allow: "허용",
     deny: "취소",

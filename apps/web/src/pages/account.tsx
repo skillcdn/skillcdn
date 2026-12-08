@@ -37,6 +37,7 @@ import {
   type AccountSection,
   accountHref,
   connectHref,
+  docsHref,
   ownerHref,
   PATHS,
   TOKEN_REPOSITORY_PARAM,
@@ -99,6 +100,12 @@ function Overview({ user }: SectionProps) {
       body: o.tokensBody,
       href: accountHref("tokens"),
       action: o.tokensAction,
+    },
+    {
+      title: t.account.sections["auto-connect"],
+      body: o.autoConnectBody,
+      href: accountHref("auto-connect"),
+      action: o.autoConnectAction,
     },
   ];
   return (
@@ -617,6 +624,281 @@ function Tokens({ user, origin }: SectionProps) {
   );
 }
 
+/** The guide that walks an administrator through auto-connect, as the documentation names it. */
+const AUTO_CONNECT_GUIDE = "auto-connect";
+
+/**
+ * What the person lets an organization's members read through their AI app, as them
+ * (ADR-0153): the repositories they allowed, each with the tenant id its assertions name and
+ * the issuers it trusts, turned on or off. Express setup does the same from the app; this is the
+ * way by hand, and where either is changed or undone.
+ */
+function AutoConnect({ user }: SectionProps) {
+  const { t } = useI18n();
+  const c = t.account.autoConnect;
+  const grants = useResource(resourceKeys.myAutoConnect(user.login), (signal) =>
+    api.myAutoConnect(signal),
+  );
+  const mine = useResource(resourceKeys.myRepositories(user.login), (signal) =>
+    api.myRepositories(signal),
+  );
+  const [chosen, setChosen] = useState<string>();
+  /** The issuer typed under each grant, by the grant's id. */
+  const [typed, setTyped] = useState<Readonly<Record<string, string>>>({});
+  const [working, setWorking] = useState(false);
+  const [said, setSaid] = useState("");
+  const [failure, setFailure] = useState<ApiError>();
+  useEndedSession(
+    (grants.state === "error" && isRefusal(grants.error)) ||
+      (mine.state === "error" && isRefusal(mine.error)) ||
+      isRefusal(failure),
+  );
+
+  const held = grants.state === "ready" ? grants.value.items : [];
+  const issuerLimit = grants.state === "ready" ? grants.value.issuerLimit : 0;
+  // The private repositories the app is installed on for them, but for those allowed already.
+  const allowed = new Set(held.map((grant) => grant.address));
+  const choices =
+    mine.state === "ready"
+      ? [
+          ...new Set(
+            mine.value.installations.flatMap((installation) =>
+              installation.repositories
+                .filter((repository) => repository.visibility === "private")
+                .map((repository) => repository.address),
+            ),
+          ),
+        ].filter((choice) => !allowed.has(choice))
+      : [];
+  const address = chosen !== undefined && choices.includes(chosen) ? chosen : choices[0];
+
+  /** Makes a change; once it is made, says so and lists the grants as they are now. */
+  const change = (work: () => Promise<unknown>, done: string, after?: () => void) => {
+    if (working) {
+      return;
+    }
+    setWorking(true);
+    setFailure(undefined);
+    setSaid("");
+    work().then(
+      () => {
+        setWorking(false);
+        setSaid(done);
+        after?.();
+        grants.reload();
+      },
+      (error: unknown) => {
+        setWorking(false);
+        setFailure(failureOf(error));
+      },
+    );
+  };
+
+  const make = (event: FormEvent) => {
+    event.preventDefault();
+    if (address !== undefined) {
+      change(
+        () => api.makeAutoConnect(address),
+        c.changed,
+        () => setChosen(undefined),
+      );
+    }
+  };
+
+  const addIssuer = (event: FormEvent, grantId: string) => {
+    event.preventDefault();
+    const issuer = (typed[grantId] ?? "").trim();
+    if (issuer !== "") {
+      change(
+        () => api.addAutoConnectIssuer(grantId, issuer),
+        c.changed,
+        () => setTyped((current) => ({ ...current, [grantId]: "" })),
+      );
+    }
+  };
+
+  return (
+    <>
+      <p className={styles.lead}>{c.lead}</p>
+      <p className={styles.rowText}>
+        {c.fromApp} <Link href={docsHref(AUTO_CONNECT_GUIDE)}>{c.guide}</Link>
+      </p>
+      {/* Said to whoever cannot see the change on the page, too. */}
+      <p className="visually-hidden" role="status">
+        {said}
+      </p>
+      {failure !== undefined && <ErrorCallout error={failure} />}
+
+      {(mine.state === "loading" || grants.state === "loading") && (
+        <Skeleton lines={3} label={t.common.loading} />
+      )}
+      {mine.state === "error" && <ErrorCallout error={mine.error} onRetry={mine.reload} />}
+      {mine.state === "ready" &&
+        grants.state === "ready" &&
+        (address === undefined ? (
+          <EmptyState title={c.noRepositories.title}>
+            <p>{c.noRepositories.body}</p>
+            <p>
+              <Link
+                className={cx(ui.button, ui.secondary, ui.small)}
+                href={accountHref("repositories")}
+              >
+                {c.noRepositories.action}
+              </Link>
+            </p>
+          </EmptyState>
+        ) : (
+          <form className={styles.tokenForm} onSubmit={make}>
+            <h3 className={styles.subheading}>{c.form.title}</h3>
+            <div className={styles.fields}>
+              <div className={styles.field}>
+                <label htmlFor="auto-connect-repository">{c.form.repository}</label>
+                <select
+                  id="auto-connect-repository"
+                  className={styles.control}
+                  value={address}
+                  disabled={working}
+                  aria-describedby="auto-connect-repository-hint"
+                  onChange={(event) => setChosen(event.target.value)}
+                >
+                  {choices.map((choice) => (
+                    <option key={choice} value={choice}>
+                      {shortName(choice)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <p id="auto-connect-repository-hint" className={styles.hint}>
+              {c.form.hint}
+            </p>
+            <div className={styles.formActions}>
+              <Button type="submit" variant="primary" disabled={working}>
+                {working ? c.form.making : c.form.make}
+              </Button>
+            </div>
+          </form>
+        ))}
+
+      <h3 className={styles.subheading}>{c.list}</h3>
+      {grants.state === "error" && <ErrorCallout error={grants.error} onRetry={grants.reload} />}
+      {grants.state === "ready" &&
+        (held.length === 0 ? (
+          <EmptyState title={c.none.title}>{c.none.body}</EmptyState>
+        ) : (
+          <ul className={styles.rows}>
+            {held.map((grant) => {
+              const name = shortName(grant.address);
+              const field = `auto-connect-issuer-${grant.id}`;
+              const issuer = typed[grant.id] ?? "";
+              return (
+                <li key={grant.id} className={styles.tokenForm}>
+                  <div className={styles.rowHead}>
+                    <Link className={styles.rowLink} href={grant.address}>
+                      {name}
+                    </Link>
+                    <Badge tone={grant.enabled ? "success" : "neutral"}>
+                      {grant.enabled ? c.on : c.off}
+                    </Badge>
+                  </div>
+                  <p className={styles.rowMeta}>
+                    <span>{c.madeAt(grant.createdAt)}</span>
+                    <span>
+                      {grant.lastUsedAt === null ? c.neverUsed : c.lastUsed(grant.lastUsedAt)}
+                    </span>
+                  </p>
+                  <CodeBlock code={grant.tenant} label={c.tenant} copy />
+                  <p className={styles.hint}>{c.tenantHint}</p>
+                  <h4 className={styles.subheading}>{c.issuers}</h4>
+                  {grant.issuers.length === 0 ? (
+                    <p className={styles.hint}>{c.noIssuers}</p>
+                  ) : (
+                    <ul className={styles.rows}>
+                      {grant.issuers.map((trusted) => (
+                        <li key={trusted.id} className={cx(styles.row, styles.grant)}>
+                          <code className={styles.rowLink}>{trusted.issuer}</code>
+                          <Button
+                            size="sm"
+                            disabled={working}
+                            aria-label={c.removeIssuerLabel(trusted.issuer)}
+                            onClick={() =>
+                              change(
+                                () => api.removeAutoConnectIssuer(grant.id, trusted.id),
+                                c.changed,
+                              )
+                            }
+                          >
+                            {c.removeIssuer}
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {grant.issuers.length < issuerLimit && (
+                    <form
+                      className={styles.issuerForm}
+                      onSubmit={(event) => addIssuer(event, grant.id)}
+                    >
+                      <div className={styles.field}>
+                        <label htmlFor={field}>{c.issuer}</label>
+                        <input
+                          id={field}
+                          className={styles.control}
+                          type="url"
+                          inputMode="url"
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder="https://"
+                          aria-describedby={`${field}-hint`}
+                          value={issuer}
+                          disabled={working}
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            setTyped((current) => ({ ...current, [grant.id]: value }));
+                          }}
+                        />
+                      </div>
+                      <p id={`${field}-hint`} className={styles.hint}>
+                        {c.issuerHint}
+                      </p>
+                      <div className={styles.formActions}>
+                        <Button type="submit" size="sm" disabled={working || issuer.trim() === ""}>
+                          {working ? c.addingIssuer : c.addIssuer}
+                        </Button>
+                      </div>
+                    </form>
+                  )}
+                  {!grant.enabled && <p className={styles.hint}>{c.turnOnHint}</p>}
+                  <div className={styles.formActions}>
+                    <Button
+                      size="sm"
+                      variant={grant.enabled ? "secondary" : "primary"}
+                      disabled={working}
+                      aria-label={grant.enabled ? c.turnOffLabel(name) : c.turnOnLabel(name)}
+                      onClick={() =>
+                        change(() => api.changeAutoConnect(grant.id, !grant.enabled), c.changed)
+                      }
+                    >
+                      {grant.enabled ? c.turnOff : c.turnOn}
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={working}
+                      aria-label={c.removeLabel(name)}
+                      onClick={() => change(() => api.removeAutoConnect(grant.id), c.removed)}
+                    >
+                      {c.remove}
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        ))}
+    </>
+  );
+}
+
 /**
  * What each section of the account pages shows. A feature that belongs to a person adds its
  * section to `ACCOUNT_SECTIONS` in the router, its words to the packs, and its page here; the
@@ -627,6 +909,7 @@ const SECTION_PAGES: Record<AccountSection, ComponentType<SectionProps>> = {
   repositories: Repositories,
   apps: Apps,
   tokens: Tokens,
+  "auto-connect": AutoConnect,
 };
 
 /** The pages of whoever is signed in: one menu down the side, one section beside it. */

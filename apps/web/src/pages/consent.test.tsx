@@ -10,11 +10,15 @@ const REQUEST = "sealed";
 const t = messagesFor("en");
 
 /** The consent page as it stands once the browser has the request, for a person who signed in. */
-function consentPage(client: RestAuthorization["client"], visible = true): string {
+function consentPage(
+  client: RestAuthorization["client"],
+  visible = true,
+  scope: readonly string[] = ["read"],
+): string {
   const answer: RestAuthorization = {
     client,
     address: "/gh/acme/private-skills",
-    scope: ["read"],
+    scope: [...scope],
     user: { host: "gh", login: "alice", name: null, avatar: "https://avatars.example/alice.png" },
     visible,
     installUrl: null,
@@ -118,5 +122,33 @@ describe("the consent page", () => {
     expect(buttonOf(html, t.authorize.allow)).toContain("disabled");
     expect(buttonOf(html, t.authorize.deny)).toBeDefined();
     expect(buttonOf(html, t.authorize.deny)).not.toContain("disabled");
+  });
+  it("asks to set auto-connect up when the app asks for express setup, and says what it replaces", () => {
+    const client = {
+      name: "Example Assistant",
+      uri: "https://assistant.example",
+      redirectHost: "assistant.example",
+      loopback: false,
+    };
+    const html = consentPage(client, true, ["ema_issuer:manage"]);
+    expect(html).toContain(t.authorize.setup.title("Example Assistant"));
+    expect(html).toContain(t.authorize.setup.replaces);
+    expect(html).not.toContain(t.authorize.what);
+    // An ordinary request reads as it always has.
+    const ordinary = consentPage(client);
+    expect(ordinary).toContain(t.authorize.what);
+    expect(ordinary).not.toContain(t.authorize.setup.replaces);
+  });
+
+  it("tells the browser, and not the app, that a scope was refused", () => {
+    const html = renderToString(
+      <App
+        initialLocation={{ pathname: "/oauth/consent", search: "?error=invalid_scope" }}
+        origin="https://skills.example"
+        pages={{ consent: ConsentPage }}
+      />,
+    );
+    expect(html).toContain(t.authorize.errors.invalid_request.title);
+    expect(html).toContain("<code>invalid_scope</code>");
   });
 });

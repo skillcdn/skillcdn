@@ -444,6 +444,46 @@ export const en = {
         title: "No such token",
         body: "It was removed already.",
       },
+      "auto_connect.invalid": {
+        title: "This cannot be set up",
+        body: "Choose a repository, and turn it on or off.",
+      },
+      "auto_connect.not_a_repository": {
+        title: "Choose the repository itself",
+        body: "Auto-connect is set up for a whole repository: every branch, tag and folder of it.",
+      },
+      "auto_connect.public_repository": {
+        title: "No auto-connect needed",
+        body: "A public repository is read without it, by anyone.",
+      },
+      "auto_connect.limit": {
+        title: "No room for another",
+        body: "An account allows a limited number of repositories for auto-connect. Remove one that is no longer used.",
+      },
+      "auto_connect.invalid_issuer": {
+        title: "This is not an issuer URL",
+        body: "An issuer URL begins with https:// and has no query, as the app or the identity provider shows it.",
+      },
+      "auto_connect.issuer_unreadable": {
+        title: "The issuer could not be read",
+        body: "Its discovery document or its keys could not be read at that URL. Check the URL, and try again in a moment.",
+      },
+      "auto_connect.issuer_in_use": {
+        title: "Someone else trusts this issuer here",
+        body: "Another person's auto-connect for this repository trusts this issuer already, so its members read through theirs.",
+      },
+      "auto_connect.issuer_limit": {
+        title: "No room for another issuer",
+        body: "Auto-connect for a repository trusts a limited number of issuers. Remove one that is no longer used.",
+      },
+      "auto_connect.not_found": {
+        title: "No such auto-connect",
+        body: "It was removed already.",
+      },
+      "auto_connect.issuer_not_found": {
+        title: "No such issuer",
+        body: "It was removed already.",
+      },
       "mount.not_allowed": {
         title: "Not served here",
         body: "This deployment does not serve this repository.",

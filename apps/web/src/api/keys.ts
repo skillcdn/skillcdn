@@ -29,6 +29,7 @@ export const resourceKeys = {
   myRepositories: (login: string): string => `me ${login} repositories`,
   myGrants: (login: string): string => `me ${login} grants`,
   myTokens: (login: string): string => `me ${login} tokens`,
+  myAutoConnect: (login: string): string => `me ${login} auto-connect`,
   /** What the person may ask of a repository's index. */
   myIndex: (login: string, address: Address): string =>
     `me ${login} index ${formatAddress(address)}`,

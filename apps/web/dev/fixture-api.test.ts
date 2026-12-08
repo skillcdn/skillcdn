@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import {
   restAuthorizationDecisionSchema,
   restAuthorizationSchema,
+  restAutoConnectItemSchema,
+  restAutoConnectsSchema,
   restBrowseSchema,
   restConnectClaimedSchema,
   restConnectStartedSchema,
@@ -28,6 +30,7 @@ import { LANGUAGES } from "../src/i18n/languages.js";
 import { type FixtureAnswer, handleFixtureRequest, resetFixtureState } from "./fixture-api.js";
 import {
   FIXTURE_AUTHORIZATIONS,
+  FIXTURE_AUTO_CONNECT,
   FIXTURE_FAILURES,
   FIXTURE_GRANTS,
   FIXTURE_REPOSITORIES,
@@ -365,6 +368,69 @@ describe("the fixture API", () => {
     expect(send("DELETE", removal).status).toBe(404);
     expect(restRepoTokensSchema.parse(ask(TOKENS).body).items).toEqual(FIXTURE_TOKENS);
     resetFixtureState();
+  });
+
+  it("lists the fixture person's auto-connect, and makes, changes and removes it as the server does", () => {
+    resetFixtureState();
+    const ROUTE = "/api/v1/me/auto-connect";
+    expect(ask(ROUTE).status).toBe(401);
+    ask("/auth/gh/login");
+    const listed = restAutoConnectsSchema.parse(ask(ROUTE).body);
+    expect(listed.items).toEqual(FIXTURE_AUTO_CONNECT);
+    const [grant] = listed.items;
+    if (grant === undefined) {
+      throw new Error("the fixture has no auto-connect");
+    }
+
+    // The repository it allows already is answered with what it is; a public one needs none.
+    expect(send("POST", ROUTE, 0, { address: grant.address }).status).toBe(200);
+    for (const [address, status, code] of [
+      ["/gh/acme/skills", 400, "auto_connect.public_repository"],
+      ["/gh/acme/private-skills@v2", 400, "auto_connect.not_a_repository"],
+      ["/gh/acme/nothing-here", 404, "mount.repo_not_found"],
+    ] as const) {
+      const refused = send("POST", ROUTE, 0, { address });
+      expect(refused.status, address).toBe(status);
+      expect(restErrorSchema.parse(refused.body).error.code, address).toBe(code);
+    }
+
+    const at = `${ROUTE}/${grant.id}`;
+    const off = restAutoConnectItemSchema.parse(send("PATCH", at, 0, { enabled: false }).body);
+    expect(off.item.enabled).toBe(false);
+    const added = send("POST", `${at}/issuers`, 0, { issuer: "https://idp.example/oauth2/more" });
+    expect(added.status).toBe(201);
+    const issuers = restAutoConnectItemSchema.parse(added.body).item.issuers;
+    expect(issuers.map((issuer) => issuer.issuer)).toEqual([
+      "https://idp.example/oauth2/acme",
+      "https://idp.example/oauth2/more",
+    ]);
+    for (const [issuer, code] of [
+      ["http://idp.example/oauth2/acme", "auto_connect.invalid_issuer"],
+      ["https://idp.example/unreadable", "auto_connect.issuer_unreadable"],
+    ] as const) {
+      const refused = send("POST", `${at}/issuers`, 0, { issuer });
+      expect(restErrorSchema.parse(refused.body).error.code, issuer).toBe(code);
+    }
+    const removal = `${at}/issuers/${issuers[1]?.id}`;
+    expect(restAutoConnectItemSchema.parse(send("DELETE", removal).body).item.issuers).toHaveLength(
+      1,
+    );
+    expect(send("DELETE", removal).status).toBe(404);
+
+    expect(send("DELETE", at).status).toBe(200);
+    expect(send("DELETE", at).status).toBe(404);
+    const made = send("POST", ROUTE, Date.parse("2026-12-08T00:00:00.000Z"), {
+      address: grant.address,
+    });
+    expect(made.status).toBe(201);
+    expect(restAutoConnectItemSchema.parse(made.body).item).toMatchObject({
+      address: grant.address,
+      enabled: false,
+      issuers: [],
+      createdAt: "2026-12-08T00:00:00.000Z",
+    });
+    resetFixtureState();
+    expect(ask(ROUTE).status).toBe(401);
   });
 
   it("tells the fixture person what they may ask of a repository's index, and queues it once", () => {

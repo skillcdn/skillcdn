@@ -107,12 +107,18 @@ const PAGES: readonly (readonly [string, string])[] = [
     "The same, arrived at from a private repository's page",
   ],
   [
+    "/account/auto-connect",
+    "Your auto-connect: an issuer whose URL says unreadable is refused; changes last until the server restarts",
+  ],
+  [
     "/oauth/consent?request=web",
     "An app asks to read a private repository; signed out, the page offers to sign in first",
   ],
   ["/oauth/consent?request=local", "A command-line app asks, and is sent back to this computer"],
   ["/oauth/consent?request=app", "An installed app asks, and is sent back by a link of its own"],
   ["/oauth/consent?request=not-visible", "An app asks for a repository you cannot open"],
+  ["/oauth/consent?request=auto-connect", "An app asks to set auto-connect up"],
+  ["/oauth/consent?error=invalid_scope", "An app asks for a scope it may not have"],
   ["/oauth/consent?request=host-down", "An app asks while the git host cannot be asked"],
   ["/oauth/consent?request=gone", "A request that has expired"],
   ["/oauth/consent", "The consent page opened without a request"],

@@ -411,6 +411,46 @@ export const ko: Messages = {
         title: "토큰을 찾을 수 없습니다",
         body: "이미 삭제된 토큰입니다.",
       },
+      "auto_connect.invalid": {
+        title: "설정할 수 없습니다",
+        body: "저장소를 고르고, 켜거나 꺼 주세요.",
+      },
+      "auto_connect.not_a_repository": {
+        title: "저장소 전체를 골라 주세요",
+        body: "자동 연결은 저장소 전체, 곧 모든 브랜치와 태그와 폴더에 설정합니다.",
+      },
+      "auto_connect.public_repository": {
+        title: "자동 연결이 필요 없습니다",
+        body: "공개 저장소는 자동 연결 없이 누구나 읽을 수 있습니다.",
+      },
+      "auto_connect.limit": {
+        title: "더 추가할 수 없습니다",
+        body: "한 계정이 자동 연결을 허용할 수 있는 저장소 수에는 한도가 있습니다. 쓰지 않는 것을 삭제해 주세요.",
+      },
+      "auto_connect.invalid_issuer": {
+        title: "발급자 URL이 아닙니다",
+        body: "발급자 URL은 https://로 시작하고 쿼리가 없습니다. 앱이나 ID 공급자가 보여 주는 그대로 넣어 주세요.",
+      },
+      "auto_connect.issuer_unreadable": {
+        title: "발급자를 읽을 수 없습니다",
+        body: "그 URL에서 디스커버리 문서나 키를 읽지 못했습니다. URL을 확인하고 잠시 뒤 다시 시도해 주세요.",
+      },
+      "auto_connect.issuer_in_use": {
+        title: "다른 사람이 이미 이 발급자를 신뢰합니다",
+        body: "이 저장소에 대한 다른 사람의 자동 연결이 이미 이 발급자를 신뢰하고 있어, 그 조직의 구성원은 그쪽으로 읽습니다.",
+      },
+      "auto_connect.issuer_limit": {
+        title: "발급자를 더 추가할 수 없습니다",
+        body: "저장소 하나의 자동 연결이 신뢰할 수 있는 발급자 수에는 한도가 있습니다. 쓰지 않는 것을 삭제해 주세요.",
+      },
+      "auto_connect.not_found": {
+        title: "자동 연결을 찾을 수 없습니다",
+        body: "이미 삭제되었습니다.",
+      },
+      "auto_connect.issuer_not_found": {
+        title: "발급자를 찾을 수 없습니다",
+        body: "이미 삭제되었습니다.",
+      },
       "mount.not_allowed": {
         title: "여기서는 제공하지 않습니다",
         body: "이 배포에서는 이 저장소를 제공하지 않습니다.",

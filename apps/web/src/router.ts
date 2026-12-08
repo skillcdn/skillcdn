@@ -42,7 +42,13 @@ const SECTION_OFFSET = /^\d{1,9}$/;
  * The sections of the pages of whoever is signed in, in the order the side menu lists them. A
  * feature that belongs to a person gets a section here, a path under `/account`, and a page.
  */
-export const ACCOUNT_SECTIONS = ["overview", "repositories", "apps", "tokens"] as const;
+export const ACCOUNT_SECTIONS = [
+  "overview",
+  "repositories",
+  "apps",
+  "tokens",
+  "auto-connect",
+] as const;
 export type AccountSection = (typeof ACCOUNT_SECTIONS)[number];
 
 export type Route =
