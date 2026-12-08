@@ -707,7 +707,17 @@ export class MountService {
         throw new MountError("repo_not_found", "The repository was not found.", { cause: error });
       }
       if (cached !== undefined && age !== undefined && age < repoTtlMs + staleGraceMs) {
-        return cached;
+        // What was read before the host was asked may have changed while it was asked: an event
+        // of the host, or another request, may have written the repository down as public no
+        // longer. It stands in only as it is written down now.
+        const still = await findRepoByAlias(database, coordinates);
+        if (
+          still !== undefined &&
+          still.id === cached.id &&
+          isAnonymouslyReadable(still.repository)
+        ) {
+          return still;
+        }
       }
       throw hostUnavailable(error);
     }

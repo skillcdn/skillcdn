@@ -1,5 +1,17 @@
-import { type Address, allowEverything, type GitHost, parseAddress } from "@skillcdn/core";
-import { findMissingRepo, saveLogin, type UserRecord } from "@skillcdn/db";
+import {
+  type Address,
+  allowEverything,
+  type GitHost,
+  GitHostError,
+  parseAddress,
+} from "@skillcdn/core";
+import {
+  findMissingRepo,
+  findRepoByAlias,
+  markRepositoryNotPublic,
+  saveLogin,
+  type UserRecord,
+} from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -138,5 +150,47 @@ describe("what another process wrote down about a name", () => {
     expect(mount.repo.repository.visibility).toBe("public");
     expect(who).toBe(1);
     expect(host.calls.getRepository).toBe(asked + 1);
+  });
+});
+
+describe("a public repository while the git host cannot be asked", () => {
+  it("stands in as it was, unless it has since been written down as public no longer", async () => {
+    let now = Date.now();
+    const fixture = createFixtureHost("resolution-closed-meanwhile");
+    let unreachable = false;
+    let closedMeanwhile = false;
+    const host: GitHost = {
+      ...fixture,
+      async getRepository(coordinates) {
+        if (closedMeanwhile) {
+          // While the host does not answer, the repository is written down as private: an event
+          // of the host said it went private, or another request found it gone.
+          const known = await findRepoByAlias(testDatabase.database, coordinates);
+          if (known !== undefined) {
+            await markRepositoryNotPublic(
+              testDatabase.database,
+              { accountId: known.accountId, repoId: known.id },
+              new Date(now),
+            );
+          }
+        }
+        if (unreachable || closedMeanwhile) {
+          throw new GitHostError("transient", "the git host could not be reached");
+        }
+        return fixture.getRepository(coordinates);
+      },
+    };
+    const mounts = mountService(host, { clock: { now: () => new Date(now) } });
+    const address = addressOf("/gh/acme/licensed");
+    expect((await mounts.resolve(address)).repo.repository.visibility).toBe("public");
+
+    // Older than it is believed for, and young enough to stand in while the host cannot say.
+    now += 61_000;
+    unreachable = true;
+    expect((await mounts.resolve(address)).repo.repository.visibility).toBe("public");
+
+    // What was written meanwhile wins over what was read before the host was asked.
+    closedMeanwhile = true;
+    await expect(mounts.resolve(address)).rejects.toMatchObject({ reason: "unavailable" });
   });
 });
