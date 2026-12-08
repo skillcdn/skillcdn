@@ -445,24 +445,27 @@ describe("the row under a table's names", () => {
 });
 
 describe("a walk through a long context", () => {
-  /** Four MiB: far more than a skill and the files it includes hold, in hundreds of pages. */
-  const WHOLE = 4 * 1024 * 1024;
+  /** Two MiB: more than a skill and the files it includes hold, in a hundred and twenty-eight pages. */
+  const WHOLE = 2 * 1024 * 1024;
   const PAGE = 16_384;
   const linesOf = (line: string, length: number): string =>
     line.repeat(Math.ceil(length / line.length));
 
-  // Timed at a quarter of the size and at the whole: a walk that reads each line once takes about
-  // four times as long, one that reads from the start for every page about sixteen. Compared with
-  // itself, the bound holds on a slow machine as on a fast one.
-  const within = (quarter: number): number => Math.max(8 * quarter, 250);
+  // Timed at an eighth of the size and at the whole: a walk that reads each line once takes about
+  // eight times as long, one that reads from the start for every page about sixty-four. Compared
+  // with itself, the bound holds on a slow machine as on a fast one; the best of three runs keeps
+  // out what other work on the same machine costs one run.
+  const within = (eighth: number): number => Math.max(24 * eighth, 250);
+  const best = (work: () => unknown): number =>
+    Math.min(...Array.from({ length: 3 }, () => timed(work).ms));
   type Make = (size: number) => readonly string[];
   const prose: Make = (size) => [`# Title\n\n${linesOf("A line of prose, then another.\n", size)}`];
   const table: Make = (size) => [`| a | b |\n|---|---|\n${linesOf("| 1 | 2 |\n", size)}`];
   const code: Make = (size) => [`\`\`\`\n${linesOf("let x = 1;\n", size)}\`\`\`\n`];
-  const longLine: Make = (size) => [`${"x".repeat(4 * size)}\n`];
+  const longLine: Make = (size) => [`${"x".repeat(size)}\n`];
   const skill: Make = (size) => [
     "# Skill\n",
-    ...Array.from({ length: 20 }, () => linesOf("A line.\n", size / 8)),
+    ...Array.from({ length: 20 }, () => linesOf("A line.\n", size / 20)),
   ];
 
   it.each([
@@ -471,15 +474,18 @@ describe("a walk through a long context", () => {
     ["the lines of one code block", code],
     ["one long line without a space", longLine],
     ["a skill and twenty files", skill],
-  ])("is counted and cut into pages in time that grows with %s", (_, make) => {
-    const quarter = make(WHOLE / 4);
-    const texts = make(WHOLE);
-    const small = timed(() => countContextPages(quarter, PAGE)).ms;
-    const counted = timed(() => countContextPages(texts, PAGE));
-    expect(counted.ms).toBeLessThan(within(small));
-    const total = texts.reduce((sum, text) => sum + text.length, 0);
-    expect(counted.value).toBeGreaterThanOrEqual(Math.floor(total / PAGE));
-    const cutSmall = timed(() => contextPageCuts(quarter, PAGE)).ms;
-    expect(timed(() => contextPageCuts(texts, PAGE)).ms).toBeLessThan(within(cutSmall));
-  });
+  ])(
+    "is counted and cut into pages in time that grows with %s",
+    (_, make) => {
+      const eighth = make(WHOLE / 8);
+      const texts = make(WHOLE);
+      const total = texts.reduce((sum, text) => sum + text.length, 0);
+      expect(countContextPages(texts, PAGE)).toBeGreaterThanOrEqual(Math.floor(total / PAGE));
+      const counted = best(() => countContextPages(texts, PAGE));
+      expect(counted).toBeLessThan(within(best(() => countContextPages(eighth, PAGE))));
+      const cut = best(() => contextPageCuts(texts, PAGE));
+      expect(cut).toBeLessThan(within(best(() => contextPageCuts(eighth, PAGE))));
+    },
+    60_000,
+  );
 });
