@@ -527,6 +527,8 @@ describe("an assertion from an issuer a grant trusts", () => {
     const h = harness();
     const trusted = await newIssuer("idp");
     await allow(h, newcomer(h.login), trusted);
+    // The trusted issuer itself, for comparison.
+    await tokenOf(h, await assertion(trusted));
     const unknown = await newIssuer("idp");
     expect(await refusalOf(h, await assertion(unknown))).toEqual(NOT_HERE);
     // The same key, published by an issuer whose URL is the trusted one's but for its path.
@@ -538,8 +540,6 @@ describe("an assertion from an issuer a grant trusts", () => {
     ]) {
       expect(await refusalOf(h, await assertion(sameKeyAt(trusted, url))), url).toEqual(NOT_HERE);
     }
-    // And the trusted issuer itself, for comparison.
-    await tokenOf(h, await assertion(trusted));
   });
 
   it("refuses an issuer that was removed from the grant, and one that express setup replaced", async () => {
@@ -1283,6 +1283,40 @@ describe("auto-connect on a person's own pages", () => {
     const twice = await own(h, cookie, "DELETE", path);
     expect(twice.status).toBe(404);
     expect(await twice.json()).toMatchObject({ error: { code: "auto_connect.issuer_not_found" } });
+  });
+
+  it("reads nothing of an issuer it would refuse anyway", async () => {
+    const asked: string[] = [];
+    const h = harness({
+      fetchIssuerDocument: (url) => {
+        asked.push(url.href);
+        return fetchIssuerDocument(url);
+      },
+    });
+    const maker = newcomer(h.login, ["secret-skills"]);
+    const cookie = await h.signIn(maker);
+    const made = await grantOf(h, cookie);
+    const issuer = await newIssuer();
+    await trust(h, cookie, made.id, issuer.url);
+    expect(asked).toHaveLength(2);
+    const add = (who: string, grantId: string, url: string) =>
+      own(h, who, "POST", `${AUTO_CONNECT}/${grantId}/issuers`, { issuer: url });
+
+    // Trusted already.
+    expect((await add(cookie, made.id, issuer.url)).status).toBe(200);
+    // Trusted by another administrator's grant of the repository, here and by express setup.
+    const colleague = await h.signIn(newcomer(h.login, ["secret-skills"]));
+    const theirs = await grantOf(h, colleague);
+    expect((await add(colleague, theirs.id, issuer.url)).status).toBe(409);
+    expect((await setUp(h, colleague, issuer.url)).status).toBe(409);
+    // At the bound.
+    for (let count = 1; count < MAX_ISSUERS_PER_AUTO_CONNECT_GRANT; count += 1) {
+      await trust(h, cookie, made.id, (await newIssuer()).url);
+    }
+    const fetched = asked.length;
+    expect((await add(cookie, made.id, (await newIssuer()).url)).status).toBe(409);
+    expect(asked).toHaveLength(fetched);
+    expect(asked.filter((url) => url.startsWith(issuer.url))).toHaveLength(1);
   });
 
   it("asks the git host before an issuer is trusted, as before a grant is turned on", async () => {

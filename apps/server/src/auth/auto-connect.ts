@@ -10,6 +10,8 @@ import {
 import {
   type AutoConnectGrantRecord,
   addAutoConnectIssuer,
+  autoConnectIssuerStanding,
+  autoConnectSetupStanding,
   createAutoConnectGrant,
   createAutoConnectSetup,
   type Database,
@@ -182,7 +184,8 @@ export class AutoConnect {
 
   /**
    * Adds an issuer the person's grant trusts, for one tenant of it or for none, after reading its
-   * documents, so that one that cannot work is refused while they are there.
+   * documents, so that one that cannot work is refused while they are there. An issuer that would
+   * be refused anyway is refused before anything is read.
    */
   async addIssuer(
     user: UserRecord,
@@ -194,6 +197,18 @@ export class AutoConnect {
     const problem = issuerProblem(issuer);
     if (problem !== undefined) {
       return { status: "invalid", description: problem };
+    }
+    const standing = await autoConnectIssuerStanding(
+      database,
+      { userId: user.id, grantId, issuer },
+      MAX_ISSUERS_PER_AUTO_CONNECT_GRANT,
+    );
+    if (standing === "exists") {
+      const grant = await this.find(user, grantId);
+      return grant === undefined ? { status: "not_found" } : { status: "exists", grant };
+    }
+    if (standing !== "free") {
+      return { status: standing };
     }
     try {
       await keys.check(issuer);
@@ -498,6 +513,25 @@ export class AutoConnect {
         "The issuer must be an issuer URL of an organization: https://identity.anthropic.com/issuers/<issuer-id>.",
       );
     }
+    const inUse = failure(
+      409,
+      "issuer_in_use",
+      "Another person's auto-connect for this repository trusts this issuer.",
+    );
+    const atLimit = failure(
+      409,
+      "invalid_request",
+      `This account holds as many auto-connect grants as one may (${MAX_AUTO_CONNECT_GRANTS_PER_USER}). Remove one that is no longer used.`,
+    );
+    // What would be refused anyway is refused before anything of the issuer is read.
+    const standing = await autoConnectSetupStanding(
+      database,
+      { userId: setup.user.id, repoId: opened.repoId, issuer },
+      MAX_AUTO_CONNECT_GRANTS_PER_USER,
+    );
+    if (standing !== "free") {
+      return standing === "in_use" ? inUse : atLimit;
+    }
     try {
       await keys.check(issuer);
     } catch (error) {
@@ -518,19 +552,8 @@ export class AutoConnect {
       },
       MAX_AUTO_CONNECT_GRANTS_PER_USER,
     );
-    if (outcome.status === "in_use") {
-      return failure(
-        409,
-        "issuer_in_use",
-        "Another person's auto-connect for this repository trusts this issuer.",
-      );
-    }
-    if (outcome.status === "limit") {
-      return failure(
-        409,
-        "invalid_request",
-        `This account holds as many auto-connect grants as one may (${MAX_AUTO_CONNECT_GRANTS_PER_USER}). Remove one that is no longer used.`,
-      );
+    if (outcome.status !== "set") {
+      return outcome.status === "in_use" ? inUse : atLimit;
     }
     logger.info({ user: setup.user.id, grant: outcome.grant.id }, "auto-connect set up");
     return { status: 200, body: { aud_tenant: outcome.grant.tenant } };

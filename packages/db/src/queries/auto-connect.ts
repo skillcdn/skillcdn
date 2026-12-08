@@ -247,6 +247,57 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 /**
+ * What adding an issuer to a grant of the user's comes to, as the transaction that adds it finds:
+ * `free` when it would be added. `lock` makes a second addition to the grant wait for this one.
+ */
+async function issuerStanding(
+  tx: Executor,
+  input: { readonly userId: string; readonly grantId: string; readonly issuer: string },
+  limit: number,
+  lock: boolean,
+): Promise<
+  | { readonly status: Exclude<AutoConnectIssuerOutcome, "added"> }
+  | { readonly status: "free"; readonly grant: { readonly id: string; readonly repoId: string } }
+> {
+  const query = tx
+    .select({ id: autoConnectGrants.id, repoId: autoConnectGrants.repoId })
+    .from(autoConnectGrants)
+    .where(and(eq(autoConnectGrants.id, input.grantId), eq(autoConnectGrants.userId, input.userId)))
+    .limit(1);
+  const [grant] = lock ? await query.for("update") : await query;
+  if (grant === undefined) {
+    return { status: "not_found" };
+  }
+  const [trusted] = await tx
+    .select({ grantId: autoConnectIssuers.grantId })
+    .from(autoConnectIssuers)
+    .where(
+      and(eq(autoConnectIssuers.repoId, grant.repoId), eq(autoConnectIssuers.issuer, input.issuer)),
+    )
+    .limit(1);
+  if (trusted !== undefined) {
+    return { status: trusted.grantId === grant.id ? "exists" : "in_use" };
+  }
+  const [held] = await tx
+    .select({ count: count() })
+    .from(autoConnectIssuers)
+    .where(eq(autoConnectIssuers.grantId, grant.id));
+  return (held?.count ?? 0) >= limit ? { status: "limit" } : { status: "free", grant };
+}
+
+/**
+ * What adding an issuer to a grant of the user's would come to, without adding it: asked before
+ * anything is fetched for the issuer, so that one that would be refused costs nothing more.
+ */
+export async function autoConnectIssuerStanding(
+  database: Database,
+  input: { readonly userId: string; readonly grantId: string; readonly issuer: string },
+  limit: number,
+): Promise<Exclude<AutoConnectIssuerOutcome, "added"> | "free"> {
+  return (await issuerStanding(drizzleOf(database), input, limit, false)).status;
+}
+
+/**
  * Adds an issuer a grant of the user's trusts, for one of its tenants or for none. An issuer is
  * trusted at most once per repository, whoever made the grant, and a grant trusts at most
  * `limit`. One the grant trusts already keeps the tenant it has.
@@ -264,38 +315,12 @@ export async function addAutoConnectIssuer(
 ): Promise<AutoConnectIssuerOutcome> {
   try {
     return await drizzleOf(database).transaction(async (tx) => {
-      const [grant] = await tx
-        .select({ id: autoConnectGrants.id, repoId: autoConnectGrants.repoId })
-        .from(autoConnectGrants)
-        .where(
-          and(eq(autoConnectGrants.id, input.grantId), eq(autoConnectGrants.userId, input.userId)),
-        )
-        .limit(1)
-        // Two additions to one grant wait for each other, so that the bound holds.
-        .for("update");
-      if (grant === undefined) {
-        return "not_found";
+      // Two additions to one grant wait for each other, so that the bound holds.
+      const standing = await issuerStanding(tx, input, limit, true);
+      if (standing.status !== "free") {
+        return standing.status;
       }
-      const [trusted] = await tx
-        .select({ grantId: autoConnectIssuers.grantId })
-        .from(autoConnectIssuers)
-        .where(
-          and(
-            eq(autoConnectIssuers.repoId, grant.repoId),
-            eq(autoConnectIssuers.issuer, input.issuer),
-          ),
-        )
-        .limit(1);
-      if (trusted !== undefined) {
-        return trusted.grantId === grant.id ? "exists" : "in_use";
-      }
-      const [held] = await tx
-        .select({ count: count() })
-        .from(autoConnectIssuers)
-        .where(eq(autoConnectIssuers.grantId, grant.id));
-      if ((held?.count ?? 0) >= limit) {
-        return "limit";
-      }
+      const { grant } = standing;
       await tx.insert(autoConnectIssuers).values({
         grantId: grant.id,
         repoId: grant.repoId,
@@ -353,6 +378,66 @@ export type AutoConnectSetupOutcome =
 class InUse extends Error {}
 
 /**
+ * What express setup of a repository would come to for the user, as the transaction that sets
+ * it up finds: `in_use` when another maker's grant of the repository trusts the issuer,
+ * `limit` when the user has no grant of it and holds as many as one may, the user's grant of it
+ * when they have one, and `free` without one.
+ */
+async function setupStanding(
+  tx: Executor,
+  input: { readonly userId: string; readonly repoId: string; readonly issuer: string },
+  limit: number,
+  lock: boolean,
+): Promise<
+  | { readonly status: "in_use" | "limit" }
+  | { readonly status: "free"; readonly grantId: string | undefined }
+> {
+  const [taken] = await tx
+    .select({ id: autoConnectIssuers.id })
+    .from(autoConnectIssuers)
+    .innerJoin(autoConnectGrants, eq(autoConnectGrants.id, autoConnectIssuers.grantId))
+    .where(
+      and(
+        eq(autoConnectIssuers.repoId, input.repoId),
+        eq(autoConnectIssuers.issuer, input.issuer),
+        ne(autoConnectGrants.userId, input.userId),
+      ),
+    )
+    .limit(1);
+  if (taken !== undefined) {
+    return { status: "in_use" };
+  }
+  const query = tx
+    .select({ id: autoConnectGrants.id })
+    .from(autoConnectGrants)
+    .where(
+      and(eq(autoConnectGrants.userId, input.userId), eq(autoConnectGrants.repoId, input.repoId)),
+    )
+    .limit(1);
+  const [existing] = lock ? await query.for("update") : await query;
+  if (existing !== undefined) {
+    return { status: "free", grantId: existing.id };
+  }
+  const [held] = await tx
+    .select({ count: count() })
+    .from(autoConnectGrants)
+    .where(eq(autoConnectGrants.userId, input.userId));
+  return (held?.count ?? 0) >= limit ? { status: "limit" } : { status: "free", grantId: undefined };
+}
+
+/**
+ * What express setup of a repository would come to for the user, without changing anything:
+ * asked before anything is fetched for the issuer.
+ */
+export async function autoConnectSetupStanding(
+  database: Database,
+  input: { readonly userId: string; readonly repoId: string; readonly issuer: string },
+  limit: number,
+): Promise<"free" | "in_use" | "limit"> {
+  return (await setupStanding(drizzleOf(database), input, limit, false)).status;
+}
+
+/**
  * Express setup: makes the user's grant for the repository, or takes the one they have, trusts
  * the issuer, for no tenant of it, and nobody else, and turns it on. The issuers it trusted
  * before go, and with them every token issued for their assertions; an issuer it keeps keeps its
@@ -375,41 +460,12 @@ export async function setUpAutoConnect(
   try {
     return await drizzleOf(database).transaction(async (tx) => {
       await lockUser(tx, input.userId);
-      const [taken] = await tx
-        .select({ id: autoConnectIssuers.id })
-        .from(autoConnectIssuers)
-        .innerJoin(autoConnectGrants, eq(autoConnectGrants.id, autoConnectIssuers.grantId))
-        .where(
-          and(
-            eq(autoConnectIssuers.repoId, input.repoId),
-            eq(autoConnectIssuers.issuer, input.issuer),
-            ne(autoConnectGrants.userId, input.userId),
-          ),
-        )
-        .limit(1);
-      if (taken !== undefined) {
-        return { status: "in_use" };
+      const standing = await setupStanding(tx, input, limit, true);
+      if (standing.status !== "free") {
+        return { status: standing.status };
       }
-      const [existing] = await tx
-        .select({ id: autoConnectGrants.id })
-        .from(autoConnectGrants)
-        .where(
-          and(
-            eq(autoConnectGrants.userId, input.userId),
-            eq(autoConnectGrants.repoId, input.repoId),
-          ),
-        )
-        .limit(1)
-        .for("update");
       let grantId: string;
-      if (existing === undefined) {
-        const [held] = await tx
-          .select({ count: count() })
-          .from(autoConnectGrants)
-          .where(eq(autoConnectGrants.userId, input.userId));
-        if ((held?.count ?? 0) >= limit) {
-          return { status: "limit" };
-        }
+      if (standing.grantId === undefined) {
         const [row] = await tx
           .insert(autoConnectGrants)
           .values({
@@ -427,7 +483,7 @@ export async function setUpAutoConnect(
         }
         grantId = row.id;
       } else {
-        grantId = existing.id;
+        grantId = standing.grantId;
         await tx
           .update(autoConnectGrants)
           .set({ enabled: true, address: input.address, updatedAt: input.now })

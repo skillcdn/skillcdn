@@ -454,6 +454,34 @@ describe("an issuer's keys", () => {
     ).toBe(false);
   });
 
+  it("are read for a check once a minute at most, and kept for no exchange", async () => {
+    let now = NOW.getTime();
+    const clock = { now: () => new Date(now) };
+    const { fetchDocument, state } = documents({ keys: [es256.jwk] });
+    const keys = keysWith(fetchDocument, clock);
+    await Promise.all([keys.check(ISSUER), keys.check(ISSUER)]);
+    await keys.check(ISSUER);
+    expect(state.fetched).toHaveLength(2);
+    // What a check read takes no room among the keys of the issuers that are trusted.
+    await keys.keysFor(ISSUER);
+    expect(state.fetched).toHaveLength(4);
+    // Those answer a check while they are fresh.
+    now += 61_000;
+    await keys.check(ISSUER);
+    expect(state.fetched).toHaveLength(4);
+
+    const failing = documents({ keys: [es256.jwk] });
+    failing.state.fail = true;
+    const unread = keysWith(failing.fetchDocument, clock);
+    await expect(unread.check(ISSUER)).rejects.toBeInstanceOf(IssuerDocumentError);
+    await expect(unread.check(ISSUER)).rejects.toBeInstanceOf(IssuerDocumentError);
+    expect(failing.state.fetched).toHaveLength(1);
+    failing.state.fail = false;
+    now += 61_000;
+    await unread.check(ISSUER);
+    expect(failing.state.fetched).toHaveLength(3);
+  });
+
   it("are asked for once by requests that come at once", async () => {
     const { fetchDocument, state } = documents({ keys: [es256.jwk] });
     const keys = keysWith(fetchDocument);

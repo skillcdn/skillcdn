@@ -2,6 +2,8 @@ import type { HostRepository } from "@skillcdn/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addAutoConnectIssuer,
+  autoConnectIssuerStanding,
+  autoConnectSetupStanding,
   createAutoConnectGrant,
   createAutoConnectSetup,
   createOAuthGrant,
@@ -269,6 +271,48 @@ describe("auto-connect grants", () => {
         2,
       ),
     ).toBe("limit");
+  });
+
+  it("say what adding an issuer would come to, before anything is added", async () => {
+    const made = await grantOf([ISSUER]);
+    const standing = (userId: string, grantId: string, issuer: string, limit = 10) =>
+      autoConnectIssuerStanding(database, { userId, grantId, issuer }, limit);
+    expect(await standing(made.maker.id, made.grant.id, ISSUER)).toBe("exists");
+    expect(await standing(made.maker.id, made.grant.id, OTHER_ISSUER)).toBe("free");
+    expect(await standing(made.maker.id, made.grant.id, OTHER_ISSUER, 1)).toBe("limit");
+    const colleague = await person();
+    expect(await standing(colleague.id, made.grant.id, OTHER_ISSUER)).toBe("not_found");
+    const theirs = await createAutoConnectGrant(
+      database,
+      {
+        userId: colleague.id,
+        repoId: made.repo.id,
+        address: made.address,
+        tenant: `t-${unique()}`,
+        now: T0,
+      },
+      20,
+    );
+    if (theirs.status !== "created") {
+      throw new Error("not created");
+    }
+    expect(await standing(colleague.id, theirs.grant.id, ISSUER)).toBe("in_use");
+    // Nothing was added by asking.
+    expect(
+      (await findAutoConnectGrant(database, { userId: made.maker.id, grantId: made.grant.id }))
+        ?.issuers,
+    ).toHaveLength(1);
+
+    // Express setup: another maker's issuer, and a new grant past the bound, are refused; a
+    // grant the person has already is not counted again.
+    const setup = (userId: string, issuer: string, limit = 20) =>
+      autoConnectSetupStanding(database, { userId, repoId: made.repo.id, issuer }, limit);
+    expect(await setup(colleague.id, ISSUER)).toBe("in_use");
+    expect(await setup(made.maker.id, ISSUER)).toBe("free");
+    expect(await setup(made.maker.id, OTHER_ISSUER, 1)).toBe("free");
+    const newcomer = await person();
+    expect(await setup(newcomer.id, OTHER_ISSUER, 0)).toBe("limit");
+    expect(await setup(newcomer.id, OTHER_ISSUER)).toBe("free");
   });
 
   it("keep the tenant of its issuer an issuer is trusted for, which express setup clears", async () => {

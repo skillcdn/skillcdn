@@ -131,6 +131,24 @@ interface KeysEntry {
   readonly attemptedAt: number;
 }
 
+/** What the last check of an issuer that is not trusted yet came to, and when it was made. */
+interface CheckEntry {
+  readonly problem: IssuerDocumentError | undefined;
+  readonly attemptedAt: number;
+}
+
+/** Keeps an entry as the newest of a map that holds at most `max`, forgetting the oldest. */
+function keep<Value>(map: Map<string, Value>, key: string, value: Value, max: number): void {
+  map.delete(key);
+  map.set(key, value);
+  for (const oldest of map.keys()) {
+    if (map.size <= max) {
+      break;
+    }
+    map.delete(oldest);
+  }
+}
+
 export interface IssuerKeysOptions {
   /** Fetches a document from the public internet, as a client's metadata document is fetched. */
   readonly fetchDocument: DocumentFetcher;
@@ -143,12 +161,16 @@ export interface IssuerKeysOptions {
  * document: its `issuer` must be the issuer, and its `jwks_uri` says where the keys are. Nothing
  * else in it is read, and no key or key URL an assertion names is ever used. Keys are kept as
  * long as their answers say, within bounds, and asked for again when an assertion names a key
- * that is not among them, at most once a minute per issuer.
+ * that is not among them, at most once a minute per issuer. The documents of an issuer that is
+ * checked as it is added are read as often, and its keys are not kept: only the keys of issuers
+ * a grant trusts, which the exchange asks for, take room among them.
  */
 export class IssuerKeys {
   readonly #options: IssuerKeysOptions;
   readonly #entries = new Map<string, KeysEntry>();
   readonly #pending = new Map<string, Promise<JSONWebKeySet>>();
+  readonly #checked = new Map<string, CheckEntry>();
+  readonly #checking = new Map<string, Promise<void>>();
 
   constructor(options: IssuerKeysOptions) {
     this.#options = options;
@@ -159,8 +181,38 @@ export class IssuerKeys {
    * that cannot work is refused while the person who typed it is there. Rejects with an
    * {@link IssuerDocumentError} that says what is wrong.
    */
-  async check(issuer: string): Promise<void> {
-    await this.#load(issuer);
+  check(issuer: string): Promise<void> {
+    const now = this.#options.clock.now().getTime();
+    const entry = this.#entries.get(issuer);
+    if (entry?.keys !== undefined && now < entry.expiresAt) {
+      return Promise.resolve();
+    }
+    const checked = this.#checked.get(issuer);
+    if (checked !== undefined && now - checked.attemptedAt < REFETCH_INTERVAL_MS) {
+      return checked.problem === undefined ? Promise.resolve() : Promise.reject(checked.problem);
+    }
+    // Checks of one issuer at once share one reading.
+    const pending = this.#checking.get(issuer);
+    if (pending !== undefined) {
+      return pending;
+    }
+    const checking = this.#read(issuer)
+      .then(
+        () =>
+          keep(this.#checked, issuer, { problem: undefined, attemptedAt: now }, MAX_CACHED_ISSUERS),
+        (error: unknown) => {
+          const problem = documentError(error);
+          keep(this.#checked, issuer, { problem, attemptedAt: now }, MAX_CACHED_ISSUERS);
+          this.#options.logger.info(
+            { err: problem, issuer },
+            "an issuer checked could not be read",
+          );
+          throw problem;
+        },
+      )
+      .finally(() => this.#checking.delete(issuer));
+    this.#checking.set(issuer, checking);
+    return checking;
   }
 
   /**
@@ -198,59 +250,65 @@ export class IssuerKeys {
   }
 
   async #fetch(issuer: string): Promise<JSONWebKeySet> {
-    const { fetchDocument, clock, logger } = this.#options;
+    const { clock, logger } = this.#options;
     const attemptedAt = clock.now().getTime();
     const previous = this.#entries.get(issuer);
     try {
-      const discovery = await fetchDocument(discoveryUrl(issuer)).catch((error: unknown) => {
-        throw new IssuerDocumentError("the issuer's discovery document could not be read", {
-          cause: error,
-        });
-      });
-      if (!isRecord(discovery.body) || discovery.body.issuer !== issuer) {
-        throw new IssuerDocumentError(
-          "the issuer's discovery document does not name the issuer exactly as it is written",
-        );
-      }
-      const jwksUri =
-        typeof discovery.body.jwks_uri === "string" ? URL.parse(discovery.body.jwks_uri) : null;
-      if (jwksUri === null || jwksUri.protocol !== "https:") {
-        throw new IssuerDocumentError("the issuer's discovery document names no https jwks_uri");
-      }
-      const keySet = await fetchDocument(jwksUri).catch((error: unknown) => {
-        throw new IssuerDocumentError("the issuer's keys could not be read", { cause: error });
-      });
-      const keys = readKeySet(keySet.body);
-      this.#remember(issuer, {
-        keys,
-        expiresAt: attemptedAt + lifetimeOf(discovery.maxAgeMs, keySet.maxAgeMs),
-        attemptedAt,
-      });
+      const { keys, lifetimeMs } = await this.#read(issuer);
+      keep(
+        this.#entries,
+        issuer,
+        { keys, expiresAt: attemptedAt + lifetimeMs, attemptedAt },
+        MAX_CACHED_ISSUERS,
+      );
       return keys;
     } catch (error) {
       // Keys that were good are good until they expire; the issuer is not asked again for a while.
-      this.#remember(issuer, {
-        keys: previous?.keys,
-        expiresAt: previous?.expiresAt ?? attemptedAt,
-        attemptedAt,
-      });
+      keep(
+        this.#entries,
+        issuer,
+        { keys: previous?.keys, expiresAt: previous?.expiresAt ?? attemptedAt, attemptedAt },
+        MAX_CACHED_ISSUERS,
+      );
       logger.warn({ err: error, issuer }, "an issuer's keys could not be read");
-      throw error instanceof IssuerDocumentError
-        ? error
-        : new IssuerDocumentError("the issuer's keys could not be read", { cause: error });
+      throw documentError(error);
     }
   }
 
-  #remember(issuer: string, entry: KeysEntry): void {
-    this.#entries.delete(issuer);
-    this.#entries.set(issuer, entry);
-    for (const oldest of this.#entries.keys()) {
-      if (this.#entries.size <= MAX_CACHED_ISSUERS) {
-        break;
-      }
-      this.#entries.delete(oldest);
+  /** Reads the issuer's discovery document and key set, and keeps nothing. */
+  async #read(
+    issuer: string,
+  ): Promise<{ readonly keys: JSONWebKeySet; readonly lifetimeMs: number }> {
+    const { fetchDocument } = this.#options;
+    const discovery = await fetchDocument(discoveryUrl(issuer)).catch((error: unknown) => {
+      throw new IssuerDocumentError("the issuer's discovery document could not be read", {
+        cause: error,
+      });
+    });
+    if (!isRecord(discovery.body) || discovery.body.issuer !== issuer) {
+      throw new IssuerDocumentError(
+        "the issuer's discovery document does not name the issuer exactly as it is written",
+      );
     }
+    const jwksUri =
+      typeof discovery.body.jwks_uri === "string" ? URL.parse(discovery.body.jwks_uri) : null;
+    if (jwksUri === null || jwksUri.protocol !== "https:") {
+      throw new IssuerDocumentError("the issuer's discovery document names no https jwks_uri");
+    }
+    const keySet = await fetchDocument(jwksUri).catch((error: unknown) => {
+      throw new IssuerDocumentError("the issuer's keys could not be read", { cause: error });
+    });
+    return {
+      keys: readKeySet(keySet.body),
+      lifetimeMs: lifetimeOf(discovery.maxAgeMs, keySet.maxAgeMs),
+    };
   }
+}
+
+function documentError(error: unknown): IssuerDocumentError {
+  return error instanceof IssuerDocumentError
+    ? error
+    : new IssuerDocumentError("the issuer's keys could not be read", { cause: error });
 }
 
 /** The size of an RSA modulus, from its base64url form, without leading zeros. */

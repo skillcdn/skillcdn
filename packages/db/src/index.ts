@@ -30,6 +30,8 @@ export {
   type AutoConnectSetupOutcome,
   type AutoConnectSetupRecord,
   addAutoConnectIssuer,
+  autoConnectIssuerStanding,
+  autoConnectSetupStanding,
   createAutoConnectGrant,
   createAutoConnectSetup,
   deleteAutoConnectGrant,
