@@ -30,6 +30,15 @@ function consentPage(client: RestAuthorization["client"], visible = true): strin
   );
 }
 
+/** The opening tag of the button that says `label`, as the page was rendered. */
+function buttonOf(html: string, label: string): string | undefined {
+  return html
+    .split("<button")
+    .slice(1)
+    .find((part) => part.slice(0, part.indexOf("</button>")).includes(`>${label}`))
+    ?.split(">")[0];
+}
+
 /** The text of the link the page shows, as a person reads it. */
 function shownLink(html: string): string | undefined {
   const code = /<code[^>]*data-redirect-link[^>]*>([^<]*)<\/code>/.exec(html)?.[1];
@@ -95,5 +104,19 @@ describe("the consent page", () => {
     const nameOnly = consentPage({ ...named, uri: null });
     expect(nameOnly).toContain(t.authorize.selfNamed);
     expect(nameOnly).not.toContain(t.authorize.selfDescribed);
+  });
+
+  it("takes the allowing click only once the page has been in front of the person for a moment", () => {
+    // A page that opened this one under a person's pointer could otherwise have the second
+    // click of a double-click land on the answer. The server renders it waiting.
+    const html = consentPage({
+      name: "Example Agent",
+      uri: null,
+      redirectHost: "agent.example",
+      loopback: false,
+    });
+    expect(buttonOf(html, t.authorize.allow)).toContain("disabled");
+    expect(buttonOf(html, t.authorize.deny)).toBeDefined();
+    expect(buttonOf(html, t.authorize.deny)).not.toContain("disabled");
   });
 });

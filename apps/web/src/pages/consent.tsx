@@ -8,6 +8,7 @@ import { useSession } from "../auth/session.js";
 import { ErrorCallout } from "../components/error-callout.js";
 import { SignIn } from "../components/sign-in.js";
 import { Avatar, Button, Callout, Container, Skeleton, Spinner } from "../components/ui.js";
+import { useSettledAttention } from "../components/use-settled-attention.js";
 import { useI18n } from "../i18n/index.js";
 import type { Messages } from "../i18n/messages/en.js";
 import { navigate, useLocation } from "../navigation.js";
@@ -148,6 +149,8 @@ export function ConsentPage(props: ConsentPageProps) {
         ? undefined
         : api.authorization(request, signal),
   );
+  // The button that allows waits until the page has been in front of the person for a moment.
+  const settled = useSettledAttention(asked.state === "ready" && asked.value !== undefined);
 
   if (session.status === "disabled") {
     return <NotFoundPage />;
@@ -315,7 +318,11 @@ export function ConsentPage(props: ConsentPageProps) {
         <div className={styles.actions}>
           {openable ? (
             <>
-              <Button variant="primary" disabled={answering} onClick={() => answer(true)}>
+              <Button
+                variant="primary"
+                disabled={answering || !settled}
+                onClick={() => answer(true)}
+              >
                 {t.authorize.allow}
               </Button>
               <Button disabled={answering} onClick={() => answer(false)}>

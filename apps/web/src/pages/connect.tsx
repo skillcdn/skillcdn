@@ -15,6 +15,7 @@ import { ErrorCallout } from "../components/error-callout.js";
 import { SignIn } from "../components/sign-in.js";
 import { Avatar, Button, Callout, Container, cx, Skeleton, Spinner } from "../components/ui.js";
 import ui from "../components/ui.module.css";
+import { useSettledAttention } from "../components/use-settled-attention.js";
 import { useI18n } from "../i18n/index.js";
 import { Link, navigate, useLocation } from "../navigation.js";
 import { accountHref, connectHref } from "../router.js";
@@ -144,6 +145,8 @@ export function ConnectPage(props: ConnectPageProps) {
     // Nothing is asked for nobody: the request is shown to a person signed in, and to no other.
     code === undefined || login === undefined ? undefined : api.connection(code, signal),
   );
+  // The button that approves waits until the page has been in front of the person for a moment.
+  const settled = useSettledAttention(asked.state === "ready" && asked.value !== undefined);
 
   if (session.status === "disabled") {
     return <NotFoundPage />;
@@ -355,7 +358,11 @@ export function ConnectPage(props: ConnectPageProps) {
         <div className={shared.actions}>
           {openable ? (
             <>
-              <Button variant="primary" disabled={answering} onClick={() => answer(true)}>
+              <Button
+                variant="primary"
+                disabled={answering || !settled}
+                onClick={() => answer(true)}
+              >
                 {k.approve}
               </Button>
               <Button disabled={answering} onClick={() => answer(false)}>
