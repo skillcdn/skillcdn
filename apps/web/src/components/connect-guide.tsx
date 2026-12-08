@@ -13,9 +13,11 @@ import {
   clientConfiguration,
   clientSignInCommand,
   isTerminalClient,
+  vscodeAddCommand,
 } from "./connect-clients.js";
 import styles from "./connect-guide.module.css";
 import { ConnectWalkthrough } from "./connect-walkthrough.js";
+import { shellWord } from "./shell-word.js";
 import { Tabs } from "./tabs.js";
 import { Callout, cx } from "./ui.js";
 import ui from "./ui.module.css";
@@ -87,10 +89,15 @@ export function ClientGuide({
   const terminal = isTerminalClient(client);
   /** The pack as the command takes it: the address without its leading slash. */
   const packName = formatAddress(address).slice(1);
-  /** What to tell an agent with a shell, so that it sets the command up itself. */
+  /**
+   * What to tell an agent with a shell, so that it sets the command up itself: the pack spelled
+   * for every shell in the line to run, since a ref or a path may hold `( ) ' ! *`, or, where no
+   * spelling is taken by all of them, no line and the pack in quotes for the agent to spell.
+   */
+  const packWord = shellWord(packName);
   const shellMessage = signIn
-    ? t.connect.shell.privateMessage(packName, origin)
-    : t.connect.shell.message(packName);
+    ? t.connect.shell.privateMessage(packName, packWord, origin)
+    : t.connect.shell.message(packName, packWord);
   const install =
     client === "cursor"
       ? cursorInstallLink(name, url)
@@ -193,12 +200,16 @@ export function ClientGuide({
       )}
       {terminal ? (
         <>
-          <CodeBlock
-            code={configuration}
-            label={t.connect.preview.terminal}
-            copy
-            onCopied={() => track("connect_start", { client, method: "copy_config" })}
-          />
+          {configuration === undefined ? (
+            <p className={styles.hint}>{t.connect.noCommand}</p>
+          ) : (
+            <CodeBlock
+              code={configuration}
+              label={t.connect.preview.terminal}
+              copy
+              onCopied={() => track("connect_start", { client, method: "copy_config" })}
+            />
+          )}
           {signInCommand !== undefined && (
             <CodeBlock
               code={signInCommand}
@@ -213,7 +224,7 @@ export function ClientGuide({
           <details className={styles.manual}>
             <summary>{t.connect.manual}</summary>
             {addressCard}
-            {client !== "claude" && (
+            {client !== "claude" && configuration !== undefined && (
               <CodeBlock
                 code={configuration}
                 copy
@@ -222,7 +233,7 @@ export function ClientGuide({
             )}
             {client === "vscode" && (
               <CodeBlock
-                code={`code --add-mcp '${JSON.stringify({ name, type: "http", url })}'`}
+                code={vscodeAddCommand(name, url)}
                 label={t.connect.preview.terminal}
                 copy
                 onCopied={() => track("connect_start", { client, method: "copy_command" })}

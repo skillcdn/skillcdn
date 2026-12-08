@@ -279,7 +279,13 @@ export function ConnectPreview({
           <strong>{label}</strong>
         </div>
         <p className={styles.terminalHint} aria-hidden="true">
-          {step === 0 ? p.commandHint : step === 1 ? p.checkHint : ask}
+          {step === 0
+            ? code === undefined
+              ? t.connect.noCommand
+              : p.commandHint
+            : step === 1
+              ? p.checkHint
+              : ask}
         </p>
         <div className={styles.terminalCommands} key={step}>
           {step === 1 ? (
@@ -289,8 +295,10 @@ export function ConnectPreview({
               <PreviewCopy text={launch} />
               <PreviewCopy text={client === "gemini" ? (signInCommand ?? "/mcp list") : "/mcp"} />
             </>
+          ) : step === 0 ? (
+            code !== undefined && <PreviewCopy text={code} />
           ) : (
-            <PreviewCopy text={step === 0 ? code : ask} />
+            <PreviewCopy text={ask} />
           )}
         </div>
         {step > 0 && (
@@ -348,7 +356,7 @@ export function ConnectPreview({
               <div className={styles.codeActions} aria-hidden="true">
                 <Highlight>{p.trust}</Highlight>
               </div>
-              <PreviewCopy text={code} appearance="code" />
+              {code !== undefined && <PreviewCopy text={code} appearance="code" />}
             </>
           ) : (
             <div className={styles.editorSettings}>

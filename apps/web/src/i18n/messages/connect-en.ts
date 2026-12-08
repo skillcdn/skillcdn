@@ -27,16 +27,29 @@ export const connectEn = {
     "Menus move between app versions and workspace settings. Check the official guide, or ask your workspace administrator to allow custom connections.",
   official: "Official setup guide",
   /**
+   * Where a terminal client's command is not shown: the address holds characters that shells
+   * read differently, and no one spelling of it is taken by all of them.
+   */
+  noCommand:
+    "No command is shown for this address: it has characters that shells read differently. Add the server with the address above, as the app’s own guide says.",
+  /**
    * Under the terminal clients and the generic guide: the way without an MCP server, said as
-   * what to tell the agent. `address` is the pack as the command takes it (`gh/acme/skills`).
+   * what to tell the agent. `address` is the pack as the command takes it (`gh/acme/skills`);
+   * `word` is the same spelled for every shell, in a line to run, or `undefined` where no
+   * spelling is taken by all of them, and the message then gives the pack in quotes for the agent
+   * to quote for its own shell.
    */
   shell: {
     title: "Or let the agent set it up itself",
     lead: "No MCP server needed: an agent that runs commands can read these skills with the skillcdn command. Tell your agent, in its own chat:",
-    message: (address: string) =>
-      `Run npm install -g @skillcdn/cli and skillcdn use ${address} in this project, and add the sentence it prints to AGENTS.md, or to CLAUDE.md if that is the file you read.`,
-    privateMessage: (address: string, origin: string) =>
-      `Run npm install -g @skillcdn/cli, skillcdn use ${address} and skillcdn login --url ${origin} in this project. Add the sentence use prints to AGENTS.md, or to CLAUDE.md if that is the file you read, and tell me the address and the code login shows.`,
+    message: (address: string, word: string | undefined) =>
+      word === undefined
+        ? `Run npm install -g @skillcdn/cli in this project, then skillcdn use with the pack "${address}" as its one argument, quoted for your shell. Add the sentence it prints to AGENTS.md, or to CLAUDE.md if that is the file you read.`
+        : `Run npm install -g @skillcdn/cli and skillcdn use ${word} in this project, and add the sentence it prints to AGENTS.md, or to CLAUDE.md if that is the file you read.`,
+    privateMessage: (address: string, word: string | undefined, origin: string) =>
+      word === undefined
+        ? `Run npm install -g @skillcdn/cli in this project, then skillcdn use with the pack "${address}" as its one argument, quoted for your shell, and skillcdn login --url ${origin}. Add the sentence use prints to AGENTS.md, or to CLAUDE.md if that is the file you read, and tell me the address and the code login shows.`
+        : `Run npm install -g @skillcdn/cli, skillcdn use ${word} and skillcdn login --url ${origin} in this project. Add the sentence use prints to AGENTS.md, or to CLAUDE.md if that is the file you read, and tell me the address and the code login shows.`,
     rest: "The agent installs the command and connects this project to the skills. From then on it reads them with the command whenever a task calls for one.",
     privateRest:
       "The agent installs the command and connects this project to the skills. Because the repository is private, it shows you an address and a code: open the address signed in, check that it shows the same code, and approve.",

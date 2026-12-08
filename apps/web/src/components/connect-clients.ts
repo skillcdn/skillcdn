@@ -1,3 +1,5 @@
+import { shellWord } from "./shell-word.js";
+
 export const CONNECT_CLIENTS = [
   "chatgpt",
   "claude",
@@ -105,26 +107,58 @@ export function tokenSetup(
  * The same complete endpoint is used in copyable setup and the illustrated preview. `signIn`
  * says that the server asks its clients to sign in, as a private repository does: Codex CLI is
  * then told which address the sign-in is for, because the server issues a token for one address
- * and not every version of the client says which by itself.
+ * and not every version of the client says which by itself. A terminal client's command spells
+ * the endpoint for every shell, whose ref or path may hold `( ) ' ! *` (`shellWord`), and is
+ * `undefined` where no spelling is taken by all of them: the guide then gives the endpoint alone.
  */
+export function clientConfiguration(
+  client: Exclude<ConnectClient, "claudeCode" | "codex" | "gemini">,
+  name: string,
+  url: string,
+  signIn?: boolean,
+): string;
+export function clientConfiguration(
+  client: ConnectClient,
+  name: string,
+  url: string,
+  signIn?: boolean,
+): string | undefined;
 export function clientConfiguration(
   client: ConnectClient,
   name: string,
   url: string,
   signIn = false,
-): string {
+): string | undefined {
+  const word = shellWord(url);
   switch (client) {
     case "claudeCode":
-      return `claude mcp add --transport http ${name} ${url}`;
+      return word === undefined ? undefined : `claude mcp add --transport http ${name} ${word}`;
     case "codex":
+      if (word === undefined) {
+        return undefined;
+      }
       return signIn
-        ? `codex mcp add ${name} --url ${url} --oauth-resource ${url}`
-        : `codex mcp add ${name} --url ${url}`;
+        ? `codex mcp add ${name} --url ${word} --oauth-resource ${word}`
+        : `codex mcp add ${name} --url ${word}`;
     case "gemini":
-      return `gemini mcp add --transport http ${name} ${url}`;
+      return word === undefined ? undefined : `gemini mcp add --transport http ${name} ${word}`;
     case "vscode":
       return JSON.stringify({ servers: { [name]: { type: "http", url } } }, null, 2);
     default:
       return JSON.stringify({ mcpServers: { [name]: { url } } }, null, 2);
   }
+}
+
+/**
+ * VS Code's command that adds the server, its JSON one word in single quotes. A single quote of
+ * the endpoint would end that word early, so it is written as the JSON escape for it, as is
+ * anything outside printable ASCII: every shell hands those on as they are, and the editor reads
+ * the same JSON back.
+ */
+export function vscodeAddCommand(name: string, url: string): string {
+  const json = JSON.stringify({ name, type: "http", url }).replace(
+    /[^ -~]|'/g,
+    (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+  return `code --add-mcp '${json}'`;
 }

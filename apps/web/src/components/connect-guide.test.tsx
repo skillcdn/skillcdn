@@ -1,4 +1,4 @@
-import { parseAddress } from "@skillcdn/core";
+import { formatAddress, parseAddress } from "@skillcdn/core";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { I18nContext, messagesFor } from "../i18n/index.js";
@@ -322,5 +322,108 @@ describe("connection onboarding", () => {
     expect(enabled).toContain(messagesFor("en").connect.preview.enabled);
     expect(enabled).toContain("read_repo_file");
     expect(enabled).not.toContain(".cursor/mcp.json");
+  });
+});
+
+describe("the lines the guide gives to run, for an address a shell reads more of", () => {
+  const origin = "https://skills.example";
+  const addressOf = (text: string) => {
+    const read = parseAddress(text);
+    if (!read.ok) throw new Error(`not an address: ${text}`);
+    return read.value;
+  };
+  /** The guide of one client as its reader sees the text: what the markup escapes, unescaped. */
+  const guide = (
+    language: "en" | "ko",
+    client: (typeof CONNECT_CLIENTS)[number],
+    text: string,
+    signIn = false,
+  ) =>
+    renderToStaticMarkup(
+      <I18nContext value={{ language, t: messagesFor(language) }}>
+        <ClientGuide
+          client={client}
+          origin={origin}
+          address={addressOf(text)}
+          name="skills"
+          url={`${origin}${formatAddress(addressOf(text))}`}
+          description="Skills for tests"
+          signIn={signIn}
+        />
+      </I18nContext>,
+    )
+      .replaceAll("&#x27;", "'")
+      .replaceAll("&quot;", '"')
+      .replaceAll("&amp;", "&");
+
+  it.each(["en", "ko"] as const)(
+    "spells the pack in the message for an agent with a shell in %s, or gives it to be quoted",
+    (language) => {
+      // `( )` as they are, and a space, `$` and `;` percent-encoded: in single quotes.
+      let html = guide(language, "claudeCode", "/gh/acme/skills@feat(x)/a%20b%24c%3Bd");
+      expect(html).toContain("skillcdn use 'gh/acme/skills@feat(x)/a%20b%24c%3Bd'");
+      expect(html).not.toContain("skillcdn use gh/");
+      // A single quote as well: in double quotes, for a private repository too.
+      html = guide(language, "codex", "/gh/acme/skills@it's(x)/docs", true);
+      expect(html).toContain(`skillcdn use "gh/acme/skills@it's(x)/docs"`);
+      expect(html).toContain("skillcdn login --url https://skills.example");
+      // A single quote beside a `!` has no spelling every shell takes: no line to run, and the
+      // pack given in quotes, as data for the agent to quote for its own shell.
+      html = guide(language, "other", "/gh/acme/skills@it's!/docs");
+      expect(html).not.toMatch(/skillcdn use ["'g]/);
+      expect(html).toContain(`"gh/acme/skills@it's!/docs"`);
+      // A plain address is unchanged.
+      expect(guide(language, "gemini", "/gh/acme/skills@main/docs")).toContain(
+        "skillcdn use gh/acme/skills@main/docs",
+      );
+    },
+  );
+
+  it("spells the address in the commands of the terminal clients, or gives none and says so", () => {
+    const parens = `${origin}/gh/acme/skills@feat(x)/a%20b`;
+    expect(clientConfiguration("claudeCode", "skills", parens)).toBe(
+      `claude mcp add --transport http skills '${parens}'`,
+    );
+    expect(clientConfiguration("codex", "skills", parens, true)).toBe(
+      `codex mcp add skills --url '${parens}' --oauth-resource '${parens}'`,
+    );
+    expect(clientConfiguration("gemini", "skills", parens)).toBe(
+      `gemini mcp add --transport http skills '${parens}'`,
+    );
+    const quote = `${origin}/gh/acme/skills@it's(x)`;
+    expect(clientConfiguration("claudeCode", "skills", quote)).toBe(
+      `claude mcp add --transport http skills "${quote}"`,
+    );
+    const none = `${origin}/gh/acme/skills@it's!`;
+    for (const client of ["claudeCode", "codex", "gemini"] as const) {
+      expect(clientConfiguration(client, "skills", none), client).toBeUndefined();
+    }
+    // A configuration file is no line of a shell.
+    expect(JSON.parse(clientConfiguration("cursor", "skills", none))).toEqual({
+      mcpServers: { skills: { url: none } },
+    });
+    // The guide then shows the address to add by hand, and says why there is no command.
+    const html = guide("en", "claudeCode", "/gh/acme/skills@it's!");
+    expect(html).not.toContain("claude mcp add");
+    expect(html).toContain(messagesFor("en").connect.noCommand);
+    expect(html).toContain(`<code>${none}</code>`);
+    const preview = renderToStaticMarkup(
+      <ConnectPreview client="codex" step={0} name="skills" description="d" url={none} />,
+    );
+    expect(preview).not.toContain("codex mcp add");
+  });
+
+  it("writes the address into VS Code's command with a single quote escaped inside its JSON", () => {
+    const html = guide("en", "vscode", "/gh/acme/skills@it's(x)");
+    const command = /code --add-mcp '[^\n<]*/.exec(html)?.[0] ?? "";
+    const word = command.slice("code --add-mcp '".length);
+    // One word in single quotes, with no other single quote in it to end it early.
+    expect(word.endsWith("'")).toBe(true);
+    expect(word.slice(0, -1)).not.toContain("'");
+    expect(JSON.parse(word.slice(0, -1))).toEqual({
+      name: "skills",
+      type: "http",
+      url: `${origin}/gh/acme/skills@it's(x)`,
+    });
   });
 });

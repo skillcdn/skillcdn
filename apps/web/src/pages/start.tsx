@@ -251,15 +251,22 @@ export function StartPage(props: { readonly origin: string }) {
             }
           >
             <Move kind="connect" title={copy.connectAgent}>
-              {AGENTS.map((client) => (
-                <CodeBlock
-                  key={client}
-                  label={t.connect.clients[client].label}
-                  code={clientConfiguration(client, CONSOLE_SERVER_NAME, consoleUrl)}
-                  copy
-                  onCopied={() => track("start_copy", { step: id, what: "command", client })}
-                />
-              ))}
+              {AGENTS.map((client) => {
+                // The console's address is a plain word in every shell, but a command is shown
+                // only where it is spelled for all of them (connect-clients.ts).
+                const command = clientConfiguration(client, CONSOLE_SERVER_NAME, consoleUrl);
+                return (
+                  command !== undefined && (
+                    <CodeBlock
+                      key={client}
+                      label={t.connect.clients[client].label}
+                      code={command}
+                      copy
+                      onCopied={() => track("start_copy", { step: id, what: "command", client })}
+                    />
+                  )
+                );
+              })}
               {howToConnect(CONSOLE_PACK_ADDRESS)}
             </Move>
             <Move kind="say" title={copy.say}>
