@@ -46,6 +46,29 @@ describe("redirect URIs", () => {
     expect(redirectUriProblem(uri)).toEqual(expect.any(String));
   });
 
+  // A scheme the operating system hands to a browser, which opens what the link writes after
+  // it: the answer would land on a web page, while the consent page said it goes to an app.
+  it.each([
+    "microsoft-edge:https://client.example/callback",
+    "microsoft-edge-https://client.example/callback",
+    "microsoft-edge-http://client.example/callback",
+    "x-safari-https://client.example/callback",
+    "x-safari-http://client.example/callback",
+    "X-Safari-HTTPS://client.example/callback",
+    "googlechrome://client.example/callback",
+    "googlechromes://client.example/callback",
+    "googlechrome-x-callback://x-callback-url/open/?url=https%3A%2F%2Fclient.example%2Fcallback",
+    "firefox://open-url?url=https%3A%2F%2Fclient.example%2Fcallback",
+    "firefox-focus://open-url?url=https%3A%2F%2Fclient.example%2Fcallback",
+    "brave://open-url?url=https%3A%2F%2Fclient.example%2Fcallback",
+    "opera-http://client.example/callback",
+    "opera-https://client.example/callback",
+    "intent://client.example/callback",
+    "android-app://com.example.browser/https/client.example/callback",
+  ])("may not open a web page in a browser: %s", (uri) => {
+    expect(redirectUriProblem(uri)).toEqual(expect.any(String));
+  });
+
   it("match what was registered exactly, but for the port of a client on this computer", () => {
     const registered = ["https://client.example/callback", "http://127.0.0.1:43110/callback"];
     expect(isRegisteredRedirect(registered, "https://client.example/callback")).toBe(true);

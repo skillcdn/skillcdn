@@ -326,6 +326,9 @@ describe("a client asking a person for access", () => {
       "https://example.com/callback#fragment",
       "https://user:pass@example.com/callback",
       "not a uri",
+      // Schemes a browser answers to, opening the web page the link writes after them.
+      "microsoft-edge:https://example.com/callback",
+      "x-safari-https://example.com/callback",
     ]) {
       const refused = await register(h, { redirect_uris: [redirect] });
       expect(refused.response.status, redirect).toBe(400);

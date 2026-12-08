@@ -163,7 +163,7 @@ The documents that ChatGPT, Claude, Claude Code, Codex CLI and VS Code publish, 
 
 Clients that nobody has allowed anything yet are bounded in number, registrations and documents together. At the bound a registration answers `503` with `temporarily_unavailable` and `retry-after`, and a document never seen before is not fetched; clients that are already known keep working.
 
-A redirect URI is `https`, or `http` to this computer (`localhost`, `127.0.0.1`, `[::1]`), or a scheme of the client's own; never a fragment, credentials, or a scheme that runs in the browser. A request must name a registered URI exactly; for a client on this computer the port may differ, since such a client learns its port when it starts listening.
+A redirect URI is `https`, or `http` to this computer (`localhost`, `127.0.0.1`, `[::1]`), or a scheme of the client's own; never a fragment, credentials, a scheme that runs in the browser, or a scheme the system hands to a browser, which opens the web page the link writes after it. A request must name a registered URI exactly; for a client on this computer the port may differ, since such a client learns its port when it starts listening.
 
 ### The flow
 

@@ -17,6 +17,31 @@ const FORBIDDEN_SCHEMES = new Set([
   "ftp:",
 ]);
 
+/**
+ * Schemes that the operating system hands to a browser, which opens the web page the link writes
+ * after the scheme. Such a link reads as an app's own, and the consent page would say the answer
+ * goes to an app on the computer, while it lands on whatever site the link names. Not every
+ * browser's scheme can be known; the consent page shows a link of an app's own whole for that.
+ */
+const BROWSER_SCHEMES = new Set([
+  "microsoft-edge:",
+  "microsoft-edge-http:",
+  "microsoft-edge-https:",
+  "x-safari-http:",
+  "x-safari-https:",
+  "googlechrome:",
+  "googlechromes:",
+  "googlechrome-x-callback:",
+  "firefox:",
+  "firefox-focus:",
+  "brave:",
+  "opera-http:",
+  "opera-https:",
+  // An address for the system to resolve to an app, which falls back to a web page when it says so.
+  "intent:",
+  "android-app:",
+]);
+
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** True for `http://localhost`, `http://127.0.0.1` and `http://[::1]`, on any port. */
@@ -27,8 +52,9 @@ export function isLoopbackRedirect(uri: string): boolean {
 
 /**
  * Why a URI cannot be a redirect URI, or `undefined` when it can: `https` anywhere, `http` only
- * to this computer, or a scheme of the client's own, as an installed app registers one. Never a
- * fragment, which is where a browser would keep the answer to itself.
+ * to this computer, or a scheme of the client's own, as an installed app registers one, and not
+ * one a browser answers to. Never a fragment, which is where a browser would keep the answer to
+ * itself.
  */
 export function redirectUriProblem(uri: string): string | undefined {
   if (uri.length > MAX_REDIRECT_URI_LENGTH) {
@@ -52,8 +78,11 @@ export function redirectUriProblem(uri: string): string | undefined {
       ? undefined
       : "a redirect URI uses https, unless it leads to this computer";
   }
-  return FORBIDDEN_SCHEMES.has(url.protocol)
-    ? "a redirect URI leads to a client, not into the browser"
+  if (FORBIDDEN_SCHEMES.has(url.protocol)) {
+    return "a redirect URI leads to a client, not into the browser";
+  }
+  return BROWSER_SCHEMES.has(url.protocol)
+    ? "a redirect URI of an app's own is not one that opens a web page in a browser"
     : undefined;
 }
 
