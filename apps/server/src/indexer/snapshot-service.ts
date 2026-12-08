@@ -108,9 +108,6 @@ const MAX_RETRY_MS = 3_600_000;
 export const PERMANENT_INDEX_FAILURES: ReadonlySet<string> = new Set([
   // The listing of the tree is incomplete, or holds more manifests than the tree limit admits.
   "indexer.tree_truncated",
-  // The host understood the request and will never serve it, such as a listing larger than the
-  // most a reply may hold (`GitHostErrorKind`).
-  "git_host.invalid",
 ]);
 
 function sleep(milliseconds: number): Promise<void> {

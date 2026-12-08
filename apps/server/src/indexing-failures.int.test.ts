@@ -104,30 +104,40 @@ describe("an indexing that fails", () => {
     expect(fixture.calls.getTree).toBe(trees);
   });
 
-  it("is tried again once its backoff is up when it may pass with time", async () => {
-    const fixture: FixtureHost = createFixtureHost("fails-for-now");
-    let failures = 1;
-    const host: GitHost = {
-      ...fixture,
-      async getTree(...args: Parameters<GitHost["getTree"]>) {
-        if (failures > 0) {
-          failures -= 1;
-          throw new GitHostError("transient", "the git host answered 502");
-        }
-        return fixture.getTree(...args);
-      },
-    };
-    const s = setup(host);
-    const mount = await s.mountOf(`/gh/acme/single-skill@${fixtureCommits("fails-for-now").main}`);
-    expect(await s.snapshots.ready(mount, 10_000)).toEqual({
-      status: "failed",
-      errorCode: "git_host.transient",
-    });
-    // Not due yet: reported as it is.
-    expect((await s.snapshots.ready(mount, 0)).status).toBe("failed");
-    s.later(60_000);
-    expect((await s.snapshots.ready(mount, 10_000)).status).toBe("ready");
-  });
+  // `invalid` too: an adapter reports it for a credential the deployment was given wrong as well,
+  // which an operator mends without a new commit.
+  it.each([
+    ["transient", "the git host answered 502"],
+    ["invalid", "the git host answered 422"],
+  ] as const)(
+    "is tried again once its backoff is up when a %s failure may pass",
+    async (kind, message) => {
+      const fixture: FixtureHost = createFixtureHost(`fails-for-now-${kind}`);
+      let failures = 1;
+      const host: GitHost = {
+        ...fixture,
+        async getTree(...args: Parameters<GitHost["getTree"]>) {
+          if (failures > 0) {
+            failures -= 1;
+            throw new GitHostError(kind, message);
+          }
+          return fixture.getTree(...args);
+        },
+      };
+      const s = setup(host);
+      const mount = await s.mountOf(
+        `/gh/acme/single-skill@${fixtureCommits(`fails-for-now-${kind}`).main}`,
+      );
+      expect(await s.snapshots.ready(mount, 10_000)).toEqual({
+        status: "failed",
+        errorCode: `git_host.${kind}`,
+      });
+      // Not due yet: reported as it is.
+      expect((await s.snapshots.ready(mount, 0)).status).toBe("failed");
+      s.later(60_000);
+      expect((await s.snapshots.ready(mount, 10_000)).status).toBe("ready");
+    },
+  );
 
   it("is ended when it runs past its time, gives its slot back, and is tried again later", async () => {
     const fixture: FixtureHost = createFixtureHost("runs-too-long");
