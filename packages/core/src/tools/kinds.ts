@@ -121,9 +121,15 @@ function kindLines(
     const left = kinds.length - shown.length;
     rest = `and ${left} more ${left === 1 ? "kind" : "kinds"}: ${words.browse} lists every folder`;
   }
-  let room = Math.max(KIND_JOBS_FLOOR, ...shown.map((kind) => kind.jobs.length));
-  while (room > KIND_JOBS_FLOOR && lengthAt(room) > most) {
-    room -= 1;
+  // The greatest room that fits, else the floor. A line is no shorter for more room, so the room
+  // is found by halving what is left to try, not by lowering it a character at a time through
+  // a first sentence of thousands.
+  let room = KIND_JOBS_FLOOR;
+  let over = Math.max(KIND_JOBS_FLOOR, ...shown.map((kind) => kind.jobs.length)) + 1;
+  while (over - room > 1) {
+    const middle = room + Math.floor((over - room) / 2);
+    if (lengthAt(middle) > most) over = middle;
+    else room = middle;
   }
   return {
     lines: [...shown.map((kind) => line(kind, room)), ...(rest === undefined ? [] : [rest])],

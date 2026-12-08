@@ -200,4 +200,19 @@ describe("the kinds of work a pack has skills for (ADR-0137)", () => {
     expect(lines.length - 1 + Number(/\d+/.exec(rest)?.[0])).toBe(60);
     expect(lines[0]).toBe(`area-00/: ${"job ".repeat(10).slice(0, 39)}…`);
   });
+
+  it("finds the length to cut long lines to in time that does not grow with their length", () => {
+    const groups = Array.from({ length: 10 }, (_, at) =>
+      folder(`area-${at}`, `${"job ".repeat(4_096)}end`, 1),
+    );
+    const started = Date.now();
+    const text = renderKinds(kindsOf({ ...base, skillCount: 10, groups }), WORDS);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    const lines = text.split("\n").slice(1, -1);
+    expect(lines).toHaveLength(10);
+    const length = lines.join("\n").length + 1;
+    expect(length).toBeLessThanOrEqual(KINDS_MAX_LENGTH);
+    // The greatest length that fits: a character more on each line would not.
+    expect(length + lines.length).toBeGreaterThan(KINDS_MAX_LENGTH);
+  });
 });
