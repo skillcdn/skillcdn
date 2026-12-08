@@ -39,6 +39,42 @@ const REQUEST_ERRORS: ReadonlySet<string> = new Set([
   "invalid_target",
 ]);
 
+/** How much of a link the page shows: past it, the middle of the link gives way to an ellipsis. */
+const SHOWN_LINK_LENGTH = 120;
+
+/**
+ * A text cut in its middle to at most `max` characters, keeping more of its beginning, where a
+ * link says what takes it and where it goes, than of its end. A cut never splits a character.
+ */
+function shortenMiddle(text: string, max: number): string {
+  const characters = Array.from(text);
+  if (characters.length <= max) {
+    return text;
+  }
+  const head = Math.ceil(((max - 1) * 2) / 3);
+  const tail = max - 1 - head;
+  return `${characters.slice(0, head).join("")}…${characters.slice(-tail).join("")}`;
+}
+
+/**
+ * The link of an app's own the answer is sent with, whole, as text. Its scheme names the app,
+ * but not where the app goes with the rest of the link, and some apps open a page on the web
+ * with it: the person reads that here. A long link keeps its beginning and its end, and the
+ * whole of it is there for whoever points at it.
+ */
+function RedirectLink(props: { readonly uri: string }) {
+  const { t } = useI18n();
+  const shown = shortenMiddle(props.uri, SHOWN_LINK_LENGTH);
+  return (
+    <p className={styles.link}>
+      {t.authorize.link}{" "}
+      <code data-redirect-link title={shown === props.uri ? undefined : props.uri}>
+        {shown}
+      </code>
+    </p>
+  );
+}
+
 function Problem(props: { readonly kind: ConsentError; readonly detail?: string | undefined }) {
   const { t } = useI18n();
   const words = t.authorize.errors[props.kind];
@@ -243,6 +279,7 @@ export function ConsentPage(props: ConsentPageProps) {
               {t.authorize.returns(client.redirectHost)}
               {client.loopback && ` ${t.authorize.loopback}`}
             </p>
+            {client.redirectUri !== undefined && <RedirectLink uri={client.redirectUri} />}
             <p className={styles.hint}>{t.authorize.selfNamed}</p>
           </>
         ) : visible === false ? (
@@ -296,10 +333,13 @@ export function ConsentPage(props: ConsentPageProps) {
           {answering && <Spinner label={t.authorize.working} />}
         </div>
         {!openable && (
-          <p className={styles.hint}>
-            {t.authorize.refused.backHint(client.redirectHost)}
-            {client.loopback && ` ${t.authorize.loopback}`}
-          </p>
+          <>
+            <p className={styles.hint}>
+              {t.authorize.refused.backHint(client.redirectHost)}
+              {client.loopback && ` ${t.authorize.loopback}`}
+            </p>
+            {client.redirectUri !== undefined && <RedirectLink uri={client.redirectUri} />}
+          </>
         )}
         <p className={styles.notYou}>
           {/* Signed out, the page offers to sign in again, and the git host asks as whom. */}

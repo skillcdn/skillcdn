@@ -871,7 +871,13 @@ export const FIXTURE_AUTHORIZATIONS: Readonly<
     address: "/gh/acme/private-skills@v2/skills/release-notes",
   },
   app: {
-    client: { name: "Example Editor", uri: null, redirectHost: "example-editor:", loopback: true },
+    client: {
+      name: "Example Editor",
+      uri: null,
+      redirectHost: "example-editor:",
+      redirectUri: "example-editor://oauth/callback",
+      loopback: true,
+    },
     address: "/gh/acme/private-skills",
   },
   "not-visible": {

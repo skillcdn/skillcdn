@@ -879,6 +879,9 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
           name: view.client.name,
           uri: view.client.uri ?? null,
           redirectHost: view.client.redirectHost,
+          ...(view.client.redirectUri === undefined
+            ? {}
+            : { redirectUri: view.client.redirectUri }),
           loopback: view.client.loopback,
         },
         address: formatAddress(view.address),

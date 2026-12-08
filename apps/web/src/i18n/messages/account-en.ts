@@ -222,6 +222,8 @@ export const accountEn = {
     what: "It can read the skills and documents at this address, as you. It cannot change anything, and it cannot read your other repositories.",
     returns: (host: string) => `You are sent back to ${host} with your answer.`,
     loopback: "That is an app on this computer.",
+    /** Before the whole link of an app's own, which the answer is sent with. */
+    link: "The answer is sent with this link:",
     selfNamed:
       "The name is what the app calls itself. Where you are sent back is what receives the access.",
     /** In place of the question, when the person signed in cannot open the address. */

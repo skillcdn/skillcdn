@@ -33,7 +33,7 @@ import {
   sealJson,
 } from "../secrets.js";
 import { MAX_CLIENT_ID_LENGTH, type OAuthClients } from "./clients.js";
-import { isLocalRedirect, isRegisteredRedirect, redirectHostOf } from "./redirects.js";
+import { appLinkOf, isLocalRedirect, isRegisteredRedirect, redirectHostOf } from "./redirects.js";
 
 // The authorization server of this deployment (docs/specs/permissions.md, ADR-0036): it lets a
 // person who signed in allow a client to read one address as them, and issues the tokens the
@@ -118,6 +118,8 @@ export interface AuthorizationRequestView {
     readonly name: string;
     readonly uri: string | undefined;
     readonly redirectHost: string;
+    /** The whole link of an app's own the answer is sent with; nothing for a web address. */
+    readonly redirectUri: string | undefined;
     readonly loopback: boolean;
   };
   readonly address: Address;
@@ -331,6 +333,7 @@ export class AuthorizationServer {
         name: client.name,
         uri: client.uri,
         redirectHost: redirectHostOf(request.redirectUri),
+        redirectUri: appLinkOf(request.redirectUri),
         loopback: isLocalRedirect(request.redirectUri),
       },
       address,

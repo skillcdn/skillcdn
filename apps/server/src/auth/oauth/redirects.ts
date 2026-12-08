@@ -139,3 +139,15 @@ export function redirectHostOf(uri: string): string {
   }
   return isWebUri(url) ? url.host : url.protocol;
 }
+
+/**
+ * The link of an app's own an answer is sent with, whole, for the consent page to show beside
+ * its scheme; `undefined` for a web address, whose host says who receives the answer. The scheme
+ * names the app, but not where the app goes with the rest of the link, and some apps open a page
+ * on the web with it. It is the link as a browser reads it, which is the one the browser opens,
+ * and holds nothing that could make it read as another: whatever is not plain ASCII is escaped.
+ */
+export function appLinkOf(uri: string): string | undefined {
+  const url = URL.parse(uri);
+  return url === null || isWebUri(url) ? undefined : url.href;
+}

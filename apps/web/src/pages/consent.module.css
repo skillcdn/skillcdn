@@ -65,6 +65,12 @@
   overflow-wrap: anywhere;
 }
 
+/* The link an app's own answer is sent with, read whole: it may break anywhere. */
+.link {
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
 .hint {
   color: var(--color-text-faint);
   font-size: var(--text-sm);

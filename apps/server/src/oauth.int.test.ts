@@ -502,7 +502,8 @@ describe("a client asking a person for access", () => {
     expect(await tampered.json()).toMatchObject({ error: { code: "oauth.invalid_request" } });
 
     // An app's own scheme leads to that app. What it writes after the scheme is not a host,
-    // and the page is never told that the answer goes to a site of that name.
+    // and the page is never told that the answer goes to a site of that name: it is told the
+    // scheme, and the link whole beside it, for the person to read where the app goes with it.
     const scheme = "com.evil.app://github.com/callback";
     const { client: native } = await register(h, {
       client_name: "A trusted name",
@@ -523,8 +524,13 @@ describe("a client asking a person for access", () => {
         await h.request(`/api/v1/oauth/request?request=${encodeURIComponent(request ?? "")}`)
       ).json(),
     );
-    expect(shown.client).toMatchObject({ redirectHost: "com.evil.app:", loopback: true });
-    expect(JSON.stringify(shown)).not.toContain("github.com");
+    expect(shown.client).toEqual({
+      name: "A trusted name",
+      uri: null,
+      redirectHost: "com.evil.app:",
+      redirectUri: scheme,
+      loopback: true,
+    });
   });
 
   it("takes an answer only from a signed-in person on its own pages", async () => {

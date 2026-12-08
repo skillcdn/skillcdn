@@ -260,6 +260,13 @@ export const restAuthorizationSchema = z.object({
      */
     redirectHost: z.string(),
     /**
+     * The link of an app's own the answer is sent with, whole, as a browser reads it: the
+     * scheme names the app, and where the app goes with the rest of the link the scheme does not
+     * say, so the person is shown it beside the scheme, as text. Left out for a web address,
+     * whose host is what receives the answer.
+     */
+    redirectUri: z.optional(z.string()),
+    /**
      * True when that is an app on the person's own computer rather than a site: one of the
      * computer's own addresses, or a link scheme an installed app answers to.
      */

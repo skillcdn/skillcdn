@@ -209,6 +209,7 @@ export const accountKo: typeof accountEn = {
     what: "이 주소의 스킬과 문서를 내 이름으로 읽을 수 있어요. 아무것도 바꿀 수 없고, 내 다른 저장소는 읽지 못해요.",
     returns: (host: string) => `답과 함께 ${host} 주소로 돌아갑니다.`,
     loopback: "이 컴퓨터에 있는 앱이에요.",
+    link: "답이 전달되는 링크:",
     selfNamed: "이름은 앱이 스스로 밝힌 것이에요. 실제로 권한을 받는 곳은 돌아가는 주소입니다.",
     refused: {
       title: (client: string) => `${client} 앱을 아직 연결할 수 없어요`,

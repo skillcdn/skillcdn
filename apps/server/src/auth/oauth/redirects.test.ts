@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isDocumentClientId } from "./clients.js";
 import { isPublicAddress } from "./document-fetch.js";
 import {
+  appLinkOf,
   isLocalRedirect,
   isLoopbackRedirect,
   isRegisteredRedirect,
@@ -120,6 +121,31 @@ describe("redirect URIs", () => {
     for (const site of ["https://claude.ai/api/mcp/auth_callback", "https://localhost/cb", ""]) {
       expect(isLocalRedirect(site), site).toBe(false);
     }
+  });
+
+  it("show a link of an app's own whole, beside its scheme, and a web address by its host alone", () => {
+    // The scheme names the app; where the app goes with the rest of the link, the scheme does
+    // not say, and the person reads it whole.
+    expect(appLinkOf("com.evil.app://github.com/callback")).toBe(
+      "com.evil.app://github.com/callback",
+    );
+    expect(appLinkOf("somebrowser:https://evil.example/cb")).toBe(
+      "somebrowser:https://evil.example/cb",
+    );
+    expect(appLinkOf("com.example.app:/oauth2redirect")).toBe("com.example.app:/oauth2redirect");
+    for (const web of [
+      "https://claude.ai/api/mcp/auth_callback",
+      "http://127.0.0.1:43110/callback",
+      "http://localhost/cb",
+      "not a uri",
+    ]) {
+      expect(appLinkOf(web), web).toBeUndefined();
+    }
+    // As the browser reads it: nothing in it can turn the text around or hide a part of it.
+    const turned = appLinkOf(`com.evil.app:/x${String.fromCodePoint(0x202e)}moc.elpmaxe`);
+    expect(turned).toBe("com.evil.app:/x%E2%80%AEmoc.elpmaxe");
+    const hidden = appLinkOf(`com.evil.app://h/a${String.fromCodePoint(0x200b)}b`);
+    expect(hidden).toBe("com.evil.app://h/a%E2%80%8Bb");
   });
 });
 
