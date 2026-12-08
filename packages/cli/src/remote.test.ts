@@ -13,8 +13,8 @@ import {
   EXIT_USAGE,
   runCli,
 } from "./cli.js";
-import { createMemoryStore } from "./credentials.js";
-import { createMemoryDirectoryStore } from "./directory.js";
+import { createMemoryStore, originOf } from "./credentials.js";
+import { createDirectoryStore, createMemoryDirectoryStore } from "./directory.js";
 import { openDirectory } from "./local.js";
 import { type Pack, PackError } from "./pack.js";
 
@@ -844,6 +844,75 @@ describe("a pack at a deployment", () => {
     expect(kept.out).toContain("A token is kept for it, since 2026-10-18T00:00:00.000Z");
     expect(kept.out).not.toContain("scdn_repo_kept");
     expect(deployment.requests).toEqual([]);
+  });
+
+  it("says the line that connects to the deployment as every shell runs it", async () => {
+    const root = await repository(PACK);
+    const deployment = await deploymentOf(root);
+    // A host of IPv6 is in brackets, which a shell would take for a pattern of file names.
+    const directory = createMemoryDirectoryStore({
+      pack: "/gh/acme/skills",
+      url: "https://[2001:db8::1]:8443",
+    });
+    const status = await run(["status"], deployment, { directory });
+    expect(status.code).toBe(0);
+    expect(status.out).toContain(
+      "for a private one, skillcdn login --url 'https://[2001:db8::1]:8443' connects with a code a person approves.",
+    );
+  });
+
+  it("takes a deployment's origin whose host is a name, an IPv4 or an IPv6 address, and no other", async () => {
+    for (const kept of [
+      "https://skillcdn.example",
+      "https://skills.acme-1.example:8443",
+      "https://192.0.2.7",
+      "https://[2001:db8::1]:8443",
+      "http://localhost:11188",
+      "http://127.0.0.1:11188",
+      "http://[::1]:11188",
+    ]) {
+      expect(originOf(kept)).toBe(kept);
+    }
+    // A name the parser keeps beside the letters of a host name is no host a deployment has,
+    // and would reach a line printed to run.
+    for (const refused of [
+      "https://x(y).z",
+      "https://x'y.z",
+      "https://x$y.z",
+      "https://x;y.z",
+      "https://x&y.z",
+      "https://x`y`.z",
+      "https://x!y.z",
+      "https://x*y.z",
+      "https://x,y.z",
+      "https://x=y.z",
+      "https://x~y.z",
+    ]) {
+      expect(originOf(refused)).toBeUndefined();
+    }
+    // An underscore is in no public host name, but a network of one's own may use it.
+    expect(originOf("https://x_y.z")).toBe("https://x_y.z");
+    // A name of letters outside ASCII is kept as the parser spells it for DNS.
+    expect(originOf("https://bücher.example")).toBe("https://xn--bcher-kva.example");
+    // A committed file that names such a deployment binds nothing, and the command says so.
+    const parent = await mkdtemp(join(tmpdir(), "skillcdn-bound-"));
+    await writeFile(
+      join(parent, ".skillcdn.json"),
+      JSON.stringify({ pack: "gh/acme/skills", url: "https://x(y).z" }),
+    );
+    expect(await createDirectoryStore(parent).load()).toBeUndefined();
+    const deployment = await deploymentOf(await repository(PACK));
+    const status = await run(["status"], deployment, {
+      directory: createDirectoryStore(parent),
+    });
+    expect(status.code).toBe(0);
+    expect(status.out).toContain("This directory is bound to no pack");
+    expect(status.out).not.toContain("x(y)");
+    // Given on the command line or in the environment, it is a usage error that says what an
+    // origin is.
+    const given = await run(["skills", "gh/acme/skills", "--url", "https://x(y).z"], deployment);
+    expect(given.code).toBe(EXIT_USAGE);
+    expect(given.err).toContain("Not the origin of a deployment");
   });
 
   it("says what the deployment refuses, and when it cannot be reached", async () => {

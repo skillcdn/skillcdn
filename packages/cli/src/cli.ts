@@ -1680,7 +1680,7 @@ async function statusCommand(args: readonly string[], io: CliIo): Promise<number
       fromEnvironment
         ? "SKILLCDN_TOKEN is set for it, with SKILLCDN_URL."
         : login === undefined
-          ? `No token is kept for it. A public pack needs none; for a private one, skillcdn login --url ${url} connects with a code a person approves.`
+          ? `No token is kept for it. A public pack needs none; for a private one, ${shellLine(["skillcdn", "login", "--url", url]) ?? lineWithout("skillcdn login --url", "this deployment's origin,")} connects with a code a person approves.`
           : `A token is kept for it${login.repository === undefined ? ", for every repository there" : ""}${login.since === undefined ? "" : `, since ${login.since}`}.`,
     );
   }

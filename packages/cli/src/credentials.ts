@@ -79,7 +79,21 @@ export class CredentialsError extends Error {
   }
 }
 
-/** An origin as the command keeps one: `https://host[:port]`, or `http://` for this machine only. */
+/**
+ * A host a deployment can have, as the URL parser writes it: a name of letters, digits, hyphens
+ * and underscores between dots (a name outside ASCII is written in its ASCII form; an underscore
+ * is in no public host name, but a network of one's own may use it), an IPv4 address, which is
+ * such a name too, or an IPv6 address in brackets. The parser keeps more in a host, `(`, `$`,
+ * `;`, a quote or a backtick among them, which no deployment's name holds and which a shell
+ * reads in a line that names the origin.
+ */
+const DEPLOYMENT_HOST =
+  /^(?:[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?)*|\[[0-9a-f:.]+\])$/;
+
+/**
+ * An origin as the command keeps one: `https://host[:port]`, or `http://` for this machine only,
+ * where the host is a name, an IPv4 address or an IPv6 address in brackets.
+ */
 export function originOf(text: string): string | undefined {
   let url: URL;
   try {
@@ -94,6 +108,9 @@ export function originOf(text: string): string | undefined {
     return undefined;
   }
   if (url.username !== "" || url.password !== "") {
+    return undefined;
+  }
+  if (!DEPLOYMENT_HOST.test(url.hostname)) {
     return undefined;
   }
   return url.origin;
