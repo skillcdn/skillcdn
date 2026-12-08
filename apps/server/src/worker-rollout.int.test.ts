@@ -201,7 +201,7 @@ describe("a worker beside one of the build before", () => {
       }),
     ).toEqual([
       [other.scope.snapshotId, "backfill", undefined, 1],
-      [skills.scope.snapshotId, "indexed", "skills", 12],
+      [skills.scope.snapshotId, "indexed", "skills", 13],
       [declared.scope.snapshotId, "backfill", "declared", 21],
       [listed.scope.snapshotId, "backfill", "listed", 31],
       [promoted.scope.snapshotId, "backfill", "listed", 31],

@@ -42,9 +42,11 @@ export const DESIGNATED_PRIORITY = 100;
 /**
  * The order the queue takes the rest in (ADR-0072): by the repository's rank first, the
  * operator's lists before the declared packs before the repositories with skills before the
- * rest, and within a rank by the reason, what a search asked for before what was just indexed
- * before the backfill. Among equals the oldest job first, and each job is one slice of one
- * snapshot, so that the repositories of every account take turns.
+ * rest, and within a rank by the reason, before the backfill. In what the operator lists, what a
+ * search asked for comes before what was just indexed; anywhere else what was just indexed comes
+ * first, since a search asks for whatever repository it names and a commit is indexed once
+ * (ADR-0160). Among equals the oldest job first, and each job is one slice of one snapshot, so
+ * that the repositories of every account take turns.
  */
 const TIER_PRIORITY: Readonly<Record<EmbedTier, number>> = {
   listed: 30,
@@ -52,9 +54,15 @@ const TIER_PRIORITY: Readonly<Record<EmbedTier, number>> = {
   skills: 10,
   other: 0,
 };
-const REASON_PRIORITY: Readonly<Record<Exclude<EmbedReason, "designated">, number>> = {
+type RankedReason = Exclude<EmbedReason, "designated">;
+const LISTED_REASON_PRIORITY: Readonly<Record<RankedReason, number>> = {
   searched: 3,
   indexed: 2,
+  backfill: 1,
+};
+const REASON_PRIORITY: Readonly<Record<RankedReason, number>> = {
+  indexed: 3,
+  searched: 2,
   backfill: 1,
 };
 
@@ -63,9 +71,10 @@ const REASON_PRIORITY: Readonly<Record<Exclude<EmbedReason, "designated">, numbe
  * until a sweep gives it the rank of its repository (ADR-0073).
  */
 export function embedPriority(reason: EmbedReason, tier: EmbedTier | undefined): number {
-  return reason === "designated"
-    ? DESIGNATED_PRIORITY
-    : TIER_PRIORITY[tier ?? "other"] + REASON_PRIORITY[reason];
+  if (reason === "designated") return DESIGNATED_PRIORITY;
+  const rank = tier ?? "other";
+  const reasons = rank === "listed" ? LISTED_REASON_PRIORITY : REASON_PRIORITY;
+  return TIER_PRIORITY[rank] + reasons[reason];
 }
 
 /**

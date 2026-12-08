@@ -9,24 +9,36 @@ import {
 } from "./queues.js";
 import { HEAD_FILL_MS } from "./sweep.js";
 
-// The order the embedding queue takes its jobs in (ADR-0072): what was asked for by hand first,
-// then by the repository's rank, then by the reason within a rank.
+// The order the embedding queue takes its jobs in (ADR-0072, ADR-0160): what was asked for by
+// hand first, then by the repository's rank, then by the reason within a rank.
 
 describe("the priority of an embedding job", () => {
   it("puts a request first, then the ranks, then the reasons within a rank, and the rest last", () => {
     const order = [
       embedPriority("designated", "other"),
+      embedPriority("searched", "listed"),
+      embedPriority("indexed", "listed"),
       embedPriority("backfill", "listed"),
-      embedPriority("searched", "declared"),
       embedPriority("indexed", "declared"),
+      embedPriority("searched", "declared"),
       embedPriority("backfill", "declared"),
+      embedPriority("indexed", "skills"),
       embedPriority("searched", "skills"),
+      embedPriority("backfill", "skills"),
       embedPriority("searched", "other"),
       embedPriority("backfill", "other"),
     ];
     expect(order[0]).toBe(DESIGNATED_PRIORITY);
     expect([...order].sort((a, b) => b - a)).toEqual(order);
     expect(new Set(order).size).toBe(order.length);
+  });
+
+  it("puts what a search asked for ahead of what was just indexed only where the operator lists the repository", () => {
+    expect(embedPriority("searched", "listed")).toBeGreaterThan(embedPriority("indexed", "listed"));
+    for (const tier of ["declared", "skills", "other"] as const) {
+      expect(embedPriority("indexed", tier)).toBeGreaterThan(embedPriority("searched", tier));
+      expect(embedPriority("searched", tier)).toBeGreaterThan(embedPriority("backfill", tier));
+    }
   });
 
   it("ranks a job queued without a rank, by an older build, with the rest", () => {
