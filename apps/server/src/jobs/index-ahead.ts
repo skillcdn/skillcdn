@@ -16,6 +16,7 @@ import {
   listRepositoriesToIndexAhead,
 } from "@skillcdn/db";
 import { INDEX_VERSION } from "@skillcdn/indexer";
+import { LeftAlone } from "../adapters/host-pause.js";
 import type { OnIndexed, SnapshotService } from "../indexer/snapshot-service.js";
 import type { Logger } from "../logger.js";
 import { type Mount, MountError, type MountService } from "../mounts/mount-service.js";
@@ -55,7 +56,6 @@ export const AHEAD_JOB_WAIT_MS = 10 * 60_000;
 export const HOST_PAUSE_MS = 5 * 60_000;
 /** How many packs of the directory one pass lists. */
 export const DIRECTORY_PACKS_LIMIT = 2000;
-const MAX_LEFT_ALONE = 10_000;
 
 /** A pack of the deployment's directory, by the names of its address. */
 export interface DirectoryPack {
@@ -119,28 +119,9 @@ export function createIndexAhead(deps: IndexAheadDependencies): IndexAhead {
    * key, and a repository the deployment refuses to serve, by its row. Kept in the process: a
    * worker that starts asks once and learns it again.
    */
-  const leftAlone = new Map<string, number>();
-  const leave = (key: string, ms: number): void => {
-    leftAlone.delete(key);
-    leftAlone.set(key, clock.now().getTime() + ms);
-    if (leftAlone.size > MAX_LEFT_ALONE) {
-      const oldest = leftAlone.keys().next().value;
-      if (oldest !== undefined) {
-        leftAlone.delete(oldest);
-      }
-    }
-  };
-  const isLeftAlone = (key: string): boolean => {
-    const until = leftAlone.get(key);
-    if (until === undefined) {
-      return false;
-    }
-    if (until > clock.now().getTime()) {
-      return true;
-    }
-    leftAlone.delete(key);
-    return false;
-  };
+  const leftAlone = new LeftAlone(clock);
+  const leave = (key: string, ms: number): void => leftAlone.leave(key, ms);
+  const isLeftAlone = (key: string): boolean => leftAlone.remaining(key) > 0;
   /**
    * How many repositories the last pass found with a commit to index under the rules in force:
    * the worker says when that comes to nothing, which after a release is when every pack it looks

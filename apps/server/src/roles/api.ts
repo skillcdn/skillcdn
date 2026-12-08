@@ -33,6 +33,7 @@ import {
 } from "@skillcdn/github";
 import { withQueryCache } from "@skillcdn/inference";
 import type { Hono } from "hono";
+import { LeftAlone, pauseDirectoryOnRateLimit, pauseOnRateLimit } from "../adapters/host-pause.js";
 import { createEmbedderOf, createRerankerOf, vectorKeyOf } from "../adapters/meaning.js";
 import { systemClock } from "../adapters/system-clock.js";
 import { Connections } from "../auth/connections.js";
@@ -177,13 +178,17 @@ export function createApi(
   const { database, clock, usage, logger } = ports;
   const blobStore = createBlobStore(database);
   const limits: IndexLimits = config.indexing.limits;
+  // The host is asked nothing more with a credential it said is spent, until the time it named,
+  // by anything in this process (ADR-0156).
+  const paused = new LeftAlone(clock);
+  const remoteHost = pauseOnRateLimit(ports.gitHost, paused);
   // The packs of the deployment's own directory are read through the same port as a git host's
   // repositories, by the host key of the address (ADR-0071).
   const gitHost =
     config.packs === undefined
-      ? ports.gitHost
+      ? remoteHost
       : routeGitHosts({
-          gh: ports.gitHost,
+          gh: remoteHost,
           local: createDirectoryHost({
             root: config.packs.root,
             limits,
@@ -364,7 +369,7 @@ export function createApi(
       ? undefined
       : new OwnerService({
           database,
-          directory: ports.directory,
+          directory: pauseDirectoryOnRateLimit(ports.directory, paused),
           lists,
           images,
           clock,

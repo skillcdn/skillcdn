@@ -18,6 +18,7 @@ import {
   supportsSectionVectors,
 } from "@skillcdn/db";
 import type * as z from "zod";
+import { LeftAlone, pauseOnRateLimit } from "../adapters/host-pause.js";
 import { vectorKeyOf } from "../adapters/meaning.js";
 import type { Config, EmbeddingScope } from "../config/config.js";
 import {
@@ -119,13 +120,16 @@ export interface Worker {
 
 export function createWorker(config: WorkerConfig, ports: WorkerPorts): Worker {
   const { database, jobs, embedder, clock, logger } = ports;
+  // Asked nothing more with a credential the host said is spent, until the time it named
+  // (ADR-0156).
+  const remoteHost = pauseOnRateLimit(ports.gitHost, new LeftAlone(clock));
   // The same packs the api role serves from the deployment's directory (ADR-0071): the worker
   // indexes them when asked, as it indexes a repository.
   const gitHost =
     config.packs === undefined
-      ? ports.gitHost
+      ? remoteHost
       : routeGitHosts({
-          gh: ports.gitHost,
+          gh: remoteHost,
           local: createDirectoryHost({
             root: config.packs.root,
             limits: config.indexing.limits,

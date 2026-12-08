@@ -29,7 +29,7 @@ import { SURFACE_TTL_MS } from "@skillcdn/serve";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as z from "zod";
 import { MountService } from "./mounts/mount-service.js";
-import { createFixtureHost, fixtureCommits } from "./testing/fixture-host.js";
+import { createFixtureHost, type FixtureHost, fixtureCommits } from "./testing/fixture-host.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { CURRENT_REVISION, createHarness, type HarnessOptions } from "./testing/harness.js";
 import { listedPaths } from "./testing/tool-text.js";
@@ -953,6 +953,52 @@ describe("addresses that cannot be served", () => {
       body: JSON.stringify({ padding: "x".repeat(1024 * 1024 + 1) }),
     });
     expect(response.status).toBe(413);
+  });
+});
+
+describe("a git host that limits its answers", () => {
+  it("is asked nothing more with that credential until the time it named, while what is known stands in", async () => {
+    let now = Date.now();
+    const clock = { now: () => new Date(now) };
+    const fixture = createFixtureHost("rate-limited");
+    let limited = false;
+    let refused = 0;
+    const limit = (): never => {
+      refused += 1;
+      throw new GitHostError("rate_limited", "the git host is rate limiting requests", {
+        retryAfterSeconds: 120,
+      });
+    };
+    const host: FixtureHost = {
+      ...fixture,
+      async getRepository(coordinates) {
+        return limited ? limit() : fixture.getRepository(coordinates);
+      },
+      async resolveRef(coordinates, ref) {
+        return limited ? limit() : fixture.resolveRef(coordinates, ref);
+      },
+    };
+    const { request } = harness({ host, clock });
+    expect((await request("/api/v1/mounts/gh/acme/document-pack")).status).toBe(200);
+
+    // The facts are past their time, and the host limits its answers: it says so once, and
+    // what was known of the repository stands in for as long as it may.
+    now += 61_000;
+    limited = true;
+    expect((await request("/api/v1/mounts/gh/acme/document-pack")).status).toBe(200);
+    // A name nothing is known of is not asked about either until the time is up: it waits.
+    const unknown = await request("/api/v1/mounts/gh/acme/never-asked-while-limited");
+    expect(unknown.status).toBe(503);
+    expect(Number(unknown.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(refused).toBe(1);
+
+    // Once the time the host named is up, it is asked again.
+    now += 121_000;
+    limited = false;
+    const before = fixture.calls.getRepository;
+    expect((await request("/api/v1/mounts/gh/acme/document-pack")).status).toBe(200);
+    expect(fixture.calls.getRepository).toBe(before + 1);
+    expect(refused).toBe(1);
   });
 });
 
