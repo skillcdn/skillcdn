@@ -8,7 +8,12 @@ import {
   useState,
 } from "react";
 import { pageOfRoute, takeSignInStart, track, useAnalyticsPage } from "./analytics.js";
-import { type InitialData, InitialDataContext } from "./api/initial-data.js";
+import {
+  holdInitialData,
+  type InitialData,
+  InitialDataContext,
+  nextInitialDataHold,
+} from "./api/initial-data.js";
 import styles from "./app.module.css";
 import { SessionProvider, useSession } from "./auth/session.js";
 import { Layout } from "./components/layout.js";
@@ -253,21 +258,44 @@ function Routed(props: {
   );
 }
 
+const NO_INITIAL_DATA: InitialData = {};
+
+/**
+ * The answers the page was rendered with, for as long as they are still the page's to show: at
+ * the location it was rendered at, and while whoever was signed in still is (`InitialDataHold`).
+ * Kept from one render to the next, so that a page that comes back asks again.
+ */
+function HeldInitialData(props: { readonly data: InitialData; readonly children: ReactNode }) {
+  const location = useLocation();
+  const { session } = useSession();
+  const here = `${location.pathname}${location.search}`;
+  const [hold, setHold] = useState(() => holdInitialData(here));
+  const next = nextInitialDataHold(hold, here, session.status === "user");
+  if (next !== hold) {
+    setHold(next);
+  }
+  return (
+    <InitialDataContext.Provider value={next.given ? props.data : NO_INITIAL_DATA}>
+      {props.children}
+    </InitialDataContext.Provider>
+  );
+}
+
 export function App(props: AppProps) {
   const [preferred, setPreferred] = useState(props.preferredLanguage);
   const preference = useMemo(() => ({ preferred, setPreferred }), [preferred]);
   const pages = useMemo(() => ({ ...LAZY_PAGES, ...props.pages }), [props.pages]);
   return (
     <SiteContext.Provider value={props.site ?? SITE}>
-      <InitialDataContext.Provider value={props.initialData ?? {}}>
-        <FeaturesContext.Provider value={props.features ?? DEFAULT_FEATURES}>
-          <LanguagePreferenceContext.Provider value={preference}>
-            <LocationProvider initial={props.initialLocation}>
-              {/* Who is signed in is one fact for the whole page: the header, and whatever page
+      <FeaturesContext.Provider value={props.features ?? DEFAULT_FEATURES}>
+        <LanguagePreferenceContext.Provider value={preference}>
+          <LocationProvider initial={props.initialLocation}>
+            {/* Who is signed in is one fact for the whole page: the header, and whatever page
               shows something that is a person's, read it from here. */}
-              <SessionProvider>
-                {/* And so are the deployment's terms and privacy policy: the footer links to them,
-                and whoever signs in is told that they agree to them. */}
+            <SessionProvider>
+              <HeldInitialData data={props.initialData ?? NO_INITIAL_DATA}>
+                {/* And so are the deployment's terms and privacy policy: the footer links to
+                  them, and whoever signs in is told that they agree to them. */}
                 <LegalLinksProvider>
                   <Routed
                     origin={props.origin}
@@ -276,11 +304,11 @@ export function App(props: AppProps) {
                     preferredLanguage={preferred}
                   />
                 </LegalLinksProvider>
-              </SessionProvider>
-            </LocationProvider>
-          </LanguagePreferenceContext.Provider>
-        </FeaturesContext.Provider>
-      </InitialDataContext.Provider>
+              </HeldInitialData>
+            </SessionProvider>
+          </LocationProvider>
+        </LanguagePreferenceContext.Provider>
+      </FeaturesContext.Provider>
     </SiteContext.Provider>
   );
 }
