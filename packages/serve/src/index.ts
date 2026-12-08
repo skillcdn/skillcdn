@@ -4,6 +4,7 @@ export { createHubServer, type HubServerOptions } from "./hub.js";
 export {
   createLocalApp,
   type Listening,
+  type LocalAppOptions,
   type LocalServerOptions,
   listenOn,
   localMountBody,

@@ -182,11 +182,18 @@ export interface AddressRouteDependencies<E extends Env, M extends ServedMount> 
    * file at its source instead.
    */
   readonly rawFile?: ((mount: M, path: RepoPath) => Promise<RawFile | undefined>) | undefined;
+  /**
+   * Whether a page of any origin may read the routes, as a deployment lets it read what it serves
+   * to anyone (the default). A server of a machine's own says `false`: what it serves is the
+   * person's own, and no page elsewhere is let read it.
+   */
+  readonly cors?: boolean | undefined;
 }
 
 /**
- * Registers the routes that read an address on the app, with CORS for any origin and no caching,
- * but of a ready answer of a public address pinned to a commit, kept a day (docs/specs/rest.md).
+ * Registers the routes that read an address on the app, with CORS for any origin unless `cors`
+ * says otherwise, and no caching, but of a ready answer of a public address pinned to a commit,
+ * kept a day (docs/specs/rest.md).
  */
 export function registerAddressRoutes<E extends Env, M extends ServedMount>(
   app: Hono<E>,
@@ -239,19 +246,21 @@ export function registerAddressRoutes<E extends Env, M extends ServedMount>(
     return c.json(errorBody("internal", "The request could not be served."), 500);
   };
 
-  // The API is read-only, so a page on any origin may call it. No cookie travels with such a
-  // request; a token in the `authorization` header may (docs/specs/rest.md#authorization), and
-  // its challenge is readable. The request id is exposed so that a report can be matched to the
-  // logs.
-  app.use(
-    "/api/*",
-    cors({
-      origin: "*",
-      allowMethods: ["GET", "HEAD", "OPTIONS"],
-      exposeHeaders: ["x-request-id", "retry-after", "www-authenticate", "x-next-cursor"],
-      maxAge: CORS_MAX_AGE_SECONDS,
-    }),
-  );
+  // The API is read-only, so a page on any origin may call it, unless the app keeps what it serves
+  // from other pages (`cors: false`). No cookie travels with such a request; a token in the
+  // `authorization` header may (docs/specs/rest.md#authorization), and its challenge is readable.
+  // The request id is exposed so that a report can be matched to the logs.
+  if (dependencies.cors !== false) {
+    app.use(
+      "/api/*",
+      cors({
+        origin: "*",
+        allowMethods: ["GET", "HEAD", "OPTIONS"],
+        exposeHeaders: ["x-request-id", "retry-after", "www-authenticate", "x-next-cursor"],
+        maxAge: CORS_MAX_AGE_SECONDS,
+      }),
+    );
+  }
   // Nothing of the API is cached, unless a route said how long its answer may be kept: the
   // search across packs does, on a deployment that keeps its answers (ADR-0075), and a ready
   // answer of a public address pinned to a commit does (`keep`, above).

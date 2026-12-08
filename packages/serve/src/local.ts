@@ -39,6 +39,32 @@ export interface LocalServerOptions<M extends ServedMount> {
   readonly rawFile?: ((mount: M, path: RepoPath) => Promise<RawFile | undefined>) | undefined;
 }
 
+export interface LocalAppOptions<M extends ServedMount> extends LocalServerOptions<M> {
+  /**
+   * The host the app is listened on, as `listenOn` is given it. A request is answered when the
+   * host it is addressed to is `localhost`, an IP address or this one; left out, the first two.
+   */
+  readonly host?: string | undefined;
+}
+
+/**
+ * The name of the host an authority (`host` or `host:port`) addresses, as a URL writes it; nothing
+ * when the authority is anything more, such as credentials or a path, or no host at all.
+ */
+function hostNameOf(authority: string): string | undefined {
+  try {
+    const url = new URL(`http://${authority}`);
+    const written = authority.toLowerCase();
+    return url.host === written || `${url.host}:80` === written ? url.hostname : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** An IP address, as a URL writes one: four numbers, or anything in brackets. */
+const isAddress = (name: string): boolean =>
+  name.startsWith("[") || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(name);
+
 /**
  * A mount as it is served over HTTP at `origin` (ADR-0077): where a result sends a reader for
  * the bytes of a file is this server's own route, which sends them as they are, in place of a
@@ -105,11 +131,44 @@ const toolDependencies = <M extends ServedMount>(
 
 /**
  * The HTTP app of a server of a machine's own: MCP at every mount's address, the REST routes of
- * the address, and a listing of the mounts at the root for whoever looks.
+ * the address, and a listing of the mounts at the root for whoever looks, at the app's own
+ * address and to no page of another origin.
  */
-export function createLocalApp<M extends ServedMount>(options: LocalServerOptions<M>): Hono {
+export function createLocalApp<M extends ServedMount>(options: LocalAppOptions<M>): Hono {
   const app = new Hono();
   const { mounts, logger } = options;
+
+  // What is served is the person's own, and any page open in a browser on the machine can send
+  // a request to the port. A browser lets a page read only its own origin's answers, but a page
+  // whose host name is made to resolve to this machine has the port as its own origin: so a
+  // request for a host name other than localhost or the one listened on is refused, and so is a
+  // request a page of another origin sent. A request with no origin, a command's or an MCP
+  // client's, is answered. An IP address resolves to nothing else, so a request for one is too.
+  const listened =
+    options.host === undefined
+      ? undefined
+      : hostNameOf(
+          options.host.includes(":") && !options.host.startsWith("[")
+            ? `[${options.host}]`
+            : options.host,
+        );
+  const addressedHere = (authority: string): boolean => {
+    const name = hostNameOf(authority);
+    return name !== undefined && (name === "localhost" || name === listened || isAddress(name));
+  };
+  app.use(async (c, next) => {
+    const url = new URL(c.req.url);
+    const host = c.req.header("host");
+    if (!addressedHere(url.host) || (host !== undefined && !addressedHere(host))) {
+      return c.text("This server answers only at its own address.\n", 403);
+    }
+    const origin = c.req.header("origin");
+    if (origin !== undefined && origin !== url.origin) {
+      return c.text("This server answers no page of another origin.\n", 403);
+    }
+    await next();
+  });
+
   const resolve = (url: URL, prefix: string): M | Response => {
     const parsed = parseAddress(url.pathname.slice(prefix.length));
     if (!parsed.ok) {
@@ -138,6 +197,7 @@ export function createLocalApp<M extends ServedMount>(options: LocalServerOption
     mountAt,
     mountBody: localMountBody,
     rawFile: options.rawFile,
+    cors: false,
   });
 
   app.get("/", (c) =>

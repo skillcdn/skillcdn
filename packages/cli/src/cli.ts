@@ -2303,6 +2303,8 @@ async function serveCommand(args: readonly string[], io: CliIo): Promise<number>
     // Over HTTP the bytes of a file are sent from here (ADR-0077): a path on this machine means
     // nothing to a client elsewhere.
     rawFile: (mount, path) => openWorkingTreeFile(mount.root, path),
+    // The name it listens on is one it answers at, beside localhost and an address.
+    host,
   });
   const listening = await listenOn(app, { host, port }).catch((error: unknown) => {
     throw new Error(

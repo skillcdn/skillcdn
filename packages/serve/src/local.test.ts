@@ -105,7 +105,7 @@ const options = () => ({
 });
 
 function appOf(mount: LocalMount) {
-  return createLocalApp({ mounts: [mount], ...options() });
+  return createLocalApp({ mounts: [mount], ...options(), host: "local.test" });
 }
 
 /** The responses on a stream, one JSON object per line, by id. */
@@ -756,6 +756,7 @@ describe("the bytes of a file served from a machine (ADR-0077)", () => {
     const app = createLocalApp({
       mounts: [mount],
       ...options(),
+      host: "local.test",
       rawFile: (_mount, path) => openWorkingTreeFile(root, path),
     });
     const sent = await app.request(
@@ -894,5 +895,117 @@ describe("the listing of a directory served from a machine (REST)", () => {
     expect((await app.request(base + "?cursor=c&uri=x")).status).toBe(400);
     // A working tree is one machine's: nothing of it is kept.
     expect((await app.request(base)).headers.get("cache-control")).toBe("no-store");
+  });
+});
+
+describe("the address a directory served from a machine answers at", () => {
+  const at = "/local/packs/acme";
+  const guide = `/api/v1/files${at}?path=docs%2Fguide.md`;
+  /** The first request of an MCP client, with the headers given. */
+  const initialize = (headers: Record<string, string> = {}): RequestInit => ({
+    method: "POST",
+    headers: {
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+      ...headers,
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "skillcdn-test", version: "0.0.0" },
+      },
+    }),
+  });
+  const refused = (answer: Response): void => {
+    expect(answer.status).toBe(403);
+    expect(answer.headers.get("access-control-allow-origin")).toBeNull();
+  };
+
+  it("refuses a request for another host name: its routes, its listing and its MCP endpoint", async () => {
+    const { mount } = await pack();
+    const app = appOf(mount);
+    refused(await app.request(`http://pages.example:11189${guide}`));
+    refused(await app.request("http://pages.example:11189/"));
+    refused(await app.request(`http://pages.example:11189${at}`, initialize()));
+    // The name a browser asks for, in the Host header, whatever the name stands for.
+    refused(
+      await app.request(`http://127.0.0.1:11189${guide}`, {
+        headers: { host: "pages.example:11189" },
+      }),
+    );
+    refused(
+      await app.request(`http://127.0.0.1:11189${at}`, {
+        ...initialize({ host: "localhost.pages.example:11189" }),
+      }),
+    );
+  });
+
+  it("refuses a request a page of another origin sent, to its routes and its MCP endpoint", async () => {
+    const { mount } = await pack();
+    const app = appOf(mount);
+    for (const origin of [
+      "https://pages.example",
+      "http://localhost:3000",
+      "http://127.0.0.1:3000",
+      "null",
+    ]) {
+      refused(await app.request(`http://127.0.0.1:11189${guide}`, { headers: { origin } }));
+      refused(await app.request(`http://127.0.0.1:11189${at}`, initialize({ origin })));
+    }
+    // Nor does it tell such a page that it may ask.
+    refused(
+      await app.request(`http://127.0.0.1:11189${guide}`, {
+        method: "OPTIONS",
+        headers: { origin: "https://pages.example", "access-control-request-method": "GET" },
+      }),
+    );
+  });
+
+  it("answers at a loopback name, an address and the host it listens on, from no origin or its own", async () => {
+    const { mount } = await pack();
+    const app = appOf(mount);
+    for (const origin of [
+      "http://127.0.0.1:11189",
+      "http://localhost:11189",
+      "http://[::1]:11189",
+      "http://192.0.2.10:11189",
+      "http://local.test",
+    ]) {
+      for (const headers of [{}, { origin }] as Record<string, string>[]) {
+        const answer = await app.request(`${origin}${guide}`, { headers });
+        expect(answer.status).toBe(200);
+        // What is served from a machine is the person's own: no page elsewhere is let read it.
+        expect(answer.headers.get("access-control-allow-origin")).toBeNull();
+        expect((await app.request(`${origin}${at}`, initialize(headers))).status).toBe(200);
+      }
+    }
+    const named = await app.request(`http://127.0.0.1:11189${guide}`, {
+      headers: { host: "localhost:11189" },
+    });
+    expect(named.status).toBe(200);
+    // Not told the host it listens on, it answers at a loopback name and an address alone.
+    const unnamed = createLocalApp({ mounts: [mount], ...options() });
+    expect((await unnamed.request(`http://localhost:11189${guide}`)).status).toBe(200);
+    refused(await unnamed.request(`http://local.test${guide}`));
+  });
+
+  it("leaves a deployment's address routes readable from a page of any origin", async () => {
+    const { mount } = await pack();
+    const app = new Hono();
+    registerAddressRoutes(app, {
+      reader: options().reader,
+      logger: options().logger,
+      mountAt: async () => mount,
+      mountBody: localMountBody,
+    });
+    for (const headers of [{}, { origin: "https://pages.example" }]) {
+      const answer = await app.request(`https://deployment.example${guide}`, { headers });
+      expect(answer.status).toBe(200);
+      expect(answer.headers.get("access-control-allow-origin")).toBe("*");
+    }
   });
 });

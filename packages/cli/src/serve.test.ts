@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -233,5 +234,42 @@ describe("skillcdn serve and the bytes of a file (ADR-0077)", () => {
     expect(seen.status).toBe(200);
     expect(seen.type).toBe("application/octet-stream");
     expect(seen.bytes).toEqual(png);
+  }, 30_000);
+});
+
+describe("skillcdn serve and whom it answers", () => {
+  /** The status and the CORS answer of a request made as given, Host header included. */
+  const ask = (url: URL, path: string, headers: Record<string, string>): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const asked = request({ host: url.hostname, port: url.port, path, headers }, (answer) => {
+        answer.resume();
+        resolve(`${answer.statusCode} ${answer.headers["access-control-allow-origin"] ?? "-"}`);
+      });
+      asked.on("error", reject);
+      asked.end();
+    });
+
+  it("answers requests for its own address alone, and none a page of another origin sent", async () => {
+    const root = await repository(FILES);
+    const guide = `/api/v1/files${addressOf(root)}?path=docs%2Fguide.md`;
+    const seen: Record<string, string> = {};
+    const h = harness({
+      hold: async () => {
+        const url = new URL(/at (http:\/\/[^\s]+:\d+):/.exec(h.out())?.[1] ?? "");
+        seen.own = await ask(url, guide, {});
+        seen.named = await ask(url, guide, { host: `localhost:${url.port}` });
+        seen.other = await ask(url, guide, { host: `pages.example:${url.port}` });
+        seen.listing = await ask(url, "/", { host: `pages.example:${url.port}` });
+        seen.page = await ask(url, guide, { origin: "https://pages.example" });
+      },
+    });
+    expect(await runCli(["serve", root, "--port", "0"], h.io)).toBe(0);
+    expect(seen).toEqual({
+      own: "200 -",
+      named: "200 -",
+      other: "403 -",
+      listing: "403 -",
+      page: "403 -",
+    });
   }, 30_000);
 });
