@@ -635,7 +635,9 @@ export class MountService {
     if (known === undefined || !isAnonymouslyReadable(known.repository)) {
       return undefined;
     }
-    return clock.now().getTime() - known.checkedAt.getTime() < repoTtlMs ? known : undefined;
+    // Not from a clock that runs ahead either, which would make it known for longer.
+    const age = clock.now().getTime() - known.checkedAt.getTime();
+    return age >= 0 && age < repoTtlMs ? known : undefined;
   }
 
   /**
@@ -656,7 +658,9 @@ export class MountService {
       known !== undefined && isAnonymouslyReadable(known.repository) ? known : undefined;
     const age =
       cached === undefined ? undefined : clock.now().getTime() - cached.checkedAt.getTime();
-    if (cached !== undefined && age !== undefined && age < repoTtlMs) {
+    // A fact from the future was written by a process whose clock runs ahead: it is not
+    // believed longer for that.
+    if (cached !== undefined && age !== undefined && age >= 0 && age < repoTtlMs) {
       return cached;
     }
     // What a request like this one found out a moment ago in another process: the same answer,

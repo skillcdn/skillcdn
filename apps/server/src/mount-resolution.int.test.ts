@@ -109,3 +109,34 @@ describe("a question from nobody in particular", () => {
     expect(await findMissingRepo(testDatabase.database, name)).toBeInstanceOf(Date);
   });
 });
+
+describe("what another process wrote down about a name", () => {
+  it("is not believed longer for having been written by a clock that runs ahead", async () => {
+    const host = createFixtureHost("resolution-clock-ahead");
+    const address = addressOf("/gh/acme/single-skill");
+    // A replica whose clock runs an hour ahead writes that the repository is public, an hour
+    // from now as this process tells time.
+    const ahead = mountService(host, { clock: { now: () => new Date(Date.now() + 3_600_000) } });
+    const here = mountService(host);
+    await ahead.resolve(address);
+
+    // Nobody in particular asks here: the fact is as good as one written now, no better, and
+    // once its time is up it is asked again. Here that is at once, since its age is unknown.
+    let asked = host.calls.getRepository;
+    await here.resolve(address);
+    expect(host.calls.getRepository).toBe(asked + 1);
+
+    // A person asks here: what is known to be public answers them before anyone asks who they
+    // are, and a fact from the future is not known that way. The host is asked about it again.
+    await ahead.resolve(address);
+    asked = host.calls.getRepository;
+    let who = 0;
+    const mount = await here.resolve(address, async () => {
+      who += 1;
+      return person;
+    });
+    expect(mount.repo.repository.visibility).toBe("public");
+    expect(who).toBe(1);
+    expect(host.calls.getRepository).toBe(asked + 1);
+  });
+});
