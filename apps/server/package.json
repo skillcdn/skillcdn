@@ -30,6 +30,7 @@
     "@skillcdn/reader": "workspace:*",
     "@skillcdn/serve": "workspace:*",
     "hono": "catalog:",
+    "jose": "^6.2.12",
     "pino": "^10.4.0",
     "zod": "catalog:"
   },
