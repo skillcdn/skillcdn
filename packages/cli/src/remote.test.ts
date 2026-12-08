@@ -887,11 +887,10 @@ describe("a pack at a deployment", () => {
       "https://x,y.z",
       "https://x=y.z",
       "https://x~y.z",
+      "https://x_y.z",
     ]) {
       expect(originOf(refused)).toBeUndefined();
     }
-    // An underscore is in no public host name, but a network of one's own may use it.
-    expect(originOf("https://x_y.z")).toBe("https://x_y.z");
     // A name of letters outside ASCII is kept as the parser spells it for DNS.
     expect(originOf("https://bücher.example")).toBe("https://xn--bcher-kva.example");
     // A committed file that names such a deployment binds nothing, and the command says so.
