@@ -451,20 +451,35 @@ describe("a walk through a long context", () => {
   const linesOf = (line: string, length: number): string =>
     line.repeat(Math.ceil(length / line.length));
 
+  // Timed at a quarter of the size and at the whole: a walk that reads each line once takes about
+  // four times as long, one that reads from the start for every page about sixteen. Compared with
+  // itself, the bound holds on a slow machine as on a fast one.
+  const within = (quarter: number): number => Math.max(8 * quarter, 250);
+  type Make = (size: number) => readonly string[];
+  const prose: Make = (size) => [`# Title\n\n${linesOf("A line of prose, then another.\n", size)}`];
+  const table: Make = (size) => [`| a | b |\n|---|---|\n${linesOf("| 1 | 2 |\n", size)}`];
+  const code: Make = (size) => [`\`\`\`\n${linesOf("let x = 1;\n", size)}\`\`\`\n`];
+  const longLine: Make = (size) => [`${"x".repeat(4 * size)}\n`];
+  const skill: Make = (size) => [
+    "# Skill\n",
+    ...Array.from({ length: 20 }, () => linesOf("A line.\n", size / 8)),
+  ];
+
   it.each([
-    ["short lines of prose", [`# Title\n\n${linesOf("A line of prose, then another.\n", WHOLE)}`]],
-    ["the rows of one table", [`| a | b |\n|---|---|\n${linesOf("| 1 | 2 |\n", WHOLE)}`]],
-    ["the lines of one code block", [`\`\`\`\n${linesOf("let x = 1;\n", WHOLE)}\`\`\`\n`]],
-    ["one long line without a space", [`${"x".repeat(4 * WHOLE)}\n`]],
-    [
-      "a skill and twenty files",
-      ["# Skill\n", ...Array.from({ length: 20 }, () => linesOf("A line.\n", 2 * LONG))],
-    ],
-  ])("is counted and cut into pages in time that grows with %s", (_, texts) => {
+    ["short lines of prose", prose],
+    ["the rows of one table", table],
+    ["the lines of one code block", code],
+    ["one long line without a space", longLine],
+    ["a skill and twenty files", skill],
+  ])("is counted and cut into pages in time that grows with %s", (_, make) => {
+    const quarter = make(WHOLE / 4);
+    const texts = make(WHOLE);
+    const small = timed(() => countContextPages(quarter, PAGE)).ms;
     const counted = timed(() => countContextPages(texts, PAGE));
-    expect(counted.ms).toBeLessThan(2_000);
+    expect(counted.ms).toBeLessThan(within(small));
     const total = texts.reduce((sum, text) => sum + text.length, 0);
     expect(counted.value).toBeGreaterThanOrEqual(Math.floor(total / PAGE));
-    expect(timed(() => contextPageCuts(texts, PAGE)).ms).toBeLessThan(2_000);
+    const cutSmall = timed(() => contextPageCuts(quarter, PAGE)).ms;
+    expect(timed(() => contextPageCuts(texts, PAGE)).ms).toBeLessThan(within(cutSmall));
   });
 });
