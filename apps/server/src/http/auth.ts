@@ -1,6 +1,7 @@
 import {
   type Address,
   AUTH_ROUTES,
+  AUTO_CONNECT_SETUP_SCOPE,
   accountAvatarUrl,
   type Clock,
   CONNECT_AGENT_MAX_LENGTH,
@@ -19,6 +20,8 @@ import {
   RETURN_TO_PARAM,
   type RepoCoordinates,
   type RestAuthorization,
+  type RestAutoConnectItem,
+  type RestAutoConnects,
   type RestConnectClaimed,
   type RestConnectDecided,
   type RestConnectStarted,
@@ -35,6 +38,7 @@ import {
   signInPath,
 } from "@skillcdn/core";
 import {
+  type AutoConnectGrantRecord,
   type Database,
   deleteOAuthGrant,
   listOAuthGrants,
@@ -45,6 +49,12 @@ import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import * as z from "zod";
+import {
+  type AutoConnect,
+  MAX_AUTO_CONNECT_GRANTS_PER_USER,
+  MAX_ISSUERS_PER_AUTO_CONNECT_GRANT,
+  type OpenRepository,
+} from "../auth/auto-connect.js";
 import { type Connections, ConnectLimitError } from "../auth/connections.js";
 import { CredentialsLostError, type UserCredentials } from "../auth/credentials.js";
 import { type Login, type LoginStep, safeReturnTo } from "../auth/login.js";
@@ -77,6 +87,7 @@ export interface AuthDependencies {
   readonly clients: OAuthClients;
   readonly tokens: RepoTokens;
   readonly connections: Connections;
+  readonly autoConnect: AutoConnect;
   readonly credentials: UserCredentials;
   readonly hostLogin: GitHostLogin;
   readonly clock: Clock;
@@ -159,6 +170,32 @@ const connectDecisionSchema = z.object({
 /** A secret is a prefix and a few dozen characters; this is far more than any is. */
 const connectClaimSchema = z.object({ secret: z.string().min(1).max(256) });
 
+const autoConnectRequestSchema = z.object({ address: z.string().min(1).max(2048) });
+const autoConnectChangeSchema = z.object({ enabled: z.boolean() });
+const autoConnectIssuerSchema = z.object({
+  issuer: z
+    .string()
+    .max(2048)
+    .transform((value) => value.trim()),
+});
+
+/** What an auto-connect grant is to the person who made it. */
+function restAutoConnect(grant: AutoConnectGrantRecord): RestAutoConnects["items"][number] {
+  return {
+    id: grant.id,
+    address: grant.address,
+    tenant: grant.tenant,
+    enabled: grant.enabled,
+    createdAt: grant.createdAt.toISOString(),
+    lastUsedAt: grant.lastUsedAt?.toISOString() ?? null,
+    issuers: grant.issuers.map((issuer) => ({
+      id: issuer.id,
+      issuer: issuer.issuer,
+      createdAt: issuer.createdAt.toISOString(),
+    })),
+  };
+}
+
 export function restUser(user: UserRecord): RestUser {
   return {
     host: user.host,
@@ -171,7 +208,7 @@ export function restUser(user: UserRecord): RestUser {
 export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies): void {
   const { origin, database, sessions, login, authorization, clients, credentials, hostLogin } =
     dependencies;
-  const { tokens } = dependencies;
+  const { tokens, autoConnect } = dependencies;
   const { clock, logger } = dependencies;
 
   const sessionUser = (c: Context<AppEnv>): Promise<UserRecord | undefined> =>
@@ -648,6 +685,247 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
     return c.json(body, 202);
   });
 
+  // Auto-connect (ADR-0153): the grants a person makes for a repository they can open, which
+  // let the members an issuer of identity assertions vouches for read it through apps, as them.
+  // Only their maker sees or changes them.
+  const AUTO_CONNECT_ROUTE = `${REST_ROUTES.me}/auto-connect`;
+  const noSuchGrant = (c: Context<AppEnv>): Response =>
+    c.json(errorBody("auto_connect.not_found", "No such auto-connect."), 404);
+  /**
+   * Nothing when the person can open the grant's repository now, under the name it was made
+   * for; else the answer every request for a repository they cannot open gets.
+   */
+  const grantRefusal = async (
+    c: Context<AppEnv>,
+    user: UserRecord,
+    grant: AutoConnectGrantRecord,
+  ): Promise<Response | undefined> => {
+    const mount = await openFor(c, storedAddress(grant.address), user);
+    if (mount instanceof Response) {
+      return mount;
+    }
+    return mount.repo.id === grant.repoId
+      ? undefined
+      : c.json(errorBody("mount.repo_not_found", "The repository was not found."), 404);
+  };
+
+  app.get(AUTO_CONNECT_ROUTE, async (c) => {
+    const user = await sessionUser(c);
+    if (user === undefined) {
+      return signInRequired(c);
+    }
+    const body: RestAutoConnects = {
+      items: (await autoConnect.list(user)).map(restAutoConnect),
+      limit: MAX_AUTO_CONNECT_GRANTS_PER_USER,
+      issuerLimit: MAX_ISSUERS_PER_AUTO_CONNECT_GRANT,
+    };
+    return c.json(body);
+  });
+
+  app.post(AUTO_CONNECT_ROUTE, smallJson, async (c) => {
+    if (!fromOwnPages(c)) {
+      return foreignOrigin(c);
+    }
+    const user = await sessionUser(c);
+    if (user === undefined) {
+      return signInRequired(c);
+    }
+    const parsed = autoConnectRequestSchema.safeParse(await c.req.json().catch(() => undefined));
+    const address = parsed.success ? parseAddress(parsed.data.address) : undefined;
+    if (address === undefined || !address.ok || !isGitHostAddress(address.value)) {
+      return c.json(errorBody("auto_connect.invalid", "Auto-connect needs a repository."), 400);
+    }
+    if (address.value.ref !== undefined || address.value.path !== ROOT_PATH) {
+      return c.json(
+        errorBody(
+          "auto_connect.not_a_repository",
+          "Auto-connect is set up for a repository, and reads every ref and path of it: name the repository alone.",
+        ),
+        400,
+      );
+    }
+    // As their own request for it would be answered: a repository they cannot open and a name
+    // that is nothing are the same not-found.
+    const mount = await openFor(c, address.value, user);
+    if (mount instanceof Response) {
+      return mount;
+    }
+    if (mount.repo.repository.visibility === "public") {
+      return c.json(
+        errorBody(
+          "auto_connect.public_repository",
+          "A public repository is read without auto-connect, by anyone.",
+        ),
+        400,
+      );
+    }
+    const made = await autoConnect.create(user, mount.repo, address.value);
+    if (made.status === "limit") {
+      return c.json(
+        errorBody(
+          "auto_connect.limit",
+          `An account holds at most ${MAX_AUTO_CONNECT_GRANTS_PER_USER} auto-connect grants. Remove one that is no longer used.`,
+        ),
+        409,
+      );
+    }
+    logger.info(
+      { user: user.id, grant: made.grant.id, status: made.status, requestId: c.get("requestId") },
+      "auto-connect made",
+    );
+    const body: RestAutoConnectItem = { item: restAutoConnect(made.grant) };
+    return c.json(body, made.status === "created" ? 201 : 200);
+  });
+
+  app.patch(`${AUTO_CONNECT_ROUTE}/:id`, smallJson, async (c) => {
+    if (!fromOwnPages(c)) {
+      return foreignOrigin(c);
+    }
+    const user = await sessionUser(c);
+    if (user === undefined) {
+      return signInRequired(c);
+    }
+    const id = c.req.param("id");
+    const grant = UUID.test(id) ? await autoConnect.find(user, id) : undefined;
+    if (grant === undefined) {
+      return noSuchGrant(c);
+    }
+    const parsed = autoConnectChangeSchema.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) {
+      return c.json(
+        errorBody("auto_connect.invalid", "A change of auto-connect says whether it is enabled."),
+        400,
+      );
+    }
+    if (parsed.data.enabled) {
+      // Turned on, it reads as its maker: they must be able to read the repository now.
+      const refusal = await grantRefusal(c, user, grant);
+      if (refusal !== undefined) {
+        return refusal;
+      }
+    }
+    await autoConnect.setEnabled(user, grant.id, parsed.data.enabled);
+    const changed = await autoConnect.find(user, grant.id);
+    if (changed === undefined) {
+      return noSuchGrant(c);
+    }
+    logger.info(
+      { user: user.id, grant: grant.id, enabled: changed.enabled, requestId: c.get("requestId") },
+      "auto-connect changed",
+    );
+    const body: RestAutoConnectItem = { item: restAutoConnect(changed) };
+    return c.json(body);
+  });
+
+  app.delete(`${AUTO_CONNECT_ROUTE}/:id`, async (c) => {
+    if (!fromOwnPages(c)) {
+      return foreignOrigin(c);
+    }
+    const user = await sessionUser(c);
+    if (user === undefined) {
+      return signInRequired(c);
+    }
+    const id = c.req.param("id");
+    const removed = UUID.test(id) && (await autoConnect.remove(user, id));
+    logger.info({ user: user.id, removed, requestId: c.get("requestId") }, "auto-connect removal");
+    return removed ? c.json({ id, removed: true }) : noSuchGrant(c);
+  });
+
+  app.post(`${AUTO_CONNECT_ROUTE}/:id/issuers`, smallJson, async (c) => {
+    if (!fromOwnPages(c)) {
+      return foreignOrigin(c);
+    }
+    const user = await sessionUser(c);
+    if (user === undefined) {
+      return signInRequired(c);
+    }
+    const id = c.req.param("id");
+    const grant = UUID.test(id) ? await autoConnect.find(user, id) : undefined;
+    if (grant === undefined) {
+      return noSuchGrant(c);
+    }
+    const parsed = autoConnectIssuerSchema.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) {
+      return c.json(errorBody("auto_connect.invalid_issuer", "An issuer is an https URL."), 400);
+    }
+    const refusal = await grantRefusal(c, user, grant);
+    if (refusal !== undefined) {
+      return refusal;
+    }
+    const outcome = await autoConnect.addIssuer(user, grant.id, parsed.data.issuer);
+    switch (outcome.status) {
+      case "invalid":
+        return c.json(errorBody("auto_connect.invalid_issuer", outcome.description), 400);
+      case "unreadable":
+        return c.json(
+          errorBody(
+            "auto_connect.issuer_unreadable",
+            `The issuer cannot be used: ${outcome.description}`,
+          ),
+          400,
+        );
+      case "in_use":
+        return c.json(
+          errorBody(
+            "auto_connect.issuer_in_use",
+            "Another person's auto-connect for this repository trusts this issuer.",
+          ),
+          409,
+        );
+      case "limit":
+        return c.json(
+          errorBody(
+            "auto_connect.issuer_limit",
+            `An auto-connect trusts at most ${MAX_ISSUERS_PER_AUTO_CONNECT_GRANT} issuers.`,
+          ),
+          409,
+        );
+      case "not_found":
+        return noSuchGrant(c);
+      default: {
+        logger.info(
+          { user: user.id, grant: grant.id, status: outcome.status, requestId: c.get("requestId") },
+          "auto-connect issuer added",
+        );
+        const body: RestAutoConnectItem = { item: restAutoConnect(outcome.grant) };
+        return c.json(body, outcome.status === "added" ? 201 : 200);
+      }
+    }
+  });
+
+  app.delete(`${AUTO_CONNECT_ROUTE}/:id/issuers/:issuerId`, async (c) => {
+    if (!fromOwnPages(c)) {
+      return foreignOrigin(c);
+    }
+    const user = await sessionUser(c);
+    if (user === undefined) {
+      return signInRequired(c);
+    }
+    const id = c.req.param("id");
+    const issuerId = c.req.param("issuerId");
+    const grant = UUID.test(id) ? await autoConnect.find(user, id) : undefined;
+    if (grant === undefined) {
+      return noSuchGrant(c);
+    }
+    const removed = UUID.test(issuerId) && (await autoConnect.removeIssuer(user, id, issuerId));
+    if (!removed) {
+      return c.json(
+        errorBody("auto_connect.issuer_not_found", "The auto-connect trusts no such issuer."),
+        404,
+      );
+    }
+    logger.info(
+      { user: user.id, grant: grant.id, requestId: c.get("requestId") },
+      "auto-connect issuer removed",
+    );
+    const changed = await autoConnect.find(user, id);
+    if (changed === undefined) {
+      return noSuchGrant(c);
+    }
+    const body: RestAutoConnectItem = { item: restAutoConnect(changed) };
+    return c.json(body);
+  });
+
   app.post(REST_ROUTES.connect, smallJson, async (c) => {
     c.header("cache-control", "no-store");
     const parsed = connectRequestSchema.safeParse(await c.req.json().catch(() => undefined));
@@ -925,7 +1203,21 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
           // every call afterwards. The refusal is one for a repository that is somebody else's
           // and for a name that is nothing, and without an answer from the git host nothing is
           // allowed either.
-          const { address } = await authorization.describe(parsed.data.request);
+          const { address, scope } = await authorization.describe(parsed.data.request);
+          if (scope.includes(AUTO_CONNECT_SETUP_SCOPE)) {
+            // Express setup is for a repository that is not public: anyone reads one that is.
+            const opened = await openRepository(address, user);
+            if (opened.status === "open" && opened.isPublic) {
+              c.header("cache-control", "no-store");
+              return c.json(
+                errorBody(
+                  "oauth.public_repository",
+                  "A public repository is read without auto-connect, by anyone.",
+                ),
+                400,
+              );
+            }
+          }
           const visible = await dependencies.canSee(address, user);
           if (visible !== true) {
             c.header("cache-control", "no-store");
@@ -1042,12 +1334,58 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
       ),
   });
 
+  /** Whether a person can open a repository, as auto-connect asks it of the git host as them. */
+  const openRepository: OpenRepository = async (address, user) => {
+    try {
+      const mount = await dependencies.open(address, user);
+      return {
+        status: "open",
+        repoId: mount.repo.id,
+        isPublic: mount.repo.repository.visibility === "public",
+      };
+    } catch (error) {
+      // A person the git host no longer vouches for opens nothing, and has lost their grants.
+      if (error instanceof CredentialsLostError) {
+        return { status: "closed" };
+      }
+      if (!(error instanceof MountError)) {
+        throw error;
+      }
+      return error.reason === "rate_limited" || error.reason === "unavailable"
+        ? { status: "unknown", retryAfterSeconds: error.retryAfterSeconds }
+        : { status: "closed" };
+    }
+  };
+
   app.post(OAUTH_ROUTES.token, smallBody, async (c) => {
     try {
-      const tokens = await authorization.token(await formOf(c), c.req.header("authorization"));
+      const tokens = await authorization.token(
+        await formOf(c),
+        c.req.header("authorization"),
+        openRepository,
+      );
       c.header("cache-control", "no-store");
       c.header("pragma", "no-cache");
       return c.json(tokens);
+    } catch (error) {
+      return oauthFailure(c, error);
+    }
+  });
+
+  // Express setup's endpoint (ADR-0153): called once by the app's server with the token the
+  // setup's code was exchanged for, and by nothing else; it carries no cookie.
+  app.put(OAUTH_ROUTES.trustedIssuer, smallBody, async (c) => {
+    c.header("cache-control", "no-store");
+    try {
+      const answer = await autoConnect.setUp({
+        authorization: c.req.header("authorization"),
+        body: await c.req.json().catch(() => undefined),
+        open: openRepository,
+      });
+      if (answer.status === 401) {
+        c.header("www-authenticate", 'Bearer error="invalid_token"');
+      }
+      return c.json(answer.body, answer.status);
     } catch (error) {
       return oauthFailure(c, error);
     }

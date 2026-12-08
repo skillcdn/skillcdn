@@ -59,6 +59,7 @@ import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import * as z from "zod";
+import type { AutoConnect } from "../auth/auto-connect.js";
 import type { Connections } from "../auth/connections.js";
 import { CredentialsLostError, type UserCredentials } from "../auth/credentials.js";
 import type { Login } from "../auth/login.js";
@@ -127,6 +128,8 @@ export interface AppAuth {
   readonly tokens: RepoTokens;
   /** Commands connecting with a code a person approves, which end in such a token. */
   readonly connections: Connections;
+  /** What people allow an organization's members to read through apps, as them (ADR-0153). */
+  readonly autoConnect: AutoConnect;
   readonly credentials: UserCredentials;
   readonly hostLogin: GitHostLogin;
   readonly clock: Clock;
@@ -453,7 +456,8 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
    * The credential a request presents in its `authorization` header, read as the MCP endpoint
    * reads it (docs/specs/permissions.md): a repository token is good at every address of its
    * repository and of nothing else, an access token at the one address it was issued for, and a
-   * header that is not a bearer credential is one that is no good.
+   * header that is not a bearer credential is one that is no good. A token issued for an identity
+   * assertion is good only while its address names the repository it was issued for (ADR-0153).
    */
   const presentedBearer = async (
     authorized: AppAuth,
@@ -467,11 +471,12 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
         bearer:
           access === undefined
             ? { status: "invalid", description: INVALID_TOKEN_DESCRIPTION }
-            : { status: "valid", user: access.user },
+            : { status: "valid", user: access.user, onlyRepo: access.repoId },
         onlyRepo: access?.repoId,
       };
     }
-    return { bearer: await authorized.authorization.verify(header, address), onlyRepo: undefined };
+    const bearer = await authorized.authorization.verify(header, address);
+    return { bearer, onlyRepo: bearer.status === "valid" ? bearer.onlyRepo : undefined };
   };
 
   /**

@@ -1,5 +1,6 @@
 import {
   type Address,
+  AUTO_CONNECT_SETUP_SCOPE,
   type Clock,
   CONSENT_ERROR_PARAM,
   CONSENT_PAGE_PATH,
@@ -24,6 +25,11 @@ import {
 import * as z from "zod";
 import type { Logger } from "../../logger.js";
 import {
+  AUTO_CONNECT_SETUP_CLIENT,
+  type AutoConnect,
+  type OpenRepository,
+} from "../auto-connect.js";
+import {
   hashToken,
   newToken,
   openJson,
@@ -33,6 +39,7 @@ import {
   sealJson,
 } from "../secrets.js";
 import { MAX_CLIENT_ID_LENGTH, type OAuthClients } from "./clients.js";
+import { ID_JAG_PROFILE, JWT_BEARER_GRANT } from "./identity-assertions.js";
 import { appLinkOf, isLocalRedirect, isRegisteredRedirect, redirectHostOf } from "./redirects.js";
 
 // The authorization server of this deployment (docs/specs/permissions.md, ADR-0036): it lets a
@@ -62,6 +69,8 @@ export const OAUTH_ROUTES = {
   token: "/oauth/token",
   register: "/oauth/register",
   revoke: "/oauth/revoke",
+  /** Where express setup sends the issuer an organization's assertions come from (ADR-0153). */
+  trustedIssuer: "/oauth/trusted-issuer",
 } as const;
 
 /** The one thing a token allows: reading what the address serves. */
@@ -109,6 +118,8 @@ const requestSchema = z.object({
   codeChallenge: z.string(),
   /** The canonical address the client named as its resource. */
   address: z.string(),
+  /** Express setup's scope, when it was asked for; `read` otherwise. */
+  scope: z.literal(AUTO_CONNECT_SETUP_SCOPE).optional(),
 });
 type AuthorizationRequest = z.infer<typeof requestSchema>;
 
@@ -133,7 +144,15 @@ export const INVALID_TOKEN_DESCRIPTION =
 export type BearerOutcome =
   /** No credential was presented. */
   | { readonly status: "anonymous" }
-  | { readonly status: "valid"; readonly user: UserRecord }
+  | {
+      readonly status: "valid";
+      readonly user: UserRecord;
+      /**
+       * For a token issued for an identity assertion (ADR-0153): the repository it was issued
+       * for, which the address must still name.
+       */
+      readonly onlyRepo: string | undefined;
+    }
   /** A credential was presented and is no good here; `description` is safe to show. */
   | { readonly status: "invalid"; readonly description: string };
 
@@ -147,6 +166,8 @@ export interface AuthorizationServerOptions {
   readonly origin: string;
   readonly accessTokenTtlMs: number;
   readonly refreshTokenTtlMs: number;
+  /** Identity assertions and express setup (ADR-0153); left out, neither is offered. */
+  readonly autoConnect?: AutoConnect | undefined;
 }
 
 export class AuthorizationServer {
@@ -165,6 +186,7 @@ export class AuthorizationServer {
   metadata(): Record<string, unknown> {
     const { origin } = this.#options;
     const authMethods = ["none", "client_secret_post", "client_secret_basic"];
+    const autoConnect = this.#options.autoConnect !== undefined;
     return {
       issuer: this.issuer,
       authorization_endpoint: `${origin}${OAUTH_ROUTES.authorize}`,
@@ -173,11 +195,16 @@ export class AuthorizationServer {
       revocation_endpoint: `${origin}${OAUTH_ROUTES.revoke}`,
       response_types_supported: ["code"],
       response_modes_supported: ["query"],
-      grant_types_supported: ["authorization_code", "refresh_token"],
+      grant_types_supported: [
+        "authorization_code",
+        "refresh_token",
+        ...(autoConnect ? [JWT_BEARER_GRANT] : []),
+      ],
+      ...(autoConnect ? { authorization_grant_profiles_supported: [ID_JAG_PROFILE] } : {}),
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: authMethods,
       revocation_endpoint_auth_methods_supported: authMethods,
-      scopes_supported: [OAUTH_SCOPE],
+      scopes_supported: [OAUTH_SCOPE, ...(autoConnect ? [AUTO_CONNECT_SETUP_SCOPE] : [])],
       client_id_metadata_document_supported: true,
       authorization_response_iss_parameter_supported: true,
     };
@@ -241,6 +268,14 @@ export class AuthorizationServer {
   }
 
   /**
+   * The address a resource an identity assertion is exchanged for names, as the contract
+   * compares it: one trailing slash, the case of the host and a default port make no difference.
+   */
+  #targetOf(resource: string): Address | undefined {
+    return this.#addressOf(resource.endsWith("/") ? resource.slice(0, -1) : resource);
+  }
+
+  /**
    * Looks at an authorization request and answers where the browser goes next: to the consent
    * page with the request sealed, or to the consent page with what is wrong. It never answers
    * with the client's redirect URI: anyone can register a client, so a request that is merely
@@ -285,12 +320,26 @@ export class AuthorizationServer {
     if (address === undefined) {
       return refused("invalid_target");
     }
+    // Express setup's scope is asked for alone, by the one client that may, with the redirect
+    // URI it documents, both in full; any other scope a request names is `read`, as always.
+    const scopes = (query.scope ?? "").split(" ").filter((scope) => scope.length > 0);
+    const setup = scopes.includes(AUTO_CONNECT_SETUP_SCOPE);
+    if (
+      setup &&
+      (scopes.some((scope) => scope !== AUTO_CONNECT_SETUP_SCOPE) ||
+        this.#options.autoConnect === undefined ||
+        client.clientId !== AUTO_CONNECT_SETUP_CLIENT.clientId ||
+        query.redirect_uri !== AUTO_CONNECT_SETUP_CLIENT.redirectUri)
+    ) {
+      return refused("invalid_scope");
+    }
     const request: AuthorizationRequest = {
       clientId: client.clientId,
       redirectUri,
       ...(state === undefined ? {} : { state }),
       codeChallenge: query.code_challenge,
       address: formatAddress(address),
+      ...(setup ? { scope: AUTO_CONNECT_SETUP_SCOPE } : {}),
     };
     const sealed = sealJson(
       secrets,
@@ -337,7 +386,7 @@ export class AuthorizationServer {
         loopback: isLocalRedirect(request.redirectUri),
       },
       address,
-      scope: [OAUTH_SCOPE],
+      scope: [request.scope ?? OAUTH_SCOPE],
     };
   }
 
@@ -362,7 +411,7 @@ export class AuthorizationServer {
       userId: user.id,
       redirectUri: request.redirectUri,
       codeChallenge: request.codeChallenge,
-      scope: OAUTH_SCOPE,
+      scope: request.scope ?? OAUTH_SCOPE,
       resource: `${origin}${request.address}`,
       address: request.address,
       expiresAt: new Date(clock.now().getTime() + CODE_TTL_MS),
@@ -458,16 +507,31 @@ export class AuthorizationServer {
   async token(
     form: Readonly<Record<string, string | undefined>>,
     authorization: string | undefined,
+    open?: OpenRepository,
   ): Promise<Record<string, unknown>> {
-    const { database, clock, logger } = this.#options;
+    const { database, clock, logger, autoConnect } = this.#options;
     const grantType = form.grant_type;
-    if (grantType !== "authorization_code" && grantType !== "refresh_token") {
+    const assertion =
+      grantType === JWT_BEARER_GRANT && autoConnect !== undefined && open !== undefined;
+    if (grantType !== "authorization_code" && grantType !== "refresh_token" && !assertion) {
       throw new OAuthProtocolError(
         "unsupported_grant_type",
-        "grant_type must be authorization_code or refresh_token.",
+        autoConnect === undefined
+          ? "grant_type must be authorization_code or refresh_token."
+          : `grant_type must be authorization_code, refresh_token or ${JWT_BEARER_GRANT}.`,
       );
     }
     const client = await this.#authenticate(form, authorization);
+
+    if (assertion) {
+      return autoConnect.exchange({
+        form,
+        client,
+        audience: this.issuer,
+        targetOf: (resource) => this.#targetOf(resource),
+        open,
+      });
+    }
 
     if (grantType === "refresh_token") {
       if (form.refresh_token === undefined) {
@@ -515,6 +579,13 @@ export class AuthorizationServer {
           "resource is not the address the code was issued for.",
         );
       }
+    }
+    if (granted.scope === AUTO_CONNECT_SETUP_SCOPE) {
+      // Express setup ends in a token for the setup endpoint alone, and for its client alone.
+      if (autoConnect === undefined || client.clientId !== AUTO_CONNECT_SETUP_CLIENT.clientId) {
+        throw invalid();
+      }
+      return autoConnect.issueSetup({ userId: granted.userId, client, address: granted.address });
     }
     const pair = this.#newPair();
     await createOAuthGrant(
@@ -564,7 +635,11 @@ export class AuthorizationServer {
     }
     const now = clock.now();
     const access = await findOAuthAccess(database, hashToken(token), now);
-    if (access === undefined || access.address !== formatAddress(address)) {
+    if (
+      access === undefined ||
+      access.address !== formatAddress(address) ||
+      access.scope !== OAUTH_SCOPE
+    ) {
       return invalid;
     }
     if (
@@ -575,6 +650,6 @@ export class AuthorizationServer {
         logger.warn({ err: error }, "a grant could not be noted as used");
       });
     }
-    return { status: "valid", user: access.user };
+    return { status: "valid", user: access.user, onlyRepo: access.autoConnectRepoId };
   }
 }

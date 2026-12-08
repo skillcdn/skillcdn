@@ -1,6 +1,7 @@
 import type { Clock } from "@skillcdn/core";
 import {
   type Database,
+  deleteExpiredAutoConnect,
   deleteExpiredConnectRequests,
   deleteExpiredOAuth,
   deleteExpiredRepoTokens,
@@ -53,6 +54,7 @@ export class Janitor {
         const oauth = await deleteExpiredOAuth(this.#database, now);
         const repoTokens = await deleteExpiredRepoTokens(this.#database, now);
         const connects = await deleteExpiredConnectRequests(this.#database, now);
+        const autoConnect = await deleteExpiredAutoConnect(this.#database, now);
         const permissions = await deleteStaleRepoPermissions(this.#database, stale);
         const missing = await deleteStaleMissingRepos(this.#database, stale);
         const missingRefs = await deleteStaleMissingRefs(this.#database, stale);
@@ -65,6 +67,8 @@ export class Janitor {
           ...oauth,
           repoTokens,
           connects,
+          setups: autoConnect.setups,
+          assertions: autoConnect.assertions,
           permissions,
           missing,
           missingRefs,

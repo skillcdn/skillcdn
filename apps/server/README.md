@@ -73,13 +73,17 @@ src/
                  repo-tokens.ts (the tokens people make for agents with nobody to sign in,
                  ADR-0040), connections.ts (a command connecting with a code a person approves,
                  ADR-0059), pack-tokens.ts (the tokens an operator makes for the packs of the
-                 deployment's own directory, ADR-0088), and oauth/: the authorization server, its clients (registered, or a metadata
-                 document fetched from the public internet only) and the rules for redirect URIs
+                 deployment's own directory, ADR-0088), auto-connect.ts (what a person lets an
+                 organization's members read through apps, as them, ADR-0153), and oauth/: the
+                 authorization server, its clients (registered, or a metadata document fetched from
+                 the public internet only), the rules for redirect URIs and the identity assertions
+                 an issuer's keys verify (identity-assertions.ts)
   events/        what the git host says happened, applied to what is remembered (ADR-0038): refs
                  and names made due, answers forgotten, the index of a repository the app was taken
                  off removed
-  janitor.ts     removes what time has ended: sessions, tokens, and answers of the git host that
-                 nothing believes any more
+  janitor.ts     removes what time has ended: sessions, tokens, express setup's tokens, the
+                 assertions remembered against replay, and answers of the git host that nothing
+                 believes any more
   owners/        the page of an account (ADR-0037): the host's public listing, kept for a while,
                  with the indexed repositories that hold skills first
   http/          Hono app: /healthz, /readyz, the route that turns a URL into a mount, the REST API,

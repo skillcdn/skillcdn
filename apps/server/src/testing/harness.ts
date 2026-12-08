@@ -116,6 +116,8 @@ export interface HarnessOptions {
   readonly refreshTokenTtlMs?: number;
   /** What fetching a client's metadata document answers; left out, there is none anywhere. */
   readonly fetchClientDocument?: DocumentFetcher;
+  /** What fetching an issuer's discovery document or key set answers; left out, there is none. */
+  readonly fetchIssuerDocument?: DocumentFetcher;
   /** How many clients nobody has used may be stored; the built-in bound when left out. */
   readonly maxUnusedClients?: number;
   /** Where the embedding of indexed commits is queued; left out, nowhere. */
@@ -218,6 +220,11 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
       fetch: options.fetch ?? (async () => new Response(null, { status: 404 })),
       fetchClientDocument:
         options.fetchClientDocument ??
+        (async () => {
+          throw new Error("no such document");
+        }),
+      fetchIssuerDocument:
+        options.fetchIssuerDocument ??
         (async () => {
           throw new Error("no such document");
         }),

@@ -36,12 +36,14 @@ import type { Hono } from "hono";
 import { LeftAlone, pauseDirectoryOnRateLimit, pauseOnRateLimit } from "../adapters/host-pause.js";
 import { createEmbedderOf, createRerankerOf, vectorKeyOf } from "../adapters/meaning.js";
 import { systemClock } from "../adapters/system-clock.js";
+import { AutoConnect } from "../auth/auto-connect.js";
 import { Connections } from "../auth/connections.js";
 import { UserCredentials } from "../auth/credentials.js";
 import { LOGIN_HOST, Login } from "../auth/login.js";
 import { AuthorizationServer } from "../auth/oauth/authorization-server.js";
 import { OAuthClients } from "../auth/oauth/clients.js";
 import { type DocumentFetcher, fetchPublicDocument } from "../auth/oauth/document-fetch.js";
+import { IssuerKeys } from "../auth/oauth/identity-assertions.js";
 import { PackTokens } from "../auth/pack-tokens.js";
 import { Permissions } from "../auth/permissions.js";
 import { RepoTokens } from "../auth/repo-tokens.js";
@@ -103,6 +105,11 @@ export interface ApiPorts {
    * hand in one that never leaves the process.
    */
   readonly fetchClientDocument?: DocumentFetcher | undefined;
+  /**
+   * How an issuer's discovery document and key set are fetched (ADR-0153); as a client's
+   * metadata document is when left out. Tests hand in one that never leaves the process.
+   */
+  readonly fetchIssuerDocument?: DocumentFetcher | undefined;
   readonly clock: Clock;
   readonly entitlements: Entitlements;
   readonly usage: UsageSink;
@@ -314,6 +321,18 @@ export function createApi(
     });
     permissions = repoPermissions;
     const tokens = new RepoTokens({ database, clock, logger });
+    const autoConnect = new AutoConnect({
+      database,
+      clock,
+      logger,
+      keys: new IssuerKeys({
+        fetchDocument: ports.fetchIssuerDocument ?? fetchPublicDocument,
+        clock,
+        logger,
+      }),
+      origin,
+      accessTokenTtlMs: config.auth.accessTokenTtlMs,
+    });
     auth = {
       origin,
       sessions,
@@ -321,6 +340,7 @@ export function createApi(
       clients,
       tokens,
       connections: new Connections({ database, clock, logger, tokens, origin }),
+      autoConnect,
       hostLogin: ports.login,
       clock,
       administers: (user, coordinates) => repoPermissions.administers(user, coordinates),
@@ -345,6 +365,7 @@ export function createApi(
         origin,
         accessTokenTtlMs: config.auth.accessTokenTtlMs,
         refreshTokenTtlMs: config.auth.refreshTokenTtlMs,
+        autoConnect,
       }),
     };
   }
