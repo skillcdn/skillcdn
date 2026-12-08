@@ -1,5 +1,16 @@
 # @skillcdn/serve
 
+## 0.6.7
+
+### Patch Changes
+
+- [`cb76f85`](https://github.com/skillcdn/skillcdn/commit/cb76f85f3d9ae45135caca307fd4670207246a88) Thanks [@samo-lucid](https://github.com/samo-lucid)! - Every answer of the REST routes that `registerAddressRoutes` puts on an app carries `x-content-type-options: nosniff`, so that a browser reads it as the type it says and as nothing else: a table sent as CSV by `rows` with `format=csv` is never taken for a script. `skillcdn serve` sends it too. The answers themselves do not change.
+
+- [`5db89a1`](https://github.com/skillcdn/skillcdn/commit/5db89a193bc150638af18fdc99568368b3ad0519) Thanks [@samo-lucid](https://github.com/samo-lucid)! - `skillcdn serve` answers only requests addressed to it on the machine, to `localhost`, an IP address or the host given with `--host`, and none sent by a web page of another origin: such a request is refused with `403` at every route, the MCP endpoint and the listing included, and the REST routes no longer send CORS headers, so that other web pages open in a browser can no longer read what it serves. Commands, agents and MCP clients send no origin and are answered as before. In `@skillcdn/serve`, `createLocalApp` does the same and takes the `host` it listens on, and `registerAddressRoutes` takes `cors: false` to send no CORS headers; left out, it lets a page of any origin read, as before.
+- Updated dependencies [[`562bdec`](https://github.com/skillcdn/skillcdn/commit/562bdec79e1137225376fe00b4224b5396ee466b), [`f2740c4`](https://github.com/skillcdn/skillcdn/commit/f2740c4b62613cb3de1c60341475e7217f94b5a8), [`25d002d`](https://github.com/skillcdn/skillcdn/commit/25d002d7577b72907d0a3ada5eb4e48be503f3df), [`b489f1d`](https://github.com/skillcdn/skillcdn/commit/b489f1d8ee5dcbb99087cc1e281da37a1aac9312), [`ba8584e`](https://github.com/skillcdn/skillcdn/commit/ba8584ec2c210b2999d0f6d8b9088b1751cba6b3), [`268bfe2`](https://github.com/skillcdn/skillcdn/commit/268bfe2250d9291696b052db1dd616a55d2292b5), [`b974341`](https://github.com/skillcdn/skillcdn/commit/b9743416c5818ff5433fbdf555cd025be4a98649), [`3a0e9a5`](https://github.com/skillcdn/skillcdn/commit/3a0e9a5d2b06435881607e6efc17484345400811), [`d97b6e1`](https://github.com/skillcdn/skillcdn/commit/d97b6e149cbedd866896d0f013792cdfd2b866ea), [`8ab6c18`](https://github.com/skillcdn/skillcdn/commit/8ab6c1869f57b8b330546642bc40d633cf4a0df8), [`dbf0586`](https://github.com/skillcdn/skillcdn/commit/dbf058626c355ce5625d0f8fd0e267dd4040044d), [`e7b5738`](https://github.com/skillcdn/skillcdn/commit/e7b5738c99d443ed99aed9753bf0b53e53048ad5), [`66d0ad5`](https://github.com/skillcdn/skillcdn/commit/66d0ad5340d29e3d4ce3d2ad281fbbfa5b15652e), [`d95b192`](https://github.com/skillcdn/skillcdn/commit/d95b192a73efd624c131102094e2c1ace4bda7e6)]:
+  - @skillcdn/core@0.6.7
+  - @skillcdn/reader@0.6.7
+
 ## 0.6.6
 
 ### Patch Changes
