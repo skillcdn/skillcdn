@@ -1009,3 +1009,36 @@ describe("the address a directory served from a machine answers at", () => {
     }
   });
 });
+
+describe("the type of an answer of the address routes", () => {
+  it("is the one it says, a table sent as CSV included: every answer says nosniff", async () => {
+    const { mount } = await pack({
+      "docs/codes.md": "# Codes\n\n| Code | Meaning |\n|---|---|\n| A | <b>open</b> |\n",
+    });
+    const deployment = new Hono();
+    registerAddressRoutes(deployment, {
+      reader: options().reader,
+      logger: options().logger,
+      mountAt: async () => mount,
+      mountBody: localMountBody,
+    });
+    const at = "http://localhost/api/v1";
+    const csv = `${at}/rows/local/packs/acme?path=docs%2Fcodes.md&format=csv`;
+    for (const app of [deployment, appOf(mount)]) {
+      for (const url of [
+        csv,
+        `${at}/rows/local/packs/acme?path=docs%2Fcodes.md`,
+        `${at}/mounts/local/packs/acme`,
+        `${at}/files/local/packs/acme?path=docs%2Fnothing.md`,
+        `${at}/browse/local/packs/acme?limit=0`,
+      ]) {
+        const answer = await app.request(url);
+        expect(answer.headers.get("x-content-type-options")).toBe("nosniff");
+      }
+      // The cells are sent as they are written.
+      const sent = await app.request(csv);
+      expect(sent.headers.get("content-type")).toBe("text/csv; charset=utf-8");
+      expect(await sent.text()).toContain("<b>open</b>");
+    }
+  });
+});

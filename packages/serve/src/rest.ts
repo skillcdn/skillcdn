@@ -263,12 +263,14 @@ export function registerAddressRoutes<E extends Env, M extends ServedMount>(
   }
   // Nothing of the API is cached, unless a route said how long its answer may be kept: the
   // search across packs does, on a deployment that keeps its answers (ADR-0075), and a ready
-  // answer of a public address pinned to a commit does (`keep`, above).
+  // answer of a public address pinned to a commit does (`keep`, above). An answer is read as the
+  // type it says and as nothing else: what a repository wrote, a table sent as CSV, never runs.
   app.use("/api/*", async (c, next) => {
     await next();
     if (!c.res.headers.has("cache-control")) {
       c.header("cache-control", "no-store");
     }
+    c.header("x-content-type-options", "nosniff");
   });
 
   app.get(`${REST_ROUTES.mounts}/*`, async (c) => {
