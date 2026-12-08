@@ -100,6 +100,8 @@ export interface HarnessOptions {
   readonly stats?: UsageStats;
   /** What fetching a picture (a social preview's, an icon) answers; left out, nothing is found. */
   readonly fetch?: (input: string, init: RequestInit) => Promise<Response>;
+  /** How many social previews are drawn at once; the deployment's default when left out. */
+  readonly socialConcurrency?: number;
   /** The git host's side of signing in. Given, people can sign in; left out, nobody can. */
   readonly login?: FixtureLogin;
   /** What reads the git host's deliveries. Given, the harness receives the host's events. */
@@ -150,10 +152,13 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
         options.packsRoot === undefined
           ? undefined
           : { root: options.packsRoot, access: options.packsAccess ?? "public" },
+      web: {
+        ...(options.login === undefined ? {} : { publicUrl: origin }),
+        socialConcurrency: options.socialConcurrency,
+      },
       ...(options.login === undefined
         ? {}
         : {
-            web: { publicUrl: origin },
             auth: {
               secret: "a secret for tests, long enough to be one",
               sessionTtlMs: 30 * 86_400_000,

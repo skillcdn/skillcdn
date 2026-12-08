@@ -199,6 +199,16 @@ describe("loadConfig", () => {
     }
   });
 
+  it("draws a few social previews at once unless told otherwise (ADR-0157)", () => {
+    expect(loadConfig({ DATABASE_URL }, noFiles).web.socialConcurrency).toBe(2);
+    expect(
+      loadConfig({ DATABASE_URL, SOCIAL_CARD_CONCURRENCY: "6" }, noFiles).web.socialConcurrency,
+    ).toBe(6);
+    for (const value of ["0", "65", "two"]) {
+      expect(problemsOf({ DATABASE_URL, SOCIAL_CARD_CONCURRENCY: value }).problems).toHaveLength(1);
+    }
+  });
+
   it("serves packs from a directory of its own only when one is named", () => {
     expect(loadConfig({ DATABASE_URL }, noFiles).packs).toBeUndefined();
     expect(loadConfig({ DATABASE_URL, PACKS_DIR: "/srv/packs" }, noFiles).packs).toEqual({

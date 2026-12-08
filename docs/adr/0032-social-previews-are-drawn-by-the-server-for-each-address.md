@@ -1,6 +1,6 @@
 # ADR-0032: The social preview of an address is drawn by the server
 
-- Status: Accepted
+- Status: Accepted; [ADR-0157](0157-a-social-preview-is-drawn-of-what-an-address-names-once-for-what-it-shows-and-a-few-at-a-time.md) says of what a card is drawn, what names it and how many are drawn at once
 - Date: 2026-09-27
 - Extends [ADR-0011](0011-address-pages-rendered-on-the-server.md) (the page of an address is rendered on the server) and [ADR-0031](0031-a-picture-for-a-repository-comes-from-its-manifest-or-the-operator.md) (the owner's picture stands beside the name).
 

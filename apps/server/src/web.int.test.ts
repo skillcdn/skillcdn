@@ -1,5 +1,5 @@
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { HUB_DEFAULTS } from "./config/config.js";
 import { loadWebBundle, type WebBundle } from "./http/web.js";
 import { createFixtureHost, fixtureCommits } from "./testing/fixture-host.js";
@@ -375,6 +375,70 @@ describe("a server with a web build", () => {
     expect((await h.request(`/social${address}?skill=skills/none/SKILL.md`)).status).toBe(404);
     expect((await h.request("/social/gh/acme/no-such-repo")).status).toBe(404);
     expect((await h.request("/social/not%20an%20address")).status).toBe(404);
+  });
+
+  it("draws the card of a folder once the index says it holds something, and a card once for what it shows", async () => {
+    const host = createFixtureHost("web-social-paths");
+    const release = host.holdTrees();
+    const h = createHarness(testDatabase, { web, host });
+    const address = `/gh/acme/multi-skill@${fixtureCommits("web-social-paths").main}`;
+
+    // While the commit is read, the index cannot say what a folder holds: no card of one. The
+    // repository's card is drawn, and drawn once, whatever skill a link names.
+    const card = await h.request(`/social${address}?lang=en`);
+    expect(card.status).toBe(200);
+    expect((await h.request(`/social${address}/skills?lang=en`)).status).toBe(404);
+    for (const skill of ["skills/one/SKILL.md", "skills/two/SKILL.md"]) {
+      const named = await h.request(`/social${address}?lang=en&skill=${skill}`);
+      expect(named.status).toBe(200);
+      expect(named.headers.get("etag")).toBe(card.headers.get("etag"));
+    }
+    release();
+    await h.snapshots.idle();
+
+    // Read: a folder that holds something has its card, under however the address was written;
+    // a folder the commit does not have is nothing.
+    const folder = await h.request(`/social${address}/skills?lang=en`);
+    expect(folder.status).toBe(200);
+    expect((await h.request(`/social${address}:skills?lang=en`)).headers.get("etag")).toBe(
+      folder.headers.get("etag"),
+    );
+    expect((await h.request(`/social${address}/no/such/folder?lang=en`)).status).toBe(404);
+    expect((await h.request(`/social${address}/skills/none?lang=en`)).status).toBe(404);
+  });
+
+  it("draws only so many cards at once, and asks the rest to come back", async () => {
+    const host = createFixtureHost("web-social-busy");
+    let answer: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const asked: string[] = [];
+    const h = createHarness(testDatabase, {
+      web,
+      host,
+      socialConcurrency: 1,
+      // The owner's picture is fetched when the card is drawn: held, it keeps the draw going.
+      fetch: async (url) => {
+        asked.push(url);
+        await held;
+        return new Response(null, { status: 404 });
+      },
+    });
+    const address = `/gh/acme/multi-skill@${fixtureCommits("web-social-busy").main}`;
+    await h.request(`/api/v1/mounts${address}`);
+    await h.snapshots.idle();
+
+    const drawing = h.request(`/social${address}?lang=ko`);
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    const refused = await h.request(`/social${address}?lang=en`);
+    expect(refused.status).toBe(503);
+    expect(refused.headers.get("retry-after")).toBe("2");
+    expect(refused.headers.get("cache-control")).toBe("no-store");
+    expect(await refused.json()).toMatchObject({ error: { code: "social.busy" } });
+    answer();
+    expect((await drawing).status).toBe(200);
+    expect((await h.request(`/social${address}?lang=en`)).status).toBe(200);
   });
 
   it("draws the social preview of a page of the documentation, with nothing to fetch for it", async () => {

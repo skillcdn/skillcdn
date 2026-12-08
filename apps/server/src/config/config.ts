@@ -112,6 +112,9 @@ const cidrList = z
     return networks;
   });
 
+/** How many social previews one process draws at once with nothing configured (ADR-0157). */
+export const SOCIAL_CARD_CONCURRENCY = 2;
+
 /**
  * The search across packs as it runs with nothing configured: on, bounded in time, its answers
  * kept five minutes, eight searches at once per process, and no results page in the sitemap.
@@ -214,6 +217,7 @@ const environmentSchema = z.object({
     .min(MIN_SECRET_LENGTH, `must be at least ${MIN_SECRET_LENGTH} characters`)
     .optional(),
   WEB_ROOT: z.string().min(1).optional(),
+  SOCIAL_CARD_CONCURRENCY: integer(SOCIAL_CARD_CONCURRENCY, 1, 64),
   PACKS_DIR: z.string().min(1).optional(),
   PACKS_ACCESS: z.enum(["public", "token"]).default("public"),
   PUBLIC_URL: z
@@ -475,6 +479,8 @@ export interface Config {
     readonly publicUrl: string | undefined;
     /** Tags written into the head of every page, for search consoles and analytics. */
     readonly tags: WebTags;
+    /** How many social previews one process draws at once; past that one is refused for now. */
+    readonly socialConcurrency: number;
   };
   readonly admin: {
     /** The bearer token of the admin API. Unset, the admin API does not exist. */
@@ -860,6 +866,7 @@ export function loadConfig(
         landingSections: env.LANDING_SECTIONS,
         consoleUrl: env.CONSOLE_URL,
       },
+      socialConcurrency: env.SOCIAL_CARD_CONCURRENCY,
     },
     admin: { token: env.ADMIN_TOKEN },
     openaiAppsChallenge: env.OPENAI_APPS_CHALLENGE,

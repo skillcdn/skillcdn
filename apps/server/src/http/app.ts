@@ -41,6 +41,7 @@ import {
   SEARCH_PAGE_PATH,
   SEARCH_QUERY_PARAM,
   SOCIAL_ROUTE,
+  type SocialCard,
   searchPagePath,
   searchTermOfPath,
   skillOutcome,
@@ -83,7 +84,12 @@ import type { Showcase } from "../operator/showcase.js";
 import { OwnerNotFoundError, type OwnerService } from "../owners/owner-service.js";
 import { SearchBusyError } from "../search/cache.js";
 import { answeredInFull, type HubSearch } from "../search/hub.js";
-import type { SocialCards } from "../social/cards.js";
+import {
+  type DrawnCard,
+  namesSomething,
+  SocialCardBusyError,
+  type SocialCards,
+} from "../social/cards.js";
 import { type PictureFetcher, rasterImageType } from "../social/pictures.js";
 import { UsageReads } from "../stats/usage-reads.js";
 import { SERVER_NAME } from "../version.js";
@@ -819,12 +825,42 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
   // The social preview of an address (ADR-0032): the picture a link to its page unfurls with,
   // drawn from the words the build writes for the page, with a skill's when one is asked for.
   // Asking for it resolves the address and starts indexing it, as the page does; what the index
-  // cannot say yet is left off the card, which is drawn again once it can.
+  // cannot say yet is left off the card, which is drawn again once it can. A card is drawn once
+  // for what it shows, and only so many at once (ADR-0157).
   const socialQuery = z.object({
     skill: z.string().min(1).max(MAX_REPO_PATH_LENGTH).optional(),
   });
   const social = dependencies.social;
   if (web !== undefined && social !== undefined) {
+    /** The card as a PNG, or the refusal to draw it now, which no cache keeps. */
+    const cardResponse = async (
+      c: Context<AppEnv>,
+      request: WebRequest,
+      drawn: { readonly card: SocialCard; readonly forced: boolean },
+      from: string,
+    ): Promise<Response> => {
+      let picture: DrawnCard;
+      try {
+        picture = await social.picture(drawn.card, from);
+      } catch (error) {
+        if (!(error instanceof SocialCardBusyError)) {
+          throw error;
+        }
+        c.header("cache-control", "no-store");
+        c.header("retry-after", String(error.retryAfterSeconds));
+        return c.json(errorBody(error.code, error.message), 503);
+      }
+      const response = bytesResponse(request, {
+        bytes: picture.bytes,
+        contentType: "image/png",
+        etag: picture.etag,
+        cacheControl: "public, max-age=3600",
+      });
+      if (!drawn.forced) {
+        response.headers.set("vary", "accept-language");
+      }
+      return response;
+    };
     // The social preview of a page of the documentation (ADR-0049): drawn from the words the
     // build writes for the page, with the site's symbol where an owner's picture would be. The
     // text of the pages is the build's, so a card changes only with the build.
@@ -840,17 +876,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
         if (drawn === undefined) {
           return c.notFound();
         }
-        const key = ["docs", drawn.language, slug].join("\n");
-        const response = bytesResponse(request, {
-          bytes: await social.picture(key, drawn.card),
-          contentType: "image/png",
-          etag: `"${createHash("sha1").update(key).digest("hex")}"`,
-          cacheControl: "public, max-age=3600",
-        });
-        if (!drawn.forced) {
-          response.headers.set("vary", "accept-language");
-        }
-        return response;
+        return cardResponse(c, request, drawn, "");
       });
     }
     app.on(["GET", "HEAD"], `${SOCIAL_ROUTE}/*`, async (c) => {
@@ -877,6 +903,9 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       }
       try {
         const body = mountBody(mount, await reader.overview(mount, REST_MOUNT_LIST_LIMIT));
+        if (!namesSomething(body)) {
+          return c.notFound();
+        }
         let skill: RestSkill | undefined;
         if (query.data.skill !== undefined) {
           const outcome = skillOutcome(
@@ -894,26 +923,9 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
         if (drawn === undefined) {
           return c.notFound();
         }
-        // Everything the card is made from names it: a change to any of it is another card. The
-        // commit is the one it was drawn from, which is the one before while the newest is not
-        // read (ADR-0068), not the one the ref names.
-        const key = [
-          drawn.language,
-          body.address,
-          body.commit,
-          query.data.skill ?? "",
-          body.index.status,
-        ].join("\n");
-        const response = bytesResponse(request, {
-          bytes: await social.picture(key, drawn.card),
-          contentType: "image/png",
-          etag: `"${createHash("sha1").update(key).digest("hex")}"`,
-          cacheControl: "public, max-age=3600",
-        });
-        if (!drawn.forced) {
-          response.headers.set("vary", "accept-language");
-        }
-        return response;
+        // What the card shows names it, with the commit it was drawn from, which is the one
+        // before while the newest is not read (ADR-0068), not the one the ref names.
+        return await cardResponse(c, request, drawn, body.commit);
       } catch (error) {
         if (error instanceof ReaderInputError) {
           return c.notFound();

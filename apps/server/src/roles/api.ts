@@ -138,7 +138,7 @@ export interface ApiPorts {
 export type ApiConfig = Pick<Config, "mounts" | "indexing"> & {
   /** The release the deployment was built as; left out, that of a build that was told none. */
   readonly version?: string | undefined;
-  readonly web?: { readonly publicUrl?: string | undefined };
+  readonly web?: Partial<Pick<Config["web"], "publicUrl" | "socialConcurrency">>;
   /** The search across every pack (ADR-0070); left out, on with its defaults. */
   readonly hub?: Config["hub"] | undefined;
   /** The directory of packs served at `local` addresses (ADR-0071); left out, there is none. */
@@ -420,7 +420,13 @@ export function createApi(
   const social =
     ports.web === undefined
       ? undefined
-      : new SocialCards({ pictures, clock, logger, fonts: ports.web.fonts });
+      : new SocialCards({
+          pictures,
+          clock,
+          logger,
+          fonts: ports.web.fonts,
+          concurrency: config.web?.socialConcurrency,
+        });
 
   // The bytes of a file of a pack of the deployment's own directory are sent from the directory
   // (ADR-0077); a repository of a git host has them at the host.

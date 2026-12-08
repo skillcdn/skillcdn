@@ -364,5 +364,7 @@ export async function drawSocialCard(
   drawPills(ctx, card, rowY);
   drawBrand(ctx, WIDTH - MARGIN, rowY + 24, BRAND_HEIGHT);
 
-  return new Uint8Array(canvas.toBuffer("image/png"));
+  // Encoded on a thread of the pool, so that the requests the process serves meanwhile do not
+  // wait for the compression of the picture.
+  return new Uint8Array(await canvas.encode("png"));
 }
