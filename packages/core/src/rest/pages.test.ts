@@ -38,6 +38,17 @@ describe("a search term", () => {
     expect(searchTermOfPath("/search/card%20%20news")).toBe("card  news");
   });
 
+  it("is cut at its limit between whole characters, so that its page always has a path", () => {
+    const emoji = String.fromCodePoint(0x1f600);
+    // The limit falls between the two halves of the last character, which is left out whole.
+    const over = `${"a".repeat(MAX_SEARCH_TERM_LENGTH - 1)}${emoji}`;
+    expect(normalizeSearchTerm(over)).toBe("a".repeat(MAX_SEARCH_TERM_LENGTH - 1));
+    expect(searchTermOfPath(searchPagePath(over))).toBe(normalizeSearchTerm(over));
+    const within = `${"a".repeat(MAX_SEARCH_TERM_LENGTH - 2)}${emoji}`;
+    expect(normalizeSearchTerm(within)).toBe(within);
+    expect(searchTermOfPath(searchPagePath(within))).toBe(within);
+  });
+
   it("is no term where the path is something else or cannot be decoded", () => {
     expect(searchTermOfPath("/searching")).toBeUndefined();
     expect(searchTermOfPath("/search/")).toBeUndefined();

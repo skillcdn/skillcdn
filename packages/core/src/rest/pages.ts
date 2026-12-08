@@ -2,6 +2,8 @@
 // the packs is answered as a page (ADR-0075), and which sections of the front page an operator
 // may leave out. The words of every page stay in the web build; this is only what is shared.
 
+import { cutWhole } from "../text-safety.js";
+
 /**
  * Where the pages answer a search across the packs of the deployment: `/search` is the page
  * with the box alone, and `/search/<term>` the results of one term, the term as its one segment.
@@ -12,21 +14,24 @@ export const SEARCH_PAGE_PATH = "/search";
 /** The query parameter a search box submits, which the server turns into the page of the term. */
 export const SEARCH_QUERY_PARAM = "q";
 
-/** The longest term a results page is made for; what is longer is cut to it. */
+/**
+ * The longest term a results page is made for, in UTF-16 code units; what is longer is cut to
+ * it, or a unit shorter where the limit would part the two halves of a character.
+ */
 export const MAX_SEARCH_TERM_LENGTH = 120;
 
 /**
  * A term as every spelling of it is written: trimmed, its runs of whitespace one space, control
- * characters out, cut to the limit. Empty for nothing to search. Case is kept: the search reads
- * words without it, and the page shows the term as it was typed.
+ * characters out, cut to the limit between two whole characters, so that its path can always be
+ * written. Empty for nothing to search. Case is kept: the search reads words without it, and the
+ * page shows the term as it was typed.
  */
 export function normalizeSearchTerm(text: string): string {
-  return text
+  const flat = text
     .replace(/\p{Cc}/gu, " ")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, MAX_SEARCH_TERM_LENGTH)
     .trim();
+  return cutWhole(flat, MAX_SEARCH_TERM_LENGTH).trim();
 }
 
 /** The path of the results page of a term, `/search/<term>`; the page of the box alone for none. */
