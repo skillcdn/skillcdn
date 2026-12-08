@@ -72,14 +72,21 @@ export async function findRepoByAlias(
 }
 
 /**
- * Records what the host just said about `alias`: the account and the repository are keyed by the
- * host's immutable ids, and the alias is pointed at that repository, wherever it pointed before.
+ * Records what the host said about `alias` when it was asked at `askedAt`: the account and the
+ * repository are keyed by the host's immutable ids, and the alias is pointed at that repository,
+ * wherever it pointed before. Answers with the repository as it is written down after.
+ *
+ * That a repository is public is written only where nothing written down about it was asked
+ * later: an answer asked before the repository was made private, which arrives after that was
+ * written, is the older of the two and changes nothing. That it is not public is written however
+ * old the answer, as is a close (`markRepositoryNotPublic`): a repository wrongly written down as
+ * not public is asked about again, and one wrongly written down as public is served.
  */
 export async function saveRepository(
   database: Database,
   alias: RepoAlias,
   repository: HostRepository,
-  now: Date,
+  askedAt: Date,
 ): Promise<RepoRecord> {
   return drizzleOf(database).transaction(async (tx) => {
     const [account] = await tx
@@ -89,17 +96,19 @@ export async function saveRepository(
         hostAccountId: repository.owner.hostAccountId,
         login: repository.owner.login,
         kind: repository.owner.kind,
-        updatedAt: now,
+        updatedAt: askedAt,
       })
       .onConflictDoUpdate({
         target: [accounts.host, accounts.hostAccountId],
-        set: { login: repository.owner.login, kind: repository.owner.kind, updatedAt: now },
+        set: { login: repository.owner.login, kind: repository.owner.kind, updatedAt: askedAt },
       })
       .returning({ id: accounts.id });
     if (account === undefined) {
       throw new Error("account upsert returned no row");
     }
 
+    // `updated_at` is when the newest answer written down was asked.
+    const older = sql`excluded.visibility = 'public' and ${repos.updatedAt} > excluded.updated_at`;
     const [repo] = await tx
       .insert(repos)
       .values({
@@ -110,7 +119,7 @@ export async function saveRepository(
         defaultBranch: repository.defaultBranch,
         description: repository.description ?? null,
         visibility: repository.visibility,
-        updatedAt: now,
+        updatedAt: askedAt,
       })
       .onConflictDoUpdate({
         target: [repos.host, repos.hostRepoId],
@@ -120,11 +129,11 @@ export async function saveRepository(
           name: repository.name,
           defaultBranch: repository.defaultBranch,
           description: repository.description ?? null,
-          visibility: repository.visibility,
-          updatedAt: now,
+          visibility: sql`case when ${older} then ${repos.visibility} else excluded.visibility end`,
+          updatedAt: sql`greatest(${repos.updatedAt}, excluded.updated_at)`,
         },
       })
-      .returning({ id: repos.id });
+      .returning({ id: repos.id, visibility: repos.visibility });
     if (repo === undefined) {
       throw new Error("repository upsert returned no row");
     }
@@ -136,14 +145,19 @@ export async function saveRepository(
         owner: alias.owner,
         name: alias.repo,
         repoId: repo.id,
-        checkedAt: now,
+        checkedAt: askedAt,
       })
       .onConflictDoUpdate({
         target: [repoAliases.host, repoAliases.owner, repoAliases.name],
-        set: { repoId: repo.id, checkedAt: now },
+        set: { repoId: repo.id, checkedAt: askedAt },
       });
 
-    return { id: repo.id, accountId: account.id, host: alias.host, repository };
+    return {
+      id: repo.id,
+      accountId: account.id,
+      host: alias.host,
+      repository: { ...repository, visibility: repo.visibility },
+    };
   });
 }
 

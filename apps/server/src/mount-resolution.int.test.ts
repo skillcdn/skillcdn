@@ -258,6 +258,61 @@ describe("a public repository while the git host cannot be asked", () => {
   });
 });
 
+describe("an answer of the git host that lands after a newer word", () => {
+  it("does not write a repository down as public again once it was closed meanwhile", async () => {
+    let now = Date.now();
+    const fixture = createFixtureHost("resolution-late-answer");
+    let holding = false;
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let noteAsked = (): void => {};
+    const asked = new Promise<void>((resolve) => {
+      noteAsked = resolve;
+    });
+    const host: GitHost = {
+      ...fixture,
+      async getRepository(coordinates) {
+        // What the host says is what it said when it was asked, however late it arrives.
+        const answer = await fixture.getRepository(coordinates);
+        if (holding) {
+          noteAsked();
+          await held;
+        }
+        return answer;
+      },
+    };
+    const mounts = mountService(host, { clock: { now: () => new Date(now) } });
+    const name = { host: "gh", owner: "acme", repo: "with-manifest" } as const;
+    const address = addressOf("/gh/acme/with-manifest");
+    await mounts.resolve(address);
+
+    // Its time is up, and nobody in particular asks: the host says public, and the answer is
+    // on its way when the repository is closed, as an event of the host closes it.
+    now += 61_000;
+    holding = true;
+    const late = mounts.resolve(address);
+    await asked;
+    now += 1_000;
+    const known = await findRepoByAlias(testDatabase.database, name);
+    if (known === undefined) {
+      throw new Error("the repository was not written down");
+    }
+    await markRepositoryNotPublic(
+      testDatabase.database,
+      { accountId: known.accountId, repoId: known.id },
+      new Date(now),
+    );
+    release();
+
+    // The answer was asked before the word that closed it, and is the older of the two.
+    await expect(late).rejects.toMatchObject({ reason: "repo_not_found" });
+    const after = await findRepoByAlias(testDatabase.database, name);
+    expect(after?.repository.visibility).not.toBe("public");
+  });
+});
+
 describe("where a ref points", () => {
   it("is asked with the credential each mount reads with, and one never answers the other", async () => {
     const fixture = createFixtureHost("resolution-ref-credential");

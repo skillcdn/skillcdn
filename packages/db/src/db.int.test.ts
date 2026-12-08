@@ -48,6 +48,7 @@ import {
   listShowcaseEntries,
   listShowcaseOrganizations,
   listSkillFiles,
+  markRepositoryNotPublic,
   migrateDatabase,
   purgeRepository,
   purgeRepositoryIndex,
@@ -269,6 +270,40 @@ describe("repositories", () => {
 
     await deleteRepoAlias(database, alias);
     expect(await findRepoByAlias(database, alias)).toBeUndefined();
+  });
+
+  it("keeps that a repository is not public from an answer asked before it was said", async () => {
+    const alias = { host: "gh" as const, owner: "acme", repo: "interleaved" };
+    const repository = hostRepository();
+    const visibility = async () => (await findRepoByAlias(database, alias))?.repository.visibility;
+    await saveRepository(database, alias, repository, T0);
+
+    // Asked at 2 minutes, the host says private, and that is written first. An answer asked at
+    // 1 minute, while the repository was still public, lands after it: it is the older of the
+    // two, and is answered with what is written down.
+    await saveRepository(database, alias, { ...repository, visibility: "private" }, minutes(2));
+    const late = await saveRepository(database, alias, repository, minutes(1));
+    expect(late.repository.visibility).toBe("private");
+    expect(await visibility()).toBe("private");
+
+    // The same when the newer word closed it: what the host stopped showing to everyone.
+    await saveRepository(database, alias, repository, minutes(3));
+    expect(await visibility()).toBe("public");
+    const repo = await findRepoByAlias(database, alias);
+    await markRepositoryNotPublic(
+      database,
+      { accountId: repo?.accountId ?? "", repoId: repo?.id ?? "" },
+      minutes(5),
+    );
+    await saveRepository(database, alias, repository, minutes(4));
+    expect(await visibility()).not.toBe("public");
+
+    // An answer asked after the newer word stands. And that it is not public stands whenever it
+    // was asked: an answer that closes is never held back for its age.
+    await saveRepository(database, alias, repository, minutes(6));
+    expect(await visibility()).toBe("public");
+    await saveRepository(database, alias, { ...repository, visibility: "private" }, minutes(5));
+    expect(await visibility()).toBe("private");
   });
 
   it("caches refs per repository and account", async () => {

@@ -327,8 +327,9 @@ export class MountService {
       return known;
     }
     try {
+      const asked = clock.now();
       const repository = await gitHost.getRepository(coordinates);
-      return await saveRepository(database, coordinates, repository, clock.now());
+      return await saveRepository(database, coordinates, repository, asked);
     } catch (error) {
       if (!(error instanceof GitHostError)) {
         throw error;
@@ -694,9 +695,11 @@ export class MountService {
       }
     }
     try {
+      const asked = clock.now();
       const repository = await gitHost.getRepository(coordinates);
-      const saved = await saveRepository(database, coordinates, repository, clock.now());
-      if (isAnonymouslyReadable(repository)) {
+      // As it is written down: an answer asked before the repository was closed stays closed.
+      const saved = await saveRepository(database, coordinates, repository, asked);
+      if (isAnonymouslyReadable(saved.repository)) {
         return saved;
       }
       // Seen by a credential that sees more than the public does. It stays as invisible as any
@@ -777,11 +780,12 @@ export class MountService {
       return known;
     }
     try {
+      const asked = clock.now();
       const repository = await gitHost.getRepository({
         ...coordinates,
         credential: "installation",
       });
-      const saved = await saveRepository(database, coordinates, repository, clock.now());
+      const saved = await saveRepository(database, coordinates, repository, asked);
       // The name has to mean to the app what it means to the person: a rename in between is a
       // repository nobody was asked about.
       const allowed = repository.hostRepoId === visible;
