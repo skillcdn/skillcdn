@@ -1,0 +1,60 @@
+# Connect an organization with auto-connect
+
+Auto-connect lets the members of an organization read a private repository through an AI app without each of them signing in here, and without each of them holding an account at the git host. The app presents an identity assertion, which an issuer your organization controls signs for the member who is asking, and the deployment answers with a token that reads the repository as you, the person who set it up. This page is for that person, the administrator; the contract is in [permissions](../specs/permissions.md#auto-connect).
+
+## Before you start
+
+- **A deployment where people sign in.** The hosted service is one; a deployment of your own is one once it is configured for signing in ([self-hosting](../../deploy/README.md)).
+- **A repository that is not public and that you can open here.** Sign in with the account of the git host that sees it. A public repository needs none of this: anyone reads it.
+- **An AI app that offers auto-connect** for your organization, and the rights to set it up there.
+- **Know what you allow.** Every member the issuer vouches for reads the repository through apps with your access, and the deployment asks the git host as you on every request. When you lose access to the repository, so does everyone reading through you. Nobody else here sees your setup, and nobody can change it but you.
+
+## Set it up from the app
+
+Where the app's auto-connect setup offers to connect with one approval (express setup):
+
+1. Add the repository's address to the app as a connector of the organization: `https://<deployment>/gh/<owner>/<repo>`, as the repository's page shows it.
+2. In the app's auto-connect setup, choose to connect. A consent page of the deployment opens: sign in, if you are not, with the account that can open the repository.
+3. Read what the page says and allow it. The issuer the app sends becomes the one issuer your auto-connect for the repository trusts, auto-connect is turned on, and the app is given its tenant ID.
+4. Test the connection in the app.
+
+Running the setup again with another issuer replaces the issuer it trusts. To trust several, add the others on your account pages.
+
+## Set it up on your account pages
+
+1. Open your account, then **Auto-connect**. Choose the repository and make an auto-connect for it. It is made turned off.
+2. Add the issuer URL the app or your identity provider gives you, exactly as it is given, path included: an `https` URL. The deployment reads the issuer's discovery document at once, so a URL with a typing error is refused while you are there.
+3. Where the app or the identity provider has a field for a tenant ID, copy the tenant ID shown there.
+4. Turn it on.
+5. Test the connection in the app.
+
+## What members get, and how it ends
+
+- **Members read through the app**, at the address the app connects to, with your access. A token lasts as long as the deployment's access tokens do, an hour unless its operator says otherwise, and the app gets the next one by itself.
+- **One issuer, one repository, one person.** An issuer is trusted at most once per repository: when another person already set up auto-connect for the same repository with the same issuer, the issuer is refused as in use. The same issuer may be trusted for several of your repositories; the app then tells them apart by the tenant ID, or by the address it connects to.
+- **It ends at once** when you turn it off, remove the issuer or remove the auto-connect, and when the git host no longer lets you open the repository, from the next request. A member the issuer stops vouching for keeps reading until their token ends.
+
+When the app's connection test fails, it shows what the deployment answered:
+
+| The answer | What to do |
+|---|---|
+| `invalid_grant`: *The assertion is not valid here.* | The issuer the app sends is not one an auto-connect here trusts exactly, or several of your repositories trust it and the assertion names none of them with its tenant ID or the address, or the issuer's keys could not be read. Compare the issuer URL character by character, and set the tenant ID. |
+| `invalid_grant`: *Auto-connect is turned off for this repository.* | Turn it on, on your account pages. |
+| `invalid_grant` naming `aud` or `client_id` | The identity provider's connection to the deployment names another authorization server or another client: see [an identity provider's issuer](#an-identity-providers-issuer). |
+| `invalid_target` | The connector's address is not an address of the repository the auto-connect is for. |
+| `access_denied` | The person who set up auto-connect can no longer open the repository at the git host. They regain access, or someone who can open it sets it up. |
+
+## Assertions the app issues
+
+The app signs the assertion itself, under an issuer URL of your organization in the app: `https://identity.anthropic.com/issuers/<issuer-id>`. Your organization needs no single sign-on and no identity provider for it.
+
+- **Express setup** takes such an issuer, and no other.
+- **On your account pages**, copy the issuer URL that the app's auto-connect setup shows, and enter the tenant ID in its tenant ID field.
+
+## An identity provider's issuer
+
+Your identity provider signs the assertion under its own issuer URL, for a member who signed in to the app through your organization's single sign-on.
+
+- **In the identity provider**, set up the app's access to the deployment with this deployment's authorization server as the audience, `https://<deployment>/oauth`, and the client the app presents to it. For an app that identifies itself with a client metadata document, the client ID is that document's URL: `https://claude.ai/oauth/mcp-oauth-client-metadata` for the app this page describes. Where the identity provider has a field for a tenant ID, enter the tenant ID from your account pages.
+- **On your account pages**, add the identity provider's issuer URL, exactly as the provider publishes it. Its discovery document must be at `<issuer>/.well-known/openid-configuration` and name that issuer exactly.
+- **Express setup** does not take an identity provider's issuer: add it on your account pages.
