@@ -601,6 +601,45 @@ describe("an assertion from an issuer a grant trusts", () => {
     });
   });
 
+  it("verifies the signature before it looks for a grant, so that each costs the same", async () => {
+    const asked: string[] = [];
+    const h = harness({
+      fetchIssuerDocument: (url) => {
+        asked.push(url.href);
+        return fetchIssuerDocument(url);
+      },
+    });
+    const issuer = await newIssuer("idp");
+    const maker = newcomer(h.login);
+    await allow(h, maker, issuer);
+    const before = asked.length;
+    // A tenant id of no grant, and a resource of a repository no grant is for: the keys are
+    // read and the signature verified, as for the grant itself.
+    expect(await refusalOf(h, await assertion(issuer, { aud_tenant: randomUUID() }))).toEqual(
+      NOT_HERE,
+    );
+    expect(asked).toHaveLength(before + 2);
+    expect(
+      await refusalOf(h, await assertion(issuer), { resource: `${h.origin}${PUBLIC}` }),
+    ).toEqual(NOT_HERE);
+    // A signature by another key, for the grant's own tenant id, is the same refusal.
+    const forger = await newIssuer("idp");
+    const [grant] = (await listOf(h, await h.signIn(maker))).items;
+    expect(
+      await refusalOf(
+        h,
+        await assertion(
+          { ...forger, url: issuer.url, kid: issuer.kid },
+          { aud_tenant: grant?.tenant },
+        ),
+      ),
+    ).toEqual(NOT_HERE);
+    // An issuer no grant trusts is refused before anything of it is read.
+    const stranger = await newIssuer("idp");
+    expect(await refusalOf(h, await assertion(stranger))).toEqual(NOT_HERE);
+    expect(asked.filter((url) => url.startsWith(stranger.url))).toEqual([]);
+  });
+
   it("refuses an aud_tenant that names a grant which does not trust the issuer", async () => {
     const h = harness();
     const issuer = await newIssuer();

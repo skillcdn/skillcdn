@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addAutoConnectIssuer,
   autoConnectIssuerStanding,
+  autoConnectIssuerTrusted,
   autoConnectSetupStanding,
   createAutoConnectGrant,
   createAutoConnectSetup,
@@ -350,6 +351,20 @@ describe("auto-connect grants", () => {
     );
     expect(outcome.status).toBe("set");
     expect(outcome.status === "set" && outcome.grant.issuers[0]?.tenant).toBeUndefined();
+  });
+
+  it("say whether any grant trusts an issuer, exactly as written, on or off", async () => {
+    const issuer = `https://identity.example/issuers/any-${unique()}`;
+    expect(await autoConnectIssuerTrusted(database, issuer)).toBe(false);
+    const made = await grantOf([issuer]);
+    await setAutoConnectEnabled(database, {
+      userId: made.maker.id,
+      grantId: made.grant.id,
+      enabled: false,
+      now: T0,
+    });
+    expect(await autoConnectIssuerTrusted(database, issuer)).toBe(true);
+    expect(await autoConnectIssuerTrusted(database, `${issuer}/`)).toBe(false);
   });
 
   it("are found by the issuer an assertion names, its tenant, and its repository", async () => {

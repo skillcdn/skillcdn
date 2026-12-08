@@ -11,6 +11,7 @@ import {
   type AutoConnectGrantRecord,
   addAutoConnectIssuer,
   autoConnectIssuerStanding,
+  autoConnectIssuerTrusted,
   autoConnectSetupStanding,
   createAutoConnectGrant,
   createAutoConnectSetup,
@@ -273,10 +274,41 @@ export class AutoConnect {
     // The address the request names, when it names one of this deployment's.
     const requested = form.resource === undefined ? undefined : targetOf(form.resource);
 
+    // Before any key is fetched, only whether a grant trusts the issuer at all: which grant the
+    // assertion is for is looked for once its signature is verified, so that the work done until
+    // then is the same whichever grant, or none, it names.
+    if (!(await autoConnectIssuerTrusted(database, claimed.issuer))) {
+      logger.info(
+        { client: client.id, issuer: claimed.issuer },
+        "an assertion's issuer is trusted by no grant",
+      );
+      throw unverified();
+    }
+    const now = clock.now();
+    let verified: Awaited<ReturnType<typeof verifyAssertion>>;
+    try {
+      verified = await verifyAssertion(assertion, keys, {
+        issuer: claimed.issuer,
+        audience: input.audience,
+        clientId: client.clientId,
+        now,
+      });
+    } catch (error) {
+      if (error instanceof AssertionError) {
+        logger.info(
+          { client: client.id, issuer: claimed.issuer, reason: error.message },
+          "an assertion was refused",
+        );
+        throw error.verified ? refused(error.message) : unverified();
+      }
+      throw error;
+    }
+
     // The one grant the assertion is for: by its tenant id, else by the repository of the
-    // resource, else the one that trusts its issuer. Two found tell one from several.
+    // resource, else the one that trusts its issuer. Two found tell one from several, and none
+    // and several are refused in the words of an assertion that is not valid here.
     const candidates = await findAutoConnectCandidates(database, {
-      issuer: claimed.issuer,
+      issuer: verified.issuer,
       tenant: claimed.tenant,
       address:
         claimed.tenant === undefined && requested !== undefined
@@ -287,30 +319,10 @@ export class AutoConnect {
     const [grant] = candidates;
     if (grant === undefined || candidates.length > 1) {
       logger.info(
-        { client: client.id, issuer: claimed.issuer, grants: candidates.length },
+        { client: client.id, issuer: verified.issuer, grants: candidates.length },
         "an assertion was for no one grant",
       );
       throw unverified();
-    }
-
-    const now = clock.now();
-    let verified: Awaited<ReturnType<typeof verifyAssertion>>;
-    try {
-      verified = await verifyAssertion(assertion, keys, {
-        issuer: grant.issuer,
-        audience: input.audience,
-        clientId: client.clientId,
-        now,
-      });
-    } catch (error) {
-      if (error instanceof AssertionError) {
-        logger.info(
-          { client: client.id, grant: grant.grantId, reason: error.message },
-          "an assertion was refused",
-        );
-        throw error.verified ? refused(error.message) : unverified();
-      }
-      throw error;
     }
     // The tenant of the issuer: the one it is trusted for, or none, as an issuer several
     // tenants share would let every one of them in. The app's issuers are one organization each.

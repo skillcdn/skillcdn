@@ -366,9 +366,9 @@ export interface UnverifiedAssertion {
 }
 
 /**
- * Reads whose an assertion says it is, to find the grant it is for and with it whether its issuer
- * is trusted at all, before any key is fetched. `undefined` for anything that is not a JWT with a
- * string `iss`, and a string `aud_tenant` when there is one.
+ * Reads whose an assertion says it is: its issuer, to ask whether a grant trusts it at all before
+ * any key is fetched, and the tenant id that finds its grant once it is verified. `undefined` for
+ * anything that is not a JWT with a string `iss`, and a string `aud_tenant` when there is one.
  */
 export function readUnverified(assertion: string): UnverifiedAssertion | undefined {
   if (assertion.length === 0 || assertion.length > MAX_ASSERTION_LENGTH) {
@@ -403,7 +403,7 @@ export interface VerifiedAssertion {
 }
 
 export interface AssertionExpectations {
-  /** The issuer the grant trusts: the assertion's `iss` must be it exactly. */
+  /** An issuer a grant trusts: the assertion's `iss` must be it exactly. */
   readonly issuer: string;
   /** This server's issuer, exactly as its metadata publishes it. */
   readonly audience: string;
@@ -461,7 +461,7 @@ export async function verifyAssertion(
   expected: AssertionExpectations,
 ): Promise<VerifiedAssertion> {
   const unverified = readUnverified(assertion);
-  // 1. The issuer, exactly as the grant trusts it, before any key is fetched.
+  // 1. The issuer, exactly as a grant trusts it, before any key is fetched.
   if (unverified === undefined || unverified.issuer !== expected.issuer) {
     throw new AssertionError("The assertion's issuer is not trusted here.", false);
   }

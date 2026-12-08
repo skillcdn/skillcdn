@@ -543,6 +543,23 @@ export async function setUpAutoConnect(
   }
 }
 
+/**
+ * Whether any grant trusts an issuer, exactly as written, on or off: all that is asked of an
+ * assertion before its signature is verified, so that the work done until then is the same
+ * whichever grant it names.
+ */
+export async function autoConnectIssuerTrusted(
+  database: Database,
+  issuer: string,
+): Promise<boolean> {
+  const [row] = await drizzleOf(database)
+    .select({ id: autoConnectIssuers.id })
+    .from(autoConnectIssuers)
+    .where(eq(autoConnectIssuers.issuer, issuer))
+    .limit(1);
+  return row !== undefined;
+}
+
 /** A grant an assertion may be for: one that trusts its issuer. */
 export interface AutoConnectCandidate {
   readonly grantId: string;
