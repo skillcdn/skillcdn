@@ -2,6 +2,7 @@ import type { Clock, GitHostEvent, GitHostKey, HostEventScope } from "@skillcdn/
 import {
   announceRepoRefs,
   type Database,
+  deleteMissingRefs,
   deleteRepoPermissionsOf,
   deleteUserCredentials,
   expireRepoAliases,
@@ -55,6 +56,8 @@ export class HostEvents {
           return 0;
         }
         await expireRepoRefs(database, repo, this.#due(this.#options.refTtlMs));
+        // A name that was no branch or tag a moment ago may be one now (ADR-0155).
+        await deleteMissingRefs(database, repo);
         // Where a worker indexes ahead of requests, this is where it looks next (ADR-0085). The
         // note says that the host announced a push, and nothing about where a ref points.
         await announceRepoRefs(database, repo, clock.now());
@@ -71,6 +74,7 @@ export class HostEvents {
         }
         await expireRepoAliases(database, repo, this.#due(this.#options.repoTtlMs));
         await expireRepoRefs(database, repo, this.#due(this.#options.refTtlMs));
+        await deleteMissingRefs(database, repo);
         await deleteRepoPermissionsOf(database, [repo.repoId]);
         if (event.closed === "gone") {
           await purgeRepositoryIndex(database, repo.repoId);

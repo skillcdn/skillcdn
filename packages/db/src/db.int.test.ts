@@ -20,13 +20,16 @@ import {
   countLexemes,
   createBlobStore,
   type Database,
+  deleteMissingRefs,
   deleteRepoAlias,
+  deleteStaleMissingRefs,
   deleteStaleMissingRepos,
   ensureSnapshot,
   expireRepoAliases,
   expireRepoRefs,
   failSnapshot,
   findCachedRef,
+  findMissingRef,
   findMissingRepo,
   findRepoByAlias,
   findRepoByHostId,
@@ -67,6 +70,7 @@ import {
   renewSnapshotLease,
   type SnapshotScope,
   saveCachedRef,
+  saveMissingRef,
   saveMissingRepo,
   saveRepository,
   searchEntries,
@@ -325,6 +329,42 @@ describe("repositories", () => {
     });
     const otherAccount = { ...scope, accountId: "00000000-0000-7000-8000-000000000000" };
     expect(await findCachedRef(database, otherAccount, "")).toBeUndefined();
+  });
+
+  it("notes refs that are nothing per repository and account, and forgets them (ADR-0155)", async () => {
+    const repo = await saveRepository(
+      database,
+      { host: "gh", owner: "acme", repo: "missing-refs" },
+      hostRepository(),
+      T0,
+    );
+    const scope = { accountId: repo.accountId, repoId: repo.id };
+    const pinned = `commit:${"d".repeat(40)}`;
+    expect(await findMissingRef(database, scope, "gone")).toBeUndefined();
+    await saveMissingRef(database, scope, "gone", T0);
+    await saveMissingRef(database, scope, "gone", minutes(2));
+    await saveMissingRef(database, scope, "other", minutes(1));
+    await saveMissingRef(database, scope, pinned, minutes(1));
+    expect(await findMissingRef(database, scope, "gone")).toEqual(minutes(2));
+    const otherAccount = { ...scope, accountId: "00000000-0000-7000-8000-000000000000" };
+    expect(await findMissingRef(database, otherAccount, "gone")).toBeUndefined();
+
+    // One, once the host answered for it after all; then every one, as a push ends them.
+    await deleteMissingRefs(database, scope, "gone");
+    expect(await findMissingRef(database, scope, "gone")).toBeUndefined();
+    expect(await findMissingRef(database, scope, "other")).toEqual(minutes(1));
+    await deleteMissingRefs(database, otherAccount);
+    expect(await findMissingRef(database, scope, "other")).toEqual(minutes(1));
+    await deleteMissingRefs(database, scope);
+    expect(await findMissingRef(database, scope, "other")).toBeUndefined();
+    expect(await findMissingRef(database, scope, pinned)).toBeUndefined();
+
+    // What nothing believes any more is removed.
+    await saveMissingRef(database, scope, "old", T0);
+    await saveMissingRef(database, scope, "new", minutes(5));
+    expect(await deleteStaleMissingRefs(database, minutes(1))).toBeGreaterThanOrEqual(1);
+    expect(await findMissingRef(database, scope, "old")).toBeUndefined();
+    expect(await findMissingRef(database, scope, "new")).toEqual(minutes(5));
   });
 
   it("remembers the commit a ref moves away from when that commit has an index (ADR-0068)", async () => {

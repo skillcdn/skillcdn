@@ -1,7 +1,15 @@
 import type { AddressHost, HostRepository } from "@skillcdn/core";
 import { and, desc, eq, gt, lt, notLike, sql } from "drizzle-orm";
 import { type Database, drizzleOf } from "../client.js";
-import { accounts, missingRepos, repoAliases, repoRefs, repos, snapshots } from "../schema.js";
+import {
+  accounts,
+  missingRefs,
+  missingRepos,
+  repoAliases,
+  repoRefs,
+  repos,
+  snapshots,
+} from "../schema.js";
 
 export interface RepoRecord {
   readonly id: string;
@@ -504,6 +512,75 @@ export async function deleteCachedRef(
     )
     .returning({ id: repoRefs.id });
   return rows.length > 0;
+}
+
+/**
+ * When the git host last said that a ref name, or a pinned commit under its key, is nothing of
+ * the repository's own (ADR-0155), if it did and the note is still kept. How long that is
+ * believed is the caller's rule.
+ */
+export async function findMissingRef(
+  database: Database,
+  scope: RepoScope,
+  ref: string,
+): Promise<Date | undefined> {
+  const [row] = await drizzleOf(database)
+    .select({ checkedAt: missingRefs.checkedAt })
+    .from(missingRefs)
+    .where(
+      and(
+        eq(missingRefs.accountId, scope.accountId),
+        eq(missingRefs.repoId, scope.repoId),
+        eq(missingRefs.ref, ref),
+      ),
+    )
+    .limit(1);
+  return row?.checkedAt;
+}
+
+/** Notes that the host, asked at `checkedAt`, said the ref is nothing of the repository's own. */
+export async function saveMissingRef(
+  database: Database,
+  scope: RepoScope,
+  ref: string,
+  checkedAt: Date,
+): Promise<void> {
+  await drizzleOf(database)
+    .insert(missingRefs)
+    .values({ accountId: scope.accountId, repoId: scope.repoId, ref, checkedAt })
+    .onConflictDoUpdate({
+      target: [missingRefs.repoId, missingRefs.ref],
+      set: { checkedAt, accountId: sql`excluded.account_id` },
+    });
+}
+
+/**
+ * Forgets that a ref is nothing: one ref, once the host has answered for it after all, or every
+ * ref of the repository when `ref` is left out, as when the host announces that its refs moved.
+ */
+export async function deleteMissingRefs(
+  database: Database,
+  scope: RepoScope,
+  ref?: string,
+): Promise<void> {
+  await drizzleOf(database)
+    .delete(missingRefs)
+    .where(
+      and(
+        eq(missingRefs.accountId, scope.accountId),
+        eq(missingRefs.repoId, scope.repoId),
+        ref === undefined ? undefined : eq(missingRefs.ref, ref),
+      ),
+    );
+}
+
+/** Removes the notes of refs that are nothing made before `before`, which nothing believes any more. */
+export async function deleteStaleMissingRefs(database: Database, before: Date): Promise<number> {
+  const rows = await drizzleOf(database)
+    .delete(missingRefs)
+    .where(lt(missingRefs.checkedAt, before))
+    .returning({ id: missingRefs.id });
+  return rows.length;
 }
 
 /**

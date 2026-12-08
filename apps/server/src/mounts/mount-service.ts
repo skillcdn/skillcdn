@@ -22,8 +22,10 @@ import {
 import {
   type Database,
   deleteCachedRef,
+  deleteMissingRefs,
   deleteRepoAlias,
   findCachedRef,
+  findMissingRef,
   findMissingRepo,
   findRepoByAlias,
   getRepo,
@@ -32,6 +34,7 @@ import {
   type RepoAliasRecord,
   type RepoRecord,
   saveCachedRef,
+  saveMissingRef,
   saveMissingRepo,
   saveRepository,
   type UserRecord,
@@ -840,10 +843,23 @@ export class MountService {
         previous: previousOf(cached.previousCommitSha),
       };
     }
+    // What the host said a moment ago is nothing of the repository's own, in this process or
+    // another: the same answer, without asking the host again, for as long as a ref is believed
+    // or until the host announces that the refs moved (ADR-0155). Anyone can ask for any name.
+    const missedAt =
+      cached === undefined ? await findMissingRef(database, scope, refKey) : undefined;
+    const since = missedAt === undefined ? undefined : this.#ageOf(missedAt);
+    if (since !== undefined && since < refTtlMs) {
+      throw refNotFound(address);
+    }
+    const asked = clock.now();
     try {
       const commit = await gitHost.resolveRef(coordinates, address.ref);
       const now = clock.now();
       const saved = await saveCachedRef(database, scope, refKey, commit, now);
+      if (missedAt !== undefined) {
+        await deleteMissingRefs(database, scope, refKey);
+      }
       return {
         commit,
         trustedUntil: trustedUntil(now),
@@ -859,6 +875,7 @@ export class MountService {
         if (cached !== undefined && !pinned) {
           await deleteCachedRef(database, scope, refKey);
         }
+        await saveMissingRef(database, scope, refKey, asked);
         throw refNotFound(address);
       }
       if (cached !== undefined && age !== undefined && age < refTtlMs + staleGraceMs) {

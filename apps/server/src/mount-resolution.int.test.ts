@@ -15,6 +15,7 @@ import {
 } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { HostEvents } from "./events/host-events.js";
 import {
   MountService,
   type MountServiceOptions,
@@ -363,5 +364,54 @@ describe("where a ref points", () => {
     expect((await theirs).coordinates.credential).toBe("installation");
     expect((await anyones).coordinates.credential).toBeUndefined();
     expect(refAsked).toEqual(["installation", undefined]);
+  });
+});
+
+describe("a ref or a commit that is nothing", () => {
+  it("is nothing again without asking the host, in any process, for as long as a ref is believed", async () => {
+    let now = Date.now();
+    const host = createFixtureHost("resolution-ref-missing");
+    const clock = { now: () => new Date(now) };
+    const mounts = mountService(host, { clock });
+    const elsewhere = mountService(host, { clock });
+    const branch = addressOf("/gh/acme/document-pack@no-such-branch");
+    const commit = addressOf(`/gh/acme/document-pack@${"e".repeat(40)}`);
+    for (const address of [branch, commit]) {
+      await expect(mounts.resolve(address)).rejects.toMatchObject({ reason: "ref_not_found" });
+    }
+
+    // Asked again here and in another process: the same answer, and the host is not asked.
+    const asked = host.calls.resolveRef;
+    for (const service of [mounts, elsewhere]) {
+      for (const address of [branch, commit]) {
+        await expect(service.resolve(address)).rejects.toMatchObject({ reason: "ref_not_found" });
+      }
+    }
+    expect(host.calls.resolveRef).toBe(asked);
+
+    // Once a ref's time is up, the host is asked again.
+    now += 61_000;
+    await expect(mounts.resolve(branch)).rejects.toMatchObject({ reason: "ref_not_found" });
+    expect(host.calls.resolveRef).toBe(asked + 1);
+  });
+
+  it("is asked about again as soon as the host announces that the refs moved", async () => {
+    const host = createFixtureHost("resolution-ref-announced");
+    const mounts = mountService(host);
+    const branch = addressOf("/gh/acme/specification-pack@no-such-branch");
+    await expect(mounts.resolve(branch)).rejects.toMatchObject({ reason: "ref_not_found" });
+    const events = new HostEvents({
+      database: testDatabase.database,
+      clock: { now: () => new Date() },
+      host: "gh",
+      repoTtlMs: 60_000,
+      refTtlMs: 60_000,
+    });
+    await events.apply({ kind: "refs_changed", hostRepoId: fixtureRepoId("specification-pack") });
+
+    // A push may have made the branch: the next request asks.
+    const asked = host.calls.resolveRef;
+    await expect(mounts.resolve(branch)).rejects.toMatchObject({ reason: "ref_not_found" });
+    expect(host.calls.resolveRef).toBe(asked + 1);
   });
 });

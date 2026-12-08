@@ -5,6 +5,7 @@ import {
   deleteExpiredOAuth,
   deleteExpiredRepoTokens,
   deleteExpiredSessions,
+  deleteStaleMissingRefs,
   deleteStaleMissingRepos,
   deleteStaleRepoPermissions,
   deleteUnusedOAuthClients,
@@ -15,7 +16,7 @@ import type { Logger } from "./logger.js";
 const UNUSED_CLIENT_MS = 7 * 24 * 60 * 60_000;
 /**
  * An answer of the git host this old is trusted by nothing, whatever the configured lifetime:
- * what a person may see, and that a name was nothing to the public.
+ * what a person may see, that a name was nothing to the public, and that a ref was nothing.
  */
 const STALE_ANSWER_MS = 24 * 60 * 60_000;
 
@@ -54,6 +55,7 @@ export class Janitor {
         const connects = await deleteExpiredConnectRequests(this.#database, now);
         const permissions = await deleteStaleRepoPermissions(this.#database, stale);
         const missing = await deleteStaleMissingRepos(this.#database, stale);
+        const missingRefs = await deleteStaleMissingRefs(this.#database, stale);
         const clients = await deleteUnusedOAuthClients(
           this.#database,
           new Date(now.getTime() - UNUSED_CLIENT_MS),
@@ -65,6 +67,7 @@ export class Janitor {
           connects,
           permissions,
           missing,
+          missingRefs,
           clients,
         };
         if (Object.values(removed).some((count) => count > 0)) {

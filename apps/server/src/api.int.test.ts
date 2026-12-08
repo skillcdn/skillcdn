@@ -918,16 +918,19 @@ describe("addresses that cannot be served", () => {
       throw new Error("the repository was not saved");
     }
     const scope = { accountId: repo.accountId, repoId: repo.id };
-    await saveCachedRef(testDatabase.database, scope, foreign, foreign, new Date());
+    const remembered = "e".repeat(40);
+    await saveCachedRef(testDatabase.database, scope, remembered, remembered, new Date());
     const asked = host.calls.resolveRef;
-    expect((await request(`/api/v1/mounts/gh/acme/licensed@${foreign}`)).status).toBe(404);
+    expect((await request(`/api/v1/mounts/gh/acme/licensed@${remembered}`)).status).toBe(404);
     expect(host.calls.resolveRef).toBe(asked + 1);
     expect(await findCachedRef(testDatabase.database, scope, `commit:${own}`)).toMatchObject({
       commitSha: own,
     });
     expect(await findCachedRef(testDatabase.database, scope, own)).toBeUndefined();
-    // Confirmed once, a pinned commit is not asked about again.
+    // Confirmed once, a pinned commit is not asked about again; refused, it is not asked about
+    // again for as long as a ref is believed (ADR-0155).
     expect((await request(`/api/v1/mounts/gh/acme/licensed@${own}`)).status).toBe(200);
+    expect((await request(`/api/v1/mounts/gh/acme/licensed@${foreign}`)).status).toBe(404);
     expect(host.calls.resolveRef).toBe(asked + 1);
   });
 

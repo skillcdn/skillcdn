@@ -186,6 +186,33 @@ export const repoRefs = pgTable(
   (table) => [uniqueIndex("repo_refs_repo_ref_key").on(table.repoId, table.ref)],
 );
 
+/**
+ * A ref name, or a pinned commit under the key `repo_refs` gives it, that the git host said is
+ * nothing of the repository's own the last time it was asked (ADR-0155): kept so that every
+ * process stops asking the host about it for a while. How long is the caller's rule; the host
+ * announcing that the repository's refs moved ends it.
+ */
+export const missingRefs = pgTable(
+  "missing_refs",
+  {
+    id: id(),
+    accountId: uuid()
+      .notNull()
+      .references(() => accounts.id),
+    repoId: uuid()
+      .notNull()
+      .references(() => repos.id, { onDelete: "cascade" }),
+    ref: text().notNull(),
+    /** When the host was asked and answered nothing. */
+    checkedAt: instant().notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("missing_refs_repo_ref_key").on(table.repoId, table.ref),
+    index("missing_refs_checked_idx").on(table.checkedAt),
+  ],
+);
+
 /** The index of one commit of one repository, and how far building it has come. */
 export const snapshots = pgTable(
   "snapshots",
