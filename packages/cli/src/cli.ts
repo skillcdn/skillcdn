@@ -77,6 +77,7 @@ import {
   wroteLine,
 } from "./read.js";
 import { asPackError, openDeployment } from "./remote.js";
+import { shownAtTerminal } from "./terminal.js";
 import { createMemoryVectorCache, type VectorCache } from "./vectors.js";
 
 /** What the command reads and writes, handed in so that a test runs it without a process. */
@@ -84,6 +85,12 @@ export interface CliIo {
   readonly environment: Readonly<Record<string, string | undefined>>;
   readonly stdout: (text: string) => void;
   readonly stderr: (text: string) => void;
+  /**
+   * Which of the two outputs is a terminal: what is written to one has its control characters
+   * shown as a placeholder, and what goes through a pipe is written as it is. Neither when left
+   * out.
+   */
+  readonly terminal?: { readonly stdout: boolean; readonly stderr: boolean } | undefined;
   /** Where a relative directory is resolved from; the process's directory when left out. */
   readonly cwd?: string | undefined;
   /** How a deployment is reached; the platform's `fetch` when left out. */
@@ -1736,8 +1743,26 @@ async function searchCommand(args: readonly string[], io: CliIo): Promise<number
   return 0;
 }
 
+/**
+ * The outputs as the command writes to them: one that is a terminal shows the control
+ * characters of what is written as a placeholder, since much of it is a pack's text or a
+ * deployment's message, which a terminal would take as commands of its own.
+ */
+function writtenAt(io: CliIo): CliIo {
+  const { terminal, stdout, stderr } = io;
+  if (terminal === undefined || (!terminal.stdout && !terminal.stderr)) {
+    return io;
+  }
+  return {
+    ...io,
+    stdout: terminal.stdout ? (text) => stdout(shownAtTerminal(text)) : stdout,
+    stderr: terminal.stderr ? (text) => stderr(shownAtTerminal(text)) : stderr,
+  };
+}
+
 /** Runs the command with `args` (without the program name) and returns its exit code. */
-export async function runCli(args: readonly string[], io: CliIo): Promise<number> {
+export async function runCli(args: readonly string[], given: CliIo): Promise<number> {
+  const io = writtenAt(given);
   const [name, ...rest] = args;
   if (name === "--version" || name === "-v") {
     io.stdout(`${version()}\n`);

@@ -131,6 +131,9 @@ async function run(args: readonly string[], version: string | undefined): Promis
     stderr: (text) => {
       process.stderr.write(text);
     },
+    // A terminal is shown the control characters of what is written as a placeholder; a pipe
+    // gets every byte.
+    terminal: { stdout: process.stdout.isTTY === true, stderr: process.stderr.isTTY === true },
     cwd: process.cwd(),
     fetch: (input, init) => fetch(input, init),
     readStdin,
