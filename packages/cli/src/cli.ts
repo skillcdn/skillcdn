@@ -525,7 +525,8 @@ and its own, or as --as says when one directory is served. The directories are r
 their files change. Nothing in them is executed. Listens on ${DEFAULT_HOST} at port ${DEFAULT_PORT} unless
 --host and --port say otherwise; --port 0 takes any free port. Whoever reaches the port reads
 everything served, since nothing signs anyone in: keep it on this machine, or on a network of
-your own. Runs until stopped (Ctrl+C).
+your own. It answers requests addressed to localhost, to an IP address or to the --host name,
+and none that a web page of another origin sends. Runs until stopped (Ctrl+C).
 
 ${MEANING_NOTE}
 
