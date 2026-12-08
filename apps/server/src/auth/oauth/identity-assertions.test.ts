@@ -331,12 +331,15 @@ describe("verifying an assertion", () => {
     const keys = keysWith(documents({ keys: [es256.jwk] }).fetchDocument);
     await verifyAssertion(await sign(claims({ exp: SECONDS - 50 })), keys, expected);
     await verifyAssertion(await sign(claims({ iat: SECONDS + 50 })), keys, expected);
+    await verifyAssertion(await sign(claims({ nbf: SECONDS + 50 })), keys, expected);
     for (const [overrides, message] of [
       [{ exp: SECONDS - 61 }, /expired/],
       [{ exp: undefined }, /expired/],
       [{ exp: "soon" }, /expired/],
       [{ iat: SECONDS + 61 }, /future/],
       [{ iat: undefined }, /future/],
+      [{ nbf: SECONDS + 61 }, /not valid yet/],
+      [{ nbf: "now" }, /not valid yet/],
       [{ exp: SECONDS + 2 * 86_400 }, /too far/],
     ] as const) {
       const error = await refusal(verifyAssertion(await sign(claims(overrides)), keys, expected));

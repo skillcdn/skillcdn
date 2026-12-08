@@ -536,6 +536,13 @@ export async function verifyAssertion(
   if (typeof iat !== "number" || !Number.isFinite(iat) || iat * 1000 > now + CLOCK_SKEW_MS) {
     throw new AssertionError("The assertion was issued in the future.", true);
   }
+  const { nbf } = claims;
+  if (
+    nbf !== undefined &&
+    (typeof nbf !== "number" || !Number.isFinite(nbf) || nbf * 1000 > now + CLOCK_SKEW_MS)
+  ) {
+    throw new AssertionError("The assertion is not valid yet.", true);
+  }
   if (exp * 1000 - now > MAX_ASSERTION_LIFETIME_MS) {
     throw new AssertionError("The assertion ends too far ahead.", true);
   }
