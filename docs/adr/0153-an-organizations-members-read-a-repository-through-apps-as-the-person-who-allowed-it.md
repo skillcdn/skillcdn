@@ -22,7 +22,7 @@ The MCP extension for enterprise-managed authorization lets the app present an i
 
 ## Consequences
 
-- An organization reads a private repository through an app without its members signing in, and without an account at the git host for each, for as long as the person who allowed it administers it. When that person leaves the organization at the host, or stops administering the repository, everyone reading through their grant stops reading: no new token is issued from the next exchange, and the tokens issued already read through the cache of the host's answers, within its staleness bound.
+- An organization reads a private repository through an app without its members signing in, and without an account at the git host for each, for as long as the person who allowed it administers it. When that person stops administering the repository, no new token is issued from the next exchange, and the tokens issued already read as them until they end; when they leave the organization at the host, or can no longer open the repository at all, those tokens stop reading too, within the staleness bound of the host's answers.
 - The maker answers for everyone the issuer vouches for, with their own access: a grant is as broad as the issuer's population, and the guide says so. Who connected is not recorded beyond the grant's last use.
 - A member the issuer stops vouching for keeps a token until it ends; the access token's lifetime bounds that.
 - The table of assertions holds a row per exchange until the assertion ends, and the janitor removes it after.

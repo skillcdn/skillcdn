@@ -31,8 +31,10 @@ Running the setup again with another issuer replaces the issuer it trusts. To tr
 ## What members get, and how it ends
 
 - **Members read through the app**, at the address the app connects to, with your access. A token lasts as long as the deployment's access tokens do, an hour unless its operator says otherwise, and the app gets the next one by itself.
-- **One issuer, one repository, one person.** An issuer is trusted at most once per repository: when another person already set up auto-connect for the same repository with the same issuer, the issuer is refused as in use. The same issuer may be trusted for several of your repositories; the app then tells them apart by the tenant ID, or by the address it connects to.
-- **It ends at once** when you turn it off, remove the issuer or remove the auto-connect, and when the git host no longer lets you open the repository, from the next request. A member the issuer stops vouching for keeps reading until their token ends.
+- **One issuer, one repository, one person.** An issuer is trusted at most once per repository. A repository with several administrators can have an auto-connect from each of them, and whoever trusts an issuer first is the one its members read as: when another administrator of the same repository trusts it already, adding it is refused as in use (`409`), on your account pages and in express setup alike. They remove it from theirs for you to add it. The same issuer may be trusted for several of your repositories; the app then tells them apart by the tenant ID, or by the address it connects to.
+- **It ends at once** when you turn it off, remove the issuer or remove the auto-connect: the tokens issued through it stop reading at their next request.
+- **When you stop administering the repository** at the git host, no member is given a new token from then on, and the tokens issued already read until they end. **When you can no longer open it at all**, those tokens stop reading as well, within the time the deployment believes the git host's answer about who can see a repository: a minute, unless its operator set another (`PERMISSION_TTL_SECONDS`, [permissions](../specs/permissions.md#the-permission-check)).
+- **A member the issuer stops vouching for** keeps reading until their token ends.
 
 When the app's connection test fails, it shows what the deployment answered:
 
