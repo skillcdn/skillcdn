@@ -203,6 +203,9 @@ describe("classifyLicenseField", () => {
     ["FSL-1.0-Apache-2.0", "FSL-1.1"],
     ["MIT AND Commons-Clause", "MIT / Commons-Clause"],
     ["Ask Acme first", "Ask Acme first"],
+    ["In-house use only", "In-house use only"],
+    ["Per our agreement, no redistribution", "Per our agreement, no redistribution"],
+    ["Proprietary - terms in TERMS.md", "Proprietary - terms in TERMS.md"],
   ])("reads %s as restrictive %s", (value, name) => {
     expect(classifyLicenseField(at, value)).toEqual({ kind: "restrictive", name, source: at });
   });
@@ -216,6 +219,9 @@ describe("classifyLicenseField", () => {
       "LICENSE",
       "LICENSE.md",
       "license.txt",
+      "In LICENSE.md",
+      "per the LICENSE file",
+      "docs/terms.md",
     ]) {
       expect(classifyLicenseField(at, value), value).toBeUndefined();
     }

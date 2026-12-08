@@ -311,10 +311,13 @@ export function classifyLicenseField(path: RepoPath, value: string): LicenseFact
   const declared = value.trim();
   if (declared.length === 0) return undefined;
   const lower = declared.toLowerCase();
+  // A field that points at a file: `See LICENSE`, `In LICENSE.md`, `docs/terms.md`. `In-house use
+  // only` and `Proprietary - terms in TERMS.md` say something of their own.
   if (
-    /^(?:see|refer to|in|as in|per)\b/.test(lower) ||
+    /^(?:see|refer to)\b/.test(lower) ||
+    /^(?:in|as in|per)\s+(?:the\s+)?(?:(?:licen[cs]e|copying)\b|\S+\.(?:md|txt)$)/.test(lower) ||
     /^(?:licen[cs]e|copying)(?:\.(?:md|txt))?(?: file)?$/.test(lower) ||
-    /\.(?:md|txt)$/.test(lower)
+    /^\S+\.(?:md|txt)$/.test(lower)
   ) {
     return undefined;
   }
