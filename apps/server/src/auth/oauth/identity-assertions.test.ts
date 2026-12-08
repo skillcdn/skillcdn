@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { exportJWK, generateKeyPair, type JWK, type JWTPayload, SignJWT } from "jose";
 import { pino } from "pino";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -24,7 +25,7 @@ const NOW = new Date("2026-12-08T12:00:00Z");
 const SECONDS = Math.floor(NOW.getTime() / 1000);
 
 interface Signer {
-  readonly privateKey: Awaited<ReturnType<typeof generateKeyPair>>["privateKey"];
+  readonly privateKey: Parameters<SignJWT["sign"]>[0];
   readonly jwk: JWK;
 }
 
@@ -390,6 +391,67 @@ describe("an issuer's keys", () => {
     const second = await signer("ES256", undefined);
     const keys = keysWith(documents({ keys: [first.jwk, second.jwk] }).fetchDocument);
     await verifyAssertion(await sign(claims(), { by: second }), keys, expected);
+  });
+
+  it("refuse an assertion without a kid that more than two keys of its algorithm fit", async () => {
+    const [first, second, third] = await Promise.all([
+      signer("ES256", undefined),
+      signer("ES256", undefined),
+      signer("ES256", undefined),
+    ]);
+    const crowded = keysWith(documents({ keys: [first.jwk, second.jwk, third.jwk] }).fetchDocument);
+    const error = await refusal(
+      verifyAssertion(await sign(claims(), { by: third }), crowded, expected),
+    );
+    expect(error.verified).toBe(false);
+    expect(error.message).toMatch(/kid/);
+    // Keys of another algorithm do not count, and a kid picks one key among any number.
+    const rsa = { ...rs256.jwk, kid: undefined };
+    const mixed = keysWith(documents({ keys: [first.jwk, rsa, second.jwk] }).fetchDocument);
+    await verifyAssertion(await sign(claims(), { by: second }), mixed, expected);
+    const named = await signer("ES256", "named");
+    const many = keysWith(
+      documents({ keys: [first.jwk, second.jwk, third.jwk, named.jwk] }).fetchDocument,
+    );
+    await verifyAssertion(await sign(claims(), { by: named }), many, expected);
+  });
+
+  it("are sixteen at most, the first the issuer publishes", async () => {
+    const others = Array.from({ length: 16 }, (_, index) => ({
+      ...stranger.jwk,
+      kid: `other-${index}`,
+    }));
+    const late = keysWith(documents({ keys: [...others, es256.jwk] }).fetchDocument);
+    expect((await refusal(verifyAssertion(await sign(claims()), late, expected))).verified).toBe(
+      false,
+    );
+    const inTime = keysWith(documents({ keys: [...others.slice(1), es256.jwk] }).fetchDocument);
+    await verifyAssertion(await sign(claims()), inTime, expected);
+  });
+
+  it("take RSA keys with the exponent 65537 and a modulus of at most 4096 bits", async () => {
+    const modulus = (bytes: number, lead = 0x80) =>
+      Buffer.concat([Buffer.from([lead]), Buffer.alloc(bytes - 1, 1)]).toString("base64url");
+    const rsa = (n: string, e = "AQAB") => ({ ...rs256.jwk, kid: "rsa", n, e });
+    for (const key of [rsa(modulus(512)), rsa(modulus(513, 0x00))]) {
+      await keysWith(documents({ keys: [key] }).fetchDocument).check(ISSUER);
+    }
+    for (const key of [rsa(modulus(513)), rsa(modulus(512), "AwAB"), rsa(modulus(512), "AQAAAQ")]) {
+      await expect(
+        keysWith(documents({ keys: [key] }).fetchDocument).check(ISSUER),
+      ).rejects.toBeInstanceOf(IssuerDocumentError);
+    }
+    // A key with another exponent is left out of the set, and verifies nothing.
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      publicExponent: 3,
+    });
+    const three = { privateKey, jwk: { ...(await exportJWK(publicKey)), alg: "RS256", kid: "e3" } };
+    const keys = keysWith(documents({ keys: [three.jwk, es256.jwk] }).fetchDocument);
+    expect(
+      (await refusal(verifyAssertion(await sign(claims(), { by: three }), keys, expected)))
+        .verified,
+    ).toBe(false);
   });
 
   it("are asked for once by requests that come at once", async () => {

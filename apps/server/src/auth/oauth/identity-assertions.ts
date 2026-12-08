@@ -46,7 +46,14 @@ const MAX_KEYS_TTL_MS = 24 * 60 * 60_000;
 const REFETCH_INTERVAL_MS = 60_000;
 /** How many issuers' keys are kept at once. */
 const MAX_CACHED_ISSUERS = 1000;
-const MAX_KEYS = 64;
+/**
+ * What an issuer's key set may cost to verify with: the first keys of it, RSA keys of the usual
+ * exponent and size, and for an assertion that names no key, no more than a few to try.
+ */
+const MAX_KEYS = 16;
+const RSA_EXPONENT = "AQAB";
+const MAX_RSA_MODULUS_BITS = 4096;
+const MAX_KEYS_TRIED = 2;
 
 /**
  * Why an assertion is not taken. `verified` says whether its signature had been verified by then:
@@ -246,21 +253,51 @@ export class IssuerKeys {
   }
 }
 
+/** The size of an RSA modulus, from its base64url form, without leading zeros. */
+function modulusBits(modulus: string): number {
+  const bytes = Buffer.from(modulus, "base64url");
+  const first = bytes.findIndex((byte) => byte !== 0);
+  if (first === -1) {
+    return 0;
+  }
+  return (bytes.length - first - 1) * 8 + (32 - Math.clz32(bytes[first] ?? 0));
+}
+
+/**
+ * Whether a key is one to verify with: only what a public key is made of, so that a private part
+ * an issuer published by mistake is not taken, and an RSA key of the usual exponent and at most
+ * 4096 bits, which bounds what a verification costs.
+ */
+function usableKey(key: Record<string, unknown>): boolean {
+  if ("d" in key || "k" in key) {
+    return false;
+  }
+  if (key.kty === "RSA") {
+    return (
+      key.e === RSA_EXPONENT &&
+      typeof key.n === "string" &&
+      modulusBits(key.n) <= MAX_RSA_MODULUS_BITS
+    );
+  }
+  return true;
+}
+
 /** A key set fit to verify with: public keys only, a bounded number of them. */
 function readKeySet(body: unknown): JSONWebKeySet {
   if (!isRecord(body) || !Array.isArray(body.keys)) {
     throw new IssuerDocumentError("the issuer's jwks_uri does not answer a key set");
   }
-  const keys = body.keys.filter(isRecord).slice(0, MAX_KEYS);
+  const keys = body.keys.filter(isRecord);
   if (keys.length === 0) {
     throw new IssuerDocumentError("the issuer's key set holds no key");
   }
-  // Only what a public key is made of: a private part an issuer published by mistake is not taken.
-  const publicKeys = keys.filter((key) => !("d" in key) && !("k" in key));
-  if (publicKeys.length === 0) {
-    throw new IssuerDocumentError("the issuer's key set holds no public key");
+  const usable = keys.filter(usableKey).slice(0, MAX_KEYS);
+  if (usable.length === 0) {
+    throw new IssuerDocumentError(
+      "the issuer's key set holds no public key to verify with: RSA keys need the exponent 65537 and at most 4096 bits",
+    );
   }
-  return { keys: publicKeys } as JSONWebKeySet;
+  return { keys: usable } as JSONWebKeySet;
 }
 
 /** What is read of an assertion before anything in it is verified: whose it says it is. */
@@ -321,6 +358,9 @@ function stringClaim(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= MAX_CLAIM_LENGTH;
 }
 
+/** An assertion without a kid that more keys fit than are tried. */
+class TooManyKeys extends Error {}
+
 async function verifySignature(
   assertion: string,
   keys: JSONWebKeySet,
@@ -329,9 +369,16 @@ async function verifySignature(
   try {
     return await compactVerify(assertion, createLocalJWKSet(keys), options);
   } catch (error) {
-    // Several keys fit the header: the one that verifies is the one.
+    // Several keys fit a header without a kid: the one that verifies is the one, among a few.
     if (error instanceof errors.JWKSMultipleMatchingKeys) {
+      const fitting = [];
       for await (const key of error) {
+        fitting.push(key);
+        if (fitting.length > MAX_KEYS_TRIED) {
+          throw new TooManyKeys();
+        }
+      }
+      for (const key of fitting) {
         try {
           return await compactVerify(assertion, key, options);
         } catch {
@@ -385,6 +432,12 @@ export async function verifyAssertion(
       );
     }
   } catch (error) {
+    if (error instanceof TooManyKeys) {
+      throw new AssertionError(
+        `The assertion names no kid, and more than ${MAX_KEYS_TRIED} of its issuer's keys fit it.`,
+        false,
+      );
+    }
     throw new AssertionError("The assertion's signature could not be verified.", false, {
       cause: error,
     });
