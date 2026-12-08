@@ -47,7 +47,7 @@ The API shows a person what an agent gets from an address, and gives a program t
 
 ## Index state and paging
 
-Resolving an address starts indexing. REST never waits: endpoints needing the index answer `200` with `status: "indexing"`, or `status: "failed"` and `errorCode`, instead of their usual `status: "ready"` result. Failed indexing retries after backoff.
+Resolving an address starts indexing. REST never waits: endpoints needing the index answer `200` with `status: "indexing"`, or `status: "failed"` and `errorCode`, instead of their usual `status: "ready"` result. Failed indexing retries after backoff, except a failure no retry mends (`indexer.tree_truncated`, `git_host.invalid`), which stays failed for that commit until a new commit or a deployment with newer reading rules ([ADR-0158](../adr/0158-an-indexing-failure-no-retry-mends-waits-for-a-new-commit-or-new-reading-rules.md)).
 
 A request that names itself a crawler in its `User-Agent`, as the pages read one, and presents neither a token nor a session, starts nothing ([ADR-0144](../adr/0144-a-crawlers-request-to-the-rest-api-starts-nothing.md)). It is answered from what the deployment holds, the index of the commit or of the one before, with a search ranked by words alone, and its read keeps no index. Where the deployment holds nothing to answer from, a name it has not read, a repository that is not public or a commit without an index, the answer is `403` with `mount.not_read`, and the git host is not asked about a name never read. A program that is no crawler names itself otherwise, or presents a token.
 

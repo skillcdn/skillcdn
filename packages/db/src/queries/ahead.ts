@@ -38,6 +38,10 @@ export function rankOfRepository(listed: readonly string[]): SQL<number> {
   end`;
 }
 
+/** Over `snapshots`: failed under rules at least `indexVersion` in a way no retry mends (ADR-0158). */
+const failedForGood = (indexVersion: number): SQL =>
+  sql`(${snapshots.status} = 'failed' and ${snapshots.failedIndexVersion} >= ${indexVersion})`;
+
 export interface IndexAheadOptions {
   readonly now: Date;
   /** A ref the host was last asked about before this instant is due again. */
@@ -82,12 +86,14 @@ export async function listRepositoriesToIndexAhead(
   const moving = sql`${repoRefs.repoId} = ${repos.id} and ${repoRefs.ref} not like ${`${PINNED_REF_PREFIX}%`}`;
   const announced = sql<boolean>`exists (select 1 from ${repoRefs} where ${moving} and ${repoRefs.announcedAt} is not null)`;
   // The commit a ref points at is settled when its index is ready under the rules in force,
-  // being built by a process whose claim still holds, or failed and not yet due for its retry:
-  // the snapshot keeps its own schedule (ADR-0007). Anything else is the worker's to start.
+  // being built by a process whose claim still holds, failed and not yet due for its retry, or
+  // failed under the rules in force in a way no retry mends: the snapshot keeps its own schedule
+  // (ADR-0007, ADR-0158). Anything else is the worker's to start.
   const settled = sql`exists (select 1 from ${snapshots} where ${snapshots.repoId} = ${repoRefs.repoId} and ${snapshots.commitSha} = ${repoRefs.commitSha} and (
       (${snapshots.status} = 'ready' and ${snapshots.indexVersion} >= ${options.indexVersion})
       or (${snapshots.status} = 'indexing' and ${snapshots.leaseExpiresAt} > ${now})
       or (${snapshots.status} = 'failed' and ${snapshots.retryAt} > ${now})
+      or ${failedForGood(options.indexVersion)}
     ))`;
   const due = sql<boolean>`exists (select 1 from ${repoRefs} where ${moving} and (${repoRefs.checkedAt} < ${staleBefore} or not ${settled}))`;
   const oldest = sql`(select min(${repoRefs.checkedAt}) from ${repoRefs} where ${moving})`;
@@ -116,9 +122,10 @@ export async function listRepositoriesToIndexAhead(
 
 /**
  * How many of the repositories the worker looks at ahead of requests have a moving ref whose
- * commit has no index under the reading rules in force (ADR-0085): what the rebuilding of the
- * indexes after a release of new rules has left, and the pushes not indexed yet. The worker says
- * in its log when this comes to nothing.
+ * commit has no index under the reading rules in force, and did not fail under them in a way no
+ * retry mends (ADR-0085, ADR-0158): what the rebuilding of the indexes after a release of new
+ * rules has left, and the pushes not indexed yet. The worker says in its log when this comes to
+ * nothing.
  */
 export async function countRepositoriesToIndex(
   database: Database,
@@ -126,7 +133,12 @@ export async function countRepositoriesToIndex(
 ): Promise<number> {
   const rank = rankOfRepository(options.listed);
   const moving = sql`${repoRefs.repoId} = ${repos.id} and ${repoRefs.ref} not like ${`${PINNED_REF_PREFIX}%`}`;
-  const current = sql`exists (select 1 from ${snapshots} where ${snapshots.repoId} = ${repoRefs.repoId} and ${snapshots.commitSha} = ${repoRefs.commitSha} and ${snapshots.status} = 'ready' and ${snapshots.indexVersion} >= ${options.indexVersion})`;
+  // A commit that failed under the rules in force in a way no retry mends is not counted: those
+  // rules will not index it (ADR-0158).
+  const current = sql`exists (select 1 from ${snapshots} where ${snapshots.repoId} = ${repoRefs.repoId} and ${snapshots.commitSha} = ${repoRefs.commitSha} and (
+      (${snapshots.status} = 'ready' and ${snapshots.indexVersion} >= ${options.indexVersion})
+      or ${failedForGood(options.indexVersion)}
+    ))`;
   const [row] = await drizzleOf(database)
     .select({ count: sql<number>`count(*)::int` })
     .from(repos)

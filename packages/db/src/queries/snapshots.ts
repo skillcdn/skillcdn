@@ -16,7 +16,10 @@ export interface SnapshotRecord {
   readonly attempts: number;
   readonly truncated: boolean;
   readonly errorCode: string | null;
+  /** After a failure that may pass with time: when it is due for a retry. */
   readonly retryAt: Date | null;
+  /** After a failure no retry mends: the reading rules it happened under (ADR-0158). */
+  readonly failedIndexVersion: number | null;
   /** The reading rules the index was written with; 0 until it is. See `ensureSnapshot`. */
   readonly indexVersion: number;
   /** The license that governs the repository outside its skills (ADR-0026); null until indexed. */
@@ -41,6 +44,7 @@ const snapshotColumns = {
   license: snapshots.license,
   errorCode: snapshots.errorCode,
   retryAt: snapshots.retryAt,
+  failedIndexVersion: snapshots.failedIndexVersion,
   indexVersion: snapshots.indexVersion,
   readAt: snapshots.readAt,
 };
@@ -54,9 +58,10 @@ function scoped(scope: SnapshotScope) {
  *
  * What a commit serves is decided when it is indexed, so a change to the reading rules has to
  * reach the commits indexed before it: a ready index written under a version below
- * `indexVersion` goes back to `pending` here, for whoever asks next to claim and rebuild. Only a
- * ready index is rebuilt: a failed one retries on its own schedule, and one being indexed is
- * written by whoever holds it, with its version. Newer rules are never undone by older ones.
+ * `indexVersion` goes back to `pending` here, for whoever asks next to claim and rebuild, and so
+ * does a failure no retry mends that happened under older rules (ADR-0158). A failure that may
+ * pass with time retries on its own schedule, and one being indexed is written by whoever holds
+ * it, with its version. Newer rules are never undone by older ones.
  */
 export async function ensureSnapshot(
   database: Database,
@@ -83,7 +88,12 @@ export async function ensureSnapshot(
     .values({ accountId: scope.accountId, repoId: scope.repoId, commitSha })
     .onConflictDoNothing({ target: [snapshots.repoId, snapshots.commitSha] });
   const row = await current();
-  if (row.status !== "ready" || row.indexVersion >= indexVersion) {
+  const stale =
+    (row.status === "ready" && row.indexVersion < indexVersion) ||
+    (row.status === "failed" &&
+      row.failedIndexVersion !== null &&
+      row.failedIndexVersion < indexVersion);
+  if (!stale) {
     return row;
   }
   const [rebuilt] = await db
@@ -93,9 +103,18 @@ export async function ensureSnapshot(
       leaseExpiresAt: null,
       retryAt: null,
       errorCode: null,
+      failedIndexVersion: null,
       updatedAt: now,
     })
-    .where(and(ofCommit, eq(snapshots.status, "ready"), lt(snapshots.indexVersion, indexVersion)))
+    .where(
+      and(
+        ofCommit,
+        or(
+          and(eq(snapshots.status, "ready"), lt(snapshots.indexVersion, indexVersion)),
+          and(eq(snapshots.status, "failed"), lt(snapshots.failedIndexVersion, indexVersion)),
+        ),
+      ),
+    )
     .returning(snapshotColumns);
   // Somebody else sent it back first, or claimed it already: whatever it is now.
   return rebuilt ?? current();
@@ -139,8 +158,9 @@ export async function findSnapshotOfCommit(
 
 /**
  * Takes the right to index a snapshot, atomically. Succeeds when nobody has started, when the
- * previous holder's lease ran out, or when a failed attempt is due for a retry. Returns
- * `undefined` when someone else holds it or there is nothing to do.
+ * previous holder's lease ran out, or when a failed attempt is due for a retry; a failure no
+ * retry mends never is (ADR-0158). Returns `undefined` when someone else holds it or there is
+ * nothing to do.
  *
  * `owner` names the claim: renewing, writing, failing and releasing take the same token, so a
  * holder whose lease ran out while it was paused cannot undo what its successor did.
@@ -161,6 +181,7 @@ export async function claimSnapshot(
       leaseOwner: owner,
       retryAt: null,
       errorCode: null,
+      failedIndexVersion: null,
       updatedAt: now,
     })
     .where(
@@ -211,18 +232,30 @@ export async function releaseSnapshot(
     .where(heldBy(scope, owner));
 }
 
+/**
+ * Why indexing a snapshot failed, and when it is tried again: at `retryAt` for a failure that
+ * may pass with time, or, for one no retry mends, only once the reading rules are newer than
+ * `permanentUnder`, the version it failed under (ADR-0158).
+ */
+export type SnapshotFailure = { readonly errorCode: string; readonly now: Date } & (
+  | { readonly retryAt: Date }
+  | { readonly permanentUnder: number }
+);
+
 export async function failSnapshot(
   database: Database,
   scope: SnapshotScope,
   owner: string,
-  failure: { readonly errorCode: string; readonly retryAt: Date; readonly now: Date },
+  failure: SnapshotFailure,
 ): Promise<void> {
+  const permanent = "permanentUnder" in failure;
   await drizzleOf(database)
     .update(snapshots)
     .set({
       status: "failed",
       errorCode: failure.errorCode,
-      retryAt: failure.retryAt,
+      retryAt: permanent ? null : failure.retryAt,
+      failedIndexVersion: permanent ? failure.permanentUnder : null,
       leaseExpiresAt: null,
       leaseOwner: null,
       updatedAt: failure.now,

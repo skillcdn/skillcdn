@@ -236,9 +236,14 @@ export const snapshots = pgTable(
      * so a holder whose lease ran out cannot undo what its successor did.
      */
     leaseOwner: text(),
-    /** After a failure: not before this instant. */
+    /** After a failure that may pass with time: not before this instant. */
     retryAt: instant(),
     errorCode: text(),
+    /**
+     * After a failure no retry mends: the version of the reading rules it happened under. Such a
+     * failure has no `retryAt`, and is tried again only under newer rules (ADR-0158).
+     */
+    failedIndexVersion: integer(),
     /** True when the repository was larger than the limits, so the index is partial. */
     truncated: boolean().notNull().default(false),
     fileCount: integer().notNull().default(0),

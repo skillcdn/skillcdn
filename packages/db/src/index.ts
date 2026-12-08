@@ -248,6 +248,7 @@ export {
   getSnapshotDiagnostics,
   releaseSnapshot,
   renewSnapshotLease,
+  type SnapshotFailure,
   type SnapshotRecord,
   type SnapshotScope,
   type SnapshotStatus,

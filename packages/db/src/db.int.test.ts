@@ -18,6 +18,7 @@ import {
   claimSnapshot,
   countEntries,
   countLexemes,
+  countRepositoriesToIndex,
   createBlobStore,
   type Database,
   deleteMissingRefs,
@@ -47,6 +48,7 @@ import {
   listOperatorImages,
   listOperatorMedia,
   listOperatorRepositories,
+  listRepositoriesToIndexAhead,
   listReposOfHostAccount,
   listShowcaseEntries,
   listShowcaseOrganizations,
@@ -563,6 +565,67 @@ describe("snapshot lifecycle", () => {
     expect(await claimSnapshot(database, scope, "second", minutes(10), 60_000)).toMatchObject({
       status: "indexing",
       errorCode: null,
+    });
+  });
+
+  it("leaves a failure no retry mends alone until the reading rules are newer", async () => {
+    const repo = await saveRepository(
+      database,
+      { host: "gh", owner: "acme", repo: "settled-failure" },
+      hostRepository({ name: "settled-failure" }),
+      T0,
+    );
+    const repoScope = { accountId: repo.accountId, repoId: repo.id };
+    const commit = "f".repeat(40);
+    await saveCachedRef(database, repoScope, "", commit, T0);
+    const created = await ensureSnapshot(database, repoScope, commit, 1, T0);
+    const scope = { accountId: repo.accountId, snapshotId: created.id };
+    await claimSnapshot(database, scope, "first", T0, 60_000);
+    await failSnapshot(database, scope, "first", {
+      errorCode: "indexer.tree_truncated",
+      permanentUnder: 1,
+      now: T0,
+    });
+    expect(await getSnapshot(database, scope)).toMatchObject({
+      status: "failed",
+      errorCode: "indexer.tree_truncated",
+      retryAt: null,
+      failedIndexVersion: 1,
+    });
+    // However long after, under the same rules: not claimed, not sent back, not due ahead.
+    const later = minutes(7 * 24 * 60);
+    expect(await claimSnapshot(database, scope, "second", later, 60_000)).toBeUndefined();
+    expect(await ensureSnapshot(database, repoScope, commit, 1, later)).toMatchObject({
+      status: "failed",
+    });
+    const ahead = (indexVersion: number) =>
+      listRepositoriesToIndexAhead(database, {
+        now: later,
+        staleBefore: T0,
+        indexVersion,
+        listed: ["/gh/acme/settled-failure"],
+        everyPack: false,
+        limit: 1000,
+      }).then((rows) => rows.map((row) => row.repoId));
+    const left = (indexVersion: number) =>
+      countRepositoriesToIndex(database, {
+        indexVersion,
+        listed: ["/gh/acme/settled-failure"],
+        everyPack: false,
+      });
+    expect(await ahead(1)).not.toContain(repo.id);
+    expect(await ahead(2)).toContain(repo.id);
+    const settled = await left(1);
+    expect(await left(2)).toBeGreaterThan(settled);
+
+    // Newer rules: back to pending, for whoever asks next to claim.
+    expect(await ensureSnapshot(database, repoScope, commit, 2, later)).toMatchObject({
+      status: "pending",
+      errorCode: null,
+      failedIndexVersion: null,
+    });
+    expect(await claimSnapshot(database, scope, "second", later, 60_000)).toMatchObject({
+      status: "indexing",
     });
   });
 

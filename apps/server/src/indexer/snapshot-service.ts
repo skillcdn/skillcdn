@@ -92,6 +92,20 @@ const READ_NOTE_MS = 3_600_000;
 const FIRST_RETRY_MS = 30_000;
 const MAX_RETRY_MS = 3_600_000;
 
+/**
+ * The failures of an indexing that no retry mends (ADR-0158): the same commit, read under the
+ * same reading rules, fails the same way however often it is tried. Such a commit is tried again
+ * only under newer rules, and a new commit is a snapshot of its own. Every other failure, a host
+ * that could not be reached or ran out of time among them, is tried again after a backoff.
+ */
+export const PERMANENT_INDEX_FAILURES: ReadonlySet<string> = new Set([
+  // The listing of the tree is incomplete, or holds more manifests than the tree limit admits.
+  "indexer.tree_truncated",
+  // The host understood the request and will never serve it, such as a listing larger than the
+  // most a reply may hold (`GitHostErrorKind`).
+  "git_host.invalid",
+]);
+
 function sleep(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
@@ -245,7 +259,8 @@ export class SnapshotService {
         return { outcome: { status: "ready", snapshot }, snapshot };
       }
       // A failure that is due for a retry was just claimed again by #ensureStarted; one that is
-      // not due is reported, so that a broken repository does not make every call wait.
+      // not due, or that no retry mends, is reported, so that a broken repository does not make
+      // every call wait.
       if (snapshot.status === "failed") {
         return {
           outcome: { status: "failed", errorCode: snapshot.errorCode ?? "unknown" },
@@ -429,6 +444,16 @@ export class SnapshotService {
         log.info("indexing interrupted; the snapshot was handed back");
         return;
       }
+      const errorCode = error instanceof DomainError ? error.code : "indexer.failed";
+      if (PERMANENT_INDEX_FAILURES.has(errorCode)) {
+        await failSnapshot(database, scope, owner, {
+          errorCode,
+          permanentUnder: INDEX_VERSION,
+          now: clock.now(),
+        }).catch(() => {});
+        log.error({ err: error, errorCode, permanent: true }, "indexing failed");
+        return;
+      }
       const attempts = await getSnapshot(database, scope).then(
         (row) => row?.attempts ?? 1,
         () => 1,
@@ -436,7 +461,6 @@ export class SnapshotService {
       const hinted = error instanceof GitHostError ? error.retryAfterSeconds : undefined;
       const backoff = Math.min(FIRST_RETRY_MS * 2 ** (attempts - 1), MAX_RETRY_MS);
       const retryInMs = Math.max(backoff, (hinted ?? 0) * 1000);
-      const errorCode = error instanceof DomainError ? error.code : "indexer.failed";
       await failSnapshot(database, scope, owner, {
         errorCode,
         retryAt: new Date(clock.now().getTime() + retryInMs),

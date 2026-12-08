@@ -1,6 +1,6 @@
 # ADR-0007: Snapshot rows coordinate indexing; the api role indexes lazily
 
-- Status: Accepted
+- Status: Accepted; [ADR-0158](0158-an-indexing-failure-no-retry-mends-waits-for-a-new-commit-or-new-reading-rules.md) takes a failure no retry mends out of the retries
 - Date: 2026-09-21
 
 ## Context
