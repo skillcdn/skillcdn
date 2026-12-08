@@ -18,10 +18,12 @@ const { version } = JSON.parse(readFileSync(join(WEB, "package.json"), "utf8"));
 const USAGE = `skillcdn-web ${version}: the pages of a SkillCDN deployment
 
 Usage:
-  skillcdn-web build [--config <file>] [--out <dir>]
+  skillcdn-web build [--config <file>] [--out <dir>] [--source-maps]
       Builds the pages into <dir> (default: dist), for the server's WEB_ROOT, with the pages of
       the installation's own that <file> names. The directory is emptied first, so it must be
-      new, empty, or a build from before.
+      new, empty, or a build from before. --source-maps writes the source maps of the pages
+      beside them, which anyone who loads the pages can then read, yours among them; without
+      it, or SKILLCDN_WEB_SOURCE_MAPS=true, there are none.
   skillcdn-web dev [--config <file>] [--api <url>] [--port <port>]
       Serves the pages for development, against fixtures, or against the deployment at <url>.
 
@@ -41,6 +43,7 @@ try {
     options: {
       config: { type: "string" },
       out: { type: "string" },
+      "source-maps": { type: "boolean" },
       api: { type: "string" },
       port: { type: "string" },
       help: { type: "boolean", short: "h" },
@@ -118,6 +121,9 @@ async function build() {
   const out = outputDirectory(config);
   if (config !== undefined) {
     process.env.SKILLCDN_WEB_CONFIG = config;
+  }
+  if (values["source-maps"] === true) {
+    process.env.SKILLCDN_WEB_SOURCE_MAPS = "true";
   }
   const vite = await import("vite");
   const common = { root: WEB, configFile: VITE_CONFIG, mode: "production" };

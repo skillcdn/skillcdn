@@ -22,7 +22,7 @@
     },
     "@skillcdn/web#build": {
       "dependsOn": ["^build"],
-      "env": ["SKILLCDN_WEB_CONFIG"],
+      "env": ["SKILLCDN_WEB_CONFIG", "SKILLCDN_WEB_SOURCE_MAPS"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "!**/*.test.ts",

@@ -197,7 +197,11 @@ export default defineConfig(({ mode, isSsrBuild }) => {
       // The client build starts the output directory; the render bundle is written into it next
       // and must not empty it. The prerender step then reads both.
       emptyOutDir: isSsrBuild !== true,
-      sourcemap: isSsrBuild !== true,
+      // A source map lays the sources out under /assets for anyone to read, an installation's
+      // own pages among them (ADR-0099): written only when the build is asked for them
+      // (`skillcdn-web build --source-maps`, or SKILLCDN_WEB_SOURCE_MAPS=true), and never for
+      // the render bundle, which only the server loads.
+      sourcemap: isSsrBuild !== true && env.SKILLCDN_WEB_SOURCE_MAPS === "true",
     },
     ssr: {
       // The render bundle is loaded by the server, which has none of this workspace's
