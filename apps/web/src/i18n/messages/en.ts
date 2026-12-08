@@ -365,7 +365,7 @@ export const en = {
     readAtSource: "Read it at the source",
     compatibility: "Compatibility",
     allowedTools: "Allowed tools",
-    metadata: "Metadata",
+    metadata: "The skill's own metadata",
     files: "Files of this skill",
     filesTruncated: "Only the first files are listed.",
     oversized:

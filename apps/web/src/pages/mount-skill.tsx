@@ -122,8 +122,11 @@ export function MountSkill(props: {
       ? []
       : [[t.skill.compatibility, skill.compatibility] as const]),
     ...(skill.allowedTools === null ? [] : [[t.skill.allowedTools, skill.allowedTools] as const]),
-    ...Object.entries(skill.metadata).map(([key, value]) => [key, value] as const),
   ];
+  // What the skill's author wrote under `metadata` is theirs, under names of their choosing: a
+  // list of its own, under a heading that says so, so that none of it reads as one of the facts
+  // above, a "License" of the author's beside the license the index found.
+  const metadata = Object.entries(skill.metadata);
 
   return (
     <article className={styles.stack}>
@@ -143,6 +146,22 @@ export function MountSkill(props: {
           </div>
         ))}
       </dl>
+
+      {metadata.length > 0 && (
+        <section aria-labelledby="skill-metadata">
+          <h3 id="skill-metadata" className={styles.subheading}>
+            {t.skill.metadata}
+          </h3>
+          <dl className={styles.meta}>
+            {metadata.map(([key, value]) => (
+              <div key={key} className={styles.metaRow}>
+                <dt>{key}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
 
       {skill.warnings.length > 0 && (
         <Callout tone="warning" title={t.skill.warnings}>

@@ -332,7 +332,7 @@ export const ko: Messages = {
     readAtSource: "원본에서 읽기",
     compatibility: "호환성",
     allowedTools: "허용된 도구",
-    metadata: "메타데이터",
+    metadata: "스킬이 직접 적은 메타데이터",
     files: "이 스킬의 파일",
     filesTruncated: "앞쪽 파일만 표시됩니다.",
     oversized:

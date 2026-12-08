@@ -876,6 +876,45 @@ describe("the page of an address", () => {
     expect(indexing.html).toContain('content="noindex,follow"');
   });
 
+  it.each(LANGUAGES)(
+    "shows a skill's own metadata apart from the page's facts, under its own heading, in %s",
+    (language) => {
+      const t = messagesFor(language);
+      const { html } = renderAddressPage(TEMPLATE, {
+        language,
+        origin: "https://skills.example",
+        pathname: "/gh/acme/skills",
+        search: "?skill=review%2FSKILL.md",
+        data: {
+          mount: { ready: MOUNT },
+          skill: {
+            ready: {
+              ...SKILL,
+              skill: {
+                ...SKILL.skill,
+                license: "Apache-2.0",
+                metadata: { License: "MIT", [t.mount.path]: "elsewhere/SKILL.md", author: "Acme" },
+              },
+            },
+          },
+        },
+      });
+      const lists = [...html.matchAll(/<dl[ >][\s\S]*?<\/dl>/g)].map((match) => match[0]);
+      const terms = (list: string) =>
+        [...list.matchAll(/<dt[^>]*>([^<]*)<\/dt>/g)].map((match) => match[1]);
+      const facts = lists.find((list) => terms(list).includes(t.skill.license)) ?? "";
+      // The page's facts, each once: an author's field never stands among them.
+      expect(terms(facts)).toEqual([t.mount.path, t.skill.license]);
+      expect(facts).not.toContain("MIT");
+      // The skill's own fields, in a list of their own under a heading that says whose they are.
+      const own = lists.find((list) => terms(list).includes("author")) ?? "";
+      expect(terms(own)).toEqual(["License", t.mount.path, "author"]);
+      const heading = html.indexOf(`>${t.skill.metadata.replaceAll("'", "&#x27;")}<`);
+      expect(heading).toBeGreaterThan(-1);
+      expect(heading).toBeLessThan(html.indexOf(own));
+    },
+  );
+
   it("offers original introductions in each UI language without a repository manifest", () => {
     for (const language of LANGUAGES) {
       const { html } = renderAddressPage(TEMPLATE, {
