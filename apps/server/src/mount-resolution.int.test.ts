@@ -1,0 +1,111 @@
+import { type Address, allowEverything, type GitHost, parseAddress } from "@skillcdn/core";
+import { findMissingRepo, saveLogin, type UserRecord } from "@skillcdn/db";
+import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  MountService,
+  type MountServiceOptions,
+  type RepoPermissions,
+} from "./mounts/mount-service.js";
+import { createFixtureHost } from "./testing/fixture-host.js";
+
+// How the mount service answers a name (docs/specs/permissions.md), seen from inside: what one
+// question leaves behind for the next, which questions share one answer, and what it believes
+// of what another process wrote down.
+
+let testDatabase: TestDatabase;
+let person: UserRecord;
+
+beforeAll(async () => {
+  testDatabase = await createTestDatabase(process.env.TEST_DATABASE_URL ?? DEV_DATABASE_URL);
+  person = await saveLogin(testDatabase.database, {
+    host: "gh",
+    user: { hostAccountId: "7001", login: "dana", name: undefined },
+    now: new Date(),
+  });
+});
+
+afterAll(async () => {
+  await testDatabase?.drop();
+});
+
+function addressOf(path: string): Address {
+  const parsed = parseAddress(path);
+  if (!parsed.ok) {
+    throw new Error(`not an address: ${path}`);
+  }
+  return parsed.value;
+}
+
+/** Someone the git host shows nothing that is not public. */
+const seesNothing: RepoPermissions = {
+  missed: () => false,
+  noteMiss: () => {},
+  readable: async () => undefined,
+  visibleRepository: async () => undefined,
+  remember: async () => {},
+};
+
+function mountService(gitHost: GitHost, options: Partial<MountServiceOptions> = {}) {
+  return new MountService({
+    database: testDatabase.database,
+    gitHost,
+    clock: { now: () => new Date() },
+    entitlements: allowEverything,
+    repoTtlMs: 60_000,
+    refTtlMs: 60_000,
+    staleGraceMs: 60_000,
+    isVerified: async () => false,
+    imageOf: async () => undefined,
+    permissions: seesNothing,
+    ...options,
+  });
+}
+
+/** A git host whose answers about repositories wait until the test lets them through. */
+function heldHost(variant: string) {
+  const fixture = createFixtureHost(variant);
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let noteAsked = (): void => {};
+  const asked = new Promise<void>((resolve) => {
+    noteAsked = resolve;
+  });
+  let questions = 0;
+  const host: GitHost = {
+    ...fixture,
+    async getRepository(coordinates) {
+      questions += 1;
+      noteAsked();
+      await held;
+      return fixture.getRepository(coordinates);
+    },
+  };
+  return { host, release, asked, questions: () => questions };
+}
+
+describe("a question from nobody in particular", () => {
+  it("finds out for itself that a name is nothing, even while a person's question about it is out", async () => {
+    const { host, release, asked, questions } = heldHost("resolution-shared-flight");
+    const mounts = mountService(host);
+    const name = { host: "gh", owner: "acme", repo: "nothing-asked-together" } as const;
+    const address = addressOf("/gh/acme/nothing-asked-together");
+
+    // A person asks first, and the host has not answered yet when nobody in particular asks.
+    const theirs = mounts.resolve(address, async () => person);
+    await asked;
+    const anyones = mounts.resolve(address);
+    release();
+    await expect(theirs).rejects.toMatchObject({ reason: "repo_not_found" });
+    await expect(anyones).rejects.toMatchObject({ reason: "repo_not_found" });
+
+    // The person's question leaves nothing for strangers. The stranger's own question leaves
+    // what any question from nobody leaves, so that its next one is answered as quickly as
+    // after a name nobody uses: had it waited on the person's answer instead, the note would
+    // be missing, and that would say that somebody uses the name.
+    expect(questions()).toBe(2);
+    expect(await findMissingRepo(testDatabase.database, name)).toBeInstanceOf(Date);
+  });
+});

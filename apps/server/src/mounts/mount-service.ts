@@ -564,9 +564,15 @@ export class MountService {
     }
   }
 
-  /** What the name is to everyone, asked once for all who ask at the same moment. */
+  /**
+   * What the name is to everyone, asked once for all who ask at the same moment, apart for
+   * whether a miss is remembered: a question from nobody in particular that joined a person's
+   * would not leave the note any other such question leaves, and the next one would be slower
+   * for a name somebody uses than for a name that is nothing.
+   */
   #publicly(name: RepoCoordinates, remember: boolean): Promise<RepoRecord> {
-    return this.#singleFlight(`repo ${name.host}/${name.owner}/${name.repo}`, () =>
+    const asking = remember ? "anyone" : "a person";
+    return this.#singleFlight(`repo ${asking} ${name.host}/${name.owner}/${name.repo}`, () =>
       this.#resolvePublic(name, remember),
     );
   }
