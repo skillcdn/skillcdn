@@ -88,7 +88,8 @@ describe("the reads of a pack as a library", () => {
       });
       expect(`${output.text}\n`).toBe(await printed([...args]));
     }
-    // Without the line a file is named by the word for the read and its path, as a tool is.
+    // Without the line a file is named by the word for the read and its path, which names no
+    // pack, the path spelled for every shell.
     const plain = await readPack(pack, { read: "skills" }, { words: COMMAND_WORDS });
     expect(plain.text).toContain(
       "\nManifest: skillcdn file SKILLCDN.md for the pack's metadata and rules.\n",
@@ -257,6 +258,41 @@ describe("the reads of a pack as a library", () => {
       ),
     ).toBe(true);
     expect(unspelled.text).not.toContain("skillcdn skill '");
+  });
+
+  it("names a file by a line it spells itself where the caller makes none (ADR-0135)", async () => {
+    const why = "a word of it has no one spelling that bash, zsh and PowerShell all take whole";
+    // The page a pack says to start from is a path the pack chose: one a shell would read as
+    // more than its letters, and one no spelling serves every shell with.
+    for (const [start, line] of [
+      ["docs/t;x$(y)(z)`w`&v.md", "skillcdn file 'docs/t;x$(y)(z)`w`&v.md'"],
+      [
+        "docs/it's $x.md",
+        `skillcdn file with "docs/it's $x.md", quoted for your shell (no line is printed to run: ${why})`,
+      ],
+    ] as const) {
+      const parent = await mkdtemp(join(tmpdir(), "skillcdn-library-start-"));
+      const root = join(parent, "acme-skills");
+      const files: Record<string, string> = {
+        "SKILLCDN.md": `---\nname: Acme skills\ndescription: The skills of Acme.\nstart: ${JSON.stringify(start)}\n---\nBe brief.\n`,
+        [start]: "# Start\n\nRead this first.\n",
+      };
+      for (const [file, text] of Object.entries(files)) {
+        const parts = file.split("/");
+        await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
+        await writeFile(join(root, ...parts), text);
+      }
+      const pack = await openDirectory({ directory: root, limits: INDEX_LIMIT_DEFAULTS });
+      if ("error" in pack) throw new Error("the directory is a pack");
+      // A line ends its sentence with no full stop, which a shell would take for part of it.
+      const plain = await readPack(pack, { read: "skills" });
+      expect(plain.text).toContain(`\nStart here, before a task: ${line}\n`);
+      // In the caller's words, the caller's word for the read.
+      const worded = await readPack(pack, { read: "skills" }, { words: CONSOLE_WORDS });
+      expect(worded.text).toContain(
+        `\nStart here, before a task: ${line.replace("skillcdn file", "console skill --file")}\n`,
+      );
+    }
   });
 
   it("answers on every page of a long skill how many pages are left (ADR-0123)", async () => {

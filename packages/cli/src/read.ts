@@ -170,7 +170,8 @@ export interface ReadOptions {
    * The command that reads a file of the pack, by its path from the pack's root: what a client
    * is told on connect names the page to start from, the overview and the manifest with it, a
    * folder its overview, and a skill its own source. Without it they are named by
-   * `<words.read> <path>`, which names no pack. It only makes the line.
+   * `<words.read> <path>`, which names no pack, the path spelled by `shellLine`, or where it has
+   * no spelling every shell takes, by a sentence that names it. It only makes the line.
    */
   readonly readFile?: ((path: string) => string) | undefined;
   /**
@@ -570,13 +571,20 @@ export async function readPack(
   read: PackRead,
   options: ReadOptions = {},
 ): Promise<ReadOutput> {
-  // A file is named by the line that reads it where the caller makes one, in the caller's words
-  // for the reads or ours.
+  // A file is named by the line that reads it, in the caller's words for the reads or ours: the
+  // caller's line, else the word for the read and the path, which is the pack's and so spelled
+  // for every shell, and where it has no such spelling, named in a sentence (ADR-0135).
   const named = options.words ?? COMMAND_WORDS;
-  const words: ToolWords =
-    options.readFile === undefined || named.readFile !== undefined
-      ? named
-      : { ...named, readFile: options.readFile };
+  const readFile =
+    named.readFile ??
+    options.readFile ??
+    ((path: string): string => {
+      const file = shellLine([path]);
+      return file === undefined
+        ? lineWithout(named.read, `${JSON.stringify(path)},`)
+        : `${named.read} ${file}`;
+    });
+  const words: ToolWords = { ...named, readFile };
   // A page of a folder, of an outline or of a search ends with the command that reads the next,
   // where the caller says how a read goes on; without it the page names its cursor.
   const { nextPart: nextPage } = options;
