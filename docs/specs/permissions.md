@@ -225,7 +225,7 @@ A pack of the directory a deployment serves at `local` addresses is public to ev
 | No `authorization` header | Over MCP, `401` with `WWW-Authenticate: Bearer realm="packs"` and `auth.required`; over REST, `404 mount.repo_not_found`. |
 | Anything else: a token that is unknown, ended, removed or another pack's, or another kind of credential | `401` with `error="invalid_token"` and `auth.invalid_token`, over both. |
 
-The challenge names no authorization server: a deployment where nobody signs in has none, and the token is given to the agent by a person. The deployment's own worker reads the directory whatever its packs are to everyone, so they are indexed ahead of requests as before.
+The challenge names no authorization server: a deployment where nobody signs in has none, and the token is given to the agent by a person. So no `local` address has [protected resource metadata](#discovery), and a route that takes no token, a page, the social preview, the badge or the icon of an address, answers it as a name that is nothing before anything is looked up: nothing of the directory is read for it, nothing is written down, and the git host people sign in at is not asked. The deployment's own worker reads the directory whatever its packs are to everyone, so they are indexed ahead of requests as before.
 
 ## Not yet
 

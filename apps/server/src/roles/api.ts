@@ -356,6 +356,7 @@ export function createApi(
     imageOf: (address) => images.imageFor(address),
     permissions,
     servesLocal: config.packs !== undefined,
+    localByToken: config.packs?.access === "token",
     publicUrl: config.web?.publicUrl,
   });
   const owners =

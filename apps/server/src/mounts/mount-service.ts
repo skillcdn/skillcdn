@@ -185,6 +185,14 @@ export interface MountServiceOptions {
    */
   readonly servesLocal?: boolean | undefined;
   /**
+   * Whether the deployment reads the packs of that directory with a token only (ADR-0088). A
+   * `local` address is then nothing to everything here but {@link MountService.resolveGranted},
+   * which a request reaches only with a token of the pack: it is answered before anything is
+   * looked up, so that a route which takes no token reads nothing of the directory, writes
+   * nothing down and asks nobody, and a pack and a name that is nothing are one answer there.
+   */
+  readonly localByToken?: boolean | undefined;
+  /**
    * The origin visitors use, for the URLs a pack served from a directory names: its source is a
    * page of this deployment. Left out, those URLs are paths of it.
    */
@@ -259,10 +267,10 @@ export class MountService {
    * Resolves an address for whoever `viewer` says is asking. A public repository is resolved
    * for anyone; one that is not public only for a person the git host lets see it. To everyone
    * else it does not exist, in the same words and after the same work as one that really does
-   * not.
+   * not. A pack that only a token of its own reads is resolved by {@link resolveGranted} alone.
    */
   async resolve(address: Address, viewer?: Viewer): Promise<Mount> {
-    if (!this.#serves(address)) {
+    if (!this.#serves(address) || this.#byTokenOnly(address)) {
       throw new MountError("repo_not_found", "The repository was not found.");
     }
     const name: RepoCoordinates = { host: address.host, owner: address.owner, repo: address.repo };
@@ -336,6 +344,11 @@ export class MountService {
       }
       throw hostUnavailable(error);
     }
+  }
+
+  /** Whether an address is a pack of the directory that only a token of the pack reads. */
+  #byTokenOnly(address: Pick<Address, "host">): boolean {
+    return address.host === LOCAL_HOST_KEY && this.#options.localByToken === true;
   }
 
   /**
@@ -464,6 +477,11 @@ export class MountService {
    * nothing indexed. Rejects with a `MountError` when the git host could not be asked.
    */
   async asksForPermission(address: Address): Promise<boolean> {
+    // A pack read with a token only is not asked for through signing in: its challenge names
+    // no authorization server, and no document says where to ask.
+    if (this.#byTokenOnly(address)) {
+      return false;
+    }
     // Nothing by that name, as for any name that is nothing.
     if (!this.#serves(address)) {
       return true;
@@ -487,6 +505,9 @@ export class MountService {
    * the name to nobody, `unknown` where it could not be asked; neither is a yes.
    */
   async publicRepository(name: RepoCoordinates): Promise<PublicStanding> {
+    if (this.#byTokenOnly(name)) {
+      return { status: "not public" };
+    }
     try {
       const record = await this.#publicly(
         { host: name.host, owner: name.owner, repo: name.repo },
@@ -521,7 +542,7 @@ export class MountService {
    * answered like a name never seen, after the same one look at the database.
    */
   async knowsPublicly(address: Address): Promise<boolean> {
-    if (!this.#serves(address)) {
+    if (!this.#serves(address) || this.#byTokenOnly(address)) {
       return false;
     }
     const known = await findRepoByAlias(this.#options.database, {

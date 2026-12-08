@@ -1,7 +1,12 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findRepoByAlias, type JobQueue, markHostRepositoriesNotPublic } from "@skillcdn/db";
+import {
+  findMissingRepo,
+  findRepoByAlias,
+  type JobQueue,
+  markHostRepositoriesNotPublic,
+} from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -12,6 +17,7 @@ import { createIndexAhead } from "./jobs/index-ahead.js";
 import type { IndexJob } from "./jobs/queues.js";
 import { createWorker, type Worker } from "./jobs/worker.js";
 import { createFixtureHost } from "./testing/fixture-host.js";
+import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
@@ -167,6 +173,42 @@ describe("a deployment that reads the packs of its directory with a token only",
     }
     // The original of a chapter is no more public than the chapter.
     expect((await h.request(`/api/v1/raw${CHARTS}?path=docs/sources/tides.pdf`)).status).toBe(404);
+  });
+
+  it("looks nothing up for a pack where no token is taken: a page, a picture or a document", async () => {
+    writePack("dock", "ropes", "Ropes");
+    const login = createFixtureLogin();
+    const h = guarded({ web, login });
+    const cookie = await h.signIn("alice");
+    const asked = login.calls.visibleRepository;
+    for (const address of ["/local/dock/ropes", "/local/dock/nothing"]) {
+      // The pages, for nobody and for a person signed in: a browser presents no token.
+      for (const headers of [BROWSER, { ...BROWSER, cookie }]) {
+        expect((await h.request(address, { headers })).status, address).toBe(404);
+      }
+      // The pictures of an address, which name it to everyone.
+      for (const path of [`/social${address}`, `/badge${address}`, `/icon${address}`]) {
+        expect((await h.request(path)).status, path).toBe(404);
+      }
+      // No document says where to sign in for it: the challenge names no authorization server,
+      // and a token of the pack is the operator's to give.
+      const metadata = await h.request(`/.well-known/oauth-protected-resource${address}`);
+      expect(metadata.status, address).toBe(404);
+    }
+    // Nothing was read of the directory for them, nothing written down, nobody asked.
+    const { database } = testDatabase;
+    expect(await findRepoByAlias(database, { host: "local", owner: "dock", repo: "ropes" })).toBe(
+      undefined,
+    );
+    expect(
+      await findMissingRepo(database, { host: "local", owner: "dock", repo: "nothing" }),
+    ).toBeUndefined();
+    expect(login.calls.visibleRepository).toBe(asked);
+    // And the pack is there for its token, as before.
+    const { token } = await makeToken(h, { address: "/local/dock/ropes", label: "the rigger" });
+    expect(
+      (await h.request("/api/v1/mounts/local/dock/ropes", { headers: bearer(token) })).status,
+    ).toBe(200);
   });
 
   it("reads one pack with the token the operator made for it, as what is not public is read", async () => {
