@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { MAX_FRONT_MATTER_LENGTH, parseFrontMatter, splitFrontMatter } from "./front-matter.js";
+import {
+  MAX_FRONT_MATTER_DEPTH,
+  MAX_FRONT_MATTER_LENGTH,
+  parseFrontMatter,
+  splitFrontMatter,
+} from "./front-matter.js";
 
 describe("splitFrontMatter", () => {
   it("separates front-matter from the body", () => {
@@ -142,6 +147,23 @@ describe("parseFrontMatter with hostile input", () => {
     for (const tag of ["!!timestamp 2026-01-01", "!!binary aGk=", "!!set {a, b}", "!custom x"]) {
       expect(parseFrontMatter(`value: ${tag}\n`).ok).toBe(false);
     }
+  });
+
+  it("refuses mappings and sequences nested deeper than it reads", () => {
+    // The mapping of the front-matter is the first level, each list in it one more.
+    const listed = (depth: number): string =>
+      `a: ${"[".repeat(depth - 1)}x${"]".repeat(depth - 1)}\n`;
+    expect(parseFrontMatter(listed(MAX_FRONT_MATTER_DEPTH)).ok).toBe(true);
+    const block = (depth: number): string =>
+      `${Array.from({ length: depth }, (_, level) => `${"  ".repeat(level)}k${level}:`).join("\n")} x\n`;
+    expect(parseFrontMatter(block(MAX_FRONT_MATTER_DEPTH)).ok).toBe(true);
+    for (const source of [listed(MAX_FRONT_MATTER_DEPTH + 1), block(MAX_FRONT_MATTER_DEPTH + 1)]) {
+      const result = parseFrontMatter(source);
+      expect(result.ok ? undefined : result.error.code).toBe("too_large");
+    }
+    // What the parser reads whole, far deeper, is refused as well.
+    const deep = parseFrontMatter(listed(500));
+    expect(deep.ok ? undefined : deep.error.code).toBe("too_large");
   });
 
   it("survives nesting deep enough to threaten the stack", () => {

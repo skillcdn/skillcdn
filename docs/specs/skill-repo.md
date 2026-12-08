@@ -322,7 +322,7 @@ The working-tree reader does not follow symbolic links and excludes repository a
 
 Everything in a repo is untrusted input:
 
-- YAML is parsed with the failsafe schema: strings, mappings and sequences only, so `1.0` and `no` stay the text the author typed. Explicit tags, aliases, duplicate keys, non-string keys and a second document are errors. Front-matter is at most 16,384 characters and a manifest at most 262,144.
+- YAML is parsed with the failsafe schema: strings, mappings and sequences only, so `1.0` and `no` stay the text the author typed. Explicit tags, aliases, duplicate keys, non-string keys and a second document are errors. Front-matter is at most 16,384 characters, nests mappings and sequences at most 16 levels deep, its own mapping the first, and a manifest is at most 262,144 characters.
 - Front-matter fields are validated against the table above. Text that carries control or invisible characters is rejected, never cleaned up.
 - Paths from manifests must stay within their declared repository scope. Canonical paths returned to clients are repository-root paths. Symlinks are not followed.
 - Markdown links are parsed as data, normalized and checked before bounded local reference expansion. They never cause a network fetch to a linked URL or execute repository code.

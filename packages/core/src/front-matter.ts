@@ -3,6 +3,12 @@ import { plainScalarHint } from "./manifest-fields.js";
 import { err, ok, type Result } from "./result.js";
 
 export const MAX_FRONT_MATTER_LENGTH = 16_384;
+/**
+ * How deep front-matter may nest mappings and sequences, its own mapping the first level: far
+ * deeper than any field is written, and shallow enough that the indented YAML a skill is served
+ * with stays near the size of what the author wrote.
+ */
+export const MAX_FRONT_MATTER_DEPTH = 16;
 
 export type FrontMatterSplit =
   | { readonly kind: "none"; readonly body: string }
@@ -44,6 +50,16 @@ export function splitFrontMatter(text: string): FrontMatterSplit {
     lineStart = lineBreak + 1;
   }
   return { kind: "unterminated" };
+}
+
+/** Whether `value` nests mappings and sequences more than `levels` deep, itself the first. */
+function nestsDeeperThan(value: unknown, levels: number): boolean {
+  if (!(value instanceof Map) && !Array.isArray(value)) return false;
+  if (levels === 0) return true;
+  for (const entry of value.values()) {
+    if (nestsDeeperThan(entry, levels - 1)) return true;
+  }
+  return false;
 }
 
 export type FrontMatterErrorCode = "too_large" | "invalid_yaml" | "not_a_mapping";
@@ -106,6 +122,12 @@ export function parseFrontMatter(
       return err({ code: "invalid_yaml", message: "front-matter must not use YAML tags" });
     }
     value = document.toJS({ mapAsMap: true, maxAliasCount: 0 });
+    if (nestsDeeperThan(value, MAX_FRONT_MATTER_DEPTH)) {
+      return err({
+        code: "too_large",
+        message: `front-matter nests mappings and lists deeper than ${MAX_FRONT_MATTER_DEPTH} levels`,
+      });
+    }
   } catch {
     // Aliases, and nesting deep enough to exhaust the parser's stack, end up here.
     const hint = plainScalarHint(source);
