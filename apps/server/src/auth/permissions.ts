@@ -9,6 +9,7 @@ import {
 } from "@skillcdn/db";
 import type { RepoPermissions } from "../mounts/mount-service.js";
 import type { UserCredentials } from "./credentials.js";
+import { LOGIN_HOST } from "./login.js";
 
 export interface PermissionsOptions {
   readonly database: Database;
@@ -83,6 +84,9 @@ export class Permissions implements RepoPermissions {
   }
 
   visibleRepository(user: UserRecord, coordinates: RepoCoordinates): Promise<string | undefined> {
+    if (!this.#asksAbout(coordinates)) {
+      return Promise.resolve(undefined);
+    }
     return this.#ask(user, coordinates);
   }
 
@@ -93,7 +97,7 @@ export class Permissions implements RepoPermissions {
    */
   async administers(user: UserRecord, coordinates: RepoCoordinates): Promise<boolean> {
     const { login, credentials } = this.#options;
-    if (login.repositoryPermission === undefined) {
+    if (login.repositoryPermission === undefined || !this.#asksAbout(coordinates)) {
       return false;
     }
     const token = await credentials.accessToken(user.id);
@@ -110,6 +114,15 @@ export class Permissions implements RepoPermissions {
   async remember(user: UserRecord, repo: RepoRecord, allowed: boolean): Promise<void> {
     const { database, clock } = this.#options;
     await saveRepoPermission(database, { userId: user.id, repoId: repo.id }, allowed, clock.now());
+  }
+
+  /**
+   * Whether the git host people sign in at is the one to ask about a name: it answers for its
+   * own repositories, and an address of any other host, a pack of the deployment's directory
+   * among them, is nothing it shows anyone. Asking would send the name to it all the same.
+   */
+  #asksAbout(coordinates: RepoCoordinates): boolean {
+    return coordinates.host === LOGIN_HOST;
   }
 
   #key(user: UserRecord, coordinates: RepoCoordinates): string {

@@ -13,6 +13,7 @@ import {
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadWebBundle, type WebBundle } from "./http/web.js";
+import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
@@ -173,6 +174,20 @@ describe("a deployment with a directory of packs", () => {
     expect(missing.body).toEqual(unknown.body);
     // A name the grammar allows and the directory does not have: a file, or a hidden directory.
     expect((await errorOf(h, "/api/v1/mounts/local/acme/notes.md")).status).toBe(404);
+  });
+
+  it("asks the git host people sign in at nothing about a name of the directory", async () => {
+    // A person signed in asks for a pack the directory does not have. Their git host is asked
+    // which repository a name means to them, and that host has nothing to say about this one.
+    const login = createFixtureLogin();
+    const h = harness({ login });
+    const cookie = await h.signIn("alice");
+    const before = login.calls.visibleRepository;
+    for (const address of ["/local/acme/nothing-for-alice", "/local/alice/nothing"]) {
+      const response = await h.request(`/api/v1/mounts${address}`, { headers: { cookie } });
+      expect(response.status, address).toBe(404);
+    }
+    expect(login.calls.visibleRepository).toBe(before);
   });
 
   it("serves no local address without a directory of packs", async () => {
