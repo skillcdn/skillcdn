@@ -1,5 +1,5 @@
 import { lookup as resolveName } from "node:dns/promises";
-import { request } from "node:https";
+import { Agent, request } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 
 // Fetching a client's metadata document (docs/specs/permissions.md). It is the one request this
@@ -24,6 +24,14 @@ export class DocumentFetchError extends Error {
 }
 
 const MAX_DOCUMENT_BYTES = 64 * 1024;
+
+/**
+ * The agent documents are fetched through, of their own. The global agent may send a request
+ * through a proxy the environment names (`NODE_USE_ENV_PROXY`), and the address checked below
+ * would then be the proxy's, not the document's: this one always connects to the address it
+ * checked. It keeps no connection, so every fetch resolves the name and checks it again.
+ */
+const DIRECT = new Agent({ keepAlive: false });
 const TIMEOUT_MS = 5_000;
 
 /** Everything that is not the public internet: this machine, private and link-local networks, and what is reserved. */
@@ -123,6 +131,7 @@ export const fetchPublicDocument: DocumentFetcher = (url) =>
       {
         method: "GET",
         headers: { accept: "application/json" },
+        agent: DIRECT,
         lookup: publicLookup,
         signal: AbortSignal.timeout(TIMEOUT_MS),
       },
