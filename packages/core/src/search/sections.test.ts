@@ -300,6 +300,14 @@ describe("matchSections", () => {
     expect(section?.excerpt?.startsWith("…")).toBe(true);
   });
 
+  it("cuts an excerpt between whole characters", () => {
+    const emoji = String.fromCodePoint(0x1f600);
+    // The heading matched, so the excerpt is the first line of prose, cut at its length.
+    const text = `# needle\n\n${"a".repeat(MAX_EXCERPT_LENGTH - 2)}${emoji} more\n`;
+    const [section] = matchSections(text, queryLexemes("needle"));
+    expect(section?.excerpt).toBe(`${"a".repeat(MAX_EXCERPT_LENGTH - 2)}…`);
+  });
+
   it("prefers the prose that holds the most of the words asked for", () => {
     const text = [
       "# Fees",

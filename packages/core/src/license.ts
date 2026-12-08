@@ -1,6 +1,7 @@
 import { type AddressHost, LOCAL_HOST_KEY } from "./address.js";
 import { parentDirectory } from "./repo-layout.js";
 import { isWithinRepoPath, type RepoPath } from "./repo-path.js";
+import { cutWhole } from "./text-safety.js";
 
 /**
  * What a license lets a deployment do with what a repository publishes (ADR-0026).
@@ -319,7 +320,7 @@ export function classifyLicenseField(path: RepoPath, value: string): LicenseFact
       source: path,
     };
   }
-  return { kind: "restrictive", name: declared.slice(0, MAX_LICENSE_NAME_LENGTH), source: path };
+  return { kind: "restrictive", name: cutWhole(declared, MAX_LICENSE_NAME_LENGTH), source: path };
 }
 
 export interface LicenseSources {

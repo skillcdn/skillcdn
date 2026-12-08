@@ -31,6 +31,9 @@ describe("renderBrandBadge", () => {
     expect(svg).not.toContain("<b>");
     const cut = renderBrandBadge("x".repeat(200));
     expect(cut).toContain(`>${"x".repeat(40)}</text>`);
+    const whole = renderBrandBadge(`${"x".repeat(39)}${String.fromCodePoint(0x1f600)}`);
+    expect(whole).toContain(`>${"x".repeat(39)}</text>`);
+    expect(whole.isWellFormed()).toBe(true);
     expect(widthOf(cut)).toBeLessThan(400);
   });
 });

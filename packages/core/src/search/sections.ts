@@ -1,5 +1,5 @@
 import { BLANK, consumeBlockLine, HEADING, openBlocks, plainText } from "../markdown-blocks.js";
-import { hasForbiddenCodePoint } from "../text-safety.js";
+import { cutWhole, hasForbiddenCodePoint } from "../text-safety.js";
 import { searchLexemes } from "./lexemes.js";
 import { heldShare } from "./match.js";
 import { headingPaths, type MarkdownOutline, outlineMarkdown } from "./outline.js";
@@ -75,7 +75,7 @@ function flatten(line: string): string {
 }
 
 const cut = (text: string, length: number): string =>
-  text.length <= length ? text : `${text.slice(0, length - 1).trimEnd()}…`;
+  text.length <= length ? text : `${cutWhole(text, length - 1).trimEnd()}…`;
 
 /**
  * An excerpt of one line: the line when it is short, else the window of its words that holds

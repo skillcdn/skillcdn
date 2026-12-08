@@ -241,6 +241,23 @@ describe("summarizeMarkdown with hostile input", () => {
     expect(summary.description?.startsWith("Guide first. more more")).toBe(true);
     expect(summary.description).toHaveLength(200);
   });
+
+  it("cuts a title, a description and a source between whole characters", () => {
+    const emoji = String.fromCodePoint(0x1f600);
+    expect(summarizeMarkdown(`# ${"t".repeat(199)}${emoji}\n`).title).toBe("t".repeat(199));
+    expect(summarizeMarkdown(`---\ntitle: ${"t".repeat(199)}${emoji}\n---\n`).title).toBe(
+      "t".repeat(199),
+    );
+    expect(
+      summarizeMarkdown(`---\ndescription: ${"d".repeat(499)}${emoji}\n---\n`).description,
+    ).toBe("d".repeat(499));
+    expect(summarizeMarkdown(`# T\n\n${"a".repeat(198)}${emoji} more\n`).description).toBe(
+      `${"a".repeat(198)}…`,
+    );
+    expect(documentSources(`---\nsource: ${"s".repeat(299)}${emoji}\n---\n`)).toEqual([
+      "s".repeat(299),
+    ]);
+  });
 });
 
 describe("documentSources", () => {

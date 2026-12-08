@@ -221,6 +221,10 @@ describe("classifyLicenseField", () => {
   it("bounds what it keeps of an unrecognized text, and reads a pasted license text", () => {
     const long = "z".repeat(100);
     expect(classifyLicenseField(at, long)?.name).toHaveLength(80);
+    const emoji = String.fromCodePoint(0x1f600);
+    expect(classifyLicenseField(at, `Custom ${"a".repeat(72)}${emoji} terms`)?.name).toBe(
+      `Custom ${"a".repeat(72)}`,
+    );
     expect(classifyLicenseField(at, `${MIT}${" more".repeat(20)}`)).toMatchObject({
       kind: "permissive",
       name: "MIT",

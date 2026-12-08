@@ -101,6 +101,17 @@ describe("outlineMarkdown", () => {
     expect(outlineMarkdown(`# ${"x".repeat(5000)}\n`).headings).toEqual([]);
   });
 
+  it("cuts a long heading's text between whole characters", () => {
+    const emoji = String.fromCodePoint(0x1f600);
+    const words = `${"a".repeat(199)}${emoji} tail`;
+    for (const text of [`# ${words}\n`, `${words}\n===\n`]) {
+      expect(outlineMarkdown(text).headings[0]?.text).toBe("a".repeat(199));
+    }
+    expect(outlineMarkdown(`# ${"a".repeat(198)}${emoji} tail\n`).headings[0]?.text).toBe(
+      `${"a".repeat(198)}${emoji}`,
+    );
+  });
+
   it("stays fast on a setext heading whose lines never close a bracket", () => {
     // Each line is under the bound of a heading line; together they make one long heading.
     const line = "[".repeat(999);

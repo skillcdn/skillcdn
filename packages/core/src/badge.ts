@@ -1,4 +1,5 @@
 import { BRAND_SYMBOL_COLOR, BRAND_SYMBOL_PATH } from "./brand.js";
+import { cutWhole } from "./text-safety.js";
 
 // The badge of an address, for the README of its repository: the symbol and the name of the
 // service on the pages' own ground, and a short fact beside them in the symbol's blue, as an SVG
@@ -53,7 +54,7 @@ function escapeXml(text: string): string {
  * `SkillCDN` on the dark ground, the value on the blue, 20 pixels tall, as wide as its words.
  */
 export function renderBrandBadge(value: string): string {
-  const fact = value.replaceAll(/\s+/g, " ").trim().slice(0, MAX_VALUE_LENGTH);
+  const fact = cutWhole(value.replaceAll(/\s+/g, " ").trim(), MAX_VALUE_LENGTH);
   const labelWidth = textWidth(LABEL);
   const valueWidth = textWidth(fact);
   const left = PADDING + SYMBOL_SIZE + SYMBOL_GAP + labelWidth + PADDING;

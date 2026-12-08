@@ -60,7 +60,7 @@ function headingText(raw: string): string {
   if (text.length === 0 || hasForbiddenCodePoint(text)) {
     return "";
   }
-  return text.slice(0, MAX_HEADING_TEXT_LENGTH);
+  return cutWhole(text, MAX_HEADING_TEXT_LENGTH);
 }
 
 /**
@@ -87,7 +87,7 @@ export function outlineMarkdown(text: string): MarkdownOutline {
     const lineBreak = text.indexOf("\n", lineStart);
     const lineEnd = lineBreak < 0 ? text.length : lineBreak;
     const line = text.slice(lineStart, lineEnd).trimEnd();
-    const head = line.slice(0, MAX_HEADING_LINE_LENGTH);
+    const head = cutWhole(line, MAX_HEADING_LINE_LENGTH);
     const next = lineBreak < 0 ? text.length + 1 : lineBreak + 1;
 
     if (consumeBlockLine(blocks, head)) {

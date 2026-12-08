@@ -46,6 +46,12 @@ describe("documentDerivation", () => {
     });
   });
 
+  it("cuts a long value between whole characters", () => {
+    const emoji = String.fromCodePoint(0x1f600);
+    const text = `---\nderived: ${"k".repeat(199)}${emoji}\n---\n`;
+    expect(documentDerivation(text)?.kind).toBe("k".repeat(199));
+  });
+
   it("answers nothing for a document that does not say it is derived", () => {
     for (const text of [
       "# Plain\n",

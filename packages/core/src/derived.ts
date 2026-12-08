@@ -1,6 +1,6 @@
 import { parseFrontMatter, splitFrontMatter } from "./front-matter.js";
 import { consumeBlockLine, MAX_HEADING_LINE_LENGTH, openBlocks } from "./markdown-blocks.js";
-import { hasForbiddenCodePoint } from "./text-safety.js";
+import { cutWhole, hasForbiddenCodePoint } from "./text-safety.js";
 
 // A document made from the pack's documents (ADR-0083): a note of what a run learned, a
 // glossary, a list of open questions. It says so in its front-matter, and what it quotes it
@@ -30,7 +30,7 @@ function field(value: unknown): string | undefined {
   const text = value.replaceAll(/\s+/g, " ").trim();
   return text.length === 0 || hasForbiddenCodePoint(text)
     ? undefined
-    : text.slice(0, MAX_FIELD_LENGTH);
+    : cutWhole(text, MAX_FIELD_LENGTH);
 }
 
 /**

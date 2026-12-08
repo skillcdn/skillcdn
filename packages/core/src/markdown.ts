@@ -9,7 +9,7 @@ import {
 } from "./markdown-blocks.js";
 import { parentDirectory } from "./repo-layout.js";
 import { type RepoPath, resolveRepoPath } from "./repo-path.js";
-import { hasForbiddenCodePoint } from "./text-safety.js";
+import { cutWhole, hasForbiddenCodePoint } from "./text-safety.js";
 
 const MAX_TITLE_LENGTH = 200;
 const MAX_SUMMARY_LENGTH = 500;
@@ -44,7 +44,7 @@ function shortText(value: unknown, maxLength: number): string | undefined {
   if (text.length === 0 || hasForbiddenCodePoint(text)) {
     return undefined;
   }
-  return text.slice(0, maxLength);
+  return cutWhole(text, maxLength);
 }
 
 /** Lines that are markup rather than prose: they end a paragraph and never start one. */
@@ -79,7 +79,7 @@ function scanTop(body: string): { readonly title?: string; readonly paragraph?: 
       break;
     }
     // Patterns only ever see the head of a line; the rest of a long line is prose or nothing.
-    const head = line.slice(0, MAX_HEADING_LINE_LENGTH);
+    const head = cutWhole(line, MAX_HEADING_LINE_LENGTH);
 
     // A fence, an HTML block and what is inside them are markup: a paragraph ends there, and a
     // picture or a paragraph inside a centred `<div>` is not the introduction.
@@ -116,7 +116,7 @@ function scanTop(body: string): { readonly title?: string; readonly paragraph?: 
 
 function snippet(paragraph: string | undefined): string | undefined {
   const text = shortText(
-    paragraph === undefined ? undefined : plainText(paragraph.slice(0, MAX_SNIPPET_SOURCE_LENGTH)),
+    paragraph === undefined ? undefined : plainText(cutWhole(paragraph, MAX_SNIPPET_SOURCE_LENGTH)),
     Infinity,
   );
   if (text === undefined) {
@@ -124,7 +124,7 @@ function snippet(paragraph: string | undefined): string | undefined {
   }
   return text.length <= MAX_SNIPPET_LENGTH
     ? text
-    : `${text.slice(0, MAX_SNIPPET_LENGTH - 1).trimEnd()}…`;
+    : `${cutWhole(text, MAX_SNIPPET_LENGTH - 1).trimEnd()}…`;
 }
 
 /** What the index shows for a plain Markdown document. Malformed front-matter is simply not used. */
