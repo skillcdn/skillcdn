@@ -36,6 +36,17 @@ describe("a result link", () => {
     expect(isShowcaseLink("https://example.com/\u0000")).toBe(false);
   });
 
+  it("is no path a browser reads as a link to another host", () => {
+    // A browser reads a backslash in a path as a slash: `/\host` is `//host`.
+    expect(isShowcaseLink("/\\example.com/x")).toBe(false);
+    expect(isShowcaseLink("/\\\\example.com")).toBe(false);
+    expect(isShowcaseLink("/showcase\\deck.pdf")).toBe(false);
+    expect(showcaseInputSchema.safeParse({ ...entry, link: "/\\example.com" }).success).toBe(false);
+    expect(showcaseInputSchema.safeParse({ ...entry, link: "/showcase/deck.pdf" }).success).toBe(
+      true,
+    );
+  });
+
   it("is optional in what the operator writes, with whose work the entry shows", () => {
     expect(showcaseInputSchema.safeParse(entry).success).toBe(true);
     const linked = showcaseInputSchema.safeParse({

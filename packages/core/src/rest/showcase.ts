@@ -43,14 +43,15 @@ export type ShowcaseOrigin = (typeof SHOWCASE_ORIGINS)[number];
 
 /**
  * Where the result of an entry is: an `https` URL, or an absolute path of the deployment, such as
- * an upload under `/media/` or a file of the web build. A protocol-relative path is neither.
+ * an upload under `/media/` or a file of the web build. A protocol-relative path is neither, nor
+ * is a path with a backslash, which a browser reads as a slash: `/\host` is `//host`.
  */
 export function isShowcaseLink(value: string): boolean {
   if (/[\s\p{Cc}]/u.test(value)) {
     return false;
   }
   if (value.startsWith("/")) {
-    return !value.startsWith("//");
+    return !value.startsWith("//") && !value.includes("\\");
   }
   // A scheme, a host of at least one character, and whatever follows; `core` has no URL parser.
   return /^https:\/\/[^/?#]+/.test(value);

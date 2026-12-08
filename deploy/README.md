@@ -299,7 +299,7 @@ curl -X PUT -H "Authorization: Bearer $ADMIN_TOKEN" -H "content-type: applicatio
 An entry is a JSON document:
 
 - `address`: the skill the result was made with, any address such as `/gh/owner/repo` or `/gh/owner/repo@main/skills/ad`. The card leads to its pack: the address without its path.
-- `link`: where the result itself is: an `https` URL, or a path of the deployment such as an upload (`/media/<sha>`). The card leads to the address, not here; `llms.txt` names the result beside the entry.
+- `link`: where the result itself is: an `https` URL, or a path of the deployment such as an upload (`/media/<sha>`). A path that begins with `//` or holds a backslash is refused, since a browser reads either as a link to another host. The card leads to the address, not here; `llms.txt` names the result beside the entry.
 - `origin`: whose work the entry shows: `pack`, a result made with the pack at the address (the default), or `builder`, a builder's own case running on their site, made with that pack.
 - `position`: its place in the list, lowest first; `0` when left out.
 - `width` and `height`: the pixel size of the clip and its poster.
