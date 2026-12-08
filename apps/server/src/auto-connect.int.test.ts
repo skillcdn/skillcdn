@@ -1500,7 +1500,7 @@ describe("a tenant of an issuer", () => {
       expect(await refusalOf(h, await assertion(issuer, claims)), JSON.stringify(claims)).toEqual({
         status: 400,
         error: "invalid_grant",
-        description: "The assertion is not for the tenant of its issuer that auto-connect trusts.",
+        description: "The assertion is not valid here.",
       });
     }
     expect(await refusalOf(h, await assertion(issuer, { tenant: 7 }))).toEqual({
@@ -1526,8 +1526,7 @@ describe("a tenant of an issuer", () => {
     expect(await refusalOf(h, await assertion(provider, { tenant: "tenant-a" }))).toEqual({
       status: 400,
       error: "invalid_grant",
-      description:
-        "The assertion names a tenant of its issuer, and auto-connect trusts the issuer for none.",
+      description: "The assertion is not valid here.",
     });
     // An issuer URL of the app is one organization's alone.
     await tokenOf(h, await assertion(app, { tenant: "tenant-a" }));

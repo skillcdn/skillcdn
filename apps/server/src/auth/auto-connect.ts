@@ -326,17 +326,18 @@ export class AutoConnect {
     }
     // The tenant of the issuer: the one it is trusted for, or none, as an issuer several
     // tenants share would let every one of them in. The app's issuers are one organization each.
-    if (grant.issuerTenant !== undefined && verified.tenant !== grant.issuerTenant) {
-      throw refused("The assertion is not for the tenant of its issuer that auto-connect trusts.");
-    }
+    // A tenant the grant does not trust is nobody it vouches for: refused in the words of an
+    // assertion that is not valid here, so that it learns nothing of the grant.
     if (
-      grant.issuerTenant === undefined &&
-      verified.tenant !== undefined &&
-      !APP_ISSUER.test(grant.issuer)
+      grant.issuerTenant !== undefined
+        ? verified.tenant !== grant.issuerTenant
+        : verified.tenant !== undefined && !APP_ISSUER.test(grant.issuer)
     ) {
-      throw refused(
-        "The assertion names a tenant of its issuer, and auto-connect trusts the issuer for none.",
+      logger.info(
+        { client: client.id, issuer: verified.issuer },
+        "an assertion was for a tenant its grant does not trust",
       );
+      throw unverified();
     }
     if (!grant.enabled) {
       throw refused("Auto-connect is turned off for this repository.");

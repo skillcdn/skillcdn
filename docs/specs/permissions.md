@@ -236,7 +236,7 @@ An organization's members read a repository through an app without each signing 
 | Refused | `error` |
 |---|---|
 | No `assertion` | `invalid_request` |
-| Anything before the signature is verified: not a JWT, an issuer no grant trusts, keys that cannot be read, an algorithm but ES256 and RS256, no `kid` where more than two keys fit, a signature that does not verify; and after it, no grant or several for the assertion, a tenant id that names no grant trusting its issuer | `invalid_grant`, always *The assertion is not valid here.* |
+| Anything before the signature is verified: not a JWT, an issuer no grant trusts, keys that cannot be read, an algorithm but ES256 and RS256, no `kid` where more than two keys fit, a signature that does not verify; and after it, no grant or several for the assertion, a tenant id that names no grant trusting its issuer, a `tenant` the grant does not trust its issuer for | `invalid_grant`, always *The assertion is not valid here.* |
 | A failed check after that, a grant that is off, an assertion presented again | `invalid_grant`, saying which |
 | A resource that is not an address here, not one of the grant's repository, or not one the assertion names | `invalid_target` |
 | A maker who no longer administers the repository, or cannot open it | `access_denied` |
