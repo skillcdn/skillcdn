@@ -57,13 +57,75 @@ interface Blocks {
   last: "heading" | "announcement" | "text";
 }
 
+const newBlocks = (): Blocks => ({ fence: undefined, table: undefined, last: "text" });
+
 function lineAt(text: string, start: number): { readonly line: string; readonly end: number } {
   const stop = text.indexOf("\n", start);
-  const line = text.slice(start, stop === -1 ? text.length : stop);
+  return lineEndingAt(text, start, stop === -1 ? text.length : stop);
+}
+
+/** The line that begins at `start` and stops at `stop`: at its line end, or at the text's end. */
+function lineEndingAt(
+  text: string,
+  start: number,
+  stop: number,
+): { readonly line: string; readonly end: number } {
+  const line = text.slice(start, stop);
   return {
     line: line.endsWith("\r") ? line.slice(0, -1) : line,
-    end: stop === -1 ? text.length : stop + 1,
+    end: stop === text.length ? stop : stop + 1,
   };
+}
+
+/**
+ * How far the lines of a text have been read: kept through a walk of the text's pages, each of
+ * which begins no earlier than the one before it, so that a page reads on from where the pages
+ * before it stopped and not again from the start of the text, and a walk reads each line once.
+ */
+interface Reading {
+  /** Where the next line to read begins. */
+  start: number;
+  /** What the lines before it leave open. */
+  state: Blocks;
+  /** The last line end looked for: from where, and where it was found, or the text's end. */
+  searched: { readonly from: number; readonly found: number };
+}
+
+const newReading = (): Reading => ({
+  start: 0,
+  state: newBlocks(),
+  searched: { from: 0, found: -1 },
+});
+
+/**
+ * Where the first line end at or after `from` is, or the text's end: looked for once for a long
+ * line, which the pages it is too long for would otherwise each look through again.
+ */
+function lineEndFrom(reading: Reading, text: string, from: number): number {
+  const { searched } = reading;
+  if (from < searched.from || from > searched.found) {
+    const stop = text.indexOf("\n", from);
+    reading.searched = { from, found: stop === -1 ? text.length : stop };
+  }
+  return reading.searched.found;
+}
+
+/**
+ * Reads into `reading` the lines of `text` that end, their line end with them, no later than
+ * `position`: from where it stands, or from the start of the text where it stands beyond that.
+ */
+function readTo(reading: Reading, text: string, position: number): void {
+  if (reading.start > position) {
+    reading.start = 0;
+    reading.state = newBlocks();
+  }
+  while (reading.start < position) {
+    const stop = lineEndFrom(reading, text, reading.start);
+    if (stop >= position) return;
+    const { line, end } = lineEndingAt(text, reading.start, stop);
+    readLine(reading.state, text, reading.start, line, end);
+    reading.start = end;
+  }
 }
 
 /** Reads the line that begins at `start` and ends before `end` into `state`. */
@@ -145,14 +207,18 @@ function lastBlockEnd(
   offset: number,
   hard: number,
   floor: number,
+  reading: Reading,
 ): number | undefined {
-  const state: Blocks = { fence: undefined, table: undefined, last: "text" };
+  // The lines that end before the page are read once, for every page after them.
+  readTo(reading, text, offset);
+  const state: Blocks = { ...reading.state };
   let best: number | undefined;
-  let start = 0;
+  let start = reading.start;
   while (start < hard) {
-    const { line, end } = lineAt(text, start);
+    const stop = lineEndFrom(reading, text, start);
     // A line the bytes cut is not a line end of the page.
-    if (end > hard || text[end - 1] !== "\n") break;
+    if (stop >= hard) break;
+    const { line, end } = lineEndingAt(text, start, stop);
     readLine(state, text, start, line, end);
     if (
       end > offset &&
@@ -207,8 +273,10 @@ function joinsBack(point: number): boolean {
  * a page looks back over is cut as it is.
  */
 function wordEnd(text: string, from: number, hard: number): number {
-  const space = text.lastIndexOf(" ", hard - 1) + 1;
-  if (space > from && space >= floorWithin(text, from, hard, WORD_REACH)) return space;
+  // A space is looked for only as far back as it may be, not back through all of a long line.
+  const nearest = Math.max(from, floorWithin(text, from, hard, WORD_REACH) - 1);
+  const space = text.slice(nearest, hard).lastIndexOf(" ");
+  if (space !== -1) return nearest + space + 1;
   let end = hard;
   for (let back = 0; back < JOINED_BACK && end > from && end < text.length; back += 1) {
     if (!joinsBack(text.codePointAt(end) ?? 0) && text.charCodeAt(end - 1) !== 0x200d) return end;
@@ -223,18 +291,17 @@ function wordEnd(text: string, from: number, hard: number): number {
  * it, to be said again above the rows that follow. `undefined` anywhere else.
  */
 export function tableHeadAt(text: string, offset: number): string | undefined {
+  return tableHeadOf(text, offset, newReading());
+}
+
+function tableHeadOf(text: string, offset: number, reading: Reading): string | undefined {
   if (offset <= 0 || offset >= text.length || text[offset - 1] !== "\n") return undefined;
-  const state: Blocks = { fence: undefined, table: undefined, last: "text" };
-  let start = 0;
-  while (start < offset) {
-    const { line, end } = lineAt(text, start);
-    readLine(state, text, start, line, end);
-    start = end;
-  }
-  if (state.table === undefined || state.table.rows > offset || !continuesTable(text, offset)) {
+  readTo(reading, text, offset);
+  const { table } = reading.state;
+  if (table === undefined || table.rows > offset || !continuesTable(text, offset)) {
     return undefined;
   }
-  return text.slice(state.table.head, state.table.rows);
+  return text.slice(table.head, table.rows);
 }
 
 /**
@@ -259,12 +326,28 @@ export function pageOfContext(
    */
   readonly tableHead: string | undefined;
 } {
+  return pageOfReadings(
+    texts,
+    start,
+    budget,
+    texts.map(() => newReading()),
+  );
+}
+
+/** {@link pageOfContext}, each text read on from where its reading stands. */
+function pageOfReadings(
+  texts: readonly string[],
+  start: number,
+  budget: number,
+  readings: readonly Reading[],
+): ReturnType<typeof pageOfContext> {
   let skip = start;
   let remaining = budget;
   let consumed = 0;
   let total = 0;
   let tableHead: string | undefined;
-  const parts = texts.map((text) => {
+  const parts = texts.map((text, index) => {
+    const reading = readings[index] ?? newReading();
     total += text.length;
     if (skip >= text.length) {
       skip -= text.length;
@@ -274,11 +357,14 @@ export function pageOfContext(
     skip = 0;
     if (remaining <= 0) return { content: "", truncated: text.length > 0 };
     // A text that begins late on a page with no place to stop in reach begins the next.
-    const part = contextLinesPage(text, offset, remaining, {
-      mayBeEmpty: consumed > 0,
-      pageBytes: budget,
-    });
-    if (offset > 0 && part.content.length > 0) tableHead = tableHeadAt(text, offset);
+    const part = linesPage(
+      text,
+      offset,
+      remaining,
+      { mayBeEmpty: consumed > 0, pageBytes: budget },
+      reading,
+    );
+    if (offset > 0 && part.content.length > 0) tableHead = tableHeadOf(text, offset, reading);
     // A deferred character must precede every later text on the next page.
     remaining = part.more ? 0 : remaining - part.bytes;
     consumed += part.content.length;
@@ -293,10 +379,12 @@ export function pageOfContext(
  * of nothing.
  */
 export function countContextPages(texts: readonly string[], budget: number, start = 0): number {
+  // Each page begins where the one before it ends: a walk reads each text once.
+  const readings = texts.map(() => newReading());
   let pages = 0;
   let at = start;
   for (;;) {
-    const page = pageOfContext(texts, at, budget);
+    const page = pageOfReadings(texts, at, budget, readings);
     pages += 1;
     at += page.consumed;
     // A page that holds nothing cannot be read on from: counted, and the last.
@@ -316,15 +404,14 @@ export type ContextCut = "line" | "code" | "table" | "opening";
  * `undefined` between two blocks, and at either end of the text.
  */
 export function contextCutAt(text: string, end: number): ContextCut | undefined {
+  return cutOf(text, end, newReading());
+}
+
+function cutOf(text: string, end: number, reading: Reading): ContextCut | undefined {
   if (end <= 0 || end >= text.length) return undefined;
   if (text[end - 1] !== "\n") return "line";
-  const state: Blocks = { fence: undefined, table: undefined, last: "text" };
-  let start = 0;
-  while (start < end) {
-    const read = lineAt(text, start);
-    readLine(state, text, start, read.line, read.end);
-    start = read.end;
-  }
+  readTo(reading, text, end);
+  const { state } = reading;
   if (state.fence !== undefined) return "code";
   if (state.table !== undefined && continuesTable(text, end)) return "table";
   return state.last === "text" ? undefined : "opening";
@@ -354,9 +441,15 @@ export function contextPageCuts(
     line: number;
     inside: ContextCut;
   }[] = [];
+  // Each page begins where the one before it ends: a walk reads each text once, and counts its
+  // lines on from the last cut in it.
+  const readings = texts.map(() => newReading());
+  const counted: ({ readonly line: number; readonly found: number } | undefined)[] = texts.map(
+    () => undefined,
+  );
   let start = 0;
   for (let page = 1; ; page += 1) {
-    const { consumed, total } = pageOfContext(texts, start, budget);
+    const { consumed, total } = pageOfReadings(texts, start, budget, readings);
     start += consumed;
     if (start >= total || consumed === 0) return cuts;
     // The text the next page begins in, and how far into it.
@@ -366,13 +459,15 @@ export function contextPageCuts(
         offset -= text.length;
         continue;
       }
-      const inside = contextCutAt(text, offset);
+      const inside = cutOf(text, offset, readings[at] ?? newReading());
       if (inside !== undefined) {
-        let line = 1;
-        for (let found = text.indexOf("\n"); found !== -1 && found < offset; ) {
+        // The lines before the last cut, and the first line end after it.
+        let { line, found } = counted[at] ?? { line: 1, found: text.indexOf("\n") };
+        while (found !== -1 && found < offset) {
           line += 1;
           found = text.indexOf("\n", found + 1);
         }
+        counted[at] = { line, found };
         cuts.push({ page, text: at, offset, line, inside });
       }
       break;
@@ -416,6 +511,17 @@ export function contextLinesPage(
   readonly bytes: number;
   readonly more: boolean;
 } {
+  return linesPage(text, offset, budget, options, newReading());
+}
+
+/** {@link contextLinesPage}, the text read on from where `reading` stands. */
+function linesPage(
+  text: string,
+  offset: number,
+  budget: number,
+  options: { readonly mayBeEmpty?: boolean; readonly pageBytes?: number },
+  reading: Reading,
+): ReturnType<typeof contextLinesPage> {
   const page = contextPage(text, offset, budget);
   if (!page.more) return page;
   const length = page.content.length;
@@ -431,6 +537,7 @@ export function contextLinesPage(
       hard,
       Math.min(CONTEXT_BLOCK_REACH, late ? page.bytes : page.bytes >> 1),
     ),
+    reading,
   );
   const line = page.content.lastIndexOf("\n") + 1;
   let end: number;

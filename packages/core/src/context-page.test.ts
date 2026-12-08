@@ -443,3 +443,28 @@ describe("the row under a table's names", () => {
     expect(timed(() => countContextPages(texts, 200 * 1024)).ms).toBeLessThan(500);
   });
 });
+
+describe("a walk through a long context", () => {
+  /** Four MiB: far more than a skill and the files it includes hold, in hundreds of pages. */
+  const WHOLE = 4 * 1024 * 1024;
+  const PAGE = 16_384;
+  const linesOf = (line: string, length: number): string =>
+    line.repeat(Math.ceil(length / line.length));
+
+  it.each([
+    ["short lines of prose", [`# Title\n\n${linesOf("A line of prose, then another.\n", WHOLE)}`]],
+    ["the rows of one table", [`| a | b |\n|---|---|\n${linesOf("| 1 | 2 |\n", WHOLE)}`]],
+    ["the lines of one code block", [`\`\`\`\n${linesOf("let x = 1;\n", WHOLE)}\`\`\`\n`]],
+    ["one long line without a space", [`${"x".repeat(4 * WHOLE)}\n`]],
+    [
+      "a skill and twenty files",
+      ["# Skill\n", ...Array.from({ length: 20 }, () => linesOf("A line.\n", 2 * LONG))],
+    ],
+  ])("is counted and cut into pages in time that grows with %s", (_, texts) => {
+    const counted = timed(() => countContextPages(texts, PAGE));
+    expect(counted.ms).toBeLessThan(2_000);
+    const total = texts.reduce((sum, text) => sum + text.length, 0);
+    expect(counted.value).toBeGreaterThanOrEqual(Math.floor(total / PAGE));
+    expect(timed(() => contextPageCuts(texts, PAGE)).ms).toBeLessThan(2_000);
+  });
+});
