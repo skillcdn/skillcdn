@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readdir, stat } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import {
   type AddressHost,
@@ -78,14 +78,14 @@ async function packDirectoryOf(root: string, coordinates: RepoCoordinates): Prom
   if (!directory.startsWith(`${root}${sep}`)) {
     throw notFound("no such pack");
   }
-  let isDirectory = false;
-  try {
-    isDirectory = (await stat(directory)).isDirectory();
-  } catch {
-    isDirectory = false;
-  }
-  if (!isDirectory) {
-    throw notFound("no such pack");
+  // The owner and the pack are directories of their own, not links: a link would lead the
+  // address out of the root, which `listDirectoryPacks` and the reads of a tree never follow.
+  // `lstat` takes a junction of Windows for a link too.
+  for (const level of [join(root, owner), directory]) {
+    const info = await lstat(level).catch(() => undefined);
+    if (info === undefined || info.isSymbolicLink() || !info.isDirectory()) {
+      throw notFound("no such pack");
+    }
   }
   return directory;
 }

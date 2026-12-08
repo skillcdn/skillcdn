@@ -1,10 +1,22 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type GitHost, GitHostError, type IndexLimits, type RepoCoordinates } from "@skillcdn/core";
+import {
+  type GitHost,
+  GitHostError,
+  type IndexLimits,
+  parseRepoPath,
+  type RepoCoordinates,
+  type RepoPath,
+} from "@skillcdn/core";
 import { INDEX_LIMIT_DEFAULTS } from "@skillcdn/indexer";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDirectoryHost, routeGitHosts } from "./directory-host.js";
+import {
+  createDirectoryHost,
+  listDirectoryPacks,
+  openPackFile,
+  routeGitHosts,
+} from "./directory-host.js";
 
 // The git-host port over a directory of packs (ADR-0071): what a pack is, what its commit is,
 // and that nothing outside the root is ever a pack.
@@ -26,6 +38,12 @@ afterAll(async () => {
 
 const HANDBOOK: RepoCoordinates = { host: "local", owner: "acme", repo: "handbook" };
 const limits: IndexLimits = INDEX_LIMIT_DEFAULTS;
+
+function repoPath(value: string): RepoPath {
+  const parsed = parseRepoPath(value);
+  if (!parsed.ok) throw new Error("invalid test path");
+  return parsed.value;
+}
 
 async function kindOf(work: Promise<unknown>): Promise<string> {
   try {
@@ -117,6 +135,43 @@ describe("a directory of packs as a git host", () => {
     expect(await kindOf(host.resolveRef(HANDBOOK, { kind: "commit", hash: "a".repeat(40) }))).toBe(
       "not_found",
     );
+  });
+
+  it("takes no symbolic link for an owner or a pack, as the list of packs takes none", async () => {
+    const linked = await mkdtemp(join(tmpdir(), "skillcdn-directory-links-"));
+    const outside = await mkdtemp(join(tmpdir(), "skillcdn-directory-outside-"));
+    try {
+      await mkdir(join(linked, "acme", "handbook"), { recursive: true });
+      await writeFile(join(linked, "acme", "handbook", "README.md"), "# Handbook\n");
+      await mkdir(join(outside, "notes"), { recursive: true });
+      await writeFile(join(outside, "notes", "README.md"), "# Outside the root\n");
+      try {
+        // Junctions need no privilege on Windows; elsewhere the type is ignored.
+        await symlink(outside, join(linked, "elsewhere"), "junction");
+        await symlink(join(outside, "notes"), join(linked, "acme", "notes"), "junction");
+      } catch {
+        // Without the right to link, there is nothing to follow.
+        return;
+      }
+      const host = createDirectoryHost({ root: linked, limits });
+      const throughLinks: readonly RepoCoordinates[] = [
+        { host: "local", owner: "elsewhere", repo: "notes" },
+        { host: "local", owner: "acme", repo: "notes" },
+      ];
+      for (const coordinates of throughLinks) {
+        expect(await kindOf(host.getRepository(coordinates))).toBe("not_found");
+        expect(await kindOf(host.resolveRef(coordinates, undefined))).toBe("not_found");
+        expect(await openPackFile(linked, coordinates, repoPath("README.md"))).toBeUndefined();
+      }
+      // What is no link is still a pack, and the list names it alone.
+      expect(
+        await kindOf(host.getRepository({ host: "local", owner: "acme", repo: "handbook" })),
+      ).toBe("resolved");
+      expect(await listDirectoryPacks(linked, 10)).toEqual([{ owner: "acme", name: "handbook" }]);
+    } finally {
+      await rm(linked, { recursive: true, force: true });
+      await rm(outside, { recursive: true, force: true });
+    }
   });
 });
 
