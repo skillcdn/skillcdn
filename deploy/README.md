@@ -26,7 +26,7 @@ docker run --rm -p 127.0.0.1:11188:11188 --env-file .env skillcdn api
 docker run --rm -v "$PWD:/repo:ro" skillcdn check /repo    # what an agent would get from this directory
 ```
 
-The image runs as a non-root user, contains production dependencies only, and has no secrets and no configuration baked in. It carries the fonts of the web UI under their own license; see [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md).
+The image runs as a non-root user that reads the application files and can change none of them, contains production dependencies only, and has no secrets and no configuration baked in. It carries the fonts of the web UI under their own license; see [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md).
 
 ## Running with compose
 

@@ -50,11 +50,12 @@ LABEL org.opencontainers.image.title="SkillCDN server" \
       org.opencontainers.image.licenses="FSL-1.1-ALv2"
 ENV NODE_ENV=production
 WORKDIR /app
-COPY --from=build --chown=node:node /out ./
+# The files stay root's: the server only reads them, and its user (below) can change none of them.
+COPY --from=build /out ./
 # The web UI is static files next to the server. Unset WEB_ROOT to run without it.
-COPY --from=build --chown=node:node /repo/apps/web/dist ./web
+COPY --from=build /repo/apps/web/dist ./web
 # What the image is distributed under, and what it carries of others: the notices travel with it.
-COPY --from=build --chown=node:node /repo/LICENSE.md /repo/THIRD-PARTY-NOTICES.md /repo/TRADEMARKS.md ./
+COPY --from=build /repo/LICENSE.md /repo/THIRD-PARTY-NOTICES.md /repo/TRADEMARKS.md ./
 ENV WEB_ROOT=/app/web
 # What the build stage wrote for the server to say of itself (the MCP server info, the user agent
 # of its calls). A deployment that sets SERVER_VERSION says that instead.
