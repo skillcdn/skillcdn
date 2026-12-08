@@ -84,4 +84,16 @@ describe("the consent page", () => {
     expect(html).toContain(t.authorize.returns("agent.example"));
     expect(shownLink(html)).toBeUndefined();
   });
+
+  it("says that the app's name and its page are both the app's own word", () => {
+    const named = { name: "Example Agent", redirectHost: "agent.example", loopback: false };
+    const withPage = consentPage({ ...named, uri: "https://agent.example/about" });
+    expect(withPage).toContain("https://agent.example/about");
+    expect(withPage).toContain(t.authorize.selfDescribed);
+    expect(withPage).not.toContain(t.authorize.selfNamed);
+    // Without a page there is only the name to speak of.
+    const nameOnly = consentPage({ ...named, uri: null });
+    expect(nameOnly).toContain(t.authorize.selfNamed);
+    expect(nameOnly).not.toContain(t.authorize.selfDescribed);
+  });
 });

@@ -211,6 +211,8 @@ export const accountKo: typeof accountEn = {
     loopback: "이 컴퓨터에 있는 앱이에요.",
     link: "답이 전달되는 링크:",
     selfNamed: "이름은 앱이 스스로 밝힌 것이에요. 실제로 권한을 받는 곳은 돌아가는 주소입니다.",
+    selfDescribed:
+      "이름과 페이지는 앱이 스스로 밝힌 것이에요. 실제로 권한을 받는 곳은 돌아가는 주소입니다.",
     refused: {
       title: (client: string) => `${client} 앱을 아직 연결할 수 없어요`,
       recheck: "다시 확인",

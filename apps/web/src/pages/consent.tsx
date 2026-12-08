@@ -280,7 +280,9 @@ export function ConsentPage(props: ConsentPageProps) {
               {client.loopback && ` ${t.authorize.loopback}`}
             </p>
             {client.redirectUri !== undefined && <RedirectLink uri={client.redirectUri} />}
-            <p className={styles.hint}>{t.authorize.selfNamed}</p>
+            <p className={styles.hint}>
+              {client.uri === null ? t.authorize.selfNamed : t.authorize.selfDescribed}
+            </p>
           </>
         ) : visible === false ? (
           // The way to fix it goes under the words, not beside them: the card is one narrow

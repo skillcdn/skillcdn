@@ -226,6 +226,9 @@ export const accountEn = {
     link: "The answer is sent with this link:",
     selfNamed:
       "The name is what the app calls itself. Where you are sent back is what receives the access.",
+    /** In place of `selfNamed` when the app also names a page of its own. */
+    selfDescribed:
+      "The name and the page are what the app says about itself. Where you are sent back is what receives the access.",
     /** In place of the question, when the person signed in cannot open the address. */
     refused: {
       title: (client: string) => `${client} cannot be connected yet`,
