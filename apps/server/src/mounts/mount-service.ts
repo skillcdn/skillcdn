@@ -322,8 +322,8 @@ export class MountService {
   async #resolveGranted(coordinates: RepoCoordinates): Promise<RepoRecord> {
     const { database, gitHost, clock, repoTtlMs, staleGraceMs } = this.#options;
     const known = await findRepoByAlias(database, coordinates);
-    const age = known === undefined ? undefined : clock.now().getTime() - known.checkedAt.getTime();
-    if (known !== undefined && age !== undefined && age >= 0 && age < repoTtlMs) {
+    const age = known === undefined ? undefined : this.#ageOf(known.checkedAt);
+    if (known !== undefined && age !== undefined && age < repoTtlMs) {
       return known;
     }
     try {
@@ -607,7 +607,7 @@ export class MountService {
     user: UserRecord,
     permissions: RepoPermissions,
   ): Promise<RepoRecord> {
-    const { clock, repoTtlMs } = this.#options;
+    const { repoTtlMs } = this.#options;
     const notFound = () => new MountError("repo_not_found", "The repository was not found.");
     // Nothing to everyone and nothing to them a moment ago: nothing again, and nobody is asked.
     if (permissions.missed(user, name)) {
@@ -615,8 +615,8 @@ export class MountService {
     }
     const known = await permissions.readable(user, name);
     if (known !== undefined) {
-      const age = clock.now().getTime() - known.repo.checkedAt.getTime();
-      if (known.fresh && age < repoTtlMs) {
+      const age = this.#ageOf(known.repo.checkedAt);
+      if (known.fresh && age !== undefined && age < repoTtlMs) {
         return known.repo;
       }
       // Theirs to read when the host was last asked: it is asked as them again before anything
@@ -654,14 +654,13 @@ export class MountService {
    * reading it tells nobody anything about a repository that is not public.
    */
   async #knownPublic(coordinates: RepoCoordinates): Promise<RepoRecord | undefined> {
-    const { database, clock, repoTtlMs } = this.#options;
+    const { database, repoTtlMs } = this.#options;
     const known = await findRepoByAlias(database, coordinates);
     if (known === undefined || !isAnonymouslyReadable(known.repository)) {
       return undefined;
     }
-    // Not from a clock that runs ahead either, which would make it known for longer.
-    const age = clock.now().getTime() - known.checkedAt.getTime();
-    return age >= 0 && age < repoTtlMs ? known : undefined;
+    const age = this.#ageOf(known.checkedAt);
+    return age !== undefined && age < repoTtlMs ? known : undefined;
   }
 
   /**
@@ -680,19 +679,16 @@ export class MountService {
     // is asked as it would be for a name never seen.
     const cached =
       known !== undefined && isAnonymouslyReadable(known.repository) ? known : undefined;
-    const age =
-      cached === undefined ? undefined : clock.now().getTime() - cached.checkedAt.getTime();
-    // A fact from the future was written by a process whose clock runs ahead: it is not
-    // believed longer for that.
-    if (cached !== undefined && age !== undefined && age >= 0 && age < repoTtlMs) {
+    const age = cached === undefined ? undefined : this.#ageOf(cached.checkedAt);
+    if (cached !== undefined && age !== undefined && age < repoTtlMs) {
       return cached;
     }
     // What a request like this one found out a moment ago in another process: the same answer,
-    // without asking the host again. A note from a clock that runs ahead is not believed longer.
+    // without asking the host again.
     const missedAt = await findMissingRepo(database, coordinates);
     if (missedAt !== undefined) {
-      const since = clock.now().getTime() - missedAt.getTime();
-      if (since >= 0 && since < repoTtlMs) {
+      const since = this.#ageOf(missedAt);
+      if (since !== undefined && since < repoTtlMs) {
         this.#rememberMissing(name, missedAt.getTime() + repoTtlMs);
         throw new MountError("repo_not_found", "The repository was not found.");
       }
@@ -770,7 +766,7 @@ export class MountService {
       return undefined;
     }
     const ageOf = (record: RepoAliasRecord): number =>
-      clock.now().getTime() - record.checkedAt.getTime();
+      this.#ageOf(record.checkedAt) ?? Number.POSITIVE_INFINITY;
     // The very repository whose facts were read a moment ago: nothing to read again.
     if (
       known !== undefined &&
@@ -828,8 +824,7 @@ export class MountService {
     const pinned = address.ref?.kind === "commit";
     const trustedUntil = (checkedAt: Date): Date | undefined =>
       pinned ? undefined : new Date(checkedAt.getTime() + refTtlMs);
-    const age =
-      cached === undefined ? undefined : clock.now().getTime() - cached.checkedAt.getTime();
+    const age = cached === undefined ? undefined : this.#ageOf(cached.checkedAt);
     // A pinned commit asks for itself alone: nothing answers in its place (ADR-0068).
     const previousOf = (previous: string | null): string | undefined =>
       pinned || previous === null ? undefined : previous;
@@ -873,6 +868,17 @@ export class MountService {
       }
       throw hostUnavailable(error);
     }
+  }
+
+  /**
+   * How long ago this process's clock says something was written down, or `undefined` when it
+   * says it was written in the future: by a process whose clock runs ahead, at an age nobody
+   * knows. Such a fact is not fresh, nor does it stand in while the host cannot be asked, since
+   * either would believe it for longer than it may be.
+   */
+  #ageOf(checkedAt: Date): number | undefined {
+    const age = this.#options.clock.now().getTime() - checkedAt.getTime();
+    return age >= 0 ? age : undefined;
   }
 
   /**

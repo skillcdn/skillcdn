@@ -20,7 +20,7 @@ import {
   type MountServiceOptions,
   type RepoPermissions,
 } from "./mounts/mount-service.js";
-import { createFixtureHost } from "./testing/fixture-host.js";
+import { createFixtureHost, fixtureRepoId } from "./testing/fixture-host.js";
 
 // How the mount service answers a name (docs/specs/permissions.md), seen from inside: what one
 // question leaves behind for the next, which questions share one answer, and what it believes
@@ -151,6 +151,68 @@ describe("what another process wrote down about a name", () => {
     expect(mount.repo.repository.visibility).toBe("public");
     expect(who).toBe(1);
     expect(host.calls.getRepository).toBe(asked + 1);
+  });
+
+  it("says where a ref points no longer than it may for a clock that runs ahead", async () => {
+    const fixture = createFixtureHost("resolution-ref-clock-ahead");
+    let unreachable = false;
+    const host: GitHost = {
+      ...fixture,
+      async resolveRef(coordinates, ref) {
+        if (unreachable) {
+          throw new GitHostError("transient", "the git host could not be reached");
+        }
+        return fixture.resolveRef(coordinates, ref);
+      },
+    };
+    const address = addressOf("/gh/acme/multi-skill@release/1.2:");
+    const ahead = mountService(host, { clock: { now: () => new Date(Date.now() + 3_600_000) } });
+    const here = mountService(host);
+    await ahead.resolve(address);
+
+    // Where the ref points was written an hour from now: here its age is unknown, so the host
+    // is asked again, as for a ref whose time is up.
+    const asked = fixture.calls.resolveRef;
+    await here.resolve(address);
+    expect(fixture.calls.resolveRef).toBe(asked + 1);
+
+    // Nor does it stand in while the host cannot be asked: an age that is unknown is no age
+    // within the grace.
+    await ahead.resolve(address);
+    unreachable = true;
+    await expect(here.resolve(address)).rejects.toMatchObject({ reason: "unavailable" });
+  });
+
+  it("asks the host as the person again when what they were let read is from a clock ahead", async () => {
+    const host = createFixtureHost("resolution-person-clock-ahead");
+    const name = { host: "gh", owner: "acme", repo: "secret-skills" } as const;
+    // What a replica an hour ahead wrote down: the person read this repository, an hour from
+    // now as this process tells time, and the answer about them is as fresh as can be.
+    const ahead = new Date(Date.now() + 3_600_000);
+    const theirs = mountService(host, {
+      clock: { now: () => ahead },
+      permissions: { ...seesNothing, visibleRepository: async () => fixtureRepoId(name.repo) },
+    });
+    await theirs.resolve(addressOf("/gh/acme/secret-skills"), async () => person);
+    const known = await findRepoByAlias(testDatabase.database, name);
+    if (known === undefined) {
+      throw new Error("the repository was not written down");
+    }
+    const here = mountService(host, {
+      permissions: {
+        ...seesNothing,
+        readable: async () => ({ repo: known, fresh: true }),
+        visibleRepository: async () => fixtureRepoId(name.repo),
+      },
+    });
+
+    // Its age here is unknown: the host is asked again through the app, before anything is
+    // served from what was written down.
+    const before = host.asked.filter((call) => call.method === "getRepository").length;
+    await here.resolve(addressOf("/gh/acme/secret-skills"), async () => person);
+    const after = host.asked.filter((call) => call.method === "getRepository");
+    expect(after.length).toBe(before + 1);
+    expect(after.at(-1)?.credential).toBe("installation");
   });
 });
 
