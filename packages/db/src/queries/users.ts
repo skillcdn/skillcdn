@@ -3,6 +3,8 @@ import { and, eq, gt, lte } from "drizzle-orm";
 import { type Database, drizzleOf } from "../client.js";
 import {
   accounts,
+  autoConnectGrants,
+  autoConnectSetups,
   oauthCodes,
   oauthGrants,
   repoPermissions,
@@ -281,7 +283,8 @@ export async function deleteSession(database: Database, tokenHash: string): Prom
 
 /**
  * Signs a user out of everything: their sessions, what they allowed clients, the tokens they
- * made, and what was remembered about what they can see. What losing the git host's credential means, since all of
+ * made, the auto-connect grants they made and every token issued under them, and what was
+ * remembered about what they can see. What losing the git host's credential means, since all of
  * it stood on that credential. The user stays, and so does whatever the host issues them next.
  */
 export async function forgetUserAccess(database: Database, userId: string): Promise<void> {
@@ -291,6 +294,9 @@ export async function forgetUserAccess(database: Database, userId: string): Prom
     // Tokens go with their grants.
     await tx.delete(oauthGrants).where(eq(oauthGrants.userId, userId));
     await tx.delete(repoTokens).where(eq(repoTokens.userId, userId));
+    // Their trusted issuers, and the tokens issued under those, go with the grants.
+    await tx.delete(autoConnectGrants).where(eq(autoConnectGrants.userId, userId));
+    await tx.delete(autoConnectSetups).where(eq(autoConnectSetups.userId, userId));
     await tx.delete(repoPermissions).where(eq(repoPermissions.userId, userId));
   });
 }

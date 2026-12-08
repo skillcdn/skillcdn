@@ -21,6 +21,29 @@ export {
   listRepositoriesToIndexAhead,
   type RepositoryToIndexAhead,
 } from "./queries/ahead.js";
+export {
+  type AutoConnectCandidate,
+  type AutoConnectCreateOutcome,
+  type AutoConnectGrantRecord,
+  type AutoConnectIssuerOutcome,
+  type AutoConnectIssuerRecord,
+  type AutoConnectSetupOutcome,
+  type AutoConnectSetupRecord,
+  addAutoConnectIssuer,
+  createAutoConnectGrant,
+  createAutoConnectSetup,
+  deleteAutoConnectGrant,
+  deleteExpiredAutoConnect,
+  findAutoConnectCandidates,
+  findAutoConnectGrant,
+  issueAutoConnectAccess,
+  listAutoConnectGrants,
+  noteAssertion,
+  removeAutoConnectIssuer,
+  setAutoConnectEnabled,
+  setUpAutoConnect,
+  takeAutoConnectSetup,
+} from "./queries/auto-connect.js";
 export { createBlobStore } from "./queries/blobs.js";
 export {
   approveConnectRequest,

@@ -1,6 +1,15 @@
-import { and, eq, gt, lt, lte, notExists, notInArray, or, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, lt, lte, notExists, notInArray, or, sql } from "drizzle-orm";
 import { type Database, drizzleOf } from "../client.js";
-import { accounts, oauthClients, oauthCodes, oauthGrants, oauthTokens, users } from "../schema.js";
+import {
+  accounts,
+  autoConnectGrants,
+  autoConnectIssuers,
+  oauthClients,
+  oauthCodes,
+  oauthGrants,
+  oauthTokens,
+  users,
+} from "../schema.js";
 import { toUser, type UserRecord, userColumns } from "./users.js";
 
 // The authorization server's state (docs/specs/permissions.md): the clients that ask, the codes
@@ -222,7 +231,8 @@ export interface OAuthGrantInput {
 /**
  * Records what a user allowed a client, with the first tokens issued for it. A user keeps at
  * most `limits.grantsPerUser` grants: beyond that the ones used longest ago are ended, tokens
- * and all, so that nobody's table of grants grows without end.
+ * and all, so that nobody's table of grants grows without end. What was issued for identity
+ * assertions under an auto-connect grant of theirs (ADR-0153) is not counted, and not ended.
  */
 export async function createOAuthGrant(
   database: Database,
@@ -239,18 +249,20 @@ export async function createOAuthGrant(
       throw new Error("grant insert returned no row");
     }
     await tx.insert(oauthTokens).values({ grantId: row.id, ...tokens });
+    const allowed = and(
+      eq(oauthGrants.userId, grant.userId),
+      isNull(oauthGrants.autoConnectIssuerId),
+    );
     const kept = tx
       .select({ id: oauthGrants.id })
       .from(oauthGrants)
-      .where(eq(oauthGrants.userId, grant.userId))
+      .where(allowed)
       .orderBy(
         sql`coalesce(${oauthGrants.lastUsedAt}, ${oauthGrants.createdAt}) desc`,
         sql`${oauthGrants.id} desc`,
       )
       .limit(Math.max(1, limits.grantsPerUser));
-    await tx
-      .delete(oauthGrants)
-      .where(and(eq(oauthGrants.userId, grant.userId), notInArray(oauthGrants.id, kept)));
+    await tx.delete(oauthGrants).where(and(allowed, notInArray(oauthGrants.id, kept)));
     return row.id;
   });
 }
@@ -264,9 +276,17 @@ export interface OAuthAccess {
   readonly expiresAt: Date;
   /** When the grant was last noted as used; `undefined` when never. */
   readonly lastUsedAt: Date | undefined;
+  /**
+   * For a token issued for an identity assertion (ADR-0153): the repository of the auto-connect
+   * grant it was issued under, which the address it is presented at must still name.
+   */
+  readonly autoConnectRepoId: string | undefined;
 }
 
-/** What an access token stands for, while it has not expired. */
+/**
+ * What an access token stands for, while it has not expired. A token issued under an
+ * auto-connect grant stands for nothing while that grant is turned off.
+ */
 export async function findOAuthAccess(
   database: Database,
   accessHash: string,
@@ -279,13 +299,28 @@ export async function findOAuthAccess(
       scope: oauthGrants.scope,
       lastUsedAt: oauthGrants.lastUsedAt,
       expiresAt: oauthTokens.accessExpiresAt,
+      autoConnectRepoId: autoConnectGrants.repoId,
       ...userColumns,
     })
     .from(oauthTokens)
     .innerJoin(oauthGrants, eq(oauthGrants.id, oauthTokens.grantId))
     .innerJoin(users, eq(users.id, oauthGrants.userId))
     .innerJoin(accounts, eq(accounts.id, users.accountId))
-    .where(and(eq(oauthTokens.accessHash, accessHash), gt(oauthTokens.accessExpiresAt, now)))
+    .leftJoin(autoConnectIssuers, eq(autoConnectIssuers.id, oauthGrants.autoConnectIssuerId))
+    .leftJoin(autoConnectGrants, eq(autoConnectGrants.id, autoConnectIssuers.grantId))
+    .where(
+      and(
+        eq(oauthTokens.accessHash, accessHash),
+        gt(oauthTokens.accessExpiresAt, now),
+        or(
+          isNull(oauthGrants.autoConnectIssuerId),
+          and(
+            eq(autoConnectGrants.enabled, true),
+            eq(autoConnectGrants.userId, oauthGrants.userId),
+          ),
+        ),
+      ),
+    )
     .limit(1);
   return row === undefined
     ? undefined
@@ -296,6 +331,7 @@ export async function findOAuthAccess(
         scope: row.scope,
         expiresAt: row.expiresAt,
         lastUsedAt: row.lastUsedAt ?? undefined,
+        autoConnectRepoId: row.autoConnectRepoId ?? undefined,
       };
 }
 
@@ -350,6 +386,7 @@ export async function rotateOAuthRefresh(
     if (
       row === undefined ||
       row.oauthClientId !== oauthClientId ||
+      row.refreshExpiresAt === null ||
       row.refreshExpiresAt.getTime() <= now.getTime()
     ) {
       return { status: "invalid" };
@@ -403,7 +440,10 @@ export interface OAuthGrantRecord {
   readonly lastUsedAt: Date | undefined;
 }
 
-/** What the user allowed and can still be renewed, newest first. */
+/**
+ * What the user allowed and can still be renewed, newest first. What was issued for identity
+ * assertions under an auto-connect grant is the grant's, and listed with it instead.
+ */
 export async function listOAuthGrants(
   database: Database,
   userId: string,
@@ -420,7 +460,13 @@ export async function listOAuthGrants(
     })
     .from(oauthGrants)
     .innerJoin(oauthClients, eq(oauthClients.id, oauthGrants.oauthClientId))
-    .where(and(eq(oauthGrants.userId, userId), gt(oauthGrants.expiresAt, now)))
+    .where(
+      and(
+        eq(oauthGrants.userId, userId),
+        gt(oauthGrants.expiresAt, now),
+        isNull(oauthGrants.autoConnectIssuerId),
+      ),
+    )
     .orderBy(sql`${oauthGrants.createdAt} desc`, sql`${oauthGrants.id} desc`);
   return rows.map((row) => ({
     id: row.id,
@@ -486,9 +532,15 @@ export async function deleteExpiredOAuth(
     .delete(oauthGrants)
     .where(lte(oauthGrants.expiresAt, now))
     .returning({ id: oauthGrants.id });
+  // A token without a refresh token ends with its access token.
   const tokens = await db
     .delete(oauthTokens)
-    .where(lte(oauthTokens.refreshExpiresAt, now))
+    .where(
+      or(
+        lte(oauthTokens.refreshExpiresAt, now),
+        and(isNull(oauthTokens.refreshHash), lte(oauthTokens.accessExpiresAt, now)),
+      ),
+    )
     .returning({ id: oauthTokens.id });
   return { codes: codes.length, grants: grants.length, tokens: tokens.length };
 }

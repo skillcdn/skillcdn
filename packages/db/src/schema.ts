@@ -1090,18 +1090,26 @@ export const oauthGrants = pgTable(
     lastUsedAt: instant(),
     /** When its newest refresh token expires: past that, nothing can renew it. */
     expiresAt: instant().notNull(),
+    /**
+     * For an access token issued for an identity assertion (ADR-0153): the trusted issuer of the
+     * auto-connect grant it was issued under. Null for what a person allowed on the consent page.
+     * Removing the issuer, or the grant it belongs to, ends the token.
+     */
+    autoConnectIssuerId: uuid().references(() => autoConnectIssuers.id, { onDelete: "cascade" }),
     createdAt: createdAt(),
   },
   (table) => [
     index("oauth_grants_user_idx").on(table.userId),
     index("oauth_grants_client_idx").on(table.oauthClientId),
     index("oauth_grants_expires_idx").on(table.expiresAt),
+    index("oauth_grants_auto_connect_issuer_idx").on(table.autoConnectIssuerId),
   ],
 );
 
 /**
  * An access token and the refresh token issued with it, as hashes. A refresh token is used
- * once: `rotated_at` says when, and the row stays so that a second use is recognized.
+ * once: `rotated_at` says when, and the row stays so that a second use is recognized. An access
+ * token issued for an identity assertion has no refresh token (ADR-0153).
  */
 export const oauthTokens = pgTable(
   "oauth_tokens",
@@ -1112,8 +1120,8 @@ export const oauthTokens = pgTable(
       .references(() => oauthGrants.id, { onDelete: "cascade" }),
     accessHash: text().notNull(),
     accessExpiresAt: instant().notNull(),
-    refreshHash: text().notNull(),
-    refreshExpiresAt: instant().notNull(),
+    refreshHash: text(),
+    refreshExpiresAt: instant(),
     rotatedAt: instant(),
     createdAt: createdAt(),
   },
@@ -1180,6 +1188,105 @@ export const repoTokens = pgTable(
     index("repo_tokens_user_idx").on(table.userId),
     index("repo_tokens_expires_idx").on(table.expiresAt),
   ],
+);
+
+/**
+ * An auto-connect grant (ADR-0153): a user lets the members an identity provider vouches for
+ * read one repository through apps, as that user, the way a repository token reads as its
+ * maker. One per user and repository. The tenant is an opaque id of the grant that its maker
+ * copies into an identity provider, and an assertion names it to choose the grant.
+ */
+export const autoConnectGrants = pgTable(
+  "auto_connect_grants",
+  {
+    id: id(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    repoId: uuid()
+      .notNull()
+      .references(() => repos.id, { onDelete: "cascade" }),
+    /** Canonical, as the address grammar prints a repository: the name the grant was made under. */
+    address: text().notNull(),
+    tenant: text().notNull(),
+    enabled: boolean().notNull(),
+    /** When an access token was last issued under it; never a member's identity. */
+    lastUsedAt: instant(),
+    createdAt: createdAt(),
+    updatedAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("auto_connect_grants_user_repo_key").on(table.userId, table.repoId),
+    uniqueIndex("auto_connect_grants_tenant_key").on(table.tenant),
+    index("auto_connect_grants_address_idx").on(table.address),
+  ],
+);
+
+/**
+ * An issuer of identity assertions an auto-connect grant trusts, as the exact string an
+ * assertion's `iss` must be. One issuer is trusted at most once per repository, whoever made the
+ * grant: `repo_id` is the grant's, kept here for that rule.
+ */
+export const autoConnectIssuers = pgTable(
+  "auto_connect_issuers",
+  {
+    id: id(),
+    grantId: uuid()
+      .notNull()
+      .references(() => autoConnectGrants.id, { onDelete: "cascade" }),
+    repoId: uuid()
+      .notNull()
+      .references(() => repos.id, { onDelete: "cascade" }),
+    issuer: text().notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("auto_connect_issuers_repo_issuer_key").on(table.repoId, table.issuer),
+    index("auto_connect_issuers_grant_idx").on(table.grantId),
+    index("auto_connect_issuers_issuer_idx").on(table.issuer),
+  ],
+);
+
+/**
+ * A token of express setup (ADR-0153): issued to the one client allowed to ask for it, after the
+ * user approved on the consent page, good once and only at the setup endpoint, for a few
+ * minutes. The row holds the hash, and goes with its use or its time.
+ */
+export const autoConnectSetups = pgTable(
+  "auto_connect_setups",
+  {
+    id: id(),
+    tokenHash: text().notNull(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    oauthClientId: uuid()
+      .notNull()
+      .references(() => oauthClients.id, { onDelete: "cascade" }),
+    /** Canonical, as the address grammar prints a repository: the one the user approved for. */
+    address: text().notNull(),
+    expiresAt: instant().notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("auto_connect_setups_token_hash_key").on(table.tokenHash),
+    index("auto_connect_setups_expires_idx").on(table.expiresAt),
+  ],
+);
+
+/**
+ * An identity assertion that was accepted (ADR-0153), kept until it would have expired so that
+ * it is accepted once: the SHA-256 of its issuer and its `jti`, and nothing about whom it named.
+ * Keyed by that hash. Not tenant data: it is read before any grant is known to be the one.
+ */
+export const seenAssertions = pgTable(
+  "seen_assertions",
+  {
+    key: text().primaryKey(),
+    expiresAt: instant().notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [index("seen_assertions_expires_idx").on(table.expiresAt)],
 );
 
 /**
