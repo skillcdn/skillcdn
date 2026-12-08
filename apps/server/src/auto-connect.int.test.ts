@@ -165,13 +165,21 @@ function harness(options: HarnessOptions = {}) {
 }
 
 let newcomers = 0;
-/** A person nobody else in this file is: what a person made stays theirs from test to test. */
-function newcomer(login: FixtureLogin, sees = ["secret-skills", "other-secrets"]): string {
+/**
+ * A person nobody else in this file is: what a person made stays theirs from test to test. They
+ * administer what they see, unless told otherwise.
+ */
+function newcomer(
+  login: FixtureLogin,
+  sees = ["secret-skills", "other-secrets"],
+  administers = sees,
+): string {
   newcomers += 1;
   const name = `member-maker-${newcomers}`;
   login.people[name] = {
     user: { hostAccountId: String(9000 + newcomers), login: name, name: undefined },
     sees: [...sees],
+    administers: [...administers],
   };
   return name;
 }
@@ -251,6 +259,17 @@ async function refusalOf(
   expect(body).not.toHaveProperty("access_token");
   return { status: response.status, error: body.error, description: body.error_description };
 }
+
+/**
+ * The refusal of an assertion whose grant's maker no longer administers the repository, or
+ * cannot open it at all: the two are not told apart.
+ */
+const NO_LONGER = {
+  status: 400,
+  error: "access_denied",
+  description:
+    "The person who allowed auto-connect for this repository no longer administers it at the git host.",
+};
 
 /** Every refusal before an assertion's signature is verified is this one, whatever its cause. */
 const NOT_HERE = {
@@ -782,11 +801,7 @@ describe("a token issued for an assertion", () => {
     expect(gone.status).toBe(404);
     expect(await gone.json()).toMatchObject({ error: { code: "mount.repo_not_found" } });
     // A member who comes now is told why, for whoever tests the connection to see.
-    expect(await refusalOf(h, await assertion(issuer))).toEqual({
-      status: 400,
-      error: "access_denied",
-      description: "The person who allowed auto-connect for this repository can no longer open it.",
-    });
+    expect(await refusalOf(h, await assertion(issuer))).toEqual(NO_LONGER);
     // While the host cannot be asked there is no answer, and no token.
     login.people[maker]?.sees.push("secret-skills");
     login.unreachable(true);
@@ -1192,7 +1207,7 @@ describe("auto-connect on a person's own pages", () => {
     expect((await listOf(h, cookie)).items).toEqual([]);
   });
 
-  it("is made for a private repository the person can open, named alone", async () => {
+  it("is made for a private repository the person administers, named alone", async () => {
     const h = harness();
     const cookie = await h.signIn(newcomer(h.login, ["secret-skills"]));
     for (const [address, status, code] of [
@@ -1285,5 +1300,99 @@ describe("auto-connect on a person's own pages", () => {
     // Turning it off needs nothing of the host, and removing it neither.
     expect((await turn(h, cookie, made.id, false)).enabled).toBe(false);
     expect((await own(h, cookie, "DELETE", `${AUTO_CONNECT}/${made.id}`)).status).toBe(200);
+  });
+});
+
+describe("only an administrator of the repository", () => {
+  it("makes a grant, turns it on and adds its issuers", async () => {
+    const h = harness();
+    const reader = newcomer(h.login, ["secret-skills"], []);
+    const cookie = await h.signIn(reader);
+    const refused = await own(h, cookie, "POST", AUTO_CONNECT, { address: SECRET });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "auto_connect.not_administrator" },
+    });
+    expect((await listOf(h, cookie)).items).toEqual([]);
+
+    // One who administered the repository when they made the grant, and no longer does.
+    const maker = newcomer(h.login, ["secret-skills"]);
+    const theirs = await h.signIn(maker);
+    const grant = await grantOf(h, theirs);
+    h.login.people[maker]?.administers?.splice(0);
+    const asked: [string, string, unknown][] = [
+      ["POST", `${AUTO_CONNECT}/${grant.id}/issuers`, { issuer: (await newIssuer()).url }],
+      ["PATCH", `${AUTO_CONNECT}/${grant.id}`, { enabled: true }],
+    ];
+    for (const [method, path, body] of asked) {
+      const response = await own(h, theirs, method, path, body);
+      expect(response.status, path).toBe(403);
+      expect(await response.json(), path).toMatchObject({
+        error: { code: "auto_connect.not_administrator" },
+      });
+    }
+    // Turning it off and removing it take nothing from anyone, and need nothing of the host.
+    expect((await turn(h, theirs, grant.id, false)).enabled).toBe(false);
+    expect((await own(h, theirs, "DELETE", `${AUTO_CONNECT}/${grant.id}`)).status).toBe(200);
+  });
+
+  it("approves express setup, and is who the setup endpoint sets it up for", async () => {
+    const h = harness();
+    const reader = newcomer(h.login, ["secret-skills"], []);
+    const cookie = await h.signIn(reader);
+    const page = await consentPage(h, setupUrl(h, pkce().challenge), cookie);
+    const decided = await decide(h, cookie, page.searchParams.get("request") ?? "");
+    expect(decided.status).toBe(403);
+    expect(await decided.json()).toMatchObject({ error: { code: "oauth.not_administrator" } });
+    expect((await listOf(h, cookie)).items).toEqual([]);
+
+    // One who administered it when they approved, and no longer does when the issuer arrives.
+    const maker = newcomer(h.login, ["secret-skills"]);
+    const theirs = await h.signIn(maker);
+    const { access_token } = await setupToken(h, theirs);
+    h.login.people[maker]?.administers?.splice(0);
+    const put = await putIssuer(h, access_token, (await newIssuer()).url);
+    expect(put.status).toBe(403);
+    expect(await put.json()).toMatchObject({ error: "access_denied" });
+    expect((await listOf(h, theirs)).items).toEqual([]);
+  });
+
+  it("is what the maker of an assertion's grant still is, asked of the host once", async () => {
+    const h = harness();
+    const maker = newcomer(h.login, ["secret-skills"]);
+    const issuer = await newIssuer();
+    await allow(h, maker, issuer);
+    await tokenOf(h, await assertion(issuer));
+    const before = { ...h.login.calls };
+    await tokenOf(h, await assertion(issuer));
+    expect(h.login.calls.repositoryPermission - before.repositoryPermission).toBe(1);
+    expect(h.login.calls.visibleRepository - before.visibleRepository).toBe(0);
+
+    // Still reading it, and no longer administering it: refused as one who cannot open it is.
+    h.login.people[maker]?.administers?.splice(0);
+    expect(await refusalOf(h, await assertion(issuer))).toEqual(NO_LONGER);
+    h.login.people[maker]?.administers?.push("secret-skills");
+    await tokenOf(h, await assertion(issuer));
+  });
+
+  it("is nobody where the git host does not say who administers a repository", async () => {
+    const login = createFixtureLogin();
+    const h = harness({ login });
+    const maker = newcomer(login);
+    const issuer = await newIssuer();
+    const { cookie } = await allow(h, maker, issuer);
+    await tokenOf(h, await assertion(issuer));
+
+    delete login.repositoryPermission;
+    expect(await refusalOf(h, await assertion(issuer))).toEqual(NO_LONGER);
+    const refused = await own(h, cookie, "POST", AUTO_CONNECT, { address: OTHER });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "auto_connect.not_administrator" },
+    });
+    const page = await consentPage(h, setupUrl(h, pkce().challenge), cookie);
+    const decided = await decide(h, cookie, page.searchParams.get("request") ?? "");
+    expect(decided.status).toBe(403);
+    expect(await decided.json()).toMatchObject({ error: { code: "oauth.not_administrator" } });
   });
 });

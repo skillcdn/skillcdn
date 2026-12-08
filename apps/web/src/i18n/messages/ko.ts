@@ -423,6 +423,14 @@ export const ko: Messages = {
         title: "자동 연결이 필요 없습니다",
         body: "공개 저장소는 자동 연결 없이 누구나 읽을 수 있습니다.",
       },
+      "auto_connect.not_administrator": {
+        title: "관리자만 할 수 있습니다",
+        body: "이 저장소의 GitHub 관리자만 자동 연결을 허용하거나 켜거나 발급자를 추가할 수 있습니다.",
+      },
+      "oauth.not_administrator": {
+        title: "관리자만 할 수 있습니다",
+        body: "이 저장소의 GitHub 관리자만 자동 연결을 설정할 수 있습니다. 관리자에게 승인을 요청하세요.",
+      },
       "auto_connect.limit": {
         title: "더 추가할 수 없습니다",
         body: "한 계정이 자동 연결을 허용할 수 있는 저장소 수에는 한도가 있습니다. 쓰지 않는 것을 삭제해 주세요.",

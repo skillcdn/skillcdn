@@ -456,6 +456,14 @@ export const en = {
         title: "No auto-connect needed",
         body: "A public repository is read without it, by anyone.",
       },
+      "auto_connect.not_administrator": {
+        title: "Only an administrator can",
+        body: "Only someone who administers this repository on GitHub can allow auto-connect for it, turn it on or add an issuer.",
+      },
+      "oauth.not_administrator": {
+        title: "Only an administrator can",
+        body: "Only someone who administers this repository on GitHub can set up auto-connect for it. Ask one of them to approve it.",
+      },
       "auto_connect.limit": {
         title: "No room for another",
         body: "An account allows a limited number of repositories for auto-connect. Remove one that is no longer used.",

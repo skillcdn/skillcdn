@@ -5,16 +5,16 @@ Auto-connect lets the members of an organization read a private repository throu
 ## Before you start
 
 - **A deployment where people sign in.** The hosted service is one; a deployment of your own is one once it is configured for signing in ([self-hosting](../../deploy/README.md)).
-- **A repository that is not public and that you can open here.** Sign in with the account of the git host that sees it. A public repository needs none of this: anyone reads it.
+- **A repository that is not public and that you administer at the git host.** Sign in with the account of the git host that administers it: only an administrator of the repository can make an auto-connect for it, turn it on, add an issuer or approve express setup, and the deployment asks the git host every time. A deployment whose git host does not say who administers a repository lets nobody set auto-connect up. A public repository needs none of this: anyone reads it.
 - **An AI app that offers auto-connect** for your organization, and the rights to set it up there.
-- **Know what you allow.** Every member the issuer vouches for reads the repository through apps with your access, and the deployment asks the git host as you on every request. When you lose access to the repository, so does everyone reading through you. Nobody else here sees your setup, and nobody can change it but you.
+- **Know what you allow.** Every member the issuer vouches for reads the repository through apps with your access, and the deployment asks the git host as you on every request. When you lose access to the repository, or stop administering it, so does everyone reading through you. Nobody else here sees your setup, and nobody can change it but you.
 
 ## Set it up from the app
 
 Where the app's auto-connect setup offers to connect with one approval (express setup):
 
 1. Add the repository's address to the app as a connector of the organization: `https://<deployment>/gh/<owner>/<repo>`, as the repository's page shows it.
-2. In the app's auto-connect setup, choose to connect. A consent page of the deployment opens: sign in, if you are not, with the account that can open the repository.
+2. In the app's auto-connect setup, choose to connect. A consent page of the deployment opens: sign in, if you are not, with the account that administers the repository.
 3. Read what the page says and allow it. The issuer the app sends becomes the one issuer your auto-connect for the repository trusts, auto-connect is turned on, and the app is given its tenant ID.
 4. Test the connection in the app.
 
@@ -42,7 +42,7 @@ When the app's connection test fails, it shows what the deployment answered:
 | `invalid_grant`: *Auto-connect is turned off for this repository.* | Turn it on, on your account pages. |
 | `invalid_grant` naming `aud` or `client_id` | The identity provider's connection to the deployment names another authorization server or another client: see [an identity provider's issuer](#an-identity-providers-issuer). |
 | `invalid_target` | The connector's address is not an address of the repository the auto-connect is for. |
-| `access_denied` | The person who set up auto-connect can no longer open the repository at the git host. They regain access, or someone who can open it sets it up. |
+| `access_denied` | The person who set up auto-connect no longer administers the repository at the git host, or cannot open it. They regain it, or another administrator sets it up. |
 
 ## Assertions the app issues
 

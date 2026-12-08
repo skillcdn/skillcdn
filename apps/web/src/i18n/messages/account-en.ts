@@ -218,7 +218,7 @@ export const accountEn = {
       removed: "Removed. The token stopped working.",
     },
     autoConnect: {
-      lead: "Auto-connect lets the members of an organization read one of your private repositories through their AI app, as you, without each of them signing in. An issuer the organization uses, the app's own or its identity provider, vouches for who they are; whoever it vouches for reads what you can read of that repository, and nothing else.",
+      lead: "Auto-connect lets the members of an organization read one of your private repositories through their AI app, as you, without each of them signing in. An issuer the organization uses, the app's own or its identity provider, vouches for who they are; whoever it vouches for reads what you can read of that repository, and nothing else. Only an administrator of the repository on GitHub can allow it, and its members read only while you stay one.",
       fromApp:
         "The quickest way is from the app's own settings: its administrator chooses to connect, and you approve once. The same can be done here, by hand.",
       guide: "Read the guide",
@@ -231,7 +231,7 @@ export const accountEn = {
       },
       noRepositories: {
         title: "No private repository to allow",
-        body: "Auto-connect is set up for a private repository that the SkillCDN GitHub app is installed on, one you have not allowed already. A public repository needs none.",
+        body: "Auto-connect is set up for a private repository that you administer on GitHub and that the SkillCDN GitHub app is installed on, one you have not allowed already. A public repository needs none.",
         action: "Set up private repositories",
       },
       list: "Your auto-connect",
@@ -244,7 +244,7 @@ export const accountEn = {
       turnOn: "Turn on",
       turnOff: "Turn off",
       turnOnHint:
-        "It reads as you, so turning it on checks with GitHub that you can still open the repository.",
+        "It reads as you, so turning it on checks with GitHub that you still administer the repository.",
       tenant: "Tenant ID",
       tenantHint:
         "Give it where the app or the identity provider asks for a tenant ID, so that its assertions name this repository.",

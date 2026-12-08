@@ -42,10 +42,10 @@ import {
 } from "./oauth/identity-assertions.js";
 import { hashToken, newToken } from "./secrets.js";
 
-// Auto-connect (docs/specs/permissions.md, ADR-0153): a person who can open a repository lets
-// whoever an issuer of identity assertions vouches for read it through apps, as them. Its grants
-// are the person's, made and changed on their account pages or by express setup; an app
-// exchanges an assertion for a token at the token endpoint.
+// Auto-connect (docs/specs/permissions.md, ADR-0153): an administrator of a repository at the
+// git host lets whoever an issuer of identity assertions vouches for read it through apps, as
+// them. Its grants are the person's, made and changed on their account pages or by express
+// setup; an app exchanges an assertion for a token at the token endpoint.
 
 /** How many grants a person may hold, and how many issuers a grant may trust. */
 export const MAX_AUTO_CONNECT_GRANTS_PER_USER = 20;
@@ -71,14 +71,21 @@ const SETUP_TOKEN_TTL_MS = 5 * 60_000;
 const UNVERIFIED_ASSERTION = "The assertion is not valid here.";
 
 /**
- * Whether a person can open the repository an address names, asked of the git host as them, as
- * their own request would be: the repository's id when they can, `closed` for a repository they
- * cannot open and a name that is nothing alike, `unknown` when the host could not be asked.
+ * Whether a person can open the repository an address names, as their own request would be, and
+ * whether they administer it, asked of the git host as them: the repository's id when they can
+ * open it, `closed` for a repository they cannot open and a name that is nothing alike,
+ * `unknown` when the host could not be asked. A host that does not say who administers a
+ * repository makes nobody an administrator.
  */
 export type OpenRepository = (address: Address, user: UserRecord) => Promise<OpenOutcome>;
 
 export type OpenOutcome =
-  | { readonly status: "open"; readonly repoId: string; readonly isPublic: boolean }
+  | {
+      readonly status: "open";
+      readonly repoId: string;
+      readonly isPublic: boolean;
+      readonly administers: boolean;
+    }
   | { readonly status: "closed" }
   | { readonly status: "unknown"; readonly retryAfterSeconds: number | undefined };
 
@@ -209,7 +216,8 @@ export class AutoConnect {
   /**
    * The JWT bearer grant (RFC 7523) with an identity assertion: finds the one grant the assertion
    * is for, checks it in the order the contract lists, asks the git host whether the grant's
-   * maker can open the repository, and issues an access token that reads as them at one address.
+   * maker still administers the repository, and issues an access token that reads as them at one
+   * address.
    * Rejects with an {@link OAuthProtocolError}.
    */
   async exchange(input: {
@@ -324,7 +332,8 @@ export class AutoConnect {
       throw offTarget("resource is not an address of the repository auto-connect was set up for.");
     }
 
-    // Read as its maker: the git host is asked as them, as for any request of theirs.
+    // Read as its maker, who must administer the repository still: the git host is asked as
+    // them, as for any request of theirs.
     const opened = await input.open(repository, grant.user);
     if (opened.status === "unknown") {
       throw new OAuthProtocolError(
@@ -333,11 +342,14 @@ export class AutoConnect {
         503,
       );
     }
-    if (opened.status === "closed" || opened.repoId !== grant.repoId) {
-      logger.info({ grant: grant.grantId }, "an assertion's grant can no longer be read");
+    if (opened.status === "closed" || opened.repoId !== grant.repoId || !opened.administers) {
+      logger.info(
+        { grant: grant.grantId },
+        "an assertion's grant's maker no longer administers it",
+      );
       throw new OAuthProtocolError(
         "access_denied",
-        "The person who allowed auto-connect for this repository can no longer open it.",
+        "The person who allowed auto-connect for this repository no longer administers it at the git host.",
       );
     }
 
@@ -437,12 +449,13 @@ export class AutoConnect {
         "The git host could not be asked. Try again in a moment.",
       );
     }
+    const notAdministrator = failure(
+      403,
+      "access_denied",
+      "This account does not administer the repository: only an administrator of it at the git host sets up auto-connect for it.",
+    );
     if (opened.status === "closed") {
-      return failure(
-        403,
-        "access_denied",
-        "This account cannot open the repository: only someone who can open it sets up auto-connect for it.",
-      );
+      return notAdministrator;
     }
     if (opened.isPublic) {
       return failure(
@@ -450,6 +463,9 @@ export class AutoConnect {
         "invalid_request",
         "The repository is public: anyone reads it, without auto-connect.",
       );
+    }
+    if (!opened.administers) {
+      return notAdministrator;
     }
     if (!SETUP_ISSUER.test(issuer)) {
       return failure(

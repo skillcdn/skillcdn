@@ -685,15 +685,40 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
     return c.json(body, 202);
   });
 
-  // Auto-connect (ADR-0153): the grants a person makes for a repository they can open, which
-  // let the members an issuer of identity assertions vouches for read it through apps, as them.
-  // Only their maker sees or changes them.
+  // Auto-connect (ADR-0153): the grants an administrator of a repository at the git host makes
+  // for it, which let the members an issuer of identity assertions vouches for read it through
+  // apps, as them. Only their maker sees or changes them.
   const AUTO_CONNECT_ROUTE = `${REST_ROUTES.me}/auto-connect`;
   const noSuchGrant = (c: Context<AppEnv>): Response =>
     c.json(errorBody("auto_connect.not_found", "No such auto-connect."), 404);
+  const notAdministrator = (c: Context<AppEnv>): Response =>
+    c.json(
+      errorBody(
+        "auto_connect.not_administrator",
+        "Only an administrator of the repository at the git host sets up auto-connect for it.",
+      ),
+      403,
+    );
   /**
-   * Nothing when the person can open the grant's repository now, under the name it was made
-   * for; else the answer every request for a repository they cannot open gets.
+   * Nothing when the person administers the repository the address names at the git host, asked
+   * as them now; else the answer every request for a repository they cannot open gets, or that
+   * only an administrator may.
+   */
+  const administratorRefusal = async (
+    c: Context<AppEnv>,
+    user: UserRecord,
+    mount: Mount,
+  ): Promise<Response | undefined> => {
+    const administers = await administersOr(c, user, mount);
+    if (administers instanceof Response) {
+      return administers;
+    }
+    return administers ? undefined : notAdministrator(c);
+  };
+  /**
+   * Nothing when the person administers the grant's repository now, under the name it was made
+   * for; else the answer every request for a repository they cannot open gets, or that only an
+   * administrator may.
    */
   const grantRefusal = async (
     c: Context<AppEnv>,
@@ -704,9 +729,10 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
     if (mount instanceof Response) {
       return mount;
     }
-    return mount.repo.id === grant.repoId
-      ? undefined
-      : c.json(errorBody("mount.repo_not_found", "The repository was not found."), 404);
+    if (mount.repo.id !== grant.repoId) {
+      return c.json(errorBody("mount.repo_not_found", "The repository was not found."), 404);
+    }
+    return administratorRefusal(c, user, mount);
   };
 
   app.get(AUTO_CONNECT_ROUTE, async (c) => {
@@ -759,6 +785,10 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
         400,
       );
     }
+    const refusal = await administratorRefusal(c, user, mount);
+    if (refusal !== undefined) {
+      return refusal;
+    }
     const made = await autoConnect.create(user, mount.repo, address.value);
     if (made.status === "limit") {
       return c.json(
@@ -798,7 +828,7 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
       );
     }
     if (parsed.data.enabled) {
-      // Turned on, it reads as its maker: they must be able to read the repository now.
+      // Turned on, it reads as its maker: they must administer the repository now.
       const refusal = await grantRefusal(c, user, grant);
       if (refusal !== undefined) {
         return refusal;
@@ -1205,7 +1235,8 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
           // allowed either.
           const { address, scope } = await authorization.describe(parsed.data.request);
           if (scope.includes(AUTO_CONNECT_SETUP_SCOPE)) {
-            // Express setup is for a repository that is not public: anyone reads one that is.
+            // Express setup is for a repository that is not public, as anyone reads one that
+            // is, and only an administrator of it at the git host approves it.
             const opened = await openRepository(address, user);
             if (opened.status === "open" && opened.isPublic) {
               c.header("cache-control", "no-store");
@@ -1215,6 +1246,16 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
                   "A public repository is read without auto-connect, by anyone.",
                 ),
                 400,
+              );
+            }
+            if (opened.status === "open" && !opened.administers) {
+              c.header("cache-control", "no-store");
+              return c.json(
+                errorBody(
+                  "oauth.not_administrator",
+                  "Only an administrator of the repository at the git host sets up auto-connect for it.",
+                ),
+                403,
               );
             }
           }
@@ -1334,15 +1375,15 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
       ),
   });
 
-  /** Whether a person can open a repository, as auto-connect asks it of the git host as them. */
+  /**
+   * Whether a person can open a repository and administers it, as auto-connect asks it of the
+   * git host as them: the repository as their own request resolves it, and what the host says
+   * they may do there, asked every time.
+   */
   const openRepository: OpenRepository = async (address, user) => {
+    let mount: Mount;
     try {
-      const mount = await dependencies.open(address, user);
-      return {
-        status: "open",
-        repoId: mount.repo.id,
-        isPublic: mount.repo.repository.visibility === "public",
-      };
+      mount = await dependencies.open(address, user);
     } catch (error) {
       // A person the git host no longer vouches for opens nothing, and has lost their grants.
       if (error instanceof CredentialsLostError) {
@@ -1355,6 +1396,28 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
         ? { status: "unknown", retryAfterSeconds: error.retryAfterSeconds }
         : { status: "closed" };
     }
+    let administers: boolean;
+    try {
+      administers = await dependencies.administers(user, mount.coordinates);
+    } catch (error) {
+      if (
+        error instanceof CredentialsLostError ||
+        (error instanceof GitHostError && error.kind === "unauthorized")
+      ) {
+        return { status: "closed" };
+      }
+      const known = hostFailure(error);
+      if (known === undefined) {
+        throw error;
+      }
+      return { status: "unknown", retryAfterSeconds: known.retryAfterSeconds };
+    }
+    return {
+      status: "open",
+      repoId: mount.repo.id,
+      isPublic: mount.repo.repository.visibility === "public",
+      administers,
+    };
   };
 
   app.post(OAUTH_ROUTES.token, smallBody, async (c) => {

@@ -206,9 +206,9 @@ export const restNewRepoTokenSchema = z.object({
 });
 export type RestNewRepoToken = z.infer<typeof restNewRepoTokenSchema>;
 
-// Auto-connect (docs/specs/permissions.md#auto-connect, ADR-0153): a person who can open a
-// repository lets the members an issuer of identity assertions vouches for read it through apps,
-// as them.
+// Auto-connect (docs/specs/permissions.md#auto-connect, ADR-0153): an administrator of a
+// repository at the git host lets the members an issuer of identity assertions vouches for read
+// it through apps, as them.
 
 /**
  * The scope an app asks for to set auto-connect up from its own pages (express setup): granted
