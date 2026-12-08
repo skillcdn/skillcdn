@@ -22,7 +22,7 @@ The compose bundle for self-hosting is [below](#running-with-compose), with the 
 ```sh
 docker build -f deploy/Dockerfile -t skillcdn .      # from the repository root
 docker run --rm skillcdn migrate                     # one-off role
-docker run --rm -p 11188:11188 --env-file .env skillcdn api
+docker run --rm -p 127.0.0.1:11188:11188 --env-file .env skillcdn api
 docker run --rm -v "$PWD:/repo:ro" skillcdn check /repo    # what an agent would get from this directory
 ```
 
@@ -183,18 +183,22 @@ Two profiles, named by the reranker they run, recommended as of 2026-10-23 from 
 
 The alternatives of ADR-0065 and ADR-0067, measured beside the profiles: KURE-v1 as the embedder (`Bingsu/KURE-v1-Q8_0-GGUF`, `kure-v1-q8_0.gguf`, a fine-tune of BGE-M3: `--pooling cls`, no query instruction, 1024 dimensions, an input of 8192 tokens), the best embedder measured on both evaluation sets, alone and with either reranker, and so the one to prefer on CPUs alone and for packs that are Korean above all (the file named is a community conversion; the official weights at `nlpai-lab/KURE-v1` convert with the current llama.cpp as the harrier models do); harrier-oss-v1-0.6b as the embedder (`microsoft/harrier-oss-v1-0.6b`, MIT, no official GGUF: converted with the current llama.cpp, `convert_hf_to_gguf.py --outtype q8_0`), served exactly as the base embedder is, `--pooling last`, the same query instruction and 1024 dimensions, the best embedder within one language and on codes and designations and one that does not search across languages; and bge-reranker-v2-m3 as the lighter reranker (`gpustack/bge-reranker-v2-m3-GGUF`, `bge-reranker-v2-m3-Q8_0.gguf`), a quarter of a second on a GPU and two and a half to five seconds on a CPU. Qwen3-Embedding-4B (`Qwen/Qwen3-Embedding-4B-GGUF`) measured equal to the 0.6B embedder on both sets and is no longer a profile; a deployment that runs it keeps working, and changes it with a backfill when it wants to.
 
-How the two servers of a profile are started, the ports and the path as examples:
+How the two servers of a profile are started, the ports, the paths and the key files as examples. The servers are sent the text of what is embedded and searched, a private repository's too where `EMBEDDINGS_SCOPE` is `all`, so give each a key, a line of your own making in a file only you can read, and let only the `api` and `worker` reach them: the ports below answer on this host alone, and where the `api` and `worker` run in containers, publish no port and put the servers on a network they share, as the compose overlays do:
 
 ```sh
 # The embedder: pooled embeddings, with a context that holds a whole section.
-docker run -d -p 8080:8080 -v ./models:/models:ro ghcr.io/ggml-org/llama.cpp:server \
-  -m /models/Qwen3-Embedding-0.6B-Q8_0.gguf --embeddings --pooling last -c 8192 -b 8192 -ub 8192 --no-webui
+docker run -d -p 127.0.0.1:8080:8080 -v ./models:/models:ro -v ./keys/embeddings.key:/keys/api.key:ro \
+  ghcr.io/ggml-org/llama.cpp:server \
+  -m /models/Qwen3-Embedding-0.6B-Q8_0.gguf --embeddings --pooling last -c 8192 -b 8192 -ub 8192 --no-webui \
+  --api-key-file /keys/api.key
 # The reranker.
-docker run -d -p 8081:8080 -v ./models:/models:ro ghcr.io/ggml-org/llama.cpp:server \
-  -m /models/qwen3-reranker-0.6b-q8_0.gguf --reranking -c 8192 -b 8192 -ub 8192 --no-webui
+docker run -d -p 127.0.0.1:8081:8080 -v ./models:/models:ro -v ./keys/reranker.key:/keys/api.key:ro \
+  ghcr.io/ggml-org/llama.cpp:server \
+  -m /models/qwen3-reranker-0.6b-q8_0.gguf --reranking -c 8192 -b 8192 -ub 8192 --no-webui \
+  --api-key-file /keys/api.key
 ```
 
-On a GPU, the `:server-cuda` image with `--gpus all` and `-ngl 99`. Then `EMBEDDINGS_URL=http://<host>:8080/v1/embeddings` and `RERANKER_URL=http://<host>:8081/v1/rerank`; `EMBEDDINGS_MODEL` and `RERANKER_MODEL` name the models, which this server takes as any name and answers with the model it loaded, so give the name once and keep it for the model's life, since the vectors are keyed by it; `EMBEDDINGS_QUERY_INSTRUCTION` as in `.env.example` for the Qwen3 and harrier embedders and unset for KURE-v1. What the profiles and the alternatives measured on the two evaluation sets, and the defaults that follow for a CPU and for a GPU, are in [the evaluation sets' page](../apps/server/fixtures/retrieval/README.md#what-the-models-measured).
+The server of the image sends each key as a bearer token: `EMBEDDINGS_KEY` and `RERANKER_KEY`, or `EMBEDDINGS_KEY_FILE` and `RERANKER_KEY_FILE` naming the same files mounted into `api` and `worker`. On a GPU, the `:server-cuda` image with `--gpus all` and `-ngl 99`. Then `EMBEDDINGS_URL=http://<host>:8080/v1/embeddings` and `RERANKER_URL=http://<host>:8081/v1/rerank`; `EMBEDDINGS_MODEL` and `RERANKER_MODEL` name the models, which this server takes as any name and answers with the model it loaded, so give the name once and keep it for the model's life, since the vectors are keyed by it; `EMBEDDINGS_QUERY_INSTRUCTION` as in `.env.example` for the Qwen3 and harrier embedders and unset for KURE-v1. What the profiles and the alternatives measured on the two evaluation sets, and the defaults that follow for a CPU and for a GPU, are in [the evaluation sets' page](../apps/server/fixtures/retrieval/README.md#what-the-models-measured).
 
 ### What the numbers of a model mean
 
