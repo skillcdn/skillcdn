@@ -70,6 +70,49 @@ describe("redirect URIs", () => {
     expect(redirectUriProblem(uri)).toEqual(expect.any(String));
   });
 
+  // A scheme a web page may take links of for itself, through the browser: whatever page did so
+  // gets the answer, and no app's answer ever travels by one of them.
+  it.each([
+    "web+callback:https://client.example/callback",
+    "web+app://client.example/callback",
+    "WEB+App:x",
+    "mailto:someone@client.example",
+    "tel:+15550100",
+    "sms:+15550100",
+    "smsto:+15550100",
+    "mms:+15550100",
+    "irc://irc.client.example/channel",
+    "ircs://irc.client.example/channel",
+    "magnet:?xt=urn:btih:0000000000000000000000000000000000000000",
+    "news:comp.example",
+    "nntp://news.client.example/comp.example",
+    "geo:0,0",
+    "im:someone@client.example",
+    "webcal://client.example/calendar.ics",
+    "bitcoin:1BoatSLRHtKNngkdXEeobR76b53LETtpyT",
+    "matrix:u/someone:client.example",
+    "openpgp4fpr:0000000000000000000000000000000000000000",
+    "sip:someone@client.example",
+    "ssh://client.example",
+    "sftp://client.example/file",
+    "ftps://client.example/file",
+    "urn:ietf:wg:oauth:2.0:oob",
+    "xmpp:someone@client.example",
+    "wtai://wp/mc;+15550100",
+    "ipfs://bafy/callback",
+    "ipns://client.example/callback",
+    "dweb:/ipfs/bafy/callback",
+    "did:example:123",
+    "ethereum:0x0000000000000000000000000000000000000000",
+    "ssb:message/x",
+    "cabal://client.example",
+    "dat://client.example",
+    "hyper://client.example",
+  ])("may not be a scheme a web page can answer to: %s", (uri) => {
+    expect(redirectUriProblem(uri)).toEqual(expect.any(String));
+    expect(isLocalRedirect(uri)).toBe(false);
+  });
+
   it("match what was registered exactly, but for the port of a client on this computer", () => {
     const registered = ["https://client.example/callback", "http://127.0.0.1:43110/callback"];
     expect(isRegisteredRedirect(registered, "https://client.example/callback")).toBe(true);
@@ -118,7 +161,15 @@ describe("redirect URIs", () => {
     ]) {
       expect(isLocalRedirect(local), local).toBe(true);
     }
-    for (const site of ["https://claude.ai/api/mcp/auth_callback", "https://localhost/cb", ""]) {
+    for (const site of [
+      "https://claude.ai/api/mcp/auth_callback",
+      "https://localhost/cb",
+      "",
+      // A scheme a browser answers to is not an app on the computer, nor one that runs in it.
+      "microsoft-edge:https://client.example/callback",
+      "x-safari-https://client.example/callback",
+      "javascript:alert(1)",
+    ]) {
       expect(isLocalRedirect(site), site).toBe(false);
     }
   });

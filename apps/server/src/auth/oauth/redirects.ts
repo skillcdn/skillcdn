@@ -42,6 +42,52 @@ const BROWSER_SCHEMES = new Set([
   "android-app:",
 ]);
 
+/**
+ * Schemes a web page may ask the browser to hand it the links of, besides any `web+` scheme:
+ * the HTML standard's safelist for registering a protocol handler. Whatever page took one gets
+ * an answer sent by such a link, and no app's answer travels by one of them.
+ */
+const WEB_HANDLER_SCHEMES = new Set([
+  "bitcoin:",
+  "cabal:",
+  "dat:",
+  "did:",
+  "dweb:",
+  "ethereum:",
+  "ftp:",
+  "ftps:",
+  "geo:",
+  "hyper:",
+  "im:",
+  "ipfs:",
+  "ipns:",
+  "irc:",
+  "ircs:",
+  "magnet:",
+  "mailto:",
+  "matrix:",
+  "mms:",
+  "news:",
+  "nntp:",
+  "openpgp4fpr:",
+  "sftp:",
+  "sip:",
+  "sms:",
+  "smsto:",
+  "ssb:",
+  "ssh:",
+  "tel:",
+  "urn:",
+  "webcal:",
+  "wtai:",
+  "xmpp:",
+]);
+
+/** Whether a web page may have the browser hand it the links of a scheme. */
+function isWebHandlerScheme(protocol: string): boolean {
+  return protocol.startsWith("web+") || WEB_HANDLER_SCHEMES.has(protocol);
+}
+
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** True for `http://localhost`, `http://127.0.0.1` and `http://[::1]`, on any port. */
@@ -81,8 +127,11 @@ export function redirectUriProblem(uri: string): string | undefined {
   if (FORBIDDEN_SCHEMES.has(url.protocol)) {
     return "a redirect URI leads to a client, not into the browser";
   }
-  return BROWSER_SCHEMES.has(url.protocol)
-    ? "a redirect URI of an app's own is not one that opens a web page in a browser"
+  if (BROWSER_SCHEMES.has(url.protocol)) {
+    return "a redirect URI of an app's own is not one that opens a web page in a browser";
+  }
+  return isWebHandlerScheme(url.protocol)
+    ? "a redirect URI of an app's own is not one that a web page can answer to"
     : undefined;
 }
 
@@ -119,11 +168,16 @@ function isWebUri(url: URL): boolean {
 
 /**
  * Whether the answer goes to an app on the person's own computer rather than to a site: an
- * address of the computer itself, or a link scheme an installed app answers to.
+ * address of the computer itself, or a link scheme an installed app answers to. A scheme that
+ * is refused as a redirect URI, the browser's own and those a web page can answer to among
+ * them, is none of these.
  */
 export function isLocalRedirect(uri: string): boolean {
   const url = URL.parse(uri);
-  return url !== null && (isLoopbackRedirect(uri) || !isWebUri(url));
+  return (
+    url !== null &&
+    (isLoopbackRedirect(uri) || (!isWebUri(url) && redirectUriProblem(uri) === undefined))
+  );
 }
 
 /**
