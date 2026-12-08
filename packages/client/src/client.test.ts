@@ -415,3 +415,70 @@ describe("the listing routes", () => {
     ]);
   });
 });
+
+describe("auto-connect", () => {
+  const grant = {
+    id: "22222222-2222-4222-8222-222222222222",
+    address: "/gh/acme/skills",
+    tenant: "33333333-3333-4333-8333-333333333333",
+    enabled: true,
+    createdAt: "2026-12-08T00:00:00.000Z",
+    lastUsedAt: null,
+    issuers: [
+      {
+        id: "44444444-4444-4444-8444-444444444444",
+        issuer: "https://idp.example/oauth2/acme",
+        createdAt: "2026-12-08T00:00:00.000Z",
+      },
+    ],
+  };
+
+  it("lists, makes, changes and removes grants and their issuers at the routes of the API", async () => {
+    const { fetch, calls } = fakeFetch((url, init) => {
+      if (init.method === "GET") {
+        return json({ items: [grant], limit: 20, issuerLimit: 10 });
+      }
+      if (init.method === "DELETE" && !url.includes("/issuers/")) {
+        return json({ id: grant.id, removed: true });
+      }
+      return json({ item: grant }, init.method === "POST" ? 201 : 200);
+    });
+    const client = createClient({ baseUrl: "https://skillcdn.example", fetch });
+    expect((await client.myAutoConnect()).items).toEqual([grant]);
+    expect(await client.makeAutoConnect({ address: "/gh/acme/skills" })).toEqual({ item: grant });
+    expect((await client.changeAutoConnect(grant.id, { enabled: false })).item.id).toBe(grant.id);
+    await client.addAutoConnectIssuer(grant.id, { issuer: "https://idp.example/oauth2/acme" });
+    await client.removeAutoConnectIssuer(grant.id, "44444444-4444-4444-8444-444444444444");
+    await client.removeAutoConnect(grant.id);
+    const route = `/api/v1/me/auto-connect`;
+    expect(
+      calls.map((call) => [
+        call.init.method,
+        call.url.slice("https://skillcdn.example".length),
+        call.init.body === undefined ? undefined : JSON.parse(String(call.init.body)),
+      ]),
+    ).toEqual([
+      ["GET", route, undefined],
+      ["POST", route, { address: "/gh/acme/skills" }],
+      ["PATCH", `${route}/${grant.id}`, { enabled: false }],
+      ["POST", `${route}/${grant.id}/issuers`, { issuer: "https://idp.example/oauth2/acme" }],
+      ["DELETE", `${route}/${grant.id}/issuers/44444444-4444-4444-8444-444444444444`, undefined],
+      ["DELETE", `${route}/${grant.id}`, undefined],
+    ]);
+  });
+
+  it("says what the server refused, and when a change answered without the grant", async () => {
+    const { fetch } = fakeFetch((url) =>
+      url.endsWith("/issuers")
+        ? json({ error: { code: "auto_connect.issuer_in_use", message: "Another person's." } }, 409)
+        : json({ removed: true }),
+    );
+    const client = createClient({ baseUrl: "https://skillcdn.example", fetch });
+    await expect(
+      client.addAutoConnectIssuer(grant.id, { issuer: "https://idp.example/oauth2/acme" }),
+    ).rejects.toMatchObject({ status: 409, code: "auto_connect.issuer_in_use" });
+    await expect(client.changeAutoConnect(grant.id, { enabled: true })).rejects.toMatchObject({
+      code: "invalid_response",
+    });
+  });
+});

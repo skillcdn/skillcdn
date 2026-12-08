@@ -7,6 +7,11 @@ import {
   ownerRestPath,
   REST_ROUTES,
   type RestAuthorization,
+  type RestAutoConnectChange,
+  type RestAutoConnectIssuerRequest,
+  type RestAutoConnectItem,
+  type RestAutoConnectRequest,
+  type RestAutoConnects,
   type RestBrowse,
   type RestCode,
   type RestConnectClaimed,
@@ -37,6 +42,8 @@ import {
   type RestSkill,
   restAuthorizationDecisionSchema,
   restAuthorizationSchema,
+  restAutoConnectItemSchema,
+  restAutoConnectsSchema,
   restBrowseSchema,
   restCodeSchema,
   restConnectClaimedSchema,
@@ -237,6 +244,20 @@ export interface SkillCdnClient {
   /** Makes a token and answers with its secret, which the server shows this once. */
   makeToken(request: RestRepoTokenRequest): Promise<RestNewRepoToken>;
   removeToken(id: string): Promise<void>;
+  // Auto-connect (ADR-0153): what the person lets an organization's members read through apps,
+  // as them. Each change answers with the grant as it is now.
+  myAutoConnect(signal?: AbortSignal): Promise<RestAutoConnects>;
+  /** Makes the person's grant for a repository, turned off; theirs already when they have one. */
+  makeAutoConnect(request: RestAutoConnectRequest): Promise<RestAutoConnectItem>;
+  /** Turns a grant on or off. */
+  changeAutoConnect(id: string, change: RestAutoConnectChange): Promise<RestAutoConnectItem>;
+  removeAutoConnect(id: string): Promise<void>;
+  /** Adds an issuer a grant trusts, once the server has read its documents. */
+  addAutoConnectIssuer(
+    id: string,
+    request: RestAutoConnectIssuerRequest,
+  ): Promise<RestAutoConnectItem>;
+  removeAutoConnectIssuer(id: string, issuerId: string): Promise<RestAutoConnectItem>;
   signOut(): Promise<void>;
   /** What a client asked a person to allow, for the consent page. */
   authorization(request: string, signal?: AbortSignal): Promise<RestAuthorization>;
@@ -269,7 +290,7 @@ export function createClient(options: ClientOptions): SkillCdnClient {
 
   /** One request, and its body as the API's JSON; what went wrong is an ApiError. */
   const exchange = async (
-    method: "GET" | "POST" | "DELETE",
+    method: "GET" | "POST" | "PATCH" | "DELETE",
     path: string,
     body: unknown,
     signal: AbortSignal | undefined,
@@ -355,7 +376,7 @@ export function createClient(options: ClientOptions): SkillCdnClient {
   };
 
   const write = async <T>(
-    method: "POST" | "DELETE",
+    method: "POST" | "PATCH" | "DELETE",
     path: string,
     body: unknown,
     schema: Schema<T> | undefined,
@@ -370,6 +391,17 @@ export function createClient(options: ClientOptions): SkillCdnClient {
     }
     return parsed.data;
   };
+
+  /** A write whose answer has a body, which it must. */
+  const answered = async <T>(written: Promise<T | undefined>): Promise<T> => {
+    const answer = await written;
+    if (answer === undefined) {
+      throw new ApiError(0, "invalid_response", "The server answered unexpectedly.");
+    }
+    return answer;
+  };
+  const AUTO_CONNECT_ROUTE = `${REST_ROUTES.me}/auto-connect`;
+  const autoConnectPath = (id: string): string => `${AUTO_CONNECT_ROUTE}/${encodeURIComponent(id)}`;
 
   return {
     mount: (address, signal) => read(restPath("mounts", address), restMountSchema, signal),
@@ -470,6 +502,25 @@ export function createClient(options: ClientOptions): SkillCdnClient {
         undefined,
       );
     },
+    myAutoConnect: (signal) => read(AUTO_CONNECT_ROUTE, restAutoConnectsSchema, signal),
+    makeAutoConnect: (request) =>
+      answered(write("POST", AUTO_CONNECT_ROUTE, request, restAutoConnectItemSchema)),
+    changeAutoConnect: (id, change) =>
+      answered(write("PATCH", autoConnectPath(id), change, restAutoConnectItemSchema)),
+    removeAutoConnect: async (id) => {
+      await write("DELETE", autoConnectPath(id), undefined, undefined);
+    },
+    addAutoConnectIssuer: (id, request) =>
+      answered(write("POST", `${autoConnectPath(id)}/issuers`, request, restAutoConnectItemSchema)),
+    removeAutoConnectIssuer: (id, issuerId) =>
+      answered(
+        write(
+          "DELETE",
+          `${autoConnectPath(id)}/issuers/${encodeURIComponent(issuerId)}`,
+          undefined,
+          restAutoConnectItemSchema,
+        ),
+      ),
     signOut: async () => {
       await write("POST", AUTH_ROUTES.logout, undefined, undefined);
     },
