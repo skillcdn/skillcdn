@@ -206,6 +206,58 @@ export const restNewRepoTokenSchema = z.object({
 });
 export type RestNewRepoToken = z.infer<typeof restNewRepoTokenSchema>;
 
+// Auto-connect (docs/specs/permissions.md#auto-connect, ADR-0153): a person who can open a
+// repository lets the members an issuer of identity assertions vouches for read it through apps,
+// as them.
+
+/**
+ * The scope an app asks for to set auto-connect up from its own pages (express setup): granted
+ * to that app's client alone, and never with another scope.
+ */
+export const AUTO_CONNECT_SETUP_SCOPE = "ema_issuer:manage";
+
+/** An auto-connect grant as its maker sees it. */
+const restAutoConnectSchema = z.object({
+  id: z.string(),
+  /** The repository it opens: canonical, an address without a ref or a path. */
+  address: z.string(),
+  /** The opaque id an assertion names the grant by, as `aud_tenant`. */
+  tenant: z.string(),
+  enabled: z.boolean(),
+  /** ISO 8601 instants; `lastUsedAt` is when a token was last issued under it. */
+  createdAt: z.string(),
+  lastUsedAt: z.nullable(z.string()),
+  /** The issuers it trusts, oldest first, each compared as a whole string. */
+  issuers: z.array(z.object({ id: z.string(), issuer: z.string(), createdAt: z.string() })),
+});
+
+/**
+ * `GET /api/v1/me/auto-connect`: the person's grants, newest first, how many a person may hold
+ * and how many issuers a grant may trust.
+ */
+export const restAutoConnectsSchema = z.object({
+  items: z.array(restAutoConnectSchema),
+  limit: count,
+  issuerLimit: count,
+});
+export type RestAutoConnects = z.infer<typeof restAutoConnectsSchema>;
+
+/** What a change of a grant answers: the grant as it is now. */
+export const restAutoConnectItemSchema = z.object({ item: restAutoConnectSchema });
+export type RestAutoConnectItem = z.infer<typeof restAutoConnectItemSchema>;
+
+/** What `POST /api/v1/me/auto-connect` is sent: an address without a ref or a path. */
+export const restAutoConnectRequestSchema = z.object({ address: z.string() });
+export type RestAutoConnectRequest = z.infer<typeof restAutoConnectRequestSchema>;
+
+/** What `PATCH /api/v1/me/auto-connect/<id>` is sent. */
+export const restAutoConnectChangeSchema = z.object({ enabled: z.boolean() });
+export type RestAutoConnectChange = z.infer<typeof restAutoConnectChangeSchema>;
+
+/** What `POST /api/v1/me/auto-connect/<id>/issuers` is sent: an https URL, as it is to be compared. */
+export const restAutoConnectIssuerRequestSchema = z.object({ issuer: z.string() });
+export type RestAutoConnectIssuerRequest = z.infer<typeof restAutoConnectIssuerRequestSchema>;
+
 /**
  * `GET /api/v1/owners/gh/<owner>`: an account of the git host as everyone sees it, the public
  * repositories of it that this deployment has indexed and found skills in, and a page of its
