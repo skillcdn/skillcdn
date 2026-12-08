@@ -24,6 +24,7 @@ import {
   writeSnapshotIndex,
 } from "@skillcdn/db";
 import { buildSnapshotIndex, INDEX_VERSION, MIN_SERVABLE_INDEX_VERSION } from "@skillcdn/indexer";
+import { INDEX_TIMEOUT_MS } from "../config/config.js";
 import type { Logger } from "../logger.js";
 import type { Mount } from "../mounts/mount-service.js";
 
@@ -56,6 +57,12 @@ export interface SnapshotServiceOptions {
   /** Indexing runs at once in this process. More than that stays pending for someone else. */
   readonly concurrency: number;
   readonly leaseMs: number;
+  /**
+   * How long one indexing may take, from its claim until its index is written, whatever it waits
+   * for: past that it fails as `indexer.timeout`, its slot is given back, and it is tried again
+   * after a backoff (ADR-0159). {@link INDEX_TIMEOUT_MS} when left out.
+   */
+  readonly timeoutMs?: number | undefined;
   /** A token for each claim, which nothing else must be able to guess or repeat. */
   readonly newLeaseOwner: () => string;
   /** How often a waiting request looks at the database. */
@@ -381,25 +388,49 @@ export class SnapshotService {
         log.warn({ err: error }, "could not renew the indexing lease");
       });
     }, leaseMs / 3);
+    // The time the indexing may take: past it the work is abandoned where it stands, which the
+    // signal tells the indexer, and the failure is recorded here without waiting for it to stop,
+    // so that a host that never answers keeps no slot (ADR-0159).
+    const timeoutMs = this.#options.timeoutMs ?? INDEX_TIMEOUT_MS;
+    const overtime = new AbortController();
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<never>((_, reject) => {
+      deadline = setTimeout(() => {
+        const error = new DomainError(
+          "indexer.timeout",
+          `indexing took longer than ${Math.round(timeoutMs / 1000)} seconds`,
+        );
+        overtime.abort(error);
+        reject(error);
+      }, timeoutMs);
+    });
+    const bounded = AbortSignal.any([signal, overtime.signal]);
 
     try {
-      const index = await buildSnapshotIndex({
-        gitHost,
-        blobStore,
-        coordinates: mount.coordinates,
-        repository: {
-          host: mount.coordinates.host,
-          owner: mount.repo.repository.owner.login,
-          name: mount.repo.repository.name,
-        },
-        commit: mount.commit,
-        limits: { ...this.#options.limits, ...mount.limits },
-        signal,
-      });
-      signal.throwIfAborted();
-      const written = await writeSnapshotIndex(database, scope, owner, index, clock.now(), {
-        hub: this.#options.hub ?? true,
-      });
+      const work = (async () => {
+        const index = await buildSnapshotIndex({
+          gitHost,
+          blobStore,
+          coordinates: mount.coordinates,
+          repository: {
+            host: mount.coordinates.host,
+            owner: mount.repo.repository.owner.login,
+            name: mount.repo.repository.name,
+          },
+          commit: mount.commit,
+          limits: { ...this.#options.limits, ...mount.limits },
+          signal: bounded,
+        });
+        bounded.throwIfAborted();
+        const written = await writeSnapshotIndex(database, scope, owner, index, clock.now(), {
+          hub: this.#options.hub ?? true,
+        });
+        return { index, written };
+      })();
+      // Work abandoned at the deadline ends on its own; its failure is the deadline's.
+      work.catch(() => {});
+      const { index, written } = await Promise.race([work, timedOut]);
+      clearTimeout(deadline);
       if (!written) {
         log.warn("lost the indexing lease before the index was written");
         return;
@@ -469,6 +500,7 @@ export class SnapshotService {
       log.error({ err: error, errorCode, retryInMs }, "indexing failed");
     } finally {
       clearInterval(renewal);
+      clearTimeout(deadline);
     }
   }
 }

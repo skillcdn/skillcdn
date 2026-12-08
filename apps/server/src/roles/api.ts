@@ -386,6 +386,7 @@ export function createApi(
     limits,
     concurrency: config.indexing.concurrency,
     leaseMs: config.indexing.leaseMs,
+    timeoutMs: config.indexing.timeoutMs,
     minServableIndexVersion: config.indexing.minServableIndexVersion,
     hub: hubConfig.enabled,
     newLeaseOwner: randomUUID,

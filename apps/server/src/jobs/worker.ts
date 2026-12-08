@@ -165,6 +165,7 @@ export function createWorker(config: WorkerConfig, ports: WorkerPorts): Worker {
     // A worker indexes what it is asked to, whatever the api processes are told to.
     concurrency: Math.max(1, config.indexing.concurrency),
     leaseMs: config.indexing.leaseMs,
+    timeoutMs: config.indexing.timeoutMs,
     hub: config.hub ?? true,
     newLeaseOwner: randomUUID,
   });

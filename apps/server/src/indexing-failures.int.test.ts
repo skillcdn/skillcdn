@@ -10,7 +10,8 @@ import { createFixtureHost, type FixtureHost, fixtureCommits } from "./testing/f
 
 // What indexing does when it fails (ADR-0158): a failure no retry mends is not tried again for
 // the same commit under the same reading rules, however long after; one that passes with time
-// is tried again when its backoff is up.
+// is tried again when its backoff is up; and one that runs past its time is ended, its slot
+// given back, and tried again as one that may pass with time.
 
 const LIMITS = {
   maxTreeEntries: 1000,
@@ -32,7 +33,7 @@ afterAll(async () => {
 });
 
 /** Mounts and indexing over `gitHost`, on a clock the test moves. */
-function setup(gitHost: GitHost) {
+function setup(gitHost: GitHost, options: { readonly timeoutMs?: number } = {}) {
   let now = Date.now();
   const clock = { now: () => new Date(now) };
   const { database } = testDatabase;
@@ -59,6 +60,7 @@ function setup(gitHost: GitHost) {
     leaseMs: 60_000,
     newLeaseOwner: randomUUID,
     pollMs: 20,
+    timeoutMs: options.timeoutMs,
   });
   const mountOf = async (text: string) => {
     const parsed = parseAddress(text);
@@ -122,6 +124,27 @@ describe("an indexing that fails", () => {
       errorCode: "git_host.transient",
     });
     // Not due yet: reported as it is.
+    expect((await s.snapshots.ready(mount, 0)).status).toBe("failed");
+    s.later(60_000);
+    expect((await s.snapshots.ready(mount, 10_000)).status).toBe("ready");
+  });
+
+  it("is ended when it runs past its time, gives its slot back, and is tried again later", async () => {
+    const fixture: FixtureHost = createFixtureHost("runs-too-long");
+    // The host does not answer for the tree until the test lets it.
+    const release = fixture.holdTrees();
+    const s = setup(fixture, { timeoutMs: 200 });
+    const mount = await s.mountOf(`/gh/acme/single-skill@${fixtureCommits("runs-too-long").main}`);
+    const started = Date.now();
+    expect(await s.snapshots.ready(mount, 10_000)).toEqual({
+      status: "failed",
+      errorCode: "indexer.timeout",
+    });
+    expect(Date.now() - started).toBeLessThan(5000);
+    await s.snapshots.idle();
+
+    // The one slot of this process is free again, and the commit is tried again when due.
+    release();
     expect((await s.snapshots.ready(mount, 0)).status).toBe("failed");
     s.later(60_000);
     expect((await s.snapshots.ready(mount, 10_000)).status).toBe("ready");

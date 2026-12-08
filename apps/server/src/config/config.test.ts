@@ -199,6 +199,16 @@ describe("loadConfig", () => {
     }
   });
 
+  it("bounds the time of one indexing, ten minutes unless told otherwise (ADR-0159)", () => {
+    expect(loadConfig({ DATABASE_URL }, noFiles).indexing.timeoutMs).toBe(600_000);
+    expect(
+      loadConfig({ DATABASE_URL, INDEX_TIMEOUT_SECONDS: "90" }, noFiles).indexing.timeoutMs,
+    ).toBe(90_000);
+    for (const value of ["0", "9", "86401", "soon"]) {
+      expect(problemsOf({ DATABASE_URL, INDEX_TIMEOUT_SECONDS: value }).problems).toHaveLength(1);
+    }
+  });
+
   it("draws a few social previews at once unless told otherwise (ADR-0157)", () => {
     expect(loadConfig({ DATABASE_URL }, noFiles).web.socialConcurrency).toBe(2);
     expect(

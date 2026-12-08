@@ -112,6 +112,9 @@ const cidrList = z
     return networks;
   });
 
+/** How long one indexing may take with nothing configured (ADR-0159). */
+export const INDEX_TIMEOUT_MS = 600_000;
+
 /** How many social previews one process draws at once with nothing configured (ADR-0157). */
 export const SOCIAL_CARD_CONCURRENCY = 2;
 
@@ -268,6 +271,7 @@ const environmentSchema = z.object({
   // 0: this process indexes nothing and serves only what another process has indexed.
   INDEX_CONCURRENCY: integer(2, 0, 64),
   INDEX_LEASE_SECONDS: integer(120, 10, 3600),
+  INDEX_TIMEOUT_SECONDS: integer(INDEX_TIMEOUT_MS / 1000, 10, 86_400),
   INDEX_AHEAD: z.enum(["none", "listed", "packs"]).default("listed"),
   INDEX_AHEAD_MINUTES: integer(15, 1, 1440),
   INDEX_AHEAD_LIMIT: integer(50, 1, 1000),
@@ -511,6 +515,11 @@ export interface Config {
     readonly waitMs: number;
     readonly concurrency: number;
     readonly leaseMs: number;
+    /**
+     * How long one indexing may take before it fails as `indexer.timeout` and is tried again
+     * later (ADR-0159); {@link INDEX_TIMEOUT_MS} when left out.
+     */
+    readonly timeoutMs?: number | undefined;
     readonly limits: IndexLimits;
     /**
      * What the worker indexes ahead of requests (ADR-0085): which repositories it looks at when
@@ -883,6 +892,7 @@ export function loadConfig(
       waitMs: env.INDEX_WAIT_MS,
       concurrency: env.INDEX_CONCURRENCY,
       leaseMs: env.INDEX_LEASE_SECONDS * 1000,
+      timeoutMs: env.INDEX_TIMEOUT_SECONDS * 1000,
       limits: limits.value,
       ahead: {
         scope: env.INDEX_AHEAD,
