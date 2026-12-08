@@ -830,6 +830,7 @@ export const FIXTURE_AUTO_CONNECT: RestAutoConnects["items"] = [
       {
         id: "88888888-8888-4888-8888-888888888888",
         issuer: "https://idp.example/oauth2/acme",
+        tenant: null,
         createdAt: "2026-12-01T09:05:00.000Z",
       },
     ],

@@ -643,8 +643,10 @@ function AutoConnect({ user }: SectionProps) {
     api.myRepositories(signal),
   );
   const [chosen, setChosen] = useState<string>();
-  /** The issuer typed under each grant, by the grant's id. */
-  const [typed, setTyped] = useState<Readonly<Record<string, string>>>({});
+  /** The issuer, and the tenant of it, typed under each grant, by the grant's id. */
+  const [typed, setTyped] = useState<
+    Readonly<Record<string, { readonly issuer: string; readonly tenant: string }>>
+  >({});
   const [working, setWorking] = useState(false);
   const [said, setSaid] = useState("");
   const [failure, setFailure] = useState<ApiError>();
@@ -707,12 +709,13 @@ function AutoConnect({ user }: SectionProps) {
 
   const addIssuer = (event: FormEvent, grantId: string) => {
     event.preventDefault();
-    const issuer = (typed[grantId] ?? "").trim();
+    const issuer = (typed[grantId]?.issuer ?? "").trim();
+    const tenant = (typed[grantId]?.tenant ?? "").trim();
     if (issuer !== "") {
       change(
-        () => api.addAutoConnectIssuer(grantId, issuer),
+        () => api.addAutoConnectIssuer(grantId, issuer, tenant),
         c.changed,
-        () => setTyped((current) => ({ ...current, [grantId]: "" })),
+        () => setTyped((current) => ({ ...current, [grantId]: { issuer: "", tenant: "" } })),
       );
     }
   };
@@ -790,7 +793,8 @@ function AutoConnect({ user }: SectionProps) {
             {held.map((grant) => {
               const name = shortName(grant.address);
               const field = `auto-connect-issuer-${grant.id}`;
-              const issuer = typed[grant.id] ?? "";
+              const tenantField = `auto-connect-issuer-tenant-${grant.id}`;
+              const { issuer, tenant } = typed[grant.id] ?? { issuer: "", tenant: "" };
               return (
                 <li key={grant.id} className={styles.tokenForm}>
                   <div className={styles.rowHead}>
@@ -816,7 +820,14 @@ function AutoConnect({ user }: SectionProps) {
                     <ul className={styles.rows}>
                       {grant.issuers.map((trusted) => (
                         <li key={trusted.id} className={cx(styles.row, styles.grant)}>
-                          <code className={styles.rowLink}>{trusted.issuer}</code>
+                          <div>
+                            <code className={styles.rowLink}>{trusted.issuer}</code>
+                            {trusted.tenant !== null && (
+                              <p className={styles.rowMeta}>
+                                {c.issuerTenantShown(trusted.tenant)}
+                              </p>
+                            )}
+                          </div>
                           <Button
                             size="sm"
                             disabled={working}
@@ -854,12 +865,39 @@ function AutoConnect({ user }: SectionProps) {
                           disabled={working}
                           onChange={(event) => {
                             const value = event.target.value;
-                            setTyped((current) => ({ ...current, [grant.id]: value }));
+                            setTyped((current) => ({
+                              ...current,
+                              [grant.id]: { issuer: value, tenant },
+                            }));
                           }}
                         />
                       </div>
                       <p id={`${field}-hint`} className={styles.hint}>
                         {c.issuerHint}
+                      </p>
+                      <div className={styles.field}>
+                        <label htmlFor={tenantField}>{c.issuerTenant}</label>
+                        <input
+                          id={tenantField}
+                          className={styles.control}
+                          type="text"
+                          autoComplete="off"
+                          spellCheck={false}
+                          maxLength={256}
+                          aria-describedby={`${tenantField}-hint`}
+                          value={tenant}
+                          disabled={working}
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            setTyped((current) => ({
+                              ...current,
+                              [grant.id]: { issuer, tenant: value },
+                            }));
+                          }}
+                        />
+                      </div>
+                      <p id={`${tenantField}-hint`} className={styles.hint}>
+                        {c.issuerTenantHint}
                       </p>
                       <div className={styles.formActions}>
                         <Button type="submit" size="sm" disabled={working || issuer.trim() === ""}>

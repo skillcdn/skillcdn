@@ -52,6 +52,7 @@ import * as z from "zod";
 import {
   type AutoConnect,
   MAX_AUTO_CONNECT_GRANTS_PER_USER,
+  MAX_ISSUER_TENANT_LENGTH,
   MAX_ISSUERS_PER_AUTO_CONNECT_GRANT,
   type OpenRepository,
 } from "../auth/auto-connect.js";
@@ -178,6 +179,22 @@ const autoConnectIssuerSchema = z.object({
     .max(2048)
     .transform((value) => value.trim()),
 });
+/** The tenant of an issuer a grant trusts it for: an id without spaces, or none when empty. */
+const TENANT_CHARACTERS = /^\S*$/u;
+const autoConnectTenantSchema = z.object({
+  tenant: z.optional(
+    z
+      .string()
+      .transform((value) => value.trim())
+      .pipe(
+        z
+          .string()
+          .max(MAX_ISSUER_TENANT_LENGTH)
+          .refine((value) => TENANT_CHARACTERS.test(value) && !hasForbiddenCodePoint(value)),
+      )
+      .transform((value) => (value === "" ? undefined : value)),
+  ),
+});
 
 /** What an auto-connect grant is to the person who made it. */
 function restAutoConnect(grant: AutoConnectGrantRecord): RestAutoConnects["items"][number] {
@@ -191,6 +208,7 @@ function restAutoConnect(grant: AutoConnectGrantRecord): RestAutoConnects["items
     issuers: grant.issuers.map((issuer) => ({
       id: issuer.id,
       issuer: issuer.issuer,
+      tenant: issuer.tenant ?? null,
       createdAt: issuer.createdAt.toISOString(),
     })),
   };
@@ -874,15 +892,31 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
     if (grant === undefined) {
       return noSuchGrant(c);
     }
-    const parsed = autoConnectIssuerSchema.safeParse(await c.req.json().catch(() => undefined));
+    const body = await c.req.json().catch(() => undefined);
+    const parsed = autoConnectIssuerSchema.safeParse(body);
     if (!parsed.success) {
       return c.json(errorBody("auto_connect.invalid_issuer", "An issuer is an https URL."), 400);
+    }
+    const tenant = autoConnectTenantSchema.safeParse(body);
+    if (!tenant.success) {
+      return c.json(
+        errorBody(
+          "auto_connect.invalid_tenant",
+          `A tenant is the identity provider's id of the organization: at most ${MAX_ISSUER_TENANT_LENGTH} characters, without spaces.`,
+        ),
+        400,
+      );
     }
     const refusal = await grantRefusal(c, user, grant);
     if (refusal !== undefined) {
       return refusal;
     }
-    const outcome = await autoConnect.addIssuer(user, grant.id, parsed.data.issuer);
+    const outcome = await autoConnect.addIssuer(
+      user,
+      grant.id,
+      parsed.data.issuer,
+      tenant.data.tenant,
+    );
     switch (outcome.status) {
       case "invalid":
         return c.json(errorBody("auto_connect.invalid_issuer", outcome.description), 400);

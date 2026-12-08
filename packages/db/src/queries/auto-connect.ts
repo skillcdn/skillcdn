@@ -21,6 +21,11 @@ export interface AutoConnectIssuerRecord {
   readonly id: string;
   /** Exactly as an assertion's `iss` must be. */
   readonly issuer: string;
+  /**
+   * The tenant of the issuer an assertion must name as its `tenant`, for an issuer several
+   * tenants share; `undefined` when it is trusted for none.
+   */
+  readonly tenant: string | undefined;
   readonly createdAt: Date;
 }
 
@@ -75,6 +80,7 @@ async function withIssuers(
             id: autoConnectIssuers.id,
             grantId: autoConnectIssuers.grantId,
             issuer: autoConnectIssuers.issuer,
+            tenant: autoConnectIssuers.tenant,
             createdAt: autoConnectIssuers.createdAt,
           })
           .from(autoConnectIssuers)
@@ -85,7 +91,10 @@ async function withIssuers(
     lastUsedAt: row.lastUsedAt ?? undefined,
     issuers: issuers
       .filter((issuer) => issuer.grantId === row.id)
-      .map(({ grantId: _grantId, ...issuer }) => issuer),
+      .map(({ grantId: _grantId, tenant, ...issuer }) => ({
+        ...issuer,
+        tenant: tenant ?? undefined,
+      })),
   }));
 }
 
@@ -238,8 +247,9 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 /**
- * Adds an issuer a grant of the user's trusts. An issuer is trusted at most once per repository,
- * whoever made the grant, and a grant trusts at most `limit`.
+ * Adds an issuer a grant of the user's trusts, for one of its tenants or for none. An issuer is
+ * trusted at most once per repository, whoever made the grant, and a grant trusts at most
+ * `limit`. One the grant trusts already keeps the tenant it has.
  */
 export async function addAutoConnectIssuer(
   database: Database,
@@ -247,6 +257,7 @@ export async function addAutoConnectIssuer(
     readonly userId: string;
     readonly grantId: string;
     readonly issuer: string;
+    readonly tenant?: string | undefined;
     readonly now: Date;
   },
   limit: number,
@@ -289,6 +300,7 @@ export async function addAutoConnectIssuer(
         grantId: grant.id,
         repoId: grant.repoId,
         issuer: input.issuer,
+        tenant: input.tenant ?? null,
         createdAt: input.now,
       });
       await tx
@@ -342,9 +354,10 @@ class InUse extends Error {}
 
 /**
  * Express setup: makes the user's grant for the repository, or takes the one they have, trusts
- * the issuer and nobody else, and turns it on. The issuers it trusted before go, and with them
- * every token issued for their assertions; an issuer it keeps keeps its tokens. Changes nothing
- * when another maker's grant of the repository trusts the issuer, or at the bound.
+ * the issuer, for no tenant of it, and nobody else, and turns it on. The issuers it trusted
+ * before go, and with them every token issued for their assertions; an issuer it keeps keeps its
+ * tokens. Changes nothing when another maker's grant of the repository trusts the issuer, or at
+ * the bound.
  */
 export async function setUpAutoConnect(
   database: Database,
@@ -450,6 +463,15 @@ export async function setUpAutoConnect(
           // Taken by another maker since the look: undo everything above.
           throw new InUse();
         }
+        await tx
+          .update(autoConnectIssuers)
+          .set({ tenant: null })
+          .where(
+            and(
+              eq(autoConnectIssuers.grantId, grantId),
+              eq(autoConnectIssuers.issuer, input.issuer),
+            ),
+          );
       }
       const grant = await grantOf(tx, eq(autoConnectGrants.id, grantId));
       if (grant === undefined) {
@@ -471,6 +493,8 @@ export interface AutoConnectCandidate {
   /** The row of the trusted issuer, which the tokens issued for the assertion hang off. */
   readonly issuerId: string;
   readonly issuer: string;
+  /** The tenant of the issuer the assertion must name, when the issuer is trusted for one. */
+  readonly issuerTenant: string | undefined;
   readonly repoId: string;
   readonly address: string;
   readonly tenant: string;
@@ -497,6 +521,7 @@ export async function findAutoConnectCandidates(
       grantId: autoConnectGrants.id,
       issuerId: autoConnectIssuers.id,
       issuer: autoConnectIssuers.issuer,
+      issuerTenant: autoConnectIssuers.tenant,
       repoId: autoConnectGrants.repoId,
       address: autoConnectGrants.address,
       tenant: autoConnectGrants.tenant,
@@ -520,6 +545,7 @@ export async function findAutoConnectCandidates(
     grantId: row.grantId,
     issuerId: row.issuerId,
     issuer: row.issuer,
+    issuerTenant: row.issuerTenant ?? undefined,
     repoId: row.repoId,
     address: row.address,
     tenant: row.tenant,

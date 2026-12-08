@@ -271,6 +271,43 @@ describe("auto-connect grants", () => {
     ).toBe("limit");
   });
 
+  it("keep the tenant of its issuer an issuer is trusted for, which express setup clears", async () => {
+    const made = await grantOf([]);
+    const shared = `https://identity.example/shared-${unique()}`;
+    const add = (tenant: string) =>
+      addAutoConnectIssuer(
+        database,
+        { userId: made.maker.id, grantId: made.grant.id, issuer: shared, tenant, now: T0 },
+        10,
+      );
+    expect(await add("tenant-a")).toBe("added");
+    // Added again with another, it keeps the one it has.
+    expect(await add("tenant-b")).toBe("exists");
+    const grant = await findAutoConnectGrant(database, {
+      userId: made.maker.id,
+      grantId: made.grant.id,
+    });
+    expect(grant?.issuers).toMatchObject([{ issuer: shared, tenant: "tenant-a" }]);
+    expect(await findAutoConnectCandidates(database, { issuer: shared, limit: 2 })).toMatchObject([
+      { grantId: made.grant.id, issuerTenant: "tenant-a" },
+    ]);
+    // Express setup sends an issuer alone, and the grant trusts it as sent.
+    const outcome = await setUpAutoConnect(
+      database,
+      {
+        userId: made.maker.id,
+        repoId: made.repo.id,
+        address: made.address,
+        issuer: shared,
+        tenant: "unused",
+        now: minutes(1),
+      },
+      20,
+    );
+    expect(outcome.status).toBe("set");
+    expect(outcome.status === "set" && outcome.grant.issuers[0]?.tenant).toBeUndefined();
+  });
+
   it("are found by the issuer an assertion names, its tenant, and its repository", async () => {
     const one = await grantOf([ISSUER]);
     const two = await grantOf([ISSUER]);
@@ -284,6 +321,7 @@ describe("auto-connect grants", () => {
         issuer: lone,
         repoId: three.repo.id,
         address: three.address,
+        issuerTenant: undefined,
         tenant: three.grant.tenant,
         enabled: true,
         user: three.maker,

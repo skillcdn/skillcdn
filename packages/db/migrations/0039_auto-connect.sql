@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS "auto_connect_issuers" (
 	"grant_id" uuid NOT NULL,
 	"repo_id" uuid NOT NULL,
 	"issuer" text NOT NULL,
+	"tenant" text,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "auto_connect_issuers_grant_id_auto_connect_grants_id_fk" FOREIGN KEY ("grant_id") REFERENCES "public"."auto_connect_grants"("id") ON DELETE cascade ON UPDATE no action,
 	CONSTRAINT "auto_connect_issuers_repo_id_repos_id_fk" FOREIGN KEY ("repo_id") REFERENCES "public"."repos"("id") ON DELETE cascade ON UPDATE no action

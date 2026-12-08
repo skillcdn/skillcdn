@@ -28,7 +28,8 @@ export const api = {
   makeAutoConnect: (address: string) => client.makeAutoConnect({ address }),
   changeAutoConnect: (id: string, enabled: boolean) => client.changeAutoConnect(id, { enabled }),
   removeAutoConnect: (id: string) => client.removeAutoConnect(id),
-  addAutoConnectIssuer: (id: string, issuer: string) => client.addAutoConnectIssuer(id, { issuer }),
+  addAutoConnectIssuer: (id: string, issuer: string, tenant: string) =>
+    client.addAutoConnectIssuer(id, tenant === "" ? { issuer } : { issuer, tenant }),
   removeAutoConnectIssuer: (id: string, issuerId: string) =>
     client.removeAutoConnectIssuer(id, issuerId),
   /** Whether the person signed in administers the repository at the host, and so may have it indexed now. */

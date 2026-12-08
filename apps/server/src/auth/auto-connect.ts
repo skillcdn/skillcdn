@@ -50,6 +50,8 @@ import { hashToken, newToken } from "./secrets.js";
 /** How many grants a person may hold, and how many issuers a grant may trust. */
 export const MAX_AUTO_CONNECT_GRANTS_PER_USER = 20;
 export const MAX_ISSUERS_PER_AUTO_CONNECT_GRANT = 10;
+/** The longest tenant of an issuer a grant trusts it for. */
+export const MAX_ISSUER_TENANT_LENGTH = 256;
 
 /**
  * The one client that may ask for express setup, and where its answer goes: the client metadata
@@ -60,8 +62,11 @@ export const AUTO_CONNECT_SETUP_CLIENT = {
   redirectUri: "https://claude.ai/api/mcp/auth_callback",
 } as const;
 
-/** An issuer that express setup takes: one of that app's issuers of an organization, nothing else. */
-const SETUP_ISSUER = /^https:\/\/identity\.anthropic\.com\/issuers\/[A-Za-z0-9_-]{1,128}$/;
+/**
+ * One of the app's issuers of an organization: the only issuer express setup takes, and one
+ * organization each, whose assertions may name a tenant it is not trusted for.
+ */
+const APP_ISSUER = /^https:\/\/identity\.anthropic\.com\/issuers\/[A-Za-z0-9_-]{1,128}$/;
 
 /** What an express setup token begins with, and how long it is good. */
 export const AUTO_CONNECT_SETUP_TOKEN_PREFIX = "scdn_setup_";
@@ -176,10 +181,15 @@ export class AutoConnect {
   }
 
   /**
-   * Adds an issuer the person's grant trusts, after reading its documents, so that one that
-   * cannot work is refused while they are there.
+   * Adds an issuer the person's grant trusts, for one tenant of it or for none, after reading its
+   * documents, so that one that cannot work is refused while they are there.
    */
-  async addIssuer(user: UserRecord, grantId: string, issuer: string): Promise<AddIssuerOutcome> {
+  async addIssuer(
+    user: UserRecord,
+    grantId: string,
+    issuer: string,
+    tenant?: string,
+  ): Promise<AddIssuerOutcome> {
     const { database, clock, keys } = this.#options;
     const problem = issuerProblem(issuer);
     if (problem !== undefined) {
@@ -195,7 +205,7 @@ export class AutoConnect {
     }
     const status = await addAutoConnectIssuer(
       database,
-      { userId: user.id, grantId, issuer, now: clock.now() },
+      { userId: user.id, grantId, issuer, tenant, now: clock.now() },
       MAX_ISSUERS_PER_AUTO_CONNECT_GRANT,
     );
     if (status !== "added" && status !== "exists") {
@@ -286,6 +296,20 @@ export class AutoConnect {
         throw error.verified ? refused(error.message) : unverified();
       }
       throw error;
+    }
+    // The tenant of the issuer: the one it is trusted for, or none, as an issuer several
+    // tenants share would let every one of them in. The app's issuers are one organization each.
+    if (grant.issuerTenant !== undefined && verified.tenant !== grant.issuerTenant) {
+      throw refused("The assertion is not for the tenant of its issuer that auto-connect trusts.");
+    }
+    if (
+      grant.issuerTenant === undefined &&
+      verified.tenant !== undefined &&
+      !APP_ISSUER.test(grant.issuer)
+    ) {
+      throw refused(
+        "The assertion names a tenant of its issuer, and auto-connect trusts the issuer for none.",
+      );
     }
     if (!grant.enabled) {
       throw refused("Auto-connect is turned off for this repository.");
@@ -467,7 +491,7 @@ export class AutoConnect {
     if (!opened.administers) {
       return notAdministrator;
     }
-    if (!SETUP_ISSUER.test(issuer)) {
+    if (!APP_ISSUER.test(issuer)) {
       return failure(
         400,
         "invalid_request",

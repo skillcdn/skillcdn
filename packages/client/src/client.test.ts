@@ -428,6 +428,7 @@ describe("auto-connect", () => {
       {
         id: "44444444-4444-4444-8444-444444444444",
         issuer: "https://idp.example/oauth2/acme",
+        tenant: "acme",
         createdAt: "2026-12-08T00:00:00.000Z",
       },
     ],
@@ -447,7 +448,10 @@ describe("auto-connect", () => {
     expect((await client.myAutoConnect()).items).toEqual([grant]);
     expect(await client.makeAutoConnect({ address: "/gh/acme/skills" })).toEqual({ item: grant });
     expect((await client.changeAutoConnect(grant.id, { enabled: false })).item.id).toBe(grant.id);
-    await client.addAutoConnectIssuer(grant.id, { issuer: "https://idp.example/oauth2/acme" });
+    await client.addAutoConnectIssuer(grant.id, {
+      issuer: "https://idp.example/oauth2/acme",
+      tenant: "acme",
+    });
     await client.removeAutoConnectIssuer(grant.id, "44444444-4444-4444-8444-444444444444");
     await client.removeAutoConnect(grant.id);
     const route = `/api/v1/me/auto-connect`;
@@ -461,7 +465,11 @@ describe("auto-connect", () => {
       ["GET", route, undefined],
       ["POST", route, { address: "/gh/acme/skills" }],
       ["PATCH", `${route}/${grant.id}`, { enabled: false }],
-      ["POST", `${route}/${grant.id}/issuers`, { issuer: "https://idp.example/oauth2/acme" }],
+      [
+        "POST",
+        `${route}/${grant.id}/issuers`,
+        { issuer: "https://idp.example/oauth2/acme", tenant: "acme" },
+      ],
       ["DELETE", `${route}/${grant.id}/issuers/44444444-4444-4444-8444-444444444444`, undefined],
       ["DELETE", `${route}/${grant.id}`, undefined],
     ]);

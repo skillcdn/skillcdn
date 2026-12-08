@@ -472,6 +472,10 @@ export const en = {
         title: "This is not an issuer URL",
         body: "An issuer URL begins with https:// and has no query, as the app or the identity provider shows it.",
       },
+      "auto_connect.invalid_tenant": {
+        title: "This is not a tenant",
+        body: "A tenant is the identity provider's ID of your organization, as its assertions name it: at most 256 characters, without spaces.",
+      },
       "auto_connect.issuer_unreadable": {
         title: "The issuer could not be read",
         body: "Its discovery document or its keys could not be read at that URL. Check the URL, and try again in a moment.",

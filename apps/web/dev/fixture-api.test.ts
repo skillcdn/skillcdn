@@ -397,12 +397,15 @@ describe("the fixture API", () => {
     const at = `${ROUTE}/${grant.id}`;
     const off = restAutoConnectItemSchema.parse(send("PATCH", at, 0, { enabled: false }).body);
     expect(off.item.enabled).toBe(false);
-    const added = send("POST", `${at}/issuers`, 0, { issuer: "https://idp.example/oauth2/more" });
+    const added = send("POST", `${at}/issuers`, 0, {
+      issuer: "https://idp.example/oauth2/more",
+      tenant: " acme-tenant ",
+    });
     expect(added.status).toBe(201);
     const issuers = restAutoConnectItemSchema.parse(added.body).item.issuers;
-    expect(issuers.map((issuer) => issuer.issuer)).toEqual([
-      "https://idp.example/oauth2/acme",
-      "https://idp.example/oauth2/more",
+    expect(issuers.map(({ issuer, tenant }) => [issuer, tenant])).toEqual([
+      ["https://idp.example/oauth2/acme", null],
+      ["https://idp.example/oauth2/more", "acme-tenant"],
     ]);
     for (const [issuer, code] of [
       ["http://idp.example/oauth2/acme", "auto_connect.invalid_issuer"],

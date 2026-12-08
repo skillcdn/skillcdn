@@ -227,8 +227,18 @@ const restAutoConnectSchema = z.object({
   /** ISO 8601 instants; `lastUsedAt` is when a token was last issued under it. */
   createdAt: z.string(),
   lastUsedAt: z.nullable(z.string()),
-  /** The issuers it trusts, oldest first, each compared as a whole string. */
-  issuers: z.array(z.object({ id: z.string(), issuer: z.string(), createdAt: z.string() })),
+  /**
+   * The issuers it trusts, oldest first, each compared as a whole string, and the tenant of each
+   * that an assertion must name, or `null` for an issuer trusted for none.
+   */
+  issuers: z.array(
+    z.object({
+      id: z.string(),
+      issuer: z.string(),
+      tenant: z.nullable(z.string()),
+      createdAt: z.string(),
+    }),
+  ),
 });
 
 /**
@@ -254,8 +264,14 @@ export type RestAutoConnectRequest = z.infer<typeof restAutoConnectRequestSchema
 export const restAutoConnectChangeSchema = z.object({ enabled: z.boolean() });
 export type RestAutoConnectChange = z.infer<typeof restAutoConnectChangeSchema>;
 
-/** What `POST /api/v1/me/auto-connect/<id>/issuers` is sent: an https URL, as it is to be compared. */
-export const restAutoConnectIssuerRequestSchema = z.object({ issuer: z.string() });
+/**
+ * What `POST /api/v1/me/auto-connect/<id>/issuers` is sent: an https URL, as it is to be
+ * compared, and for an issuer several tenants share the tenant whose assertions it takes.
+ */
+export const restAutoConnectIssuerRequestSchema = z.object({
+  issuer: z.string(),
+  tenant: z.optional(z.string()),
+});
 export type RestAutoConnectIssuerRequest = z.infer<typeof restAutoConnectIssuerRequestSchema>;
 
 /**

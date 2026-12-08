@@ -240,6 +240,10 @@ export const accountKo: typeof accountEn = {
         "아직 발급자가 없어요. 앱의 설정 화면이 보여 주는 발급자 URL이나 조직 ID 공급자의 발급자 URL을 추가하세요.",
       issuer: "발급자 URL",
       issuerHint: "추가하기 전에 확인해요. 발급자의 디스커버리 문서와 키를 읽을 수 있어야 해요.",
+      issuerTenant: "발급자에서 우리 조직의 테넌트 (선택)",
+      issuerTenantHint:
+        "여러 조직이 함께 쓰는 ID 공급자의 발급자일 때만 넣으세요. 공급자가 보증에 적는 우리 조직의 테넌트예요. 넣으면 다른 테넌트를 적거나 테넌트가 없는 보증은 거절하고, 비워 두면 테넌트를 적은 보증을 거절해요. 앱의 발급자 URL이나 우리 조직만 쓰는 발급자라면 비워 두세요. 바꾸려면 발급자를 삭제하고 다시 추가하세요.",
+      issuerTenantShown: (tenant: string) => `테넌트 ${tenant}`,
       addIssuer: "발급자 추가",
       addingIssuer: "추가하는 중…",
       removeIssuer: "삭제",

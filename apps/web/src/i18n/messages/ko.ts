@@ -439,6 +439,10 @@ export const ko: Messages = {
         title: "발급자 URL이 아닙니다",
         body: "발급자 URL은 https://로 시작하고 쿼리가 없습니다. 앱이나 ID 공급자가 보여 주는 그대로 넣어 주세요.",
       },
+      "auto_connect.invalid_tenant": {
+        title: "테넌트가 아닙니다",
+        body: "테넌트는 ID 공급자가 보증에 적는 우리 조직의 ID입니다. 공백 없이 256자까지 쓸 수 있습니다.",
+      },
       "auto_connect.issuer_unreadable": {
         title: "발급자를 읽을 수 없습니다",
         body: "그 URL에서 디스커버리 문서나 키를 읽지 못했습니다. URL을 확인하고 잠시 뒤 다시 시도해 주세요.",

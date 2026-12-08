@@ -303,6 +303,8 @@ export interface VerifiedAssertion {
   readonly expiresAt: Date;
   /** The resources it was issued for, when it names any (ID-JAG section 3.1). */
   readonly resources: readonly string[] | undefined;
+  /** The tenant of its issuer it names (`tenant`, ID-JAG section 6.1), when it names one. */
+  readonly tenant: string | undefined;
 }
 
 export interface AssertionExpectations {
@@ -444,12 +446,17 @@ export async function verifyAssertion(
   ) {
     throw new AssertionError("The assertion's resource claim is malformed.", true);
   }
+  const { tenant } = claims;
+  if (tenant !== undefined && !stringClaim(tenant)) {
+    throw new AssertionError("The assertion's tenant claim is malformed.", true);
+  }
   return {
     issuer: expected.issuer,
     subject: claims.sub,
     jti: claims.jti,
     expiresAt: new Date(exp * 1000),
     resources: resources as readonly string[] | undefined,
+    tenant,
   };
 }
 

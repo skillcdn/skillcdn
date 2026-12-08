@@ -254,6 +254,10 @@ export const accountEn = {
       issuer: "Issuer URL",
       issuerHint:
         "It is checked before it is added: its discovery document and keys must be readable.",
+      issuerTenant: "Your organization's tenant at the issuer (optional)",
+      issuerTenantHint:
+        "Only for an identity provider's issuer that several organizations share: your organization's tenant there, as the provider names it in its assertions. Assertions that name another tenant, or none, are then refused, and while it is empty, assertions that name a tenant are. Leave it empty for the app's issuer URL and for an issuer of your organization alone. To change it, remove the issuer and add it again.",
+      issuerTenantShown: (tenant: string) => `Tenant ${tenant}`,
       addIssuer: "Add issuer",
       addingIssuer: "Adding…",
       removeIssuer: "Remove",

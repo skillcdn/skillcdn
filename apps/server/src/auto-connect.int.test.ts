@@ -1396,3 +1396,93 @@ describe("only an administrator of the repository", () => {
     expect(await decided.json()).toMatchObject({ error: { code: "oauth.not_administrator" } });
   });
 });
+
+describe("a tenant of an issuer", () => {
+  it("is stored with the issuer, and an assertion must name it", async () => {
+    const h = harness();
+    const cookie = await h.signIn(newcomer(h.login, ["secret-skills"]));
+    const made = await grantOf(h, cookie);
+    const issuer = await newIssuer("idp");
+    const added = await own(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
+      issuer: issuer.url,
+      tenant: " tenant-a ",
+    });
+    expect(added.status).toBe(201);
+    expect(restAutoConnectItemSchema.parse(await added.json()).item.issuers).toMatchObject([
+      { issuer: issuer.url, tenant: "tenant-a" },
+    ]);
+    // Added again with another tenant, it keeps the one it has: removed and added, it changes.
+    const again = await own(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
+      issuer: issuer.url,
+      tenant: "tenant-b",
+    });
+    expect(again.status).toBe(200);
+    expect(restAutoConnectItemSchema.parse(await again.json()).item.issuers).toMatchObject([
+      { tenant: "tenant-a" },
+    ]);
+    await turn(h, cookie, made.id, true);
+
+    await tokenOf(h, await assertion(issuer, { tenant: "tenant-a" }));
+    for (const claims of [{ tenant: "tenant-b" }, { tenant: "TENANT-A" }, {}]) {
+      expect(await refusalOf(h, await assertion(issuer, claims)), JSON.stringify(claims)).toEqual({
+        status: 400,
+        error: "invalid_grant",
+        description: "The assertion is not for the tenant of its issuer that auto-connect trusts.",
+      });
+    }
+    expect(await refusalOf(h, await assertion(issuer, { tenant: 7 }))).toEqual({
+      status: 400,
+      error: "invalid_grant",
+      description: "The assertion's tenant claim is malformed.",
+    });
+  });
+
+  it("is named by no assertion of an issuer trusted without one, but the app's own", async () => {
+    const h = harness();
+    const cookie = await h.signIn(newcomer(h.login));
+    const made = await grantOf(h, cookie);
+    const provider = await newIssuer("idp");
+    const app = await newIssuer("app");
+    const trusted = await trust(h, cookie, made.id, provider.url);
+    expect(trusted.issuers).toMatchObject([{ issuer: provider.url, tenant: null }]);
+    await trust(h, cookie, made.id, app.url);
+    await turn(h, cookie, made.id, true);
+
+    await tokenOf(h, await assertion(provider));
+    // An issuer several tenants share would let every one of them in.
+    expect(await refusalOf(h, await assertion(provider, { tenant: "tenant-a" }))).toEqual({
+      status: 400,
+      error: "invalid_grant",
+      description:
+        "The assertion names a tenant of its issuer, and auto-connect trusts the issuer for none.",
+    });
+    // An issuer URL of the app is one organization's alone.
+    await tokenOf(h, await assertion(app, { tenant: "tenant-a" }));
+  });
+
+  it("is a short string without spaces", async () => {
+    const h = harness();
+    const cookie = await h.signIn(newcomer(h.login));
+    const made = await grantOf(h, cookie);
+    const issuer = await newIssuer("idp");
+    for (const tenant of ["two words", "x".repeat(257), 42, ["tenant-a"]]) {
+      const response = await own(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
+        issuer: issuer.url,
+        tenant,
+      });
+      expect(response.status, String(tenant)).toBe(400);
+      expect(await response.json(), String(tenant)).toMatchObject({
+        error: { code: "auto_connect.invalid_tenant" },
+      });
+    }
+    // An empty one is none.
+    const none = await own(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
+      issuer: issuer.url,
+      tenant: "  ",
+    });
+    expect(none.status).toBe(201);
+    expect(restAutoConnectItemSchema.parse(await none.json()).item.issuers).toMatchObject([
+      { tenant: null },
+    ]);
+  });
+});

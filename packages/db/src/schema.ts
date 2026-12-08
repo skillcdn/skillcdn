@@ -1238,6 +1238,11 @@ export const autoConnectIssuers = pgTable(
       .notNull()
       .references(() => repos.id, { onDelete: "cascade" }),
     issuer: text().notNull(),
+    /**
+     * The tenant of the issuer an assertion must name (its `tenant` claim), for an issuer several
+     * tenants share; `null` for an issuer that is one tenant, whose assertions name none.
+     */
+    tenant: text(),
     createdAt: createdAt(),
   },
   (table) => [

@@ -1038,6 +1038,7 @@ function autoConnectAnswer(
   if (part === "issuers" && issuerId === undefined && method === "POST") {
     const request = restAutoConnectIssuerRequestSchema.safeParse(body);
     const issuer = request.success ? request.data.issuer.trim() : "";
+    const tenant = request.success ? (request.data.tenant?.trim() ?? "") : "";
     if (!issuer.startsWith("https://") || issuer.includes("?") || issuer.includes("#")) {
       return problem(400, "auto_connect.invalid_issuer", "An issuer is an https URL.");
     }
@@ -1057,6 +1058,7 @@ function autoConnectAnswer(
         {
           id: `bbbbbbbb-bbbb-4bbb-8bbb-${String(grant.issuers.length + 1).padStart(12, "0")}`,
           issuer,
+          tenant: tenant === "" ? null : tenant,
           createdAt: at,
         },
       ],

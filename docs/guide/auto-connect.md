@@ -40,6 +40,7 @@ When the app's connection test fails, it shows what the deployment answered:
 |---|---|
 | `invalid_grant`: *The assertion is not valid here.* | The issuer the app sends is not one an auto-connect here trusts exactly, or several of your repositories trust it and the assertion names none of them with its tenant ID or the address, or the issuer's keys could not be read. Compare the issuer URL character by character, and set the tenant ID. |
 | `invalid_grant`: *Auto-connect is turned off for this repository.* | Turn it on, on your account pages. |
+| `invalid_grant` naming a tenant | The issuer names a tenant of its own in its assertions: enter your organization's tenant with the issuer, or check the one entered. See [an issuer several organizations share](#an-identity-providers-issuer). |
 | `invalid_grant` naming `aud` or `client_id` | The identity provider's connection to the deployment names another authorization server or another client: see [an identity provider's issuer](#an-identity-providers-issuer). |
 | `invalid_target` | The connector's address is not an address of the repository the auto-connect is for. |
 | `access_denied` | The person who set up auto-connect no longer administers the repository at the git host, or cannot open it. They regain it, or another administrator sets it up. |
@@ -57,4 +58,5 @@ Your identity provider signs the assertion under its own issuer URL, for a membe
 
 - **In the identity provider**, set up the app's access to the deployment with this deployment's authorization server as the audience, `https://<deployment>/oauth`, and the client the app presents to it. For an app that identifies itself with a client metadata document, the client ID is that document's URL: `https://claude.ai/oauth/mcp-oauth-client-metadata` for the app this page describes. Where the identity provider has a field for a tenant ID, enter the tenant ID from your account pages.
 - **On your account pages**, add the identity provider's issuer URL, exactly as the provider publishes it. Its discovery document must be at `<issuer>/.well-known/openid-configuration` and name that issuer exactly.
+- **An issuer several organizations share.** Some identity providers sign for many organizations under one issuer URL and name the organization in each assertion's `tenant` claim. Enter your organization's tenant there with the issuer: assertions that name another tenant, or none, are then refused. Left empty, an issuer takes no assertion that names a tenant, so that a shared issuer never lets the provider's other organizations in. To change the tenant, remove the issuer and add it again.
 - **Express setup** does not take an identity provider's issuer: add it on your account pages.

@@ -1,5 +1,5 @@
 {
-  "id": "dbffdb98-b73e-4e56-850e-76c7285cbb45",
+  "id": "ae410c96-b945-4882-a86a-0c458a75661e",
   "prevId": "71038fdb-a7af-4fe7-973d-10dfd590783e",
   "version": "7",
   "dialect": "postgresql",
@@ -258,6 +258,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "tenant": {
+          "name": "tenant",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",
