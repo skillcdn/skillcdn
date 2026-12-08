@@ -28,6 +28,7 @@ import {
 import { readDirectory, WORKING_TREE_COMMIT } from "@skillcdn/indexer";
 import { createMemoryIndex, Reader, type ReaderMeaning } from "@skillcdn/reader";
 import { localMountBody, type ServedMount } from "@skillcdn/serve";
+import { lineWithout, shellLine } from "./line.js";
 import { type Pack, PackError } from "./pack.js";
 import {
   createVectorSet,
@@ -187,8 +188,12 @@ export async function mountDirectory(options: {
     description: undefined,
     sourceUrl: fileUrl,
     rawUrl: fileUrl,
-    // Read on this machine, the tables and the code blocks of a file are had from the command.
-    dataUrl: (kind, path) => `skillcdn ${kind} "${root}" ${path}`,
+    // Read on this machine, the tables and the code blocks of a file are had from the command,
+    // by a line spelled for every shell: the path is the pack's, and the directory the person's.
+    // Where a word has no spelling they all take, a sentence names both in its place (ADR-0135).
+    dataUrl: (kind, path) =>
+      shellLine(["skillcdn", kind, root, path]) ??
+      lineWithout(`skillcdn ${kind}`, `${JSON.stringify(root)} and ${JSON.stringify(path)}, each`),
     // A working tree may change at any moment, and is one machine's own: a client keeps nothing.
     trustedUntil: new Date(0),
     visibility: "private",

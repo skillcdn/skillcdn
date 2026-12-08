@@ -1118,13 +1118,46 @@ describe("the tables and the code blocks of a directory as data (ADR-0080)", () 
   it("says in the outline of a document what it holds as data, and the command that prints it", async () => {
     const root = await repository(DATA);
     const outline = await run(["browse", root, "docs/codes/020-c-to-d.md"]);
-    expect(outline.out).toMatch(
-      /Tables: 2 with 3 rows; as data: skillcdn rows ".*acme-skills" docs\/codes\/020-c-to-d\.md/,
+    expect(outline.out).toContain(
+      `Tables: 2 with 3 rows; as data: skillcdn rows ${shellLine([root])} docs/codes/020-c-to-d.md\n`,
     );
     expect(outline.out).toMatch(/- ## Units \(offset \d+, limit \d+; 1 row\)/);
     const definitions = await run(["browse", root, "docs/definitions.md"]);
-    expect(definitions.out).toMatch(
-      /Code blocks: 2; as data: skillcdn code ".*acme-skills" docs\/definitions\.md/,
+    expect(definitions.out).toContain(
+      `Code blocks: 2; as data: skillcdn code ${shellLine([root])} docs/definitions.md\n`,
+    );
+  });
+
+  it("names the data of a document by a line every shell runs as printed, whatever its path", async () => {
+    const document = "# T\n\n| Code | Meaning |\n|---|---|\n| A | open |\n\n```sh\necho t\n```\n";
+    // A path of the pack may hold what a shell reads as more than letters: the line quotes it.
+    const path = "docs/t;x$(y)(z)`w`&v.md";
+    const root = await repository({ ...PACK, [path]: document });
+    const outline = await run(["browse", root, path]);
+    expect(outline.err).toBe("");
+    expect(outline.code).toBe(0);
+    expect(outline.out).toContain(
+      `Tables: 1 with 1 row; as data: skillcdn rows ${shellLine([root])} 'docs/t;x$(y)(z)\`w\`&v.md'\n`,
+    );
+    expect(outline.out).toContain(
+      `Code blocks: 1; as data: skillcdn code ${shellLine([root])} 'docs/t;x$(y)(z)\`w\`&v.md'\n`,
+    );
+    // What the line names is what the command reads.
+    const rows = await run(["rows", root, path]);
+    expect(rows.code).toBe(0);
+    expect(rows.out).toContain(",T,A,open\r\n");
+    // A path that no spelling of every shell takes is named in a sentence, never as a line.
+    const unspelled = "docs/it's $x.md";
+    const other = await repository({ ...PACK, [unspelled]: document });
+    const named = await run(["browse", other, unspelled]);
+    expect(named.code).toBe(0);
+    const why =
+      "no line is printed to run: a word of it has no one spelling that bash, zsh and PowerShell all take whole";
+    expect(named.out).toContain(
+      `Tables: 1 with 1 row; as data: skillcdn rows with ${JSON.stringify(other)} and ${JSON.stringify(unspelled)}, each quoted for your shell (${why})\n`,
+    );
+    expect(named.out).toContain(
+      `Code blocks: 1; as data: skillcdn code with ${JSON.stringify(other)} and ${JSON.stringify(unspelled)}, each quoted for your shell (${why})\n`,
     );
   });
 });
