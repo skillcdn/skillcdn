@@ -117,6 +117,9 @@ describe("classifyLicenseText", () => {
     ["FSL-1.1-MIT", "Functional Source License, Version 1.1, MIT Future License"],
     ["FSL-1.1", "Functional Source License, Version 1.1"],
     ["All rights reserved", "Copyright (c) 2026 Acme. All rights reserved."],
+    ["CC-BY-NC-4.0", "This work is licensed under CC BY-NC 4.0."],
+    ["CC-BY-NC-ND-4.0", "Shared under CC BY-NC-ND 4.0, with attribution."],
+    ["CC-BY-NC-SA-4.0", "Terms: https://creativecommons.org/licenses/by-nc-sa/4.0/"],
   ])("recognizes %s as one that keeps copies at the source", (name, text) => {
     expect(classifyLicenseText(text)).toEqual({ kind: "restrictive", name });
   });

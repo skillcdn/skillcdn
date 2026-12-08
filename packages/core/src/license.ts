@@ -74,15 +74,24 @@ interface Recognized {
 const permissive = (name: string): Recognized => ({ kind: "permissive", name });
 const restrictive = (name: string | undefined): Recognized => ({ kind: "restrictive", name });
 
-/** A Creative Commons license by what its text says it allows. */
+/**
+ * A Creative Commons license by what its text says it allows, in words (`NonCommercial`) or in the
+ * letters of its short name and of the address of its deed (`CC BY-NC 4.0`,
+ * `/licenses/by-nc-sa/4.0/`). A term any of them names is one the text has.
+ */
 function creativeCommons(text: string): Recognized | undefined {
   const version =
     /\battribution\b[^.]{0,80}?(\d\.\d)\b/.exec(text) ??
-    /\bcc[- ]by\b[^.]{0,40}?(\d\.\d)\b/.exec(text);
+    /\bcc[- ]by\b[^.]{0,40}?(\d\.\d)\b/.exec(text) ??
+    /\blicenses\/by(?:-(?:nc|nd|sa))*\/(\d\.\d)\b/.exec(text);
   if (version === null) return undefined;
-  const nc = /\bnon-?commercial\b/.test(text);
-  const nd = /\bno-?derivative/.test(text);
-  const sa = /\bshare-?alike\b/.test(text);
+  const letters = Array.from(
+    text.matchAll(/\b(?:cc[- ]|licenses\/)by((?:-(?:nc|nd|sa))+)/g),
+    (found) => found[1],
+  ).join("");
+  const nc = /\bnon-?commercial\b/.test(text) || letters.includes("-nc");
+  const nd = /\bno-?derivative/.test(text) || letters.includes("-nd");
+  const sa = /\bshare-?alike\b/.test(text) || letters.includes("-sa");
   const name = `CC-BY${nc ? "-NC" : ""}${nd ? "-ND" : ""}${sa ? "-SA" : ""}-${version[1]}`;
   return nc || nd ? restrictive(name) : permissive(name);
 }
