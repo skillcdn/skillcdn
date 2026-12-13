@@ -1,9 +1,21 @@
 import type { RestRepositoryCard } from "@skillcdn/core";
+import { useFeatures } from "../features.js";
 import { useI18n } from "../i18n/index.js";
+import type { Messages } from "../i18n/messages/en.js";
 import { repositoryDescription, repositoryName } from "../i18n/repository-text.js";
 import { Link } from "../navigation.js";
 import styles from "./repository-card.module.css";
 import { Avatar, Badge, Picture, VerifiedMark } from "./ui.js";
+
+/**
+ * The words of the kinds of a pack, on a card, beside a search result and in their legend: of a
+ * repository where the deployment has a git host, of a pack where it serves the packs of its own
+ * directory alone (ADR-0168), as every page of such a deployment speaks of them.
+ */
+export function usePackKinds(): Messages["packKinds"] {
+  const { t } = useI18n();
+  return useFeatures().gitHost ? t.packKinds : t.packKindsPlain;
+}
 
 /**
  * One repository on a card: its picture when it has one, its owner's, the name it gives itself,
@@ -13,6 +25,7 @@ import { Avatar, Badge, Picture, VerifiedMark } from "./ui.js";
  */
 export function RepositoryCard(props: { readonly item: RestRepositoryCard }) {
   const { t, language } = useI18n();
+  const kinds = usePackKinds();
   const { item } = props;
   const repository = `${item.repository.owner}/${item.repository.name}`;
   const name =
@@ -70,7 +83,7 @@ export function RepositoryCard(props: { readonly item: RestRepositoryCard }) {
           {item.status === "ready" && (
             <Badge>
               {
-                t.packKinds[
+                kinds[
                   item.manifest === null
                     ? "repository"
                     : (item.skillCount ?? 0) > 0

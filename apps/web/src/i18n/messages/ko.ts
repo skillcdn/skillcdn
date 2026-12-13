@@ -199,6 +199,17 @@ export const ko: Messages = {
       repository: "매니페스트 없이 읽힌 저장소",
     },
   },
+  packKindsPlain: {
+    skills: "스킬 팩",
+    documents: "문서 팩",
+    repository: "팩",
+    legend: {
+      title: "종류 읽는 법",
+      skills: "스킬을 담은 팩",
+      documents: "문서만 담은 팩",
+      repository: "매니페스트 없이 읽힌 팩",
+    },
+  },
 
   search: {
     label: "스킬과 문서 검색",

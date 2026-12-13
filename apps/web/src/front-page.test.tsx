@@ -421,6 +421,24 @@ describe("the other pages of a deployment without a landing or a git host", () =
     expect(html).not.toContain(t.search.bare.title);
     expect(html).not.toContain(t.landing.search.chips[0]);
     expect(html).not.toContain(t.search.aside.address.title);
+    // The legend of the kinds speaks of packs, as every page here does, in every language.
+    for (const language of ["en", "ko"] as const) {
+      const words = messagesFor(language);
+      const legend = renderSearchPage(TEMPLATE, {
+        language,
+        origin: ORIGIN,
+        pathname: "/search",
+        search: language === "ko" ? "?lang=ko" : "",
+        features: BARE,
+        data: {},
+      }).html;
+      for (const kind of ["skills", "documents", "repository"] as const) {
+        expect(legend).toContain(`<dd>${words.packKindsPlain.legend[kind]}</dd>`);
+        expect(legend).not.toContain(`<dd>${words.packKinds.legend[kind]}</dd>`);
+      }
+      expect(legend).toContain(`>${words.packKindsPlain.repository}</span>`);
+    }
+    expect(messagesFor("ko").packKindsPlain.legend.skills).not.toContain("저장소");
     // Beside a landing, with a git host, the page is as it was.
     const usual = renderSearchPage(TEMPLATE, {
       language: "en",
@@ -432,6 +450,17 @@ describe("the other pages of a deployment without a landing or a git host", () =
     expect(usual).toContain(t.search.bare.title);
     expect(usual).toContain(t.landing.search.chips[0]);
     expect(usual).toContain(t.search.aside.address.title);
+    expect(usual).toContain(`<dd>${t.packKinds.legend.repository}</dd>`);
+  });
+
+  it("calls a pack read without a manifest a pack on its card", () => {
+    const bare: Card = { ...PEOPLE, manifest: null };
+    const { html } = pageAt("/", BARE, {
+      featured: NOTHING_FEATURED,
+      packs: { items: [bare], nextCursor: null },
+    });
+    expect(html).toContain(`>${t.packKindsPlain.repository}</span>`);
+    expect(html).not.toContain(`>${t.packKinds.repository}</span>`);
   });
 
   it("answers an address of a git host without the field that opens one, and leads to the packs", () => {

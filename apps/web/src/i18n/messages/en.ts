@@ -236,6 +236,18 @@ export const en = {
       repository: "a repository read without a manifest",
     },
   },
+  /** The same, where the deployment has no git host and serves the packs of its directory alone. */
+  packKindsPlain: {
+    skills: "Skill pack",
+    documents: "Document pack",
+    repository: "Pack",
+    legend: {
+      title: "What the kinds mean",
+      skills: "a pack holding skills",
+      documents: "a pack holding documents alone",
+      repository: "a pack read without a manifest",
+    },
+  },
 
   /** The page of a search across the packs (ADR-0075). */
   search: {

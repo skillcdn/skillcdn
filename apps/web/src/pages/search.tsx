@@ -14,6 +14,7 @@ import { useResource } from "../api/use-resource.js";
 import { AddressForm } from "../components/address-form.js";
 import { ErrorCallout } from "../components/error-callout.js";
 import glass from "../components/glass.module.css";
+import { usePackKinds } from "../components/repository-card.js";
 import { SearchForm } from "../components/search-form.js";
 import {
   Avatar,
@@ -43,9 +44,9 @@ type Filter = "all" | "skill" | "document";
 
 /** The pill of a pack, saying what kind of pack it is; a pack an older deployment says nothing of is a repository. */
 function PackKind(props: { readonly pack: RestHubPack | undefined }) {
-  const { t } = useI18n();
+  const kinds = usePackKinds();
   const kind = props.pack?.kind ?? "repository";
-  return <span className={cx(styles.packKind, styles[`kind-${kind}`])}>{t.packKinds[kind]}</span>;
+  return <span className={cx(styles.packKind, styles[`kind-${kind}`])}>{kinds[kind]}</span>;
 }
 
 /** The pack a result is in: its name, what it is, whether it is vouched for, and where in it the result is. */
@@ -274,6 +275,7 @@ export function SearchPage(props: SearchPageProps) {
   // Beside a landing the box speaks as the landing does, with terms to try; without one
   // (ADR-0168) it says what it searches. The box that opens a repository needs a git host.
   const landing = hasLanding(features);
+  const kinds = usePackKinds();
   const bare = landing ? t.search.bare : t.search.plain;
   // The head says what the page found, once it has: the same head the server writes.
   const found = useResource(
@@ -321,16 +323,16 @@ export function SearchPage(props: SearchPageProps) {
             </div>
           )}
           <div className={cx(glass.pane, styles.box)}>
-            <h2>{t.packKinds.legend.title}</h2>
+            <h2>{kinds.legend.title}</h2>
             <dl className={styles.legend}>
               {(["skills", "documents", "repository"] as const).map((kind) => (
                 <div key={kind}>
                   <dt>
                     <span className={cx(styles.packKind, styles[`kind-${kind}`])}>
-                      {t.packKinds[kind]}
+                      {kinds[kind]}
                     </span>
                   </dt>
-                  <dd>{t.packKinds.legend[kind]}</dd>
+                  <dd>{kinds.legend[kind]}</dd>
                 </div>
               ))}
             </dl>
