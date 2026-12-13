@@ -14,6 +14,7 @@ import {
   type AccountGrantRecord,
   addAccountGrant,
   changeLocalAccount,
+  countLocalAccounts,
   createLocalAccount,
   type Database,
   findListedLocalAccount,
@@ -25,8 +26,9 @@ import {
   type ListedLocalAccount,
   type LocalAccess,
   type LocalAccountRecord,
-  listLocalAccounts,
+  type LocalAccountsFilter,
   noteLocalSignIn,
+  pageLocalAccounts,
   rehashLocalPassword,
   removeAccountGrant,
   setLocalAccountDisabled,
@@ -339,8 +341,31 @@ export class LocalAccounts {
     return access.role === "admin" ? "every" : access.grants;
   }
 
-  list(): Promise<ListedLocalAccount[]> {
-    return listLocalAccounts(this.#options.database);
+  /**
+   * A page of the accounts a filter holds, by email (ADR-0183): at most `limit`, after the
+   * account of the email `after`; the email the next page starts after, where there is one; and
+   * how many accounts the filter holds in all.
+   */
+  async page(
+    filter: LocalAccountsFilter,
+    page: { readonly after?: string | undefined; readonly limit: number },
+  ): Promise<{
+    readonly items: readonly ListedLocalAccount[];
+    readonly next: string | undefined;
+    readonly total: number;
+  }> {
+    const { database } = this.#options;
+    // One more than the page holds says whether another follows.
+    const [found, total] = await Promise.all([
+      pageLocalAccounts(database, { ...filter, after: page.after, limit: page.limit + 1 }),
+      countLocalAccounts(database, filter),
+    ]);
+    const items = found.slice(0, page.limit);
+    return {
+      items,
+      next: found.length > page.limit ? items.at(-1)?.email : undefined,
+      total,
+    };
   }
 
   find(userId: string): Promise<ListedLocalAccount | undefined> {

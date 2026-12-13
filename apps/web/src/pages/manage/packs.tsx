@@ -171,7 +171,6 @@ export function Packs() {
               ))}
             </Rows>
             {page.more}
-            {packs.value.truncated && <p className={account.hint}>{k.truncated}</p>}
             <OwnerVisibility directory={packs.value} onChanged={packs.reload} />
           </>
         ))}

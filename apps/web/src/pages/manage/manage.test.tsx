@@ -160,7 +160,8 @@ const PACKS: RestDirectoryPacks = {
       lastPublication: null,
     },
   ],
-  truncated: false,
+  nextCursor: null,
+  total: 2,
 };
 
 /** Who reads each pack (ADR-0180): tides by its owner's setting, rivers by its own. */
@@ -205,6 +206,8 @@ const TOKENS: RestPackTokens = {
       lastUsedAt: "2026-12-12T21:30:00.000Z",
     },
   ],
+  nextCursor: null,
+  total: 2,
 };
 const LABELS = new Map(TOKENS.items.map((token) => [token.id, token.label]));
 
@@ -449,7 +452,7 @@ describe("Overview", () => {
                 ],
               },
             },
-            [keyOf("packs")]: { ready: { items: [failed], truncated: false } },
+            [keyOf("packs")]: { ready: { items: [failed], nextCursor: null, total: 1 } },
           }),
         },
       ),
@@ -577,14 +580,20 @@ describe("People", () => {
     // A person's own password is changed on their account page, not given here.
     expect(one).not.toContain('aria-label="Reset the password of Ada"');
     expect(textOf(one)).toContain(manageEn.people.panel.self);
-    expect(lastAdministratorOf({ items: [ADA_ACCOUNT, BEN, CORA] })).toBe(ADA_ACCOUNT.id);
+    expect(
+      lastAdministratorOf({ items: [ADA_ACCOUNT, BEN, CORA], nextCursor: null, total: 3 }),
+    ).toBe(ADA_ACCOUNT.id);
 
     // Where the other administrator is the last enabled one, theirs is the disabled control.
     const lastIsDev: RestLocalAccounts = {
       items: [{ ...ADA_ACCOUNT, disabledAt: "2026-12-11T09:00:00.000Z" }, DEV, BEN],
+      nextCursor: null,
+      total: 3,
     };
     expect(lastAdministratorOf(lastIsDev)).toBe(DEV.id);
-    expect(lastAdministratorOf({ items: [ADA_ACCOUNT, DEV, BEN] })).toBeUndefined();
+    expect(
+      lastAdministratorOf({ items: [ADA_ACCOUNT, DEV, BEN], nextCursor: null, total: 3 }),
+    ).toBeUndefined();
     const dev = inArea(
       <PersonPanel
         person={DEV}
@@ -848,7 +857,7 @@ describe("Packs", () => {
         { section: "packs" },
         {
           data: answers({
-            [keyOf("packs")]: { ready: { items: [], truncated: false } },
+            [keyOf("packs")]: { ready: { items: [], nextCursor: null, total: 0 } },
             [keyOf("publications ")]: refusal(404, "not_found", "There is nothing at this path."),
           }),
         },
@@ -1016,7 +1025,8 @@ describe("Packs", () => {
         ...pack,
         visibility: { own: null, owner: null, effective: "private", from: "installation" },
       })),
-      truncated: false,
+      nextCursor: null,
+      total: SEEN.items.length,
     };
     expect(defaultOf(closed)).toBe("private");
     expect(

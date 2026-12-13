@@ -33,6 +33,7 @@ import {
   type RestConnectView,
   type RestDiagnostic,
   type RestDirectoryPacks,
+  type RestDirectoryPacksQuery,
   type RestFeatured,
   type RestFile,
   type RestFind,
@@ -46,6 +47,7 @@ import {
   type RestLocalAccountPassword,
   type RestLocalAccountRequest,
   type RestLocalAccounts,
+  type RestLocalAccountsQuery,
   type RestLocalPassword,
   type RestLocalPasswordRequest,
   type RestLocalSignIn,
@@ -61,6 +63,7 @@ import {
   type RestPack,
   type RestPacks,
   type RestPackTokens,
+  type RestPackTokensQuery,
   type RestPackVisibilitySet,
   type RestPublications,
   type RestPublished,
@@ -416,12 +419,19 @@ export interface AdminOperations {
   restorePack(address: Address, version: string): Promise<RestPublished>;
   /** Withdraws a pack. */
   withdrawPack(address: Address): Promise<RestWithdrawn>;
-  packTokens(signal?: AbortSignal): Promise<RestPackTokens>;
+  /** A page of the pack tokens that have not ended, newest first (ADR-0183). */
+  packTokens(query?: RestPackTokensQuery, signal?: AbortSignal): Promise<RestPackTokens>;
   /** Makes a pack token and answers with its secret, which the server shows this once. */
   makePackToken(request: PackTokenRequest): Promise<RestNewPackToken>;
   endPackToken(id: string): Promise<void>;
-  /** The packs of the deployment's directory, with what is known of each. */
-  directoryPacks(limit?: number, signal?: AbortSignal): Promise<RestDirectoryPacks>;
+  /**
+   * A page of the packs of the deployment's directory, by owner and then by name, with what is
+   * known of each, or one pack by its `address` (ADR-0183).
+   */
+  directoryPacks(
+    query?: RestDirectoryPacksQuery,
+    signal?: AbortSignal,
+  ): Promise<RestDirectoryPacks>;
   /**
    * Sets who reads every pack of an owner (`name` left out) or one pack (ADR-0180): `public`,
    * `private`, or `null` to take it from the level above.
@@ -443,7 +453,8 @@ export interface AdminOperations {
   /** Asks the worker to index an address now; answers whether it was queued. */
   indexAddressNow(address: Address): Promise<RestIndexNow>;
   // The accounts of the installation (ADR-0171, ADR-0172), where it keeps its own.
-  accounts(signal?: AbortSignal): Promise<RestLocalAccounts>;
+  /** A page of the accounts, by email (ADR-0183). */
+  accounts(query?: RestLocalAccountsQuery, signal?: AbortSignal): Promise<RestLocalAccounts>;
   /** Makes an account and answers with the password the server made, this once. */
   makeAccount(request: RestLocalAccountRequest): Promise<RestLocalAccountPassword>;
   changeAccount(id: string, change: RestLocalAccountChange): Promise<RestLocalAccountItem>;
@@ -688,7 +699,12 @@ export function createClient(options: ClientOptions): SkillCdnClient {
           ),
           restWithdrawnSchema,
         ),
-      packTokens: (signal) => read(`${prefix}/pack-tokens`, restPackTokensSchema, signal),
+      packTokens: (query = {}, signal) =>
+        read(
+          `${prefix}/pack-tokens${queryOf({ query: query.query, limit: query.limit, cursor: query.cursor })}`,
+          restPackTokensSchema,
+          signal,
+        ),
       makePackToken: (request) =>
         answered(write("POST", `${prefix}/pack-tokens`, request, restNewPackTokenSchema)),
       endPackToken: async (id) => {
@@ -699,8 +715,12 @@ export function createClient(options: ClientOptions): SkillCdnClient {
           undefined,
         );
       },
-      directoryPacks: (limit, signal) =>
-        read(`${prefix}/packs${queryOf({ limit })}`, restDirectoryPacksSchema, signal),
+      directoryPacks: (query = {}, signal) =>
+        read(
+          `${prefix}/packs${queryOf({ query: query.query, address: query.address, limit: query.limit, cursor: query.cursor })}`,
+          restDirectoryPacksSchema,
+          signal,
+        ),
       setPackVisibility: (pack, visibility) =>
         answered(
           write(
@@ -725,7 +745,12 @@ export function createClient(options: ClientOptions): SkillCdnClient {
             restIndexNowSchema,
           ),
         ),
-      accounts: (signal) => read(`${prefix}/accounts`, restLocalAccountsSchema, signal),
+      accounts: (query = {}, signal) =>
+        read(
+          `${prefix}/accounts${queryOf({ query: query.query, role: query.role, disabled: query.disabled === undefined ? undefined : String(query.disabled), limit: query.limit, cursor: query.cursor })}`,
+          restLocalAccountsSchema,
+          signal,
+        ),
       makeAccount: (request) =>
         answered(write("POST", `${prefix}/accounts`, request, restLocalAccountPasswordSchema)),
       changeAccount: (id, change) =>

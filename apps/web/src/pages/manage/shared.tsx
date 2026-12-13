@@ -1,9 +1,10 @@
-import type {
-  Address,
-  RestDirectoryPacks,
-  RestLocalAccounts,
-  RestPackTokens,
-  RestUser,
+import {
+  type Address,
+  MANAGE_PAGE_MAX,
+  type RestDirectoryPacks,
+  type RestLocalAccounts,
+  type RestPackTokens,
+  type RestUser,
 } from "@skillcdn/core";
 import {
   createContext,
@@ -324,14 +325,24 @@ export function Confirm(props: {
 /** The id of the heading of the section shown, where the focus goes when nothing else is left. */
 export const SECTION_HEADING = "manage-section";
 
-/** How many packs of the directory the pages list: the most the route gives. */
-export const PACKS_LISTED = 500;
+/** Every page of a list, read to its end: what the sections take whole until they page. */
+async function wholeList<
+  List extends { readonly items: readonly unknown[]; readonly nextCursor: string | null },
+>(read: (cursor: string | undefined) => Promise<List>): Promise<List> {
+  let list = await read(undefined);
+  const items = [...list.items];
+  while (list.nextCursor !== null) {
+    list = await read(list.nextCursor);
+    items.push(...list.items);
+  }
+  return { ...list, items, nextCursor: null };
+}
 
 /** The packs of the directory, read once for the sections that list or choose from them. */
 export function useDirectoryPacks() {
   const { user } = useManage();
   return useResource<RestDirectoryPacks>(resourceKeys.manage(user.login, "packs"), (signal) =>
-    manageApi.directoryPacks(PACKS_LISTED, signal),
+    wholeList((cursor) => manageApi.directoryPacks({ limit: MANAGE_PAGE_MAX, cursor }, signal)),
   );
 }
 
@@ -339,7 +350,7 @@ export function useDirectoryPacks() {
 export function useAccounts() {
   const { user } = useManage();
   return useResource<RestLocalAccounts>(resourceKeys.manage(user.login, "accounts"), (signal) =>
-    manageApi.accounts(signal),
+    wholeList((cursor) => manageApi.accounts({ limit: MANAGE_PAGE_MAX, cursor }, signal)),
   );
 }
 
@@ -347,7 +358,7 @@ export function useAccounts() {
 export function usePackTokens() {
   const { user } = useManage();
   return useResource<RestPackTokens>(resourceKeys.manage(user.login, "pack-tokens"), (signal) =>
-    manageApi.packTokens(signal),
+    wholeList((cursor) => manageApi.packTokens({ limit: MANAGE_PAGE_MAX, cursor }, signal)),
   );
 }
 

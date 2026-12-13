@@ -928,7 +928,7 @@ describe("publishing to the deployment's directory (ADR-0173)", () => {
       if (path === "/admin/v1/pack-tokens") {
         return init.method === "POST"
           ? json({ token: "scdn_pub_secret", item: token }, 201)
-          : json({ items: [token] });
+          : json({ items: [token], nextCursor: "next-tokens", total: 21 });
       }
       if (path.startsWith("/admin/v1/pack-tokens/")) {
         return new Response(null, { status: 204 });
@@ -936,7 +936,8 @@ describe("publishing to the deployment's directory (ADR-0173)", () => {
       if (path === "/admin/v1/packs") {
         return json({
           items: [],
-          truncated: false,
+          nextCursor: null,
+          total: 0,
           visibility: { default: "public", owners: [{ owner: "acme", visibility: "private" }] },
         });
       }
@@ -946,7 +947,12 @@ describe("publishing to the deployment's directory (ADR-0173)", () => {
       return json({ address: "/local/acme/handbook", queued: true }, 202);
     });
     const client = createClient({ baseUrl: "https://skillcdn.example", fetch, token: "admin" });
-    expect((await client.packTokens()).items).toEqual([token]);
+    expect(await client.packTokens()).toEqual({
+      items: [token],
+      nextCursor: "next-tokens",
+      total: 21,
+    });
+    await client.packTokens({ query: "the author", limit: 5, cursor: "next-tokens" });
     const made = await client.makePackToken({
       address: "/local/acme/handbook",
       label: "the author's agent",
@@ -955,7 +961,8 @@ describe("publishing to the deployment's directory (ADR-0173)", () => {
     });
     expect(made.token).toBe("scdn_pub_secret");
     await client.endPackToken(token.id);
-    expect((await client.directoryPacks(10)).truncated).toBe(false);
+    expect((await client.directoryPacks({ limit: 10 })).total).toBe(0);
+    await client.directoryPacks({ query: "hand", address: "/local/acme/handbook", cursor: "c" });
     expect(
       (await client.publications({ address: "/local/acme/handbook", limit: 5, before: "c~d" }))
         .nextCursor,
@@ -969,6 +976,7 @@ describe("publishing to the deployment's directory (ADR-0173)", () => {
       ]),
     ).toEqual([
       ["GET", "/admin/v1/pack-tokens", undefined],
+      ["GET", "/admin/v1/pack-tokens?query=the+author&limit=5&cursor=next-tokens", undefined],
       [
         "POST",
         "/admin/v1/pack-tokens",
@@ -981,6 +989,7 @@ describe("publishing to the deployment's directory (ADR-0173)", () => {
       ],
       ["DELETE", `/admin/v1/pack-tokens/${token.id}`, undefined],
       ["GET", "/admin/v1/packs?limit=10", undefined],
+      ["GET", "/admin/v1/packs?query=hand&address=%2Flocal%2Facme%2Fhandbook&cursor=c", undefined],
       [
         "GET",
         "/admin/v1/publications?address=%2Flocal%2Facme%2Fhandbook&limit=5&before=c%7Ed",
@@ -1027,7 +1036,7 @@ describe("what an administrator of the installation manages (ADR-0175)", () => {
       if (path === "/api/v1/manage/accounts") {
         return init.method === "POST"
           ? json({ password: madePassword, item: account }, 201)
-          : json({ items: [account] });
+          : json({ items: [account], nextCursor: null, total: 1 });
       }
       if (path.endsWith("/password")) {
         return json({ password: madePassword, item: account });
@@ -1037,6 +1046,7 @@ describe("what an administrator of the installation manages (ADR-0175)", () => {
     // A page of the deployment: its own origin, its own session, no token.
     const { manage } = createClient({ baseUrl: "", fetch });
     expect((await manage.accounts()).items).toEqual([account]);
+    await manage.accounts({ query: "ada", role: "member", disabled: false, limit: 2, cursor: "x" });
     const made = await manage.makeAccount({
       email: account.email,
       role: "member",
@@ -1061,6 +1071,11 @@ describe("what an administrator of the installation manages (ADR-0175)", () => {
       ]),
     ).toEqual([
       ["GET", "/api/v1/manage/accounts", undefined],
+      [
+        "GET",
+        "/api/v1/manage/accounts?query=ada&role=member&disabled=false&limit=2&cursor=x",
+        undefined,
+      ],
       [
         "POST",
         "/api/v1/manage/accounts",
@@ -1150,7 +1165,11 @@ describe("what an administrator of the installation manages (ADR-0175)", () => {
     expect(refused).toMatchObject({ status: 409, code: "account.last_admin" });
 
     // An account without its grants, or an event whose details nest, is not read in part.
-    for (const answer of [{ items: [{ ...account, grants: undefined }] }]) {
+    for (const answer of [
+      { items: [{ ...account, grants: undefined }], nextCursor: null, total: 1 },
+      // A page that does not say how many there are, as a server before ADR-0183 answered.
+      { items: [account] },
+    ]) {
       const odd = fakeFetch(() => json(answer));
       await expect(
         createClient({ baseUrl: "", fetch: odd.fetch }).manage.accounts(),

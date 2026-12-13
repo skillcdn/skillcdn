@@ -445,7 +445,6 @@ export const manageEn = {
       failed: "Failed",
       none: "Not indexed",
     },
-    truncated: "Only the first packs are listed.",
     manage: "Manage",
     manageLabel: (address: string) => `Manage ${address}`,
     none: {

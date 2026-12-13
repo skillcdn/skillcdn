@@ -273,9 +273,6 @@ export function packsText(packs: RestDirectoryPacks): string {
         : `published ${minute(pack.published.publishedAt)} ${by(pack.published.publishedBy)}`;
     return `${bare(pack.address)}  ${readBy(pack.visibility)}${pack.commit === null ? "not read yet" : `commit ${pack.commit}`}  ${index}${embedding}  ${published}  ${counted(pack.versions.length, "version")} kept`;
   });
-  if (packs.truncated) {
-    lines.push("The directory holds more packs than are listed: --limit takes up to 500.");
-  }
   const settings = settingsText(packs);
   if (settings !== undefined) {
     lines.push(settings);

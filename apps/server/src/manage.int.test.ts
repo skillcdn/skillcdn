@@ -8,6 +8,7 @@ import {
   restLocalAccountPasswordSchema,
   restLocalAccountsSchema,
   restPackSchema,
+  restPackTokensSchema,
   restPublicationsSchema,
   restPublishedSchema,
   restWithdrawnSchema,
@@ -571,9 +572,13 @@ describe("the operations an administrator is given", () => {
     expect(body.password).toMatch(/^[2-9A-HJ-NP-Z]{5}(-[2-9A-HJ-NP-Z]{5}){3}$/);
     // The operator sees the account an administrator made, and the reverse.
     const theirs = (await (
-      await h.request("/admin/v1/accounts", { headers: operator })
+      await h.request(`/admin/v1/accounts?query=${encodeURIComponent(email)}`, {
+        headers: operator,
+      })
     ).json()) as { items: { id: string; email: string }[] };
-    const seen = (await (await ask(h, { method: "GET", path: "/accounts" }, mine)).json()) as {
+    const seen = (await (
+      await ask(h, { method: "GET", path: `/accounts?query=${encodeURIComponent(email)}` }, mine)
+    ).json()) as {
       items: { id: string; email: string }[];
     };
     expect(seen).toEqual(theirs);
@@ -619,6 +624,92 @@ describe("the operations an administrator is given", () => {
     const everything = JSON.stringify([events, seen, h.logs]);
     expect(everything).not.toContain(body.password);
     expect(everything).not.toContain(secret);
+  });
+
+  it("answers the accounts and the tokens a page at a time, alike at both doors (ADR-0183)", async () => {
+    const h = harness();
+    const admin = await account(h, fresh("paging-admin"), "admin");
+    const mine = { cookie: admin.cookie };
+    // Accounts of their own, found by a word nobody else's email holds.
+    const word = `pages${made}`;
+    const emails: string[] = [];
+    for (const name of ["ana", "bo", "cy", "di", "ed"]) {
+      const email = `${word}-${name}@example.test`;
+      emails.push(email);
+      const making = await ask(
+        h,
+        { method: "POST", path: "/accounts", body: { email, role: "member" } },
+        mine,
+      );
+      expect(making.status).toBe(201);
+    }
+    const accounts = async (query: string, door: "operator" | "manage" = "manage") =>
+      restLocalAccountsSchema.parse(
+        await (door === "operator"
+          ? await h.request(`/admin/v1/accounts?${query}`, { headers: operator })
+          : await ask(h, { method: "GET", path: `/accounts?${query}` }, mine)
+        ).json(),
+      );
+    const first = await accounts(`query=${word}&limit=2`);
+    expect([first.total, first.items.map((item) => item.email)]).toEqual([5, emails.slice(0, 2)]);
+    expect(first.nextCursor).not.toBeNull();
+    const after = `query=${word}&limit=2&cursor=${encodeURIComponent(first.nextCursor ?? "")}`;
+    const second = await accounts(after);
+    expect(second.items.map((item) => item.email)).toEqual(emails.slice(2, 4));
+    // The same handler answers the operator, the same page after the same cursor.
+    expect(await accounts(after, "operator")).toEqual(second);
+    const third = await accounts(
+      `query=${word}&limit=2&cursor=${encodeURIComponent(second.nextCursor ?? "")}`,
+    );
+    expect([third.items.map((item) => item.email), third.nextCursor]).toEqual([
+      emails.slice(4),
+      null,
+    ]);
+    // Twenty unless said; narrowed by role and state, in the filters' total.
+    expect((await accounts("")).items.length).toBeLessThanOrEqual(20);
+    expect((await accounts(`query=${word.toUpperCase()}&role=admin`)).total).toBe(0);
+    expect((await accounts(`query=${word}&role=member&disabled=false`)).total).toBe(5);
+    expect((await accounts(`query=${word}&disabled=true`)).total).toBe(0);
+    for (const query of ["limit=0", "limit=101", "cursor=!", "role=owner", "disabled=yes"]) {
+      const refused = await ask(h, { method: "GET", path: `/accounts?${query}` }, mine);
+      expect([
+        query,
+        refused.status,
+        ((await refused.json()) as { error: { code: string } }).error.code,
+      ]).toEqual([query, 400, "account.invalid_query"]);
+    }
+
+    // Tokens newest first, searched by their label.
+    const labels: string[] = [];
+    for (const index of [1, 2, 3]) {
+      const label = `${word} token ${index}`;
+      labels.unshift(label);
+      const making = await ask(
+        h,
+        { method: "POST", path: "/pack-tokens", body: { address: "/local/atlas/rivers", label } },
+        mine,
+      );
+      expect(making.status).toBe(201);
+    }
+    const tokens = async (query: string) =>
+      restPackTokensSchema.parse(
+        await (await ask(h, { method: "GET", path: `/pack-tokens?${query}` }, mine)).json(),
+      );
+    const newest = await tokens(`query=${word}&limit=2`);
+    expect([newest.total, newest.items.map((item) => item.label)]).toEqual([3, labels.slice(0, 2)]);
+    const oldest = await tokens(
+      `query=${word}&limit=2&cursor=${encodeURIComponent(newest.nextCursor ?? "")}`,
+    );
+    expect([oldest.items.map((item) => item.label), oldest.nextCursor]).toEqual([
+      labels.slice(2),
+      null,
+    ]);
+    for (const query of ["limit=500", "cursor=1_x"]) {
+      expect([
+        query,
+        (await ask(h, { method: "GET", path: `/pack-tokens?${query}` }, mine)).status,
+      ]).toEqual([query, 400]);
+    }
   });
 
   it("holds the last administrator as one, and lets an account that is none in no longer", async () => {

@@ -262,7 +262,27 @@ export const restPackTokenSchema = z.object({
   expiresAt: z.nullable(z.string()),
   lastUsedAt: z.nullable(z.string()),
 });
-export const restPackTokensSchema = z.object({ items: z.array(restPackTokenSchema) });
+/**
+ * `GET <prefix>/pack-tokens`: a page of the tokens that have not ended, newest first
+ * (ADR-0183), and how many match the query in all.
+ */
+export const restPackTokensSchema = z.object({
+  items: z.array(restPackTokenSchema),
+  /** What `cursor` takes for the next page; `null` at the end. */
+  nextCursor: z.nullable(z.string()),
+  /** How many tokens match the query, on every page alike. */
+  total: count,
+});
+
+/** What a page of the pack tokens is asked for with: every key may be left out. */
+export interface RestPackTokensQuery {
+  /** Only the tokens whose label holds this text, in any case. */
+  readonly query?: string | undefined;
+  /** 20 unless said, 100 at most. */
+  readonly limit?: number | undefined;
+  /** The `nextCursor` of the page before. */
+  readonly cursor?: string | undefined;
+}
 /** A token just made: the secret, this once, and the token as the list shows it. */
 export const restNewPackTokenSchema = z.object({ token: z.string(), item: restPackTokenSchema });
 
@@ -370,10 +390,16 @@ export const restDirectoryPackSchema = z.object({
   /** Who reads it (ADR-0180); absent from the answer of a server older than that. */
   visibility: z.optional(restPackVisibilitySchema),
 });
+/**
+ * `GET <prefix>/packs`: a page of the packs of the directory, by owner and then by name
+ * (ADR-0183), and how many match the query in all.
+ */
 export const restDirectoryPacksSchema = z.object({
   items: z.array(restDirectoryPackSchema),
-  /** True when the directory holds more packs than were listed. */
-  truncated: z.boolean(),
+  /** What `cursor` takes for the next page; `null` at the end. */
+  nextCursor: z.nullable(z.string()),
+  /** How many packs match the query, on every page alike. */
+  total: count,
   /**
    * Who reads the directory's packs above a pack's own setting (ADR-0180): the installation's
    * default, and every owner given a setting of its own, by name, whether or not a pack of the
@@ -386,6 +412,18 @@ export const restDirectoryPacksSchema = z.object({
     }),
   ),
 });
+
+/** What a page of the packs of the directory is asked for with: every key may be left out. */
+export interface RestDirectoryPacksQuery {
+  /** Only the packs whose `<owner>/<name>` holds this text, in any case. */
+  readonly query?: string | undefined;
+  /** Only this pack, `/local/<owner>/<name>`: a page of it alone, or of nothing. */
+  readonly address?: string | undefined;
+  /** 20 unless said, 100 at most. */
+  readonly limit?: number | undefined;
+  /** The `nextCursor` of the page before. */
+  readonly cursor?: string | undefined;
+}
 
 export type RestPublisher = z.infer<typeof restPublisherSchema>;
 export type RestPackChangeList = z.infer<typeof restPackChangeListSchema>;

@@ -1,7 +1,7 @@
 import type {
   PackName,
+  PackVisibility as PackVisibilityValue,
   RestDirectoryPack,
-  RestDirectoryPacks,
   RestPackVersion,
   RestPublication,
   RestPublications,
@@ -24,7 +24,46 @@ import { publishersShown, type StoredPublisher } from "./publishers.js";
 import type { PackManifest, PackStore } from "./store.js";
 
 // What the operator reads of the packs of the directory and of what was published to it
-// (ADR-0173): the two lists behind `GET /admin/v1/packs` and `GET /admin/v1/publications`.
+// (ADR-0173): the two lists behind `GET /admin/v1/packs` and `GET /admin/v1/publications`,
+// each a page at a time (ADR-0183).
+
+/**
+ * How many packs of the directory the administrators' list looks at, by owner and then by name:
+ * a pack past them is neither listed nor counted. Only the names are read for them; what is
+ * known of a pack is read for the packs of the page alone.
+ */
+export const MANAGED_PACKS_LIMIT = 10_000;
+
+/** What a page of the packs of the directory is asked for with. */
+export interface DirectoryPacksQuery {
+  /** Only the packs whose `<owner>/<name>` holds this text, in any case. */
+  readonly query?: string | undefined;
+  /** Only this pack. */
+  readonly pack?: PackName | undefined;
+  /** The pack the page before ended at; the page starts after it, whether or not it is there. */
+  readonly after?: PackName | undefined;
+  readonly limit: number;
+}
+
+/** A page of the packs of the directory: what is known of each, and who reads the packs. */
+export interface DirectoryPacksPage {
+  readonly items: readonly RestDirectoryPack[];
+  /** The pack the next page starts after, where there is one. */
+  readonly next: PackName | undefined;
+  /** How many packs the query holds in all. */
+  readonly total: number;
+  readonly visibility: {
+    readonly default: PackVisibilityValue;
+    readonly owners: readonly {
+      readonly owner: string;
+      readonly visibility: PackVisibilityValue;
+    }[];
+  };
+}
+
+/** Whether `pack` comes after `other` in the order of the directory: by owner, then by name. */
+const isAfter = (pack: PackName, other: PackName): boolean =>
+  pack.owner > other.owner || (pack.owner === other.owner && pack.name > other.name);
 
 export interface PublishReadsOptions {
   /** The directory of packs. */
@@ -126,12 +165,23 @@ export class PublishReads {
     };
   }
 
-  /** The packs on disk, by name, at most `limit`: what the deployment knows of each. */
-  async packs(limit: number): Promise<RestDirectoryPacks> {
+  /**
+   * A page of the packs on disk, by owner and then by name, that the query holds: what the
+   * deployment knows of each, and how many the query holds in all.
+   */
+  async packs(query: DirectoryPacksQuery): Promise<DirectoryPacksPage> {
     const { root, store, database, mounts, embeddingKey } = this.#options;
     const view = await this.#options.visibility.view();
-    const listed = await listDirectoryPacks(root, limit + 1);
-    const packs = listed.slice(0, limit);
+    const wanted = query.query?.toLowerCase();
+    const named = query.pack;
+    const matching = (await listDirectoryPacks(root, MANAGED_PACKS_LIMIT)).filter(
+      (pack) =>
+        (named === undefined || (pack.owner === named.owner && pack.name === named.name)) &&
+        (wanted === undefined || `${pack.owner}/${pack.name}`.toLowerCase().includes(wanted)),
+    );
+    const { after } = query;
+    const rest = after === undefined ? matching : matching.filter((pack) => isAfter(pack, after));
+    const packs = rest.slice(0, query.limit);
     const last = await lastPublications(
       database,
       packs.map((pack) => `${pack.owner}/${pack.name}`),
@@ -191,9 +241,11 @@ export class PublishReads {
         visibility: { ...view.facts(pack) },
       });
     }
+    const end = packs.at(-1);
     return {
       items,
-      truncated: listed.length > limit,
+      next: rest.length > query.limit ? end : undefined,
+      total: matching.length,
       visibility: {
         default: view.fallback,
         owners: view.owners.map((entry) => ({ ...entry })),

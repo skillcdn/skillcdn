@@ -5,6 +5,7 @@ import {
   PACK_TOKEN_MAX_LABEL_LENGTH,
 } from "@skillcdn/core";
 import {
+  countPackTokens,
   createPackToken,
   type Database,
   deletePackToken,
@@ -12,11 +13,12 @@ import {
   findPackToken,
   type GrantScope,
   type ListedPackToken,
-  listPackTokens,
   listPackTokensMadeBy,
   type PackTokenMaker,
   type PackTokenMay,
+  type PackTokenPosition,
   type PackTokenRecord,
+  pagePackTokens,
   touchPackToken,
 } from "@skillcdn/db";
 import type { Logger } from "../logger.js";
@@ -213,9 +215,37 @@ export class PackTokens {
     return typeof record === "string" ? record : { token, record };
   }
 
-  /** Every token that has not ended, each with the account that made it, where one did. */
-  list(): Promise<ListedPackToken[]> {
-    return listPackTokens(this.#options.database, this.#options.clock.now());
+  /**
+   * A page of the tokens that have not ended, newest first, each with the account that made it
+   * (ADR-0183): at most `limit`, after `after`, of those whose label holds `query`; where the
+   * next page starts after, where there is one; and how many such tokens there are in all.
+   */
+  async page(query: {
+    readonly query?: string | undefined;
+    readonly after?: PackTokenPosition | undefined;
+    readonly limit: number;
+  }): Promise<{
+    readonly items: readonly ListedPackToken[];
+    readonly next: PackTokenPosition | undefined;
+    readonly total: number;
+  }> {
+    const { database, clock } = this.#options;
+    const now = clock.now();
+    // One more than the page holds says whether another follows.
+    const [found, total] = await Promise.all([
+      pagePackTokens(database, now, { ...query, limit: query.limit + 1 }),
+      countPackTokens(database, now, query.query),
+    ]);
+    const items = found.slice(0, query.limit);
+    const last = items.at(-1);
+    return {
+      items,
+      next:
+        found.length > query.limit && last !== undefined
+          ? { createdAt: last.createdAt, id: last.id }
+          : undefined,
+      total,
+    };
   }
 
   /** The tokens an account made that have not ended. */

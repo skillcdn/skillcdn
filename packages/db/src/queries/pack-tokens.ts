@@ -1,7 +1,7 @@
-import { and, count, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, gt, ilike, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { type Database, drizzleOf } from "../client.js";
 import { accountGrants, localAccounts, packTokens, users } from "../schema.js";
-import type { AccountRole, GrantScope } from "./local-accounts.js";
+import { type AccountRole, containing, type GrantScope } from "./local-accounts.js";
 
 // Tokens for the packs of the deployment's own directory (ADR-0088, ADR-0173), made by the
 // operator or by an account of the installation (ADR-0178). The table holds the hash of each
@@ -199,8 +199,30 @@ const authorColumns = {
   name: users.name,
 };
 
-/** The tokens that have not ended, newest first, each with the account that made it. */
-export async function listPackTokens(database: Database, now: Date): Promise<ListedPackToken[]> {
+/** Where a page of a list newest first ended: the moment and the id of its last row. */
+export interface PackTokenPosition {
+  readonly createdAt: Date;
+  readonly id: string;
+}
+
+/** Only the tokens whose label holds the text, in any case; every token for none. */
+const labelled = (query: string | undefined) =>
+  query === undefined || query === "" ? undefined : ilike(packTokens.label, containing(query));
+
+/**
+ * A page of the tokens that have not ended, newest first, each with the account that made it:
+ * at most `limit`, after `after` where it is given, and only those whose label holds `query`.
+ */
+export async function pagePackTokens(
+  database: Database,
+  now: Date,
+  query: {
+    readonly query?: string | undefined;
+    readonly after?: PackTokenPosition | undefined;
+    readonly limit: number;
+  },
+): Promise<ListedPackToken[]> {
+  const { after } = query;
   const rows = await drizzleOf(database)
     .select({
       ...columns,
@@ -211,8 +233,20 @@ export async function listPackTokens(database: Database, now: Date): Promise<Lis
     .from(packTokens)
     .leftJoin(localAccounts, eq(localAccounts.userId, packTokens.madeBy))
     .leftJoin(users, eq(users.id, localAccounts.userId))
-    .where(live(now))
-    .orderBy(desc(packTokens.createdAt), packTokens.id);
+    .where(
+      and(
+        live(now),
+        labelled(query.query),
+        after === undefined
+          ? undefined
+          : or(
+              lt(packTokens.createdAt, after.createdAt),
+              and(eq(packTokens.createdAt, after.createdAt), lt(packTokens.id, after.id)),
+            ),
+      ),
+    )
+    .orderBy(desc(packTokens.createdAt), desc(packTokens.id))
+    .limit(query.limit);
   return rows.map(({ authorId, authorEmail, authorName, ...record }) => ({
     ...record,
     author:
@@ -220,6 +254,19 @@ export async function listPackTokens(database: Database, now: Date): Promise<Lis
         ? null
         : { id: authorId, email: authorEmail, name: authorName },
   }));
+}
+
+/** How many tokens have not ended, of those whose label holds `query` where it is given. */
+export async function countPackTokens(
+  database: Database,
+  now: Date,
+  query?: string | undefined,
+): Promise<number> {
+  const [row] = await drizzleOf(database)
+    .select({ count: count() })
+    .from(packTokens)
+    .where(and(live(now), labelled(query)));
+  return row?.count ?? 0;
 }
 
 /** The tokens an account made that have not ended, newest first. */

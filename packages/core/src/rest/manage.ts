@@ -43,8 +43,43 @@ export const restLocalAccountSchema = z.object({
   grants: z.array(restAccountGrantSchema),
 });
 
-/** `GET <prefix>/accounts`: every account of the installation. */
-export const restLocalAccountsSchema = z.object({ items: z.array(restLocalAccountSchema) });
+const count = z.int().check(z.nonnegative());
+
+/**
+ * How many rows a page of the administrators' lists holds unless the request says (ADR-0183):
+ * the accounts, the pack tokens and the packs of the directory.
+ */
+export const MANAGE_PAGE_LIMIT = 20;
+/** The most rows such a page holds. */
+export const MANAGE_PAGE_MAX = 100;
+/** The longest text such a list is searched by. */
+export const MANAGE_QUERY_MAX_LENGTH = 200;
+
+/**
+ * `GET <prefix>/accounts`: a page of the accounts of the installation, by email (ADR-0183), and
+ * how many match the query in all.
+ */
+export const restLocalAccountsSchema = z.object({
+  items: z.array(restLocalAccountSchema),
+  /** What `cursor` takes for the next page; `null` at the end. */
+  nextCursor: z.nullable(z.string()),
+  /** How many accounts match the query, on every page alike. */
+  total: count,
+});
+
+/** What a page of the accounts is asked for with: every key may be left out. */
+export interface RestLocalAccountsQuery {
+  /** Only the accounts whose email or name holds this text, in any case. */
+  readonly query?: string | undefined;
+  /** Only administrators, or only members. */
+  readonly role?: (typeof ACCOUNT_ROLES)[number] | undefined;
+  /** Only the disabled accounts (`true`), or only those that may sign in (`false`). */
+  readonly disabled?: boolean | undefined;
+  /** {@link MANAGE_PAGE_LIMIT} unless said, {@link MANAGE_PAGE_MAX} at most. */
+  readonly limit?: number | undefined;
+  /** The `nextCursor` of the page before. */
+  readonly cursor?: string | undefined;
+}
 /** What a change of an account, or of its grants, answers: the account as it is now. */
 export const restLocalAccountItemSchema = z.object({ item: restLocalAccountSchema });
 /**

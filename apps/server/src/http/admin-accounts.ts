@@ -1,4 +1,10 @@
-import { ACCOUNT_ROLES, hasForbiddenCodePoint, LOCAL_HOST_KEY } from "@skillcdn/core";
+import {
+  ACCOUNT_ROLES,
+  hasForbiddenCodePoint,
+  LOCAL_HOST_KEY,
+  MANAGE_PAGE_MAX,
+  MANAGE_QUERY_MAX_LENGTH,
+} from "@skillcdn/core";
 import type { AccountGrantRecord, ListedLocalAccount } from "@skillcdn/db";
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -16,6 +22,7 @@ import {
 import { PasswordsBusyError } from "../auth/passwords.js";
 import type { Logger } from "../logger.js";
 import { noted, records } from "./audited.js";
+import { keyOfTextCursor, pageLimit, pageSearch, textCursor } from "./list-pages.js";
 import type { AppEnv } from "./request-context.js";
 import { errorBody } from "./rest.js";
 
@@ -51,6 +58,15 @@ const newAccountSchema = z.object({
 const changeSchema = z
   .object({ name: nameSchema.nullable().optional(), role: roleSchema.optional() })
   .refine((change) => change.name !== undefined || change.role !== undefined);
+
+/** What a page of the accounts is asked for with (ADR-0183). */
+const accountsQuery = z.object({
+  limit: pageLimit,
+  cursor: z.string().optional(),
+  query: pageSearch.optional(),
+  role: roleSchema.optional(),
+  disabled: z.enum(["true", "false"]).optional(),
+});
 
 const GRANT_SHAPE = `A grant takes an address, /${LOCAL_HOST_KEY} for every pack of the directory, /${LOCAL_HOST_KEY}/<owner> for the packs of an owner or /${LOCAL_HOST_KEY}/<owner>/<name> for one, and optionally may, read or publish, read when left out`;
 
@@ -125,9 +141,31 @@ export function registerAccountOperations(
     return account === undefined ? noSuchAccount(c) : c.json({ item: shownAccount(account) });
   };
 
-  app.get(`${prefix}/accounts`, async (c) =>
-    c.json({ items: (await accounts.list()).map(shownAccount) }),
-  );
+  // A page of the accounts, by email, and how many the filters hold (ADR-0183).
+  app.get(`${prefix}/accounts`, async (c) => {
+    const parsed = accountsQuery.safeParse(c.req.query());
+    const cursor = parsed.data?.cursor;
+    const after = cursor === undefined ? undefined : keyOfTextCursor(cursor);
+    if (!parsed.success || (cursor !== undefined && after === undefined)) {
+      return c.json(
+        errorBody(
+          "account.invalid_query",
+          `limit is a number from 1 to ${MANAGE_PAGE_MAX}; cursor is the nextCursor of the page before; query is a text of up to ${MANAGE_QUERY_MAX_LENGTH} characters in an email or a name; role is ${ACCOUNT_ROLES.join(" or ")}; disabled is true or false.`,
+        ),
+        400,
+      );
+    }
+    const { limit, query, role, disabled } = parsed.data;
+    const page = await accounts.page(
+      { query, role, disabled: disabled === undefined ? undefined : disabled === "true" },
+      { after, limit },
+    );
+    return c.json({
+      items: page.items.map(shownAccount),
+      nextCursor: page.next === undefined ? null : textCursor(page.next),
+      total: page.total,
+    });
+  });
 
   app.post(`${prefix}/accounts`, records("account.made"), smallJson, async (c) => {
     const parsed = newAccountSchema.safeParse(await c.req.json().catch(() => undefined));

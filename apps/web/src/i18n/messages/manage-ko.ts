@@ -432,7 +432,6 @@ export const manageKo: ManageMessages = {
       failed: "실패",
       none: "색인 없음",
     },
-    truncated: "앞부분의 팩만 표시했어요.",
     manage: "관리",
     manageLabel: (address: string) => `${address} 관리`,
     none: {

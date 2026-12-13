@@ -29,6 +29,7 @@ import {
   type IndexLimits,
   isGitHostAddress,
   KINDS_MAX_LENGTH,
+  MANAGE_PAGE_MAX,
   parseAddress,
   parseSkillUri,
   READ_FILE_DEFAULT_LIMIT,
@@ -369,7 +370,7 @@ const TABLE = {
     group: "operate",
     takes: "<verb>",
     summary: "The operator's commands.",
-    options: ["url", "json", "token-stdin", "limit", "label", "may", "days", "before"],
+    options: ["url", "json", "token-stdin", "limit", "cursor", "label", "may", "days", "before"],
   },
 } as const satisfies Record<string, CommandRow>;
 
@@ -786,37 +787,37 @@ replaces is kept in its turn.
 The deployment and the token are found as skillcdn publish finds them. --json prints the
 REST API's answer.
 `,
-  admin: `usage: skillcdn admin tokens
+  admin: `usage: skillcdn admin tokens [--limit <n>] [--cursor <c>]
        skillcdn admin tokens new <reach> --label <label> [--may read|publish] [--days <n>|never]
        skillcdn admin tokens end <id>
-       skillcdn admin packs [--limit <n>]
+       skillcdn admin packs [--limit <n>] [--cursor <c>]
        skillcdn admin visibility <address> public|private|inherit
        skillcdn admin publications [<address>] [--limit <n>] [--before <cursor>]
        skillcdn admin index <address>
        skillcdn admin versions <address>
        skillcdn admin restore <address> <version>
        skillcdn admin withdraw <address>
-       Each with --url <origin>, and --json or --token-stdin where wanted.
+       Each with --url <origin>; --json or --token-stdin where wanted.
 
 For the operator. --url is where the admin API answers, always given: with the bundle
 http://127.0.0.1:11187 (SKILLCDN_ADMIN_PORT); the server's own address where no ADMIN_PORT
-is set. The operator's token is taken there alone:
+is set. The operator's token goes there alone:
 SKILLCDN_ADMIN_TOKEN, or --token-stdin reads it; never an argument, never kept.
 
-tokens lists the pack tokens, never a token itself. tokens new makes one and prints it
-once: <reach> is local/<owner>/<name> for one pack, local/<owner> for an owner's packs,
-local for all; --may publish lets it publish too; it lasts --days n, 90 unless said, or
-never. Give each agent its own, of the narrowest reach; to publish, the operator makes one
-too. tokens end removes one.
+tokens lists the pack tokens, never a token. tokens new makes one and prints it once:
+<reach> is local/<owner>/<name> for one pack, local/<owner> for an owner's, local for
+all; --may publish lets it publish too; it lasts --days n, 90 unless said, or never. Give
+each agent its own, of the narrowest reach; to publish, the operator makes one too. tokens
+end removes one.
 
-packs lists the directory's packs: who reads each, commit, index, who published each and
-when, the versions kept. visibility makes a pack or an owner's packs public or private;
-inherit leaves them to the level above. publications is the record, newest first, of one
-pack when given: who published what, from where, what it changed for agents; a page ends
-with the line for the next. index has the worker index an address now.
+packs lists the directory's packs: who reads each, commit, index, who published it when,
+versions kept. visibility makes a pack or an owner's packs public or private; inherit
+leaves them to the level above. publications is the record, newest first, of one pack when
+given: who published what, from where, what it changed for agents. index has the worker
+index an address now. Lists end with the line for the next page.
 
 versions shows a pack's trees, in place and kept. restore puts a kept one back. withdraw
-takes a pack out: its address is nothing, its index removed; its trees stay on disk.
+takes a pack out: its address is nothing, its index gone; its trees stay.
 `,
   status: `usage: skillcdn status
 
@@ -2492,7 +2493,7 @@ async function versionsCommand(args: readonly string[], io: CliIo): Promise<numb
 }
 
 /** The options a verb of `admin` takes beside the three every verb takes. */
-const ADMIN_VERB_OPTIONS = ["limit", "label", "may", "days", "before"] as const;
+const ADMIN_VERB_OPTIONS = ["limit", "cursor", "label", "may", "days", "before"] as const;
 
 /**
  * The operator's commands, under one word (ADR-0131): the tokens of the directory's packs, its
@@ -2561,14 +2562,21 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
   const line = (rest: readonly string[]): string =>
     shellLine(["skillcdn", "admin", ...rest, "--url", url]) ??
     lineWithout("skillcdn admin", "its words, each");
+  // The line that lists the next page of a list, as it was asked for, from where this one ends.
+  const nextPage = (asked: readonly string[], cursor: string | null, all: string): string =>
+    cursor === null
+      ? ""
+      : `\n${all} in all; the next: ${line([...asked, ...(values.limit === undefined ? [] : ["--limit", values.limit]), "--cursor", cursor])}`;
   switch (verb) {
     case "tokens": {
       const [sub, subject] = words;
       if (sub === undefined || sub === "list") {
-        taking("tokens", [], 1);
+        taking("tokens", ["limit", "cursor"], 1);
+        const limit = count(values.limit, "limit", MANAGE_PAGE_MAX);
         work = async (client) => {
-          const tokens = await client.packTokens();
-          return { json: tokens, text: tokensText(tokens) };
+          const tokens = await client.packTokens({ limit, cursor: values.cursor });
+          const next = nextPage(["tokens"], tokens.nextCursor, counted(tokens.total, "token"));
+          return { json: tokens, text: `${tokensText(tokens)}${next}` };
         };
       } else if (sub === "new") {
         taking("tokens new", ["label", "may", "days"], 2);
@@ -2614,11 +2622,12 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
       break;
     }
     case "packs": {
-      taking("packs", ["limit"], 0);
-      const limit = count(values.limit, "limit", 500);
+      taking("packs", ["limit", "cursor"], 0);
+      const limit = count(values.limit, "limit", MANAGE_PAGE_MAX);
       work = async (client) => {
-        const packs = await client.directoryPacks(limit);
-        return { json: packs, text: packsText(packs) };
+        const packs = await client.directoryPacks({ limit, cursor: values.cursor });
+        const next = nextPage(["packs"], packs.nextCursor, counted(packs.total, "pack"));
+        return { json: packs, text: `${packsText(packs)}${next}` };
       };
       break;
     }

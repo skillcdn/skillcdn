@@ -1,5 +1,5 @@
 import { LOCAL_HOST_KEY } from "@skillcdn/core";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, ilike, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { type Database, type Drizzle, drizzleOf } from "../client.js";
 import { accountGrants, accounts, localAccounts, users } from "../schema.js";
 import { endUserSessions, type SessionEnd, type UserRecord } from "./users.js";
@@ -51,6 +51,29 @@ export interface LocalCredentialRecord extends LocalAccountRecord {
 export interface ListedLocalAccount extends LocalAccountRecord {
   readonly grants: readonly AccountGrantRecord[];
 }
+
+/** Which accounts a list holds: every key left out holds every account. */
+export interface LocalAccountsFilter {
+  /** Only the accounts whose email or name holds this text, in any case. */
+  readonly query?: string | undefined;
+  readonly role?: AccountRole | undefined;
+  /** Only the disabled accounts (`true`), or only those that may sign in (`false`). */
+  readonly disabled?: boolean | undefined;
+  /** Only the enabled accounts whose password is one the server made, yet to be replaced. */
+  readonly waiting?: boolean | undefined;
+}
+
+/** How many accounts there are, and how many of them are of each kind a summary counts. */
+export interface LocalAccountCounts {
+  readonly total: number;
+  readonly admins: number;
+  readonly disabled: number;
+  /** Enabled, with a password the server made that they have yet to replace. */
+  readonly waiting: number;
+}
+
+/** A text as a pattern of `like` that finds it anywhere: its wildcards and escapes are its own. */
+export const containing = (text: string): string => `%${text.replace(/[\\%_]/g, "\\$&")}%`;
 
 /** What a request of an account is let do: its role, and its grants unless it is disabled. */
 export interface LocalAccess {
@@ -287,18 +310,74 @@ export async function findLocalCredentialOf(
   return row === undefined ? undefined : toCredential(row);
 }
 
-/** The accounts of the installation, by email, each with what it may read. */
-export async function listLocalAccounts(database: Database): Promise<ListedLocalAccount[]> {
+/** What a filter of the accounts asks of their rows. */
+function accountsWhere(filter: LocalAccountsFilter) {
+  const { query, role, disabled, waiting } = filter;
+  return and(
+    query === undefined || query === ""
+      ? undefined
+      : or(ilike(localAccounts.email, containing(query)), ilike(users.name, containing(query))),
+    role === undefined ? undefined : eq(localAccounts.role, role),
+    disabled === undefined
+      ? undefined
+      : disabled
+        ? isNotNull(localAccounts.disabledAt)
+        : isNull(localAccounts.disabledAt),
+    waiting === true
+      ? and(isNull(localAccounts.disabledAt), eq(localAccounts.passwordMustChange, true))
+      : undefined,
+  );
+}
+
+/**
+ * A page of the accounts of the installation a filter holds, by email, each with what it may
+ * read: at most `limit`, after the account of the email `after` where it is given. The email
+ * is unique, so a page starts where the one before ended, whatever was added meanwhile.
+ */
+export async function pageLocalAccounts(
+  database: Database,
+  query: LocalAccountsFilter & { readonly after?: string | undefined; readonly limit: number },
+): Promise<ListedLocalAccount[]> {
   const db = drizzleOf(database);
-  const rows = await selectAccounts(db).orderBy(asc(localAccounts.email));
+  const rows = await selectAccounts(db)
+    .where(
+      and(
+        accountsWhere(query),
+        query.after === undefined ? undefined : gt(localAccounts.email, query.after),
+      ),
+    )
+    .orderBy(asc(localAccounts.email))
+    .limit(query.limit);
+  if (rows.length === 0) {
+    return [];
+  }
   const grants = await db
     .select(grantColumns)
     .from(accountGrants)
+    .where(
+      inArray(
+        accountGrants.userId,
+        rows.map((row) => row.id),
+      ),
+    )
     .orderBy(asc(accountGrants.createdAt), asc(accountGrants.id));
   return rows.map((row) => ({
     ...toAccount(row),
     grants: grants.filter((grant) => grant.userId === row.id).map(toGrant),
   }));
+}
+
+/** How many accounts a filter holds. */
+export async function countLocalAccounts(
+  database: Database,
+  filter: LocalAccountsFilter = {},
+): Promise<number> {
+  const [row] = await drizzleOf(database)
+    .select({ count: count() })
+    .from(localAccounts)
+    .innerJoin(users, eq(users.id, localAccounts.userId))
+    .where(accountsWhere(filter));
+  return row?.count ?? 0;
 }
 
 /** One account as the list shows it; nothing when the id names none. */

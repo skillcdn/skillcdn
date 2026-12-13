@@ -2,6 +2,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addAccountGrant,
   changeLocalAccount,
+  containing,
+  countLocalAccounts,
+  countPackTokens,
   createLocalAccount,
   createPackToken,
   createSession,
@@ -16,10 +19,10 @@ import {
   findSession,
   findUser,
   type GrantScope,
-  listLocalAccounts,
-  listPackTokens,
   listPackTokensMadeBy,
   listSessions,
+  pageLocalAccounts,
+  pagePackTokens,
   rehashLocalPassword,
   removeAccountGrant,
   setLocalAccountDisabled,
@@ -129,7 +132,7 @@ describe("an account of the installation", () => {
 
   it("refuses an email that is an account's already, and leaves nothing behind", async () => {
     await make("twice@example.test");
-    const before = (await listLocalAccounts(database)).length;
+    const before = await countLocalAccounts(database);
     const again = await createLocalAccount(
       database,
       {
@@ -144,7 +147,7 @@ describe("an account of the installation", () => {
       LIMIT,
     );
     expect(again).toEqual({ status: "email_taken" });
-    expect(await listLocalAccounts(database)).toHaveLength(before);
+    expect(await countLocalAccounts(database)).toBe(before);
     expect(await findLocalCredential(database, "twice@example.test")).toMatchObject({
       role: "member",
       passwordHash: "hash of twice@example.test",
@@ -152,7 +155,7 @@ describe("an account of the installation", () => {
   });
 
   it("refuses an account past the bound", async () => {
-    const held = (await listLocalAccounts(database)).length;
+    const held = await countLocalAccounts(database);
     const refused = await createLocalAccount(
       database,
       {
@@ -193,7 +196,7 @@ describe("an account of the installation", () => {
       grants: [{ owner: null, pack: null, may: "read" }],
     });
     await make("abe@example.test");
-    const listed = await listLocalAccounts(database);
+    const listed = await pageLocalAccounts(database, { limit: LIMIT });
     const emails = listed.map((account) => account.email);
     expect(emails).toEqual([...emails].sort());
     expect(listed.find((account) => account.email === "zoe@example.test")?.grants).toMatchObject([
@@ -204,6 +207,69 @@ describe("an account of the installation", () => {
       email: "zoe@example.test",
       grants: [{ owner: null, pack: null }],
     });
+  });
+
+  it("are a page at a time by email, after the email a page ended at, as a filter holds them", async () => {
+    const prefix = "paged";
+    const ada = await make(`${prefix}-ada@example.test`, { role: "admin" });
+    await make(`${prefix}-ben@example.test`, {
+      grants: [{ owner: "acme", pack: null, may: "read" }],
+    });
+    const cora = await make(`${prefix}-cora@example.test`);
+    await make(`${prefix}-dan_x@example.test`);
+    await changeLocalAccount(database, ada.user.id, { name: "Ada Lovelace", now });
+    await setLocalAccountDisabled(database, cora.user.id, {
+      disabled: true,
+      now,
+      keepSessions: false,
+    });
+
+    const first = await pageLocalAccounts(database, { query: prefix, limit: 2 });
+    expect(first.map((account) => account.email)).toEqual([
+      `${prefix}-ada@example.test`,
+      `${prefix}-ben@example.test`,
+    ]);
+    expect(first[1]?.grants).toMatchObject([{ owner: "acme", pack: null, may: "read" }]);
+    const second = await pageLocalAccounts(database, {
+      query: prefix,
+      after: first.at(-1)?.email,
+      limit: 2,
+    });
+    expect(second.map((account) => account.email)).toEqual([
+      `${prefix}-cora@example.test`,
+      `${prefix}-dan_x@example.test`,
+    ]);
+    expect(await countLocalAccounts(database, { query: prefix })).toBe(4);
+
+    // The name is searched too, in any case; a wildcard is a character like any other.
+    expect(
+      (await pageLocalAccounts(database, { query: "LOVELACE", limit: 10 })).map((a) => a.email),
+    ).toEqual([`${prefix}-ada@example.test`]);
+    expect(
+      (await pageLocalAccounts(database, { query: "n_x", limit: 10 })).map((a) => a.email),
+    ).toEqual([`${prefix}-dan_x@example.test`]);
+    expect(await countLocalAccounts(database, { query: "%" })).toBe(0);
+    expect(containing("50%_\\")).toBe("%50\\%\\_\\\\%");
+
+    expect(await countLocalAccounts(database, { query: prefix, role: "admin" })).toBe(1);
+    expect(
+      (await pageLocalAccounts(database, { query: prefix, disabled: true, limit: 10 })).map(
+        (account) => account.email,
+      ),
+    ).toEqual([`${prefix}-cora@example.test`]);
+    expect(
+      await countLocalAccounts(database, { query: prefix, role: "member", disabled: false }),
+    ).toBe(2);
+    // Waiting: enabled, with the password the server made. Cora is disabled, so she is not.
+    expect(
+      (await pageLocalAccounts(database, { query: prefix, waiting: true, limit: 10 })).map(
+        (account) => account.email,
+      ),
+    ).toEqual([
+      `${prefix}-ada@example.test`,
+      `${prefix}-ben@example.test`,
+      `${prefix}-dan_x@example.test`,
+    ]);
   });
 });
 
@@ -634,7 +700,7 @@ describe("the tokens an account makes (ADR-0178)", () => {
       email: "token-counted@example.test",
       name: null,
     });
-    const everyone = await listPackTokens(database, now);
+    const everyone = await pagePackTokens(database, now, { limit: LIMIT });
     expect(everyone.find((one) => one.id === first.id)?.author?.email).toBe(
       "token-counted@example.test",
     );
@@ -648,5 +714,45 @@ describe("the tokens an account makes (ADR-0178)", () => {
       pack: first.pack,
     });
     expect(await findPackTokenAuthors(database, [first.id])).toEqual(new Map());
+  });
+
+  it("are a page at a time, newest first, after the one a page ended at, by their label", async () => {
+    const at = (minutes: number) => new Date(now.getTime() + minutes * 60_000);
+    const made: string[] = [];
+    for (const [index, label] of [
+      "paged one",
+      "paged two",
+      "paged three",
+      "PAGED four",
+    ].entries()) {
+      const one = await createPackToken(
+        database,
+        { ...token(null, String(index).repeat(64)), label, now: at(index) },
+        { all: LIMIT },
+      );
+      if (typeof one === "string") {
+        throw new Error("the token was not made");
+      }
+      made.push(one.id);
+    }
+    // One that ended is in no page and counted nowhere.
+    await createPackToken(
+      database,
+      { ...token(null, "9".repeat(64)), label: "paged ended", expiresAt: now, now: at(-5) },
+      { all: LIMIT },
+    );
+    const seen = at(10);
+    const first = await pagePackTokens(database, seen, { query: "paged", limit: 3 });
+    expect(first.map((one) => one.label)).toEqual(["PAGED four", "paged three", "paged two"]);
+    const last = first.at(-1);
+    const second = await pagePackTokens(database, seen, {
+      query: "paged",
+      after: last === undefined ? undefined : { createdAt: last.createdAt, id: last.id },
+      limit: 3,
+    });
+    expect(second.map((one) => one.label)).toEqual(["paged one"]);
+    expect(await countPackTokens(database, seen, "paged")).toBe(4);
+    expect(await countPackTokens(database, seen, "_")).toBe(0);
+    expect(made).toHaveLength(4);
   });
 });

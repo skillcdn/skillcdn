@@ -2,6 +2,8 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import {
   formatAddress,
   LOCAL_HOST_KEY,
+  MANAGE_PAGE_MAX,
+  MANAGE_QUERY_MAX_LENGTH,
   MAX_MEDIA_BYTES,
   PACK_TOKEN_DEFAULT_DAYS,
   packAddress,
@@ -54,6 +56,14 @@ import {
 import { registerAccountOperations } from "./admin-accounts.js";
 import { auditing, clientOf, noted, records } from "./audited.js";
 import { refusalOf } from "./limited.js";
+import {
+  keyOfTextCursor,
+  momentCursor,
+  pageLimit,
+  pageSearch,
+  positionOfMomentCursor,
+  textCursor,
+} from "./list-pages.js";
 import { notAPack, packAnswer, packNamed } from "./packs.js";
 import type { AppEnv } from "./request-context.js";
 import { errorBody } from "./rest.js";
@@ -575,9 +585,36 @@ export function registerAdminOperations(
       lastUsedAt: record.lastUsedAt?.toISOString() ?? null,
     });
 
-    app.get(`${prefix}/pack-tokens`, async (c) =>
-      c.json({ items: (await packTokens.list()).map((token) => shown(token, token.author)) }),
-    );
+    // A page of the tokens that have not ended, newest first (ADR-0183).
+    const tokensQuery = z.object({
+      limit: pageLimit,
+      cursor: z.string().optional(),
+      query: pageSearch.optional(),
+    });
+    app.get(`${prefix}/pack-tokens`, async (c) => {
+      const parsed = tokensQuery.safeParse(c.req.query());
+      const cursor = parsed.data?.cursor;
+      const after = cursor === undefined ? undefined : positionOfMomentCursor(cursor);
+      if (!parsed.success || (cursor !== undefined && after === undefined)) {
+        return c.json(
+          errorBody(
+            "token.invalid_query",
+            `limit is a number from 1 to ${MANAGE_PAGE_MAX}; cursor is the nextCursor of the page before; query is a text of up to ${MANAGE_QUERY_MAX_LENGTH} characters in a label.`,
+          ),
+          400,
+        );
+      }
+      const page = await packTokens.page({
+        query: parsed.data.query,
+        after,
+        limit: parsed.data.limit,
+      });
+      return c.json({
+        items: page.items.map((token) => shown(token, token.author)),
+        nextCursor: page.next === undefined ? null : momentCursor(page.next),
+        total: page.total,
+      });
+    });
 
     app.post(`${prefix}/pack-tokens`, records("pack_token.made"), async (c) => {
       let body: unknown;
@@ -683,15 +720,58 @@ export function registerAdminOperations(
   // (ADR-0173). Everything but the list is there only where the deployment takes published packs.
   const { packs } = dependencies;
   if (packs !== undefined) {
+    // A page of the packs, by owner and then by name, or one pack by its address (ADR-0183).
+    const packsQuery = z.object({
+      limit: pageLimit,
+      cursor: z.string().optional(),
+      query: pageSearch.optional(),
+      address: z.string().max(300).optional(),
+    });
+    /** The pack of `<owner>/<name>`, as a cursor and the address of one write it. */
+    const packOfKey = (key: string) => {
+      const [owner, name, ...rest] = key.split("/");
+      if (owner === undefined || name === undefined || rest.length > 0) {
+        return undefined;
+      }
+      const reach = reachOf(`/${LOCAL_HOST_KEY}/${owner}/${name}`);
+      return reach === "invalid" || reach?.name === undefined
+        ? undefined
+        : { owner: reach.owner, name: reach.name };
+    };
+    const local = `/${LOCAL_HOST_KEY}/`;
     app.get(`${prefix}/packs`, async (c) => {
-      const limit = repositoriesLimit.safeParse(c.req.query("limit"));
-      if (!limit.success) {
+      const parsed = packsQuery.safeParse(c.req.query());
+      const { cursor, address } = parsed.data ?? {};
+      const after = cursor === undefined ? undefined : keyOfTextCursor(cursor);
+      const afterPack = after === undefined ? undefined : packOfKey(after);
+      const pack =
+        address?.startsWith(local) === true ? packOfKey(address.slice(local.length)) : undefined;
+      if (
+        !parsed.success ||
+        (cursor !== undefined && afterPack === undefined) ||
+        (address !== undefined && pack === undefined)
+      ) {
         return c.json(
-          errorBody("usage.invalid_limit", `limit is a number from 1 to ${MAX_REPOSITORIES}.`),
+          errorBody(
+            "pack.invalid_query",
+            `limit is a number from 1 to ${MANAGE_PAGE_MAX}; cursor is the nextCursor of the page before; query is a text of up to ${MANAGE_QUERY_MAX_LENGTH} characters in <owner>/<name>; address is a pack of the directory, /${LOCAL_HOST_KEY}/<owner>/<name>.`,
+          ),
           400,
         );
       }
-      return c.json(await packs.reads.packs(limit.data));
+      const page = await packs.reads.packs({
+        query: parsed.data.query,
+        pack,
+        after: afterPack,
+        limit: parsed.data.limit,
+      });
+      return c.json({
+        items: page.items,
+        nextCursor:
+          page.next === undefined ? null : textCursor(`${page.next.owner}/${page.next.name}`),
+        total: page.total,
+        visibility: page.visibility,
+      });
     });
   }
 

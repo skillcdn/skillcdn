@@ -318,6 +318,11 @@ async function deployment(): Promise<Deployment> {
                   label: "rivers agent",
                 },
               ],
+              nextCursor:
+                parsed.search === "?limit=1"
+                  ? "1777629600000_55555555-5555-4555-8555-555555555555"
+                  : null,
+              total: 2,
             });
       }
       if (path.startsWith("/admin/v1/pack-tokens/")) {
@@ -349,7 +354,8 @@ async function deployment(): Promise<Deployment> {
               visibility: { own: null, owner: "public", effective: "public", from: "owner" },
             },
           ],
-          truncated: true,
+          nextCursor: "aGFyYm91ci9jaGFydHM",
+          total: 5,
           visibility: { default: "private", owners: [{ owner: "harbour", visibility: "public" }] },
         });
       }
@@ -1061,6 +1067,14 @@ describe("skillcdn admin", () => {
     expect(piped.code).toBe(0);
     expect(at.requests.at(-1)?.authorization).toBe("Bearer operator-from-stdin-0123456789abcdef");
     expect(listed.out + piped.out + piped.err).not.toContain(ADMIN_TOKEN);
+    // A page ends with the line that lists the next, as it was asked for.
+    const paged = await admin(["tokens", "--limit", "1"], at);
+    expect(at.requests.at(-1)).toMatchObject({ path: "/admin/v1/pack-tokens", query: "?limit=1" });
+    expect(paged.out.split("\n").at(-2)).toBe(
+      `2 tokens in all; the next: skillcdn admin tokens --limit 1 --cursor 1777629600000_55555555-5555-4555-8555-555555555555 --url ${ADMIN_ORIGIN}`,
+    );
+    await admin(["tokens", "--limit", "1", "--cursor", "1777629600000_x"], at);
+    expect(at.requests.at(-1)).toMatchObject({ query: "?limit=1&cursor=1777629600000_x" });
   });
 
   it("makes a token with its reach, label, right and days, prints it once, and ends one", async () => {
@@ -1168,8 +1182,8 @@ describe("skillcdn admin", () => {
       [
         `local/harbour/handbook  private  commit ${COMMIT_TWO}  index ready, embedding under way  published 2026-05-01 10:15 by the token "the author"  1 version kept`,
         "local/harbour/charts  public (owner's)  not read yet  no index  placed by other means  0 versions kept",
-        "The directory holds more packs than are listed: --limit takes up to 500.",
         "A pack with no setting of its own is private, or as its owner is set: harbour public.",
+        `5 packs in all; the next: skillcdn admin packs --limit 2 --cursor aGFyYm91ci9jaGFydHM --url ${ADMIN_ORIGIN}`,
         "",
       ].join("\n"),
     );
@@ -1191,7 +1205,18 @@ describe("skillcdn admin", () => {
     );
     const last = await admin(["publications", "--before", "2026-05-01T09:00:00.000Z~7777"], at);
     expect(last.out).not.toContain("The rows before these");
-    expect(JSON.parse((await admin(["packs", "--json"], at)).out).truncated).toBe(true);
+    expect(JSON.parse((await admin(["packs", "--json"], at)).out)).toMatchObject({
+      total: 5,
+      nextCursor: "aGFyYm91ci9jaGFydHM",
+    });
+    const onward = await admin(["packs", "--cursor", "aGFyYm91ci9jaGFydHM"], at);
+    expect(at.requests.at(-1)).toMatchObject({
+      path: "/admin/v1/packs",
+      query: "?cursor=aGFyYm91ci9jaGFydHM",
+    });
+    expect(onward.out).toContain("5 packs in all; the next: skillcdn admin packs --cursor");
+    const tooLong = await admin(["packs", "--limit", "101"], at);
+    expect(tooLong.code).toBe(EXIT_USAGE);
   });
 
   it("sets who reads an owner's packs or one pack, and takes a setting back (ADR-0180)", async () => {

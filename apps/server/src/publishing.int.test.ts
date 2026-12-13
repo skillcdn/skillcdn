@@ -796,7 +796,8 @@ describe("who may publish", () => {
           visibility: { own: null, owner: null, effective: "public", from: "installation" },
         },
       ],
-      truncated: false,
+      nextCursor: null,
+      total: 1,
       visibility: { default: "public", owners: [] },
     });
   });
@@ -1388,7 +1389,7 @@ describe("what the operator reads of what was published", () => {
     const packs = restDirectoryPacksSchema.parse(
       await (await h.request("/admin/v1/packs", { headers: bearer(ADMIN) })).json(),
     );
-    expect(packs.truncated).toBe(false);
+    expect([packs.total, packs.nextCursor]).toEqual([1, null]);
     expect(packs.items).toEqual([
       {
         address,
@@ -1422,5 +1423,37 @@ describe("what the operator reads of what was published", () => {
     ]);
     const one = await h.request("/admin/v1/packs?limit=1", { headers: bearer(ADMIN) });
     expect(restDirectoryPacksSchema.parse(await one.json()).items).toHaveLength(1);
+
+    // A page at a time, by owner and then by name, searched by <owner>/<name> in any case, or
+    // one pack by its address, which is a page of it alone (ADR-0183).
+    const other = "/local/barge/manifest";
+    await published(h, other, pack("Manifest", "Cargo."));
+    const listed = async (query: string) =>
+      restDirectoryPacksSchema.parse(await (await operator(h, `/packs?${query}`)).json());
+    const firstPage = await listed("limit=1");
+    expect([firstPage.total, firstPage.items.map((item) => item.address)]).toEqual([2, [other]]);
+    const secondPage = await listed(
+      `limit=1&cursor=${encodeURIComponent(firstPage.nextCursor ?? "")}`,
+    );
+    expect([secondPage.nextCursor, secondPage.items.map((item) => item.address)]).toEqual([
+      null,
+      [address],
+    ]);
+    const found = await listed("query=FERRY%2F");
+    expect([found.total, found.items.map((item) => item.address)]).toEqual([1, [address]]);
+    const alone = await listed(`address=${encodeURIComponent(address)}`);
+    expect([alone.total, alone.items.map((item) => item.address)]).toEqual([1, [address]]);
+    expect((await listed(`address=${encodeURIComponent("/local/ferry/nothing")}`)).total).toBe(0);
+    for (const query of [
+      "limit=0",
+      "limit=101",
+      "cursor=x",
+      `cursor=${Buffer.from("ferry").toString("base64url")}`,
+      "address=%2Fgh%2Facme%2Fskills",
+      "address=%2Flocal%2Fferry",
+      `query=${"x".repeat(201)}`,
+    ]) {
+      expect([query, (await operator(h, `/packs?${query}`)).status]).toEqual([query, 400]);
+    }
   });
 });
