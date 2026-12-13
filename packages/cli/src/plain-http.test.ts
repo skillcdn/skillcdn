@@ -6,6 +6,7 @@ import {
   beforeSending,
   handedIn,
   isNearAddress,
+  plainHttpHosts,
   plainHttpRefusal,
   refusedBy,
   runTransport,
@@ -217,51 +218,70 @@ describe("why an origin is not spoken to over plain HTTP (ADR-0176)", () => {
     }
     expect(NOBODY.asked).toEqual([]);
     expect(await plainHttpRefusal("http://203.0.113.9:11188/api/v1/skills", NOBODY)).toBe(
-      "http://203.0.113.9:11188 is not reached over plain HTTP: 203.0.113.9 is neither this machine nor an address of a private network, and a token sent there would travel unencrypted. Name the deployment with https://.",
+      "http://203.0.113.9:11188 is not reached over plain HTTP: 203.0.113.9 is neither this machine nor an address of a private network, and a token sent there would travel unencrypted. Name the deployment with https://, or list the host in SKILLCDN_PLAIN_HTTP where the network is your own.",
     );
     expect(await plainHttpRefusal("http://[2001:db8::1]", NOBODY)).toContain(
       "http://[2001:db8::1] is not reached over plain HTTP: 2001:db8::1 is neither",
     );
   });
 
-  it("takes a name every address of which is this machine's or a private network's", async () => {
+  it("takes a name one address of which is this machine's or a private network's", async () => {
     const addressesOf = resolver({
       "packs.internal": ["10.1.2.3"],
-      "workbench-7": ["192.168.1.5", "fe80::1ff:fe23:4567:890a%12", "fd12:3456::5"],
       "this.internal": ["127.0.0.1", "::1"],
+      // A machine is registered with every address it has: a routable IPv6 address beside its
+      // private IPv4 one where the network has IPv6, and the other way round.
+      "workbench-7": ["192.168.1.5", "fe80::1ff:fe23:4567:890a%12", "2001:db8::5"],
+      "six.internal": ["203.0.113.9", "fd12:3456::5"],
+      "last.internal": ["203.0.113.9", "2001:db8::5", "10.1.2.3"],
+      "odd.internal": ["not an address", "10.1.2.3"],
     });
-    expect(await plainHttpRefusal("http://packs.internal:11188", addressesOf)).toBeUndefined();
-    expect(await plainHttpRefusal("http://workbench-7:11189/local/a", addressesOf)).toBeUndefined();
-    expect(await plainHttpRefusal("http://this.internal", addressesOf)).toBeUndefined();
-    // The name is asked for without its port, as the URL parser writes it.
-    expect(await plainHttpRefusal("http://PACKS.internal:11188", addressesOf)).toBeUndefined();
+    for (const url of [
+      "http://packs.internal:11188",
+      "http://this.internal",
+      "http://workbench-7:11189/local/a",
+      "http://six.internal:11188",
+      "http://last.internal",
+      "http://odd.internal",
+      // The name is asked for without its port, as the URL parser writes it.
+      "http://PACKS.internal:11188",
+    ]) {
+      expect(await plainHttpRefusal(url, addressesOf), url).toBeUndefined();
+    }
     expect(addressesOf.asked).toEqual([
       "packs.internal",
-      "workbench-7",
       "this.internal",
+      "workbench-7",
+      "six.internal",
+      "last.internal",
+      "odd.internal",
       "packs.internal",
     ]);
   });
 
-  it("refuses a name any address of which is neither, and names that address", async () => {
+  it("refuses a name no address of which is either, and names one it resolves to", async () => {
     const addressesOf = resolver({
-      "example.com": ["203.0.113.9"],
-      "mixed.example": ["10.1.2.3", "203.0.113.9"],
-      "six.example": ["192.168.1.5", "2001:db8::5"],
+      "example.com": ["203.0.113.9", "2001:db8::5"],
+      "six.example": ["2001:db8::5"],
       "mapped.example": ["::ffff:203.0.113.9"],
+      "nowhere.example": ["0.0.0.0", "::"],
+      "odd.example": ["not an address"],
     });
     expect(await plainHttpRefusal("http://example.com", addressesOf)).toBe(
-      "http://example.com is not reached over plain HTTP: example.com resolves to 203.0.113.9, which is neither this machine nor an address of a private network, and a token sent there would travel unencrypted. Name the deployment with https://, or by its address on the private network.",
+      "http://example.com is not reached over plain HTTP: example.com resolves to no address of this machine or of a private network (it resolves to 203.0.113.9), and a token sent there would travel unencrypted. Name the deployment with https://, or list the host in SKILLCDN_PLAIN_HTTP where the network is your own.",
     );
-    expect(await plainHttpRefusal("http://mixed.example:11188", addressesOf)).toContain(
-      "http://mixed.example:11188 is not reached over plain HTTP: mixed.example resolves to 203.0.113.9,",
-    );
-    expect(await plainHttpRefusal("http://six.example", addressesOf)).toContain(
-      "six.example resolves to 2001:db8::5,",
-    );
-    expect(await plainHttpRefusal("http://mapped.example", addressesOf)).toContain(
-      "is not reached over plain HTTP",
-    );
+    for (const url of [
+      "http://six.example:11188",
+      "http://mapped.example",
+      "http://nowhere.example",
+      "http://odd.example",
+    ]) {
+      const refusal = await plainHttpRefusal(url, addressesOf);
+      expect(refusal, url).toContain(
+        "resolves to no address of this machine or of a private network (it resolves to ",
+      );
+      expect(refusal, url).toContain("SKILLCDN_PLAIN_HTTP");
+    }
   });
 
   it("fails for a name that does not resolve as a deployment that cannot be reached", async () => {
@@ -276,12 +296,102 @@ describe("why an origin is not spoken to over plain HTTP (ADR-0176)", () => {
       });
     }
   });
+});
 
-  it("refuses what the resolver answers that is no address", async () => {
-    const addressesOf = resolver({ "odd.example": ["10.1.2.3", "not an address"] });
-    expect(await plainHttpRefusal("http://odd.example", addressesOf)).toContain(
-      "is not reached over plain HTTP",
-    );
+describe("the hosts a person lists as theirs to read over plain HTTP (ADR-0176)", () => {
+  const NO_LIST =
+    "SKILLCDN_PLAIN_HTTP lists host names and IP addresses between commas, with no scheme, no port and no wildcard: what it holds is no such list.";
+
+  it("reads host names and addresses between commas, as the URL parser writes a host", () => {
+    for (const none of [undefined, "", "  "]) {
+      expect([...(plainHttpHosts(none) ?? ["no list"])]).toEqual([]);
+    }
+    expect([
+      ...(plainHttpHosts(
+        "Packs.Example, 203.0.113.9 ,2001:DB8::5,[fd12:3456::5],bücher.example,packs",
+      ) ?? ["no list"]),
+    ]).toEqual([
+      "packs.example",
+      "203.0.113.9",
+      "[2001:db8::5]",
+      "[fd12:3456::5]",
+      "xn--bcher-kva.example",
+      "packs",
+    ]);
+  });
+
+  it("reads nothing from a value that holds more than hosts, or less", () => {
+    for (const malformed of [
+      "http://example.com",
+      "//example.com",
+      "example.com:11188",
+      "203.0.113.9:80",
+      "[2001:db8::5]:11188",
+      "example.com/",
+      "example.com/path",
+      "example.com?x",
+      "example.com#x",
+      "someone@example.com",
+      "*",
+      "*.example.com",
+      "example.com,",
+      ",example.com",
+      "example.com,,203.0.113.9",
+      "example.com 203.0.113.9",
+      "example.com;203.0.113.9",
+      "[203.0.113.9]",
+      "[example.com]",
+      "2001:db8::5%eth0",
+      "exa%6dple.com",
+      "example_one.com",
+      "-example.com",
+      "example..com",
+      "999.1.1.1",
+      "example.com\\x",
+      "'example.com'",
+    ]) {
+      expect(plainHttpHosts(malformed), JSON.stringify(malformed)).toBeUndefined();
+    }
+  });
+
+  it("takes a listed host whatever it resolves to, on any port, and resolves nothing for it", async () => {
+    const addressesOf = resolver({
+      "example.com": ["203.0.113.9"],
+      "www.example.com": ["203.0.113.10"],
+      "example.com.other.example": ["203.0.113.10"],
+    });
+    const listed = "Example.COM, 203.0.113.9,2001:db8::5 , [2001:db8::6]";
+    for (const url of [
+      "http://example.com",
+      "http://example.com:11188/api/v1/skills",
+      "http://EXAMPLE.com",
+      "http://203.0.113.9:11188",
+      "http://[2001:db8::5]:11188",
+      "http://[2001:DB8::6]",
+    ]) {
+      expect(await plainHttpRefusal(url, addressesOf, listed), url).toBeUndefined();
+    }
+    expect(addressesOf.asked).toEqual([]);
+    // A host that is not listed is held to the rule: no part of a listed name names another.
+    for (const url of [
+      "http://203.0.113.10",
+      "http://[2001:db8::7]",
+      "http://www.example.com",
+      "http://example.com.other.example",
+    ]) {
+      expect(await plainHttpRefusal(url, addressesOf, listed), url).toContain(
+        "is not reached over plain HTTP",
+      );
+    }
+  });
+
+  it("refuses every http:// origin while the variable is no such list, without saying the value back", async () => {
+    for (const url of ["http://203.0.113.9", "http://example.com", "http://localhost:11188"]) {
+      expect(await plainHttpRefusal(url, NOBODY, "http://203.0.113.9"), url).toBe(NO_LIST);
+    }
+    expect(NOBODY.asked).toEqual([]);
+    // What is read over https:// asks nothing of the variable.
+    expect(await plainHttpRefusal("https://skillcdn.example", NOBODY, "*")).toBeUndefined();
   });
 });
 
@@ -390,6 +500,26 @@ describe("the transport of a run (ADR-0176)", () => {
     expect(unknown).toBeInstanceOf(PackError);
     expect(inner.sent).toHaveLength(1);
     expect(addressesOf.asked).toEqual(["packs.internal", "example.com", "nothing.example"]);
+  });
+
+  it("sends to the hosts the person listed, and keeps a list that is none as what it refused", async () => {
+    const inner = recording();
+    const addressesOf = resolver({ "example.com": ["203.0.113.9"] });
+    const fetch = runTransport(inner.fetch, addressesOf, "example.com,203.0.113.9");
+    await fetch("http://example.com/api/v1/mounts/gh/acme/skills", {});
+    await fetch("http://203.0.113.9:11188/api/v1/mounts/gh/acme/skills", {});
+    expect(inner.sent).toHaveLength(2);
+    expect(addressesOf.asked).toEqual([]);
+    expect(refusedBy(fetch)).toBeUndefined();
+    const other = recording();
+    const unread = runTransport(other.fetch, addressesOf, "example.com:11188");
+    const refused = await unread("http://example.com:11188/api/v1/skills", {}).catch(
+      (error: unknown) => error,
+    );
+    expect(refused).toBeInstanceOf(ReadMisuse);
+    expect(refusedBy(unread)).toContain("SKILLCDN_PLAIN_HTTP lists host names and IP addresses");
+    expect(refusedBy(unread)).not.toContain("example.com");
+    expect(other.sent).toEqual([]);
   });
 
   it("leaves to the transport under it what is no URL of a deployment", async () => {

@@ -1,6 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
 import type { FetchLike } from "@skillcdn/client";
+import { originOf } from "./credentials.js";
 import { PackError } from "./pack.js";
 import { ReadMisuse } from "./read.js";
 
@@ -10,6 +11,8 @@ import { ReadMisuse } from "./read.js";
 // written with the wrong scheme. Whether an origin is spelled as one is `originOf`'s to say,
 // with nothing asked; whether an `http://` one is near is asked here, once in a run for each
 // origin and before anything is sent to it, by the transport every request of the run passes.
+// The rule is for that accident, not for whoever answers for a name: a name is near when one of
+// its addresses is, since a machine of a private network is registered with every address it has.
 
 /** Every address a host name resolves to; throws for a name that resolves to none. */
 export type AddressesOf = (name: string) => Promise<readonly string[]>;
@@ -49,19 +52,60 @@ export function isNearAddress(written: string): boolean {
   return NEAR.check(address, family === 4 ? "ipv4" : "ipv6");
 }
 
+/**
+ * The variable in which a person lists the hosts that are theirs to read over plain HTTP
+ * whatever they resolve to: a private network numbered with addresses of the internet. It is
+ * the person's environment that says so, and nothing a checkout carries: no file and no option.
+ */
+export const PLAIN_HTTP_VARIABLE = "SKILLCDN_PLAIN_HTTP";
+
+/**
+ * The hosts the variable lists, each as the URL parser writes a host, so in lower case and an
+ * IPv6 address in brackets: host names and IP addresses between commas, with no scheme, no port
+ * and no wildcard. None for a variable that is not set or empty; nothing for a value that is no
+ * such list.
+ */
+export function plainHttpHosts(text: string | undefined): ReadonlySet<string> | undefined {
+  const hosts = new Set<string>();
+  if (text === undefined || text.trim() === "") {
+    return hosts;
+  }
+  for (const entry of text.split(",")) {
+    const written = entry.trim();
+    // An IPv6 address is taken with the brackets a URL gives it or without them. Anything else
+    // that holds a colon, a slash, a bracket or a percent sign names more than a host.
+    const bare = /^\[(.*)\]$/.exec(written)?.[1] ?? written;
+    const address = isIP(bare) === 6;
+    if (!address && /[\s/:@?#%\\[\]]/.test(written)) {
+      return undefined;
+    }
+    const origin = originOf(`http://${address ? `[${bare}]` : written}`);
+    if (origin === undefined) {
+      return undefined;
+    }
+    hosts.add(new URL(origin).hostname);
+  }
+  return hosts;
+}
+
 /** What is refused, as the person who named the deployment reads it. */
-const refusal = (url: URL, why: string, instead: string): string =>
-  `${url.origin} is not reached over plain HTTP: ${why} neither this machine nor an address of a private network, and a token sent there would travel unencrypted. ${instead}`;
+const refusal = (url: URL, why: string): string =>
+  `${url.origin} is not reached over plain HTTP: ${why}, and a token sent there would travel unencrypted. Name the deployment with https://, or list the host in ${PLAIN_HTTP_VARIABLE} where the network is your own.`;
+
+/** What a variable that is no list is answered with: the variable and the rule, never the value. */
+const NO_LIST = `${PLAIN_HTTP_VARIABLE} lists host names and IP addresses between commas, with no scheme, no port and no wildcard: what it holds is no such list.`;
 
 /**
  * Why `written`, a URL, is not sent to, or nothing where it is: `https://` goes anywhere, and
- * `http://` to `localhost`, to an address of this machine or of a private network, and to a name
- * every address of which is one. A name that resolves to nothing is a deployment that cannot be
- * reached, which is what it is over `https://`.
+ * `http://` to `localhost`, to an address of this machine or of a private network, to a name one
+ * address of which is such an address, and to a host `listed`, the value of the variable, names.
+ * A name that resolves to nothing is a deployment that cannot be reached, which is what it is
+ * over `https://`.
  */
 export async function plainHttpRefusal(
   written: string,
   addressesOf: AddressesOf,
+  listed?: string | undefined,
 ): Promise<string | undefined> {
   let url: URL;
   try {
@@ -69,16 +113,26 @@ export async function plainHttpRefusal(
   } catch {
     return undefined;
   }
+  if (url.protocol !== "http:") {
+    return undefined;
+  }
+  const own = plainHttpHosts(listed);
+  if (own === undefined) {
+    return NO_LIST;
+  }
   // The parser writes a host in lower case, an IPv4 address in its four parts whatever stood
   // for it, and an IPv6 address in brackets.
   const host = url.hostname;
-  if (url.protocol !== "http:" || host === "localhost") {
+  if (host === "localhost" || own.has(host)) {
     return undefined;
   }
   if (host.startsWith("[") || isIP(host) !== 0) {
     return isNearAddress(host)
       ? undefined
-      : refusal(url, `${host.replace(/^\[|\]$/g, "")} is`, "Name the deployment with https://.");
+      : refusal(
+          url,
+          `${host.replace(/^\[|\]$/g, "")} is neither this machine nor an address of a private network`,
+        );
   }
   let addresses: readonly string[];
   try {
@@ -89,13 +143,13 @@ export async function plainHttpRefusal(
   if (addresses.length === 0) {
     throw new PackError(0, "network", "The server could not be reached.");
   }
-  const far = addresses.find((address) => !isNearAddress(address));
-  return far === undefined
+  // One address of a private network makes the name a machine of it: such a machine is
+  // registered with every address it has, a routable IPv6 one among them.
+  return addresses.some(isNearAddress)
     ? undefined
     : refusal(
         url,
-        `${host} resolves to ${far}, which is`,
-        "Name the deployment with https://, or by its address on the private network.",
+        `${host} resolves to no address of this machine or of a private network (it resolves to ${addresses[0]})`,
       );
 }
 
@@ -112,9 +166,14 @@ const RUNS = new WeakMap<FetchLike, Run>();
  * The transport of one run of the command, over the one handed in or the platform's: before the
  * first request to an `http://` origin it asks whether plain HTTP is spoken there, once, and
  * sends nothing where it is not. What it refuses is a misuse, and kept, since whoever sent the
- * request may answer a failure with words of its own.
+ * request may answer a failure with words of its own. `listed` is the value of the variable
+ * that names the person's own hosts.
  */
-export function runTransport(given: FetchLike | undefined, addressesOf: AddressesOf): FetchLike {
+export function runTransport(
+  given: FetchLike | undefined,
+  addressesOf: AddressesOf,
+  listed?: string | undefined,
+): FetchLike {
   const send: FetchLike = given ?? ((input, init) => fetch(input, init));
   const answers = new Map<string, Promise<string | undefined>>();
   const run: Run = {
@@ -129,7 +188,7 @@ export function runTransport(given: FetchLike | undefined, addressesOf: Addresse
       }
       let answer = answers.get(origin);
       if (answer === undefined) {
-        answer = plainHttpRefusal(written, addressesOf);
+        answer = plainHttpRefusal(written, addressesOf, listed);
         answers.set(origin, answer);
       }
       const refused = await answer;

@@ -85,6 +85,7 @@ import {
   type AddressesOf,
   beforeSending,
   handedIn,
+  PLAIN_HTTP_VARIABLE,
   refusedBy,
   runTransport,
   systemAddresses,
@@ -608,8 +609,9 @@ system can say so, one per deployment and repository; a second login for the sam
 first. It goes to the deployment it was kept for and nowhere else.
 
 An origin is https://<host>[:<port>]; or http://<host>[:<port>] for a deployment on this
-machine or a private network, by an address of one or a name that resolves to such addresses
-alone. Plain HTTP is spoken to no other, and no token is kept for one.
+machine or a private network, by an address of one or a name that resolves to one, or for a
+host the environment lists in SKILLCDN_PLAIN_HTTP (names and addresses between commas). Plain
+HTTP is spoken to no other, and no token is kept for one.
 `,
   logout: `usage: skillcdn logout --url <origin> [<address>]
 
@@ -1853,8 +1855,14 @@ function writtenAt(io: CliIo): CliIo {
 /** Runs the command with `args` (without the program name) and returns its exit code. */
 export async function runCli(args: readonly string[], given: CliIo): Promise<number> {
   // Every request of the run passes one transport, which speaks plain HTTP to this machine and
-  // a private network alone (ADR-0176): a command that sends anything inherits it.
-  const transport = runTransport(given.fetch, given.addresses ?? systemAddresses);
+  // a private network alone (ADR-0176): a command that sends anything inherits it. The hosts a
+  // person says are theirs besides are read from their environment, and from nothing a
+  // checkout carries.
+  const transport = runTransport(
+    given.fetch,
+    given.addresses ?? systemAddresses,
+    given.environment[PLAIN_HTTP_VARIABLE],
+  );
   const io = writtenAt({ ...given, fetch: transport });
   const [name, ...rest] = args;
   if (name === "--version" || name === "-v") {

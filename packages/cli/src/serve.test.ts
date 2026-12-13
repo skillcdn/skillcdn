@@ -405,8 +405,9 @@ describe("skillcdn serve and whom it answers", () => {
       made.app = app;
       return { url: `http://${host}:${port}`, close: async () => undefined };
     };
-    // The command on another machine of the network, whose resolver knows this one by its name
-    // and whose requests reach the app as the command made it.
+    // The command on another machine of the network, or on this one, whose resolver knows the
+    // machine by its name with every address it has, a routable one among them, and whose
+    // requests reach the app as the command made it.
     const elsewhere = harness({
       fetch: async (input, init) => {
         const answer = await made.app?.request(input, init);
@@ -419,7 +420,7 @@ describe("skillcdn serve and whom it answers", () => {
         if (name !== "workbench-7") {
           throw new Error(`getaddrinfo ENOTFOUND ${name}`);
         }
-        return ["192.168.1.5", "fe80::1ff:fe23:4567:890a%12"];
+        return ["2001:db8::5", "203.0.113.9", "192.168.1.5", "fe80::1ff:fe23:4567:890a%12"];
       },
     });
     const seen: { printed?: string; read?: number } = {};
