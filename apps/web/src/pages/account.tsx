@@ -901,7 +901,12 @@ function LocalTokens({ user, origin }: SectionProps) {
       </EmptyState>
     );
   }
-  const connecting = (grants[0]?.address ?? "/local/<owner>/<name>").replace(/^\//, "");
+  // The command asks for what a grant covers: to read, the first grant; to publish, the first
+  // grant that publishes, since a request to publish beyond it is not approved.
+  const reachOfLine = (grant: { readonly address: string } | undefined) =>
+    (grant?.address ?? "/local/<owner>/<name>").replace(/^\//, "");
+  const connecting = reachOfLine(grants[0]);
+  const connectingToPublish = reachOfLine(grants.find((grant) => grant.may === "publish"));
 
   return (
     <>
@@ -949,7 +954,10 @@ function LocalTokens({ user, origin }: SectionProps) {
               {publishable && (
                 <>
                   <p className={styles.rowText}>{k.connect.publish}</p>
-                  <CodeBlock code={`skillcdn login --url ${origin} ${connecting} --publish`} copy />
+                  <CodeBlock
+                    code={`skillcdn login --url ${origin} ${connectingToPublish} --publish`}
+                    copy
+                  />
                 </>
               )}
             </div>

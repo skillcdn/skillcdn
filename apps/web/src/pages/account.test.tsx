@@ -410,6 +410,24 @@ describe("the account of an installation's own", () => {
       expect(text(held)).toContain(k.publishes);
       expect(held).toContain(k.endLabel(TOKEN.label, "atlas/rivers"));
       expect(held).not.toContain(k.none.title);
+
+      // To publish, the command asks for what a grant that publishes covers.
+      const mixed = text(
+        tokensPage(language, {
+          items: [],
+          limit: 50,
+          grants: [
+            { address: "/local/atlas/manual", may: "read" },
+            { address: "/local/harbour", may: "publish" },
+          ],
+          publishing: true,
+        }),
+      );
+      expect(mixed).toContain("skillcdn login --url https://skills.example local/atlas/manual");
+      expect(mixed).toContain(
+        "skillcdn login --url https://skills.example local/harbour --publish",
+      );
+      expect(mixed).not.toContain("local/atlas/manual --publish");
     },
   );
 
