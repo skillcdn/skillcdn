@@ -8,6 +8,7 @@ import {
   CONSENT_REQUEST_PARAM,
   formatAddress,
   GitHostError,
+  type GitHostKey,
   type GitHostLogin,
   hasForbiddenCodePoint,
   isGitHostAddress,
@@ -228,12 +229,24 @@ function restAutoConnect(grant: AutoConnectGrantRecord): RestAutoConnects["items
   };
 }
 
+/**
+ * The git host a person signed in through. An account of the installation has none, and no route
+ * here answers one.
+ */
+function gitHostOf(user: UserRecord): GitHostKey {
+  if (!isGitHostKey(user.host)) {
+    throw new Error("This account did not sign in through a git host.");
+  }
+  return user.host;
+}
+
 export function restUser(user: UserRecord): RestUser {
+  const host = gitHostOf(user);
   return {
-    host: user.host,
+    host,
     login: user.login,
     name: user.name ?? null,
-    avatar: accountAvatarUrl(user.host, user.hostAccountId, AVATAR_SIZE),
+    avatar: accountAvatarUrl(host, user.hostAccountId, AVATAR_SIZE),
   };
 }
 
@@ -385,7 +398,11 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
           account: {
             login: installation.account.login,
             kind: installation.account.kind,
-            avatar: accountAvatarUrl(user.host, installation.account.hostAccountId, AVATAR_SIZE),
+            avatar: accountAvatarUrl(
+              gitHostOf(user),
+              installation.account.hostAccountId,
+              AVATAR_SIZE,
+            ),
           },
           manageUrl: installation.manageUrl ?? null,
           selection: installation.selection,

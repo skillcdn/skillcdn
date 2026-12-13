@@ -1,0 +1,504 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  addAccountGrant,
+  changeLocalAccount,
+  createLocalAccount,
+  createSession,
+  type Database,
+  findListedLocalAccount,
+  findLocalAccess,
+  findLocalCredential,
+  findLocalCredentialOf,
+  findSession,
+  findUser,
+  type GrantScope,
+  listLocalAccounts,
+  listSessions,
+  rehashLocalPassword,
+  removeAccountGrant,
+  setLocalAccountDisabled,
+  setLocalPassword,
+} from "./index.js";
+import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "./testing.js";
+
+// Accounts of the installation (ADR-0171) and what they may read (ADR-0172): an account is a
+// user with an account of the host `local` and a row of its own; the email is one account's;
+// the last enabled administrator stays one; disabling an account and replacing its password end
+// its sessions in the same transaction.
+
+let testDatabase: TestDatabase;
+let database: Database;
+
+beforeAll(async () => {
+  testDatabase = await createTestDatabase(process.env.TEST_DATABASE_URL ?? DEV_DATABASE_URL);
+  database = testDatabase.database;
+});
+afterAll(async () => {
+  await testDatabase?.drop();
+});
+
+const now = new Date("2026-12-13T09:00:00Z");
+const later = new Date("2026-12-13T10:00:00Z");
+const LIMIT = 1000;
+
+async function make(
+  email: string,
+  options: {
+    readonly role?: "admin" | "member";
+    readonly grants?: readonly GrantScope[];
+    readonly createdBy?: string;
+  } = {},
+) {
+  const made = await createLocalAccount(
+    database,
+    {
+      email,
+      name: undefined,
+      role: options.role ?? "member",
+      passwordHash: `hash of ${email}`,
+      createdBy: options.createdBy,
+      grants: options.grants ?? [],
+      now,
+    },
+    LIMIT,
+  );
+  if (made.status !== "made") {
+    throw new Error(`the account was not made: ${made.status}`);
+  }
+  return made.account;
+}
+
+/** A living session of a user, by the hash of its token. */
+async function session(userId: string, tokenHash: string): Promise<string> {
+  return createSession(database, {
+    userId,
+    tokenHash,
+    expiresAt: new Date(now.getTime() + 86_400_000),
+    now,
+    signedInWith: "local",
+  });
+}
+
+describe("an account of the installation", () => {
+  it("is a user of the host local, known by its email, with a password to replace", async () => {
+    const made = await createLocalAccount(
+      database,
+      {
+        email: "mina@example.test",
+        name: "Mina Seo",
+        role: "member",
+        passwordHash: "hash-1",
+        createdBy: undefined,
+        grants: [
+          { owner: "acme", pack: "handbook", may: "read" },
+          { owner: "acme", pack: "handbook", may: "read" },
+        ],
+        now,
+      },
+      LIMIT,
+    );
+    expect(made.status).toBe("made");
+    if (made.status !== "made") {
+      return;
+    }
+    expect(made.account).toMatchObject({
+      email: "mina@example.test",
+      role: "member",
+      passwordMustChange: true,
+      passwordSetAt: now,
+      disabledAt: undefined,
+      user: { host: "local", login: "mina@example.test", name: "Mina Seo" },
+    });
+    // The same scope named twice is one grant.
+    expect(made.account.grants).toMatchObject([{ owner: "acme", pack: "handbook", may: "read" }]);
+    expect(made.account).not.toHaveProperty("passwordHash");
+
+    const user = await findUser(database, made.account.user.id);
+    expect(user).toEqual(made.account.user);
+    const credential = await findLocalCredential(database, "mina@example.test");
+    expect(credential).toMatchObject({ passwordHash: "hash-1", user: { id: user?.id } });
+    expect(await findLocalCredentialOf(database, made.account.user.id)).toEqual(credential);
+    expect(await findLocalCredential(database, "nobody@example.test")).toBeUndefined();
+  });
+
+  it("refuses an email that is an account's already, and leaves nothing behind", async () => {
+    await make("twice@example.test");
+    const before = (await listLocalAccounts(database)).length;
+    const again = await createLocalAccount(
+      database,
+      {
+        email: "twice@example.test",
+        name: "Someone else",
+        role: "admin",
+        passwordHash: "another",
+        createdBy: undefined,
+        grants: [],
+        now,
+      },
+      LIMIT,
+    );
+    expect(again).toEqual({ status: "email_taken" });
+    expect(await listLocalAccounts(database)).toHaveLength(before);
+    expect(await findLocalCredential(database, "twice@example.test")).toMatchObject({
+      role: "member",
+      passwordHash: "hash of twice@example.test",
+    });
+  });
+
+  it("refuses an account past the bound", async () => {
+    const held = (await listLocalAccounts(database)).length;
+    const refused = await createLocalAccount(
+      database,
+      {
+        email: "over@example.test",
+        name: undefined,
+        role: "member",
+        passwordHash: "hash",
+        createdBy: undefined,
+        grants: [],
+        now,
+      },
+      held,
+    );
+    expect(refused).toEqual({ status: "limit" });
+    expect(await findLocalCredential(database, "over@example.test")).toBeUndefined();
+  });
+
+  it("stores an email in lower case only", async () => {
+    await expect(
+      createLocalAccount(
+        database,
+        {
+          email: "Upper@example.test",
+          name: undefined,
+          role: "member",
+          passwordHash: "hash",
+          createdBy: undefined,
+          grants: [],
+          now,
+        },
+        LIMIT,
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("lists the accounts by email, each with its grants", async () => {
+    const zoe = await make("zoe@example.test", {
+      grants: [{ owner: null, pack: null, may: "read" }],
+    });
+    await make("abe@example.test");
+    const listed = await listLocalAccounts(database);
+    const emails = listed.map((account) => account.email);
+    expect(emails).toEqual([...emails].sort());
+    expect(listed.find((account) => account.email === "zoe@example.test")?.grants).toMatchObject([
+      { owner: null, pack: null, may: "read" },
+    ]);
+    expect(listed.find((account) => account.email === "abe@example.test")?.grants).toEqual([]);
+    expect(await findListedLocalAccount(database, zoe.user.id)).toMatchObject({
+      email: "zoe@example.test",
+      grants: [{ owner: null, pack: null }],
+    });
+  });
+});
+
+describe("the password of an account", () => {
+  it("is replaced with the sessions of the account ended, all or all but one", async () => {
+    const account = await make("pass@example.test");
+    const kept = await session(account.user.id, "pass-kept");
+    await session(account.user.id, "pass-other");
+
+    expect(
+      await setLocalPassword(database, account.user.id, {
+        passwordHash: "own-hash",
+        mustChange: false,
+        now: later,
+        sessions: { by: "ended", keep: true, exceptSessionId: kept },
+      }),
+    ).toBe(true);
+    expect(await findLocalCredential(database, "pass@example.test")).toMatchObject({
+      passwordHash: "own-hash",
+      passwordMustChange: false,
+      passwordSetAt: later,
+    });
+    expect(await findSession(database, "pass-kept", later)).toBeDefined();
+    expect(await findSession(database, "pass-other", later)).toBeUndefined();
+
+    // A reset ends every session, and is a password to replace again.
+    await setLocalPassword(database, account.user.id, {
+      passwordHash: "one-time-hash",
+      mustChange: true,
+      now: later,
+      sessions: { by: "access", keep: true },
+    });
+    expect(await findSession(database, "pass-kept", later)).toBeUndefined();
+    const listed = await listSessions(database, account.user.id, {
+      now: later,
+      pastSince: now,
+      liveLimit: 10,
+      pastLimit: 10,
+    });
+    expect(listed.live).toEqual([]);
+    expect(listed.past.map((past) => past.ended?.by).sort()).toEqual(["access", "ended"]);
+    expect(await findLocalCredential(database, "pass@example.test")).toMatchObject({
+      passwordMustChange: true,
+    });
+  });
+
+  it("answers false for a user that is no account", async () => {
+    expect(
+      await setLocalPassword(database, "0198a1b2-0000-7000-8000-000000000001", {
+        passwordHash: "hash",
+        mustChange: false,
+        now,
+        sessions: { by: "ended", keep: true },
+      }),
+    ).toBe(false);
+  });
+
+  it("is hashed again only while the row holds the hash that was compared", async () => {
+    const account = await make("rehash@example.test");
+    await rehashLocalPassword(database, account.user.id, {
+      from: "another hash",
+      to: "never written",
+    });
+    expect((await findLocalCredential(database, "rehash@example.test"))?.passwordHash).toBe(
+      "hash of rehash@example.test",
+    );
+    await rehashLocalPassword(database, account.user.id, {
+      from: "hash of rehash@example.test",
+      to: "the same password at another cost",
+    });
+    const stored = await findLocalCredential(database, "rehash@example.test");
+    expect(stored?.passwordHash).toBe("the same password at another cost");
+    // The password did not change: it was not set again.
+    expect(stored?.passwordSetAt).toEqual(now);
+  });
+});
+
+describe("disabling an account", () => {
+  it("ends its sessions at once, and enabling it brings none back", async () => {
+    const account = await make("off@example.test");
+    await session(account.user.id, "off-1");
+    expect(
+      await setLocalAccountDisabled(database, account.user.id, {
+        disabled: true,
+        now: later,
+        keepSessions: true,
+      }),
+    ).toBe("changed");
+    expect(await findSession(database, "off-1", later)).toBeUndefined();
+    expect(await findLocalCredential(database, "off@example.test")).toMatchObject({
+      disabledAt: later,
+    });
+    expect(await findLocalAccess(database, account.user.id)).toEqual({
+      role: "member",
+      disabled: true,
+      grants: [],
+    });
+    expect(
+      await setLocalAccountDisabled(database, account.user.id, {
+        disabled: true,
+        now: later,
+        keepSessions: true,
+      }),
+    ).toBe("unchanged");
+    expect(
+      await setLocalAccountDisabled(database, account.user.id, {
+        disabled: false,
+        now: later,
+        keepSessions: true,
+      }),
+    ).toBe("changed");
+    expect(await findSession(database, "off-1", later)).toBeUndefined();
+    expect(
+      await setLocalAccountDisabled(database, "0198a1b2-0000-7000-8000-000000000001", {
+        disabled: true,
+        now,
+        keepSessions: true,
+      }),
+    ).toBe("not_found");
+  });
+});
+
+describe("the last enabled administrator", () => {
+  // A database of its own, so that the administrators there are all there are. Made in a hook,
+  // which may take as long as making one takes on a machine that is busy.
+  let own: TestDatabase;
+  beforeAll(async () => {
+    own = await createTestDatabase(process.env.TEST_DATABASE_URL ?? DEV_DATABASE_URL);
+  });
+  afterAll(async () => {
+    await own?.drop();
+  });
+
+  it("is neither demoted nor disabled, and another administrator frees it", async () => {
+    const create = (email: string, role: "admin" | "member") =>
+      createLocalAccount(
+        own.database,
+        {
+          email,
+          name: undefined,
+          role,
+          passwordHash: "hash",
+          createdBy: undefined,
+          grants: [],
+          now,
+        },
+        LIMIT,
+      );
+    const first = await create("first@example.test", "admin");
+    const member = await create("member@example.test", "member");
+    if (first.status !== "made" || member.status !== "made") {
+      throw new Error("the accounts were not made");
+    }
+    const firstId = first.account.user.id;
+    const memberId = member.account.user.id;
+
+    expect(await changeLocalAccount(own.database, firstId, { role: "member", now })).toBe(
+      "last_admin",
+    );
+    expect(
+      await setLocalAccountDisabled(own.database, firstId, {
+        disabled: true,
+        now,
+        keepSessions: true,
+      }),
+    ).toBe("last_admin");
+    // A name changes all the same, and so does anything of a member.
+    expect(await changeLocalAccount(own.database, firstId, { name: "First", now })).toBe("changed");
+    expect((await findListedLocalAccount(own.database, firstId))?.user.name).toBe("First");
+
+    // A disabled administrator is none: the first is still the last.
+    expect(await changeLocalAccount(own.database, memberId, { role: "admin", now })).toBe(
+      "changed",
+    );
+    await setLocalAccountDisabled(own.database, memberId, {
+      disabled: true,
+      now,
+      keepSessions: true,
+    });
+    expect(await changeLocalAccount(own.database, firstId, { role: "member", now })).toBe(
+      "last_admin",
+    );
+
+    await setLocalAccountDisabled(own.database, memberId, {
+      disabled: false,
+      now,
+      keepSessions: true,
+    });
+    expect(await changeLocalAccount(own.database, firstId, { role: "member", now })).toBe(
+      "changed",
+    );
+    // Now the other one is the last.
+    expect(
+      await setLocalAccountDisabled(own.database, memberId, {
+        disabled: true,
+        now,
+        keepSessions: true,
+      }),
+    ).toBe("last_admin");
+
+    // Two administrators demoting each other at once leave one.
+    await changeLocalAccount(own.database, firstId, { role: "admin", now });
+    const outcomes = await Promise.all([
+      changeLocalAccount(own.database, firstId, { role: "member", now }),
+      changeLocalAccount(own.database, memberId, { role: "member", now }),
+    ]);
+    expect([...outcomes].sort()).toEqual(["changed", "last_admin"]);
+  });
+
+  it("answers not_found for a change of a user that is no account", async () => {
+    expect(
+      await changeLocalAccount(database, "0198a1b2-0000-7000-8000-000000000001", {
+        name: "Nobody",
+        now,
+      }),
+    ).toBe("not_found");
+  });
+});
+
+describe("grants", () => {
+  it("are made once per scope, bounded, and removed by their own account alone", async () => {
+    const account = await make("grants@example.test");
+    const other = await make("other-grants@example.test");
+    const scope: GrantScope = { owner: "acme", pack: null, may: "read" };
+
+    const made = await addAccountGrant(
+      database,
+      { ...scope, userId: account.user.id, createdBy: undefined, now },
+      2,
+    );
+    expect(made).toMatchObject({ status: "made", grant: scope });
+    const again = await addAccountGrant(
+      database,
+      { ...scope, userId: account.user.id, createdBy: undefined, now },
+      2,
+    );
+    expect(again).toMatchObject({ status: "exists" });
+    if (made.status !== "made" || again.status !== "exists") {
+      throw new Error("the grant was not made");
+    }
+    expect(again.grant.id).toBe(made.grant.id);
+
+    await addAccountGrant(
+      database,
+      { owner: null, pack: null, may: "read", userId: account.user.id, createdBy: undefined, now },
+      2,
+    );
+    expect(
+      await addAccountGrant(
+        database,
+        {
+          owner: "acme",
+          pack: "handbook",
+          may: "read",
+          userId: account.user.id,
+          createdBy: undefined,
+          now,
+        },
+        2,
+      ),
+    ).toEqual({ status: "limit" });
+    expect(
+      await addAccountGrant(
+        database,
+        {
+          ...scope,
+          userId: "0198a1b2-0000-7000-8000-000000000001",
+          createdBy: undefined,
+          now,
+        },
+        2,
+      ),
+    ).toEqual({ status: "not_found" });
+
+    expect(await findLocalAccess(database, account.user.id)).toMatchObject({
+      role: "member",
+      disabled: false,
+    });
+    expect((await findLocalAccess(database, account.user.id))?.grants).toHaveLength(2);
+
+    expect(
+      await removeAccountGrant(database, { userId: other.user.id, grantId: made.grant.id }),
+    ).toBeUndefined();
+    expect(
+      await removeAccountGrant(database, { userId: account.user.id, grantId: made.grant.id }),
+    ).toMatchObject(scope);
+    expect(
+      await removeAccountGrant(database, { userId: account.user.id, grantId: made.grant.id }),
+    ).toBeUndefined();
+  });
+
+  it("are not asked for an administrator, who needs none", async () => {
+    const admin = await make("grants-admin@example.test", {
+      role: "admin",
+      grants: [{ owner: "acme", pack: null, may: "read" }],
+    });
+    expect(await findLocalAccess(database, admin.user.id)).toEqual({
+      role: "admin",
+      disabled: false,
+      grants: [],
+    });
+    expect(await findLocalAccess(database, "0198a1b2-0000-7000-8000-000000000001")).toBeUndefined();
+  });
+});

@@ -1,4 +1,4 @@
-import type { GitHostKey, HostUser } from "@skillcdn/core";
+import type { AddressHost, GitHostKey, HostUser } from "@skillcdn/core";
 import { and, desc, eq, gt, isNotNull, isNull, lte, ne, or, type SQL, sql } from "drizzle-orm";
 import { type Database, type Drizzle, drizzleOf } from "../client.js";
 import {
@@ -20,10 +20,15 @@ import {
 
 export interface UserRecord {
   readonly id: string;
-  /** The account of the git host this person is. */
+  /** The account of the git host this person is, or the one made for an account of the installation. */
   readonly accountId: string;
-  readonly host: GitHostKey;
+  /**
+   * The git host the person signed in through, or `local` for an account of the installation
+   * (ADR-0171), which is nobody at any git host.
+   */
+  readonly host: AddressHost;
   readonly hostAccountId: string;
+  /** What the host calls the account; the email of an account of the installation. */
   readonly login: string;
   readonly name: string | undefined;
 }
@@ -58,8 +63,8 @@ export type UserRow = {
 export const toUser = (row: UserRow): UserRecord => ({
   id: row.id,
   accountId: row.accountId,
-  // The only host there is; a second one arrives with its adapter and its key.
-  host: row.host as GitHostKey,
+  // The one git host there is, or `local`; a second host arrives with its adapter and its key.
+  host: row.host as AddressHost,
   hostAccountId: row.hostAccountId,
   login: row.login,
   name: row.name ?? undefined,
@@ -210,8 +215,10 @@ export async function deleteUserCredentials(
 
 /**
  * How a session ended (ADR-0166). `sign_out`: its person signed out there. `ended`: they ended
- * it from another session of theirs. `expired`: nobody used it for the idle time. `access`: the
- * git host stopped vouching for them, which ends every session they had.
+ * it from another session of theirs, or changed their password in one. `expired`: nobody used
+ * it for the idle time. `access`: what they sign in with stopped being accepted, which ends
+ * every session they had: the git host stopped vouching for them, or an administrator disabled
+ * the account of the installation or reset its password (ADR-0171).
  */
 export type SessionEnd = "sign_out" | "ended" | "expired" | "access";
 
@@ -425,6 +432,25 @@ export async function endSessionOf(
       and(eq(sessions.userId, key.userId), eq(sessions.id, key.sessionId)),
       ending,
     )) > 0
+  );
+}
+
+/**
+ * For this package only: ends the living sessions of a user inside a transaction, every one or
+ * every one but `exceptSessionId`, and answers how many.
+ */
+export function endUserSessions(
+  executor: Executor,
+  key: { readonly userId: string; readonly exceptSessionId?: string | undefined },
+  ending: SessionEnding,
+): Promise<number> {
+  return endSessions(
+    executor,
+    and(
+      eq(sessions.userId, key.userId),
+      key.exceptSessionId === undefined ? undefined : ne(sessions.id, key.exceptSessionId),
+    ),
+    ending,
   );
 }
 

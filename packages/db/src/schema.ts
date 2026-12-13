@@ -19,6 +19,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
@@ -978,9 +979,11 @@ export const auditEvents = pgTable(
 );
 
 /**
- * A person who signed in through a git host (docs/specs/permissions.md): which account of the
- * host they are, and what the host calls them. Identity data, not tenant data: what is a
- * person's hangs off the user, and every query on it names the user.
+ * A person who signed in (docs/specs/permissions.md): through a git host, which account of the
+ * host they are and what the host calls them; or with an account of the installation
+ * (ADR-0171), whose account row is of the host `local` and whose email, role and password are
+ * in `local_accounts`. Identity data, not tenant data: what is a person's hangs off the user,
+ * and every query on it names the user.
  */
 export const users = pgTable(
   "users",
@@ -1040,7 +1043,7 @@ export const sessions = pgTable(
     tokenHash: text(),
     expiresAt: instant().notNull(),
     lastSeenAt: instant().notNull(),
-    /** How the person signed in: the key of the git host they signed in through. */
+    /** How the person signed in: the key of the git host, or `local` for an email and a password. */
     signedInWith: text(),
     /** The browser's `user-agent` at sign-in, cut. */
     userAgent: text(),
@@ -1506,5 +1509,70 @@ export const publications = pgTable(
       sql`${table.outcome} in ('published', 'unchanged', 'restored', 'withdrawn', 'refused')`,
     ),
     check("publications_actor_check", sql`${table.actor} in ('operator', 'token')`),
+  ],
+);
+
+/**
+ * What an account of the installation has beside its `users` row (ADR-0171): the email it signs
+ * in with, its role, and its password as a hash that says how it was made. Nobody registers:
+ * a row is made by the operator or by an administrator, with a password the server made, which
+ * the account replaces before anything else is answered to it. Identity data, keyed by the user
+ * it is of; a row is found by the email a sign-in names, before anybody is known.
+ */
+export const localAccounts = pgTable(
+  "local_accounts",
+  {
+    userId: uuid()
+      .primaryKey()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** In lower case, which is how it is compared. */
+    email: text().notNull(),
+    role: text({ enum: ["admin", "member"] }).notNull(),
+    /** scrypt, with its cost and its salt in the one string. Never a password. */
+    passwordHash: text().notNull(),
+    /** True while the password is one the server made: it opens nothing but the setting of another. */
+    passwordMustChange: boolean().notNull(),
+    passwordSetAt: instant().notNull(),
+    /** When the account was disabled; null while it may sign in. */
+    disabledAt: instant(),
+    /** The administrator who made the account; null for the operator. */
+    createdBy: uuid().references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("local_accounts_email_key").on(table.email),
+    check("local_accounts_role_check", sql`${table.role} in ('admin', 'member')`),
+    check("local_accounts_email_check", sql`${table.email} = lower(${table.email})`),
+  ],
+);
+
+/**
+ * What an account of the installation may do with the packs of the deployment's own directory
+ * (ADR-0172): a scope, every pack (no owner), the packs of one owner (no pack) or one pack, and
+ * what it allows there. An administrator needs none. Identity data: every query names the user.
+ */
+export const accountGrants = pgTable(
+  "account_grants",
+  {
+    id: id(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** The owner whose packs the grant covers, as an address spells it; null for every pack. */
+    owner: text(),
+    /** The one pack of that owner; null for every pack of the owner. */
+    pack: text(),
+    may: text({ enum: ["read"] }).notNull(),
+    /** The administrator who made the grant; null for the operator. */
+    createdBy: uuid().references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique("account_grants_scope_key")
+      .on(table.userId, table.owner, table.pack, table.may)
+      .nullsNotDistinct(),
+    check("account_grants_may_check", sql`${table.may} in ('read')`),
+    check("account_grants_scope_check", sql`${table.pack} is null or ${table.owner} is not null`),
   ],
 );
