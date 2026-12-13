@@ -2167,7 +2167,7 @@ async function publisherAt(
     throw new PackError(
       401,
       "auth.required",
-      `No token is kept for ${url}. Publishing takes a token that may publish at the address: ${connecting ?? lineWithout("skillcdn login --publish --url", "this deployment's origin and the address")} connects with a code a person approves where a grant lets them publish; or keep one made by hand with ${shellLine(["skillcdn", "login", "--url", url, "--token-stdin"]) ?? "skillcdn login --token-stdin"}, or set SKILLCDN_URL and SKILLCDN_TOKEN.`,
+      `No token kept for ${url} may publish at ${repositoryOf(address).slice(1)}: ${connecting ?? lineWithout("skillcdn login --publish --url", "this deployment's origin and the address")} connects with a code a person approves where a grant lets them publish; or keep one made by hand with ${shellLine(["skillcdn", "login", "--url", url, "--token-stdin"]) ?? "skillcdn login --token-stdin"}, or set SKILLCDN_URL and SKILLCDN_TOKEN.`,
     );
   }
   return {

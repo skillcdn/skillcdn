@@ -609,8 +609,25 @@ describe("skillcdn publish", () => {
     });
     expect(without.code).toBe(EXIT_MISSING);
     expect(without.err).toBe(
-      `auth.required: No token is kept for ${ORIGIN}. Publishing takes a token that may publish at the address: skillcdn login --url ${ORIGIN} local/harbour/handbook --publish connects with a code a person approves where a grant lets them publish; or keep one made by hand with skillcdn login --url ${ORIGIN} --token-stdin, or set SKILLCDN_URL and SKILLCDN_TOKEN.\n`,
+      `auth.required: No token kept for ${ORIGIN} may publish at local/harbour/handbook: skillcdn login --url ${ORIGIN} local/harbour/handbook --publish connects with a code a person approves where a grant lets them publish; or keep one made by hand with skillcdn login --url ${ORIGIN} --token-stdin, or set SKILLCDN_URL and SKILLCDN_TOKEN.\n`,
     );
+    expect(at.requests).toEqual([]);
+    // A token kept there for another pack, or another owner's packs, is no token for this one.
+    for (const repository of ["/local/harbour/charts", "/local/dock"]) {
+      const elsewhere = await run(
+        ["publish", root, "local/harbour/handbook", "--url", ORIGIN],
+        at,
+        {
+          store: createMemoryStore({
+            logins: [
+              { url: ORIGIN, repository, may: "publish", token: PUBLISH_TOKEN, since: undefined },
+            ],
+          }),
+        },
+      );
+      expect(elsewhere.code, repository).toBe(EXIT_MISSING);
+      expect(elsewhere.err, repository).toBe(without.err);
+    }
     expect(at.requests).toEqual([]);
 
     // A token kept by `login --token-stdin` for the deployment is the one presented there.
