@@ -12,6 +12,7 @@ import {
 import { packFiles } from "@skillcdn/indexer";
 import type { Context, Hono } from "hono";
 import type { PackTokens } from "../auth/pack-tokens.js";
+import type { Limits } from "../limits/limits.js";
 import type { Logger } from "../logger.js";
 import type {
   Publisher,
@@ -19,6 +20,7 @@ import type {
   PublishOutcome,
   WithdrawOutcome,
 } from "../publish/publishing.js";
+import { refusalOf } from "./limited.js";
 import type { AppEnv } from "./request-context.js";
 import { errorBody } from "./rest.js";
 
@@ -27,12 +29,18 @@ import { errorBody } from "./rest.js";
 // where publishing is turned on, and take a token made to publish and nothing else: the
 // operator's token is taken at the admin API alone, where a kept version is put back and a pack
 // withdrawn (`admin.ts`). Who may is decided from the credential and the address alone, before
-// anything of the pack is looked at, so that no answer tells whether a pack is there.
+// anything of the pack is looked at, so that no answer tells whether a pack is there. Every
+// request here is counted for its client address in the bucket `publish` (ADR-0165) before its
+// credential is looked at: a publish, a pack read back and an archive fetched alike, since each
+// answers a token that was tried as well as the others do, so a route left uncounted would be
+// the one to try tokens at.
 
 export interface PacksDependencies {
   readonly publishing: Publishing;
   /** The tokens the operator made: one that may publish at the address publishes there. */
   readonly tokens: PackTokens;
+  /** What one client may ask in a time: every request to these routes counts in `publish`. */
+  readonly rateLimits: Limits;
   /** The most bytes of a body that are received, as sent: what an upload may unpack to. */
   readonly maxBytes: number;
   readonly logger: Logger;
@@ -162,14 +170,7 @@ export function packAnswer(
 }
 
 export function registerPacks(app: Hono<AppEnv>, dependencies: PacksDependencies): void {
-  const { publishing, tokens, logger } = dependencies;
-
-  /**
-   * LIMITER SEAM (ADR-0173, bucket `publish`). Every request to the routes of this file passes
-   * here first, before its credential is looked at. The per-client limit on publishing is asked
-   * here: where it refuses, return its answer (`429` with `retry-after`) in place of `undefined`.
-   */
-  const limited = async (_c: Context<AppEnv>): Promise<Response | undefined> => undefined;
+  const { publishing, tokens, rateLimits, logger } = dependencies;
 
   const refuse = (c: Context<AppEnv>, pack: PackName, presented: boolean): Response => {
     c.header(
@@ -204,12 +205,14 @@ export function registerPacks(app: Hono<AppEnv>, dependencies: PacksDependencies
   /**
    * Who a request is, when its token may publish at the pack; the refusal otherwise, one and
    * the same for a token that reads, one of another reach, one that ended, the operator's token
-   * and anything else. Nothing of the pack is looked at.
+   * and anything else. Nothing of the pack is looked at. Past what the bucket `publish` takes
+   * from the client's address the answer is the bucket's, `429` with when to ask again, whatever
+   * the request presents and before it is looked at: a token is tried no faster than that.
    */
   const admitted = async (
     c: Context<AppEnv>,
   ): Promise<{ readonly pack: PackName; readonly by: Publisher } | Response> => {
-    const over = await limited(c);
+    const over = refusalOf(rateLimits, c, "publish");
     if (over !== undefined) {
       return over;
     }

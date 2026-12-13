@@ -35,7 +35,7 @@ export const RATE_LIMIT_DEFAULTS = {
   "sign-in": { count: 10, seconds: 600 },
   /** A credential that was not the operator's. */
   operator: { count: 10, seconds: 600 },
-  /** A pack published to the deployment. */
+  /** A request to the routes that publish a pack: a publish, a pack read back, its archive. */
   publish: { count: 60, seconds: 3600 },
 } as const satisfies Record<string, Rate>;
 

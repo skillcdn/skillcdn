@@ -51,6 +51,7 @@ Two other ways to hand the token over, where the environment is not the place:
 | `auth.invalid_token` | The token does not reach this address, only reads, or has ended; or it is the installation's admin token, which publishes nothing. Ask the operator; the answer is the same whether or not a pack is there. |
 | `takes no published packs` | Publishing is not turned on at that origin, or the installation runs a version without it. Ask the operator. |
 | `publish.in_progress` | Someone else is publishing this pack right now. Run it again. |
+| `request.limited`, *Too many requests. Try again in N seconds.* | The installation takes only so many requests to publish, read back and pull from one address in a time, whatever token they carry. Wait as long as it says; where several agents publish from one address, ask the operator to raise the count. |
 
 ## See it served
 

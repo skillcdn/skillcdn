@@ -973,6 +973,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     registerPacks(app, {
       publishing: dependencies.publishing.service,
       tokens: dependencies.publishing.tokens,
+      rateLimits,
       maxBytes: dependencies.publishing.maxBytes,
       logger,
     });

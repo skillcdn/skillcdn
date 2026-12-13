@@ -16,6 +16,7 @@ import { type AuditEventRecord, listAuditEvents } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { packTar, unpackTar } from "@skillcdn/indexer";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { parseRateLimits } from "./limits/limits.js";
 import { CORNER } from "./publish/store.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 
@@ -729,6 +730,97 @@ describe("who may publish", () => {
       ],
       truncated: false,
     });
+  });
+});
+
+describe("what one client may ask of the routes that publish (ADR-0165)", () => {
+  /** Two client addresses of a network reserved for documentation: nobody's. */
+  const HERE = "203.0.113.20";
+  const THERE = "203.0.113.21";
+
+  it("counts every request for its address before its credential is looked at, and says past the count when to ask again", async () => {
+    const limits = parseRateLimits("publish=4/600");
+    if (!limits.ok) throw new Error(limits.error);
+    const h = publishing({ rateLimits: limits.value });
+    const address = "/local/harbour/gauge";
+    const { token } = await publisher(h);
+    const from = (peer: string, path: string, init: RequestInit = {}) =>
+      h.request(`/api/v1/packs${path}`, init, { peer });
+
+    // A publish, a read back, the archive and a request refused for its credential: each is
+    // one of the four the address may ask.
+    const archive = await tarOf(pack("Gauge", "The gauge reads two metres."));
+    const first = await from(HERE, address, {
+      method: "PUT",
+      headers: bearer(token),
+      body: archive,
+    });
+    expect(first.status).toBe(200);
+    expect((await from(HERE, address, { headers: bearer(token) })).status).toBe(200);
+    const fetched = await from(HERE, `${address}/archive`, { headers: bearer(token) });
+    expect(fetched.status).toBe(200);
+    await fetched.arrayBuffer();
+    expect((await from(HERE, address, { headers: bearer("a-word") })).status).toBe(401);
+
+    // Past the count the answer is the bucket's, whatever is presented and before it is looked
+    // at: the token that may, a word that is none, nothing at all, on every route.
+    const changed = await tarOf(pack("Gauge", "The gauge reads three metres."));
+    const asked: [string, RequestInit][] = [
+      [address, { method: "PUT", headers: bearer(token), body: changed }],
+      [address, { headers: bearer(token) }],
+      [`${address}/archive`, { headers: bearer(token) }],
+      [address, { headers: bearer("a-word") }],
+      [address, {}],
+      ["/local/harbour/nothing", { headers: bearer(token) }],
+    ];
+    for (const [path, init] of asked) {
+      const response = await from(HERE, path, init);
+      expect([path, init.method ?? "GET", response.status]).toEqual([
+        path,
+        init.method ?? "GET",
+        429,
+      ]);
+      const wait = Number(response.headers.get("retry-after"));
+      expect(wait).toBeGreaterThanOrEqual(1);
+      expect(wait).toBeLessThanOrEqual(600);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("www-authenticate")).toBeNull();
+      expect(await response.json()).toEqual({
+        error: {
+          code: "request.limited",
+          message: `Too many requests. Try again in ${wait} seconds.`,
+        },
+      });
+    }
+    // The publish that was refused changed nothing and is in no record.
+    expect(readFileSync(join(h.root, "harbour", "gauge", "docs", "tides.md"), "utf8")).toContain(
+      "two metres",
+    );
+    expect((await recordOf(h, address)).items).toHaveLength(1);
+
+    // Another address is counted for itself, and the operator's door has a count of its own.
+    expect((await from(THERE, address, { headers: bearer(token) })).status).toBe(200);
+    const operators = await h.request(
+      `/admin/v1/packs${address}`,
+      { headers: bearer(ADMIN) },
+      { peer: HERE },
+    );
+    expect(operators.status).toBe(200);
+  });
+
+  it("counts nothing where the deployment turned the bucket off", async () => {
+    const limits = parseRateLimits("publish=off");
+    if (!limits.ok) throw new Error(limits.error);
+    const h = publishing({ rateLimits: limits.value });
+    const { token } = await publisher(h);
+    for (let asked = 0; asked < 70; asked += 1) {
+      const response = await h.request(
+        "/api/v1/packs/local/harbour/nothing",
+        { headers: bearer(token) },
+        { peer: HERE },
+      );
+      expect(response.status).toBe(404);
+    }
   });
 });
 
