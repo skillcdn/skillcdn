@@ -2566,7 +2566,14 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
     userAgent: io.userAgent,
   });
   const done = await work(client).catch((error: unknown) => {
-    if (error instanceof ApiError && error.status === 404 && !error.code.includes("not_found")) {
+    // A path that is nothing there, in the server's words (`not_found`) or in those of whatever
+    // stands in front; a pack, a version or a token that is not there says so under a name of
+    // its own (`publish.not_found`), and is the server's to word.
+    if (
+      error instanceof ApiError &&
+      error.status === 404 &&
+      (error.code === "not_found" || !error.code.includes("not_found"))
+    ) {
       throw new PackError(
         404,
         error.code,

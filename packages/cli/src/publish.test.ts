@@ -177,9 +177,13 @@ async function deployment(): Promise<Deployment> {
         authorization: headers.authorization,
       });
       const path = parsed.pathname;
-      // Each listener answers its own paths; the other's are nothing there.
+      // Each listener answers its own paths; the other's are nothing there, in the words the
+      // server has for a path that is nothing.
       if ((parsed.origin === ADMIN_ORIGIN) !== path.startsWith("/admin/v1/")) {
-        return new Response("404 Not Found", { status: 404 });
+        return json(
+          { error: { code: "not_found", message: "There is nothing at this path." } },
+          404,
+        );
       }
       const pack = "/api/v1/packs/local/harbour/handbook";
       const operated = "/admin/v1/packs/local/harbour/handbook";
