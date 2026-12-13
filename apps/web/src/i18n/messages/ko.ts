@@ -598,7 +598,7 @@ export const ko: Messages = {
       },
       "request.limited": {
         title: "요청이 너무 많습니다",
-        body: "짧은 시간 동안 이곳에서 요청이 많이 들어왔습니다. 잠시 후 다시 시도해 주세요.",
+        body: "잠시 후 다시 시도해 주세요.",
       },
     },
   },

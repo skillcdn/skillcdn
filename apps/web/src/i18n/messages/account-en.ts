@@ -107,8 +107,8 @@ export const accountEn = {
         refused: "The email or the password is wrong.",
         limited: (minutes: number) =>
           minutes <= 1
-            ? "Too many tries from here. Try again in a minute."
-            : `Too many tries from here. Try again in ${minutes} minutes.`,
+            ? "Too many attempts. Try again in a minute."
+            : `Too many attempts. Try again in ${minutes} minutes.`,
         disabled: "This account is disabled. Ask an administrator of this server.",
         busy: "Many people are signing in right now. Try again in a moment.",
         failed: "Signing in did not work. Try again in a moment.",

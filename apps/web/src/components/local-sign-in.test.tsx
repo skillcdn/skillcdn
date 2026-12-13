@@ -119,6 +119,14 @@ describe("the sign-in dialog of an installation that keeps accounts", () => {
       expect(html, problem.kind).toContain('autoComplete="current-password"');
     }
     expect(t.auth.local.problems.limited(7)).toContain("7");
+    // A limit is told as services tell it, not by how it is counted: no place, no address.
+    for (const sentence of [
+      t.auth.local.problems.limited(7),
+      t.auth.local.problems.limited(1),
+      t.errors.codes["request.limited"].body,
+    ]) {
+      expect(sentence).not.toMatch(/\bhere\b|address|이곳|여기|주소/);
+    }
     expect(formAt(language, { step: "credentials" })).not.toContain('role="alert"');
   });
 

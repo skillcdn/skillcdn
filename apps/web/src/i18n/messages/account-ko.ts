@@ -78,7 +78,7 @@ export const accountKo: typeof accountEn = {
       problems: {
         refused: "이메일 또는 비밀번호가 맞지 않아요.",
         limited: (minutes: number) =>
-          `이곳에서 너무 여러 번 시도했어요. ${Math.max(minutes, 1)}분 뒤에 다시 시도해 주세요.`,
+          `시도가 너무 많아요. ${Math.max(minutes, 1)}분 뒤에 다시 시도해 주세요.`,
         disabled: "사용이 중지된 계정이에요. 이 서버의 관리자에게 문의해 주세요.",
         busy: "지금 로그인하는 사람이 많아요. 잠시 후 다시 시도해 주세요.",
         failed: "로그인하지 못했어요. 잠시 후 다시 시도해 주세요.",

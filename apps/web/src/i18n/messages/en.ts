@@ -659,7 +659,7 @@ export const en = {
       },
       "request.limited": {
         title: "Too many requests",
-        body: "A lot was asked from here in a short time. Try again in a little while.",
+        body: "Try again in a little while.",
       },
     },
   },
