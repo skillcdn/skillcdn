@@ -157,7 +157,14 @@ describe("a deployment that reads the packs of its directory with a token only",
       expect(asked.status).toBe(401);
       expect(asked.headers.get("www-authenticate")).toBe('Bearer realm="packs"');
       expect(asked.headers.get("cache-control")).toBe("no-store");
-      expect(await codeOf(asked)).toBe("auth.required");
+      // It names no maker of the token: an operator, an administrator and a member make them.
+      expect(await asked.json()).toMatchObject({
+        error: {
+          code: "auth.required",
+          message:
+            "This address is not public, or does not exist. Present a token made for the pack.",
+        },
+      });
       // The pages show nobody a pack: a browser has no token to present.
       expect((await guarded({ web }).request(address, { headers: BROWSER })).status).toBe(404);
       // A credential that is no token of this pack is one that is no good, whatever it is.

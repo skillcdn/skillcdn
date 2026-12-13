@@ -793,7 +793,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
           )
         : refuse(
             "auth.required",
-            "This address is not public, or does not exist. Present the token the operator of this deployment made for the pack.",
+            "This address is not public, or does not exist. Present a token made for the pack.",
           );
     }
     const presented = /^Bearer\s+(\S+)$/i.exec(header)?.[1];
