@@ -1141,6 +1141,8 @@ describe("the trees before, going back, and withdrawing", () => {
     // The tree that was there is a version like any other, published by nobody.
     expect(back.versions).toHaveLength(1);
     expect(back.versions[0]).toMatchObject({ publishedAt: null, publishedBy: null, files: 4 });
+    // Named only as it was replaced, it still sorts before the tree that replaced it.
+    expect((back.versions[0]?.id ?? "") < answer.version).toBe(true);
     const kept = join(root, CORNER, "versions", "harbour", "byhand", back.versions[0]?.id ?? "");
     expect(readFileSync(join(kept, "tree", "docs", "tides.md"), "utf8")).toContain(
       "Copied here by hand.",

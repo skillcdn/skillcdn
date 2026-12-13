@@ -204,9 +204,10 @@ export class Publishing {
 
   /**
    * The tree in place with a manifest that says what is on disk: the one kept of it, or one
-   * made now of a tree that came by other means, which is kept from here on.
+   * made now of a tree that came by other means, which is kept from here on. `before` is the
+   * name of the tree about to replace it, where one is, which a name made now stays before.
    */
-  async #current(pack: PackName): Promise<PackManifest | undefined> {
+  async #current(pack: PackName, before?: string): Promise<PackManifest | undefined> {
     const { store } = this.#options;
     const inPlace = await store.inPlace(pack);
     if (inPlace === undefined) {
@@ -215,7 +216,7 @@ export class Publishing {
     if (inPlace.manifest !== undefined) {
       return inPlace.manifest;
     }
-    const described = await store.describe(inPlace.directory);
+    const described = await store.describe(inPlace.directory, before);
     await store.adopt(pack, described);
     return described;
   }
@@ -482,7 +483,7 @@ export class Publishing {
     const { review } = input;
     // Read, and hashed where nothing was known of it, before the lock is taken: a reader waits
     // for the swap, not for the hashing of a tree.
-    const before = await this.#current(pack);
+    const before = await this.#current(pack, input.id);
     const commitBefore = await this.#lastCommit(pack);
     const answered = (
       outcome: RestPublished["outcome"],
@@ -551,7 +552,7 @@ export class Publishing {
         const replaced =
           inPlace === undefined
             ? undefined
-            : (inPlace.manifest ?? (await store.describe(inPlace.directory)));
+            : (inPlace.manifest ?? (await store.describe(inPlace.directory, input.id)));
         await store.swap(pack, input.tree, manifest, replaced);
         this.#options.host.forget({ owner: pack.owner, repo: pack.name });
       });

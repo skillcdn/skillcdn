@@ -57,6 +57,17 @@ export interface PackManifest {
  */
 export const VERSION_ID = /^\d{8}T\d{9}Z-[0-9a-f]{8}$/;
 
+/** The moment a version's name says it was made, or nothing for a name that is not one. */
+function momentOfId(id: string): Date | undefined {
+  const parts = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\d{3})Z-/.exec(id);
+  if (parts === null) {
+    return undefined;
+  }
+  const [, year, month, day, hour, minute, second, ms] = parts;
+  const at = new Date(`${year}-${month}-${day}T${hour}:${minute}:${second}.${ms}Z`);
+  return Number.isNaN(at.getTime()) ? undefined : at;
+}
+
 const manifestSchema = z.object({
   format: z.literal(1),
   id: z.string().regex(VERSION_ID),
@@ -270,10 +281,18 @@ export class PackStore {
     return join(this.#root, pack.owner, pack.name);
   }
 
-  /** A name for a tree: the moment, then what tells two of one second apart. */
-  newId(): string {
-    const stamp = this.#clock.now().toISOString().replace(/[-:.]/g, "");
-    return `${stamp}-${this.#newSuffix()}`;
+  /**
+   * A name for a tree: the moment, then what tells two of one second apart. Given the name of
+   * the tree that replaces it, a millisecond before that one at the latest, so that a tree named
+   * only as it is replaced, one that came by other means, sorts before what replaced it.
+   */
+  newId(before?: string): string {
+    let at = this.#clock.now();
+    const bound = before === undefined ? undefined : momentOfId(before);
+    if (bound !== undefined && at.getTime() >= bound.getTime()) {
+      at = new Date(bound.getTime() - 1);
+    }
+    return `${at.toISOString().replace(/[-:.]/g, "")}-${this.#newSuffix()}`;
   }
 
   /**
@@ -406,8 +425,11 @@ export class PackStore {
     return { directory, manifest: believed ? manifest : undefined };
   }
 
-  /** A manifest made of a tree nothing is known of: every file hashed. */
-  async describe(directory: string): Promise<PackManifest> {
+  /**
+   * A manifest made of a tree nothing is known of: every file hashed. `before` is the name of
+   * the tree about to replace it, where one is (`newId`).
+   */
+  async describe(directory: string, before?: string): Promise<PackManifest> {
     const { files } = await listPackedFiles(directory);
     const described: ManifestFile[] = [];
     let bytes = 0;
@@ -422,7 +444,7 @@ export class PackStore {
     }
     return {
       format: 1,
-      id: this.newId(),
+      id: this.newId(before),
       commit: null,
       publishedAt: null,
       publishedBy: null,
