@@ -6,7 +6,7 @@ import {
   type RestMount,
   shellLine,
 } from "@skillcdn/core";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { track } from "../analytics.js";
 import { useI18n } from "../i18n/index.js";
 import { Link } from "../navigation.js";
@@ -98,6 +98,8 @@ export function ClientGuide({
 }) {
   const { t, language } = useI18n();
   const c = t.connect.clients[client];
+  const addressShown = useRef<HTMLElement>(null);
+  const shellShown = useRef<HTMLParagraphElement>(null);
   const details = CLIENT_DETAILS[client];
   const terminal = isTerminalClient(client);
   /** The pack as the command takes it: the address without its leading slash. */
@@ -133,9 +135,10 @@ export function ClientGuide({
         </div>
       </div>
       <div className={styles.copyField}>
-        <code>{url}</code>
+        <code ref={addressShown}>{url}</code>
         <CopyButton
           text={url}
+          target={addressShown}
           label={t.connect.copyButton}
           variant="primary"
           size="md"
@@ -284,9 +287,10 @@ export function ClientGuide({
           <h4>{t.connect.shell.title}</h4>
           <p>{t.connect.shell.lead}</p>
           <div className={styles.messageBubble}>
-            <p>{shellMessage}</p>
+            <p ref={shellShown}>{shellMessage}</p>
             <CopyButton
               text={shellMessage}
+              target={shellShown}
               label={t.connect.shell.copy}
               variant="secondary"
               size="md"
@@ -317,6 +321,7 @@ export function ConnectGuide({
   const { t } = useI18n();
   // The client the visitor is looking at, for what the first message is copied for.
   const [chosen, setChosen] = useState<ConnectClient>(CONNECT_CLIENTS[0]);
+  const messageShown = useRef<HTMLParagraphElement>(null);
   const url = `${origin}${formatAddress(address)}`;
   const manifest = mount?.index.status === "ready" ? mount.index.manifest : undefined;
   const name = serverNameOf(address, manifest?.name);
@@ -393,9 +398,10 @@ export function ConnectGuide({
           </div>
         </div>
         <div className={styles.messageBubble}>
-          <p>{message}</p>
+          <p ref={messageShown}>{message}</p>
           <CopyButton
             text={message}
+            target={messageShown}
             label={t.connect.firstMessage.copy}
             variant="secondary"
             size="md"

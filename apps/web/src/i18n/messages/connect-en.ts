@@ -107,7 +107,7 @@ export const connectEn = {
   },
   preview: {
     copyHint: "Select & copy",
-    copySelected: "Text selected. Copy it to use it.",
+    copySelected: (keys: string) => `Text selected. Press ${keys} to copy it.`,
     settings: "Settings",
     general: "General",
     account: "Account",

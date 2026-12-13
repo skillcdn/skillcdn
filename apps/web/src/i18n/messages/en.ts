@@ -87,6 +87,8 @@ export const en = {
   common: {
     copy: "Copy",
     copied: "Copied",
+    /** Where the browser lets nothing copy (a page over plain HTTP, say): the text is selected. */
+    copyWithKeys: (keys: string) => `Press ${keys} to copy`,
     loading: "Loading…",
     retry: "Try again",
     reload: "Reload from the beginning",

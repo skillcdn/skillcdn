@@ -1,4 +1,5 @@
 import { type Address, formatAddress } from "@skillcdn/core";
+import { useRef } from "react";
 import { useI18n } from "../i18n/index.js";
 import { appHref } from "../navigation.js";
 import { mountHref } from "../router.js";
@@ -44,15 +45,19 @@ export function ConnectStrip(props: {
   const { t } = useI18n();
   const url = `${props.origin}${formatAddress(props.address)}`;
   const guide = appHref(`${mountHref(props.address)}#${GUIDE_ANCHOR}`);
+  const shown = useRef<HTMLElement>(null);
   return (
     <div className={styles.strip}>
       <div className={styles.field}>
         <span className={styles.mark}>
           <LinkIcon />
         </span>
-        <code className={styles.address}>{url}</code>
+        <code ref={shown} className={styles.address}>
+          {url}
+        </code>
         <CopyButton
           text={url}
+          target={shown}
           label={t.common.copy}
           variant="secondary"
           size="sm"

@@ -86,7 +86,7 @@ export const connectKo: typeof connectEn = {
   },
   preview: {
     copyHint: "눌러서 전체 복사",
-    copySelected: "전체 선택했어요. 복사해서 사용하세요.",
+    copySelected: (keys: string) => `전체 선택했어요. ${keys}로 복사하세요.`,
     settings: "설정",
     general: "일반",
     account: "계정",

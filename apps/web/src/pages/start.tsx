@@ -1,5 +1,5 @@
 import { REFERENCE_REPOSITORY_ADDRESS } from "@skillcdn/core";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { track } from "../analytics.js";
 import { PlanetShapes } from "../components/agents-planet.js";
 import { BrandSymbol } from "../components/brand.js";
@@ -94,12 +94,16 @@ function Move(props: {
  */
 function Say(props: { readonly words: string; readonly step: StartStep }) {
   const { t } = useI18n();
+  const shown = useRef<HTMLQuoteElement>(null);
   return (
     <figure className={styles.say}>
-      <blockquote className={styles.bubble}>{props.words}</blockquote>
+      <blockquote ref={shown} className={styles.bubble}>
+        {props.words}
+      </blockquote>
       <figcaption>
         <CopyButton
           text={props.words}
+          target={shown}
           label={t.start.copySentence}
           variant="secondary"
           onCopied={() => track("start_copy", { step: props.step, what: "sentence" })}

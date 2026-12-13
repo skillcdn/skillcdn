@@ -435,6 +435,12 @@
   overflow-wrap: anywhere;
 }
 
+/* The words of the message, which a person copies with the keys where nothing else copies. */
+.messageWords {
+  display: grid;
+  gap: var(--space-3);
+}
+
 .messageCommands {
   display: grid;
   gap: var(--space-1);

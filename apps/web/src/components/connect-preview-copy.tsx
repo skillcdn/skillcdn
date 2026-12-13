@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { useI18n } from "../i18n/index.js";
 import { TypedText } from "./connect-animation.js";
 import styles from "./connect-preview.module.css";
+import { copyKeys, copyText } from "./copy.js";
 
 /** Keep selected text stable even while the surrounding illustration repeats. */
 export function PreviewCopy({
@@ -18,6 +19,9 @@ export function PreviewCopy({
   const code = useRef<HTMLElement>(null);
   const [revealed, setRevealed] = useState(false);
   const [status, setStatus] = useState<"idle" | "selected" | "copied">("idle");
+  // The keys that copy the selection here, learned at the click: nothing of the machine is read
+  // while rendering.
+  const [keys, setKeys] = useState("Ctrl+C");
   useEffect(() => {
     if (!revealed) return;
     const resume = () => {
@@ -59,12 +63,10 @@ export function PreviewCopy({
       selection?.removeAllRanges();
       selection?.addRange(range);
     }
+    setKeys(copyKeys());
     setStatus("selected");
-    // Selection remains usable for manual copy if clipboard access is unavailable.
-    navigator.clipboard?.writeText(text).then(
-      () => setStatus("copied"),
-      () => setStatus("selected"),
-    );
+    // The selection stays for a copy with the keys where nothing copied it.
+    void copyText(text).then((copied) => setStatus(copied ? "copied" : "selected"));
   };
 
   return (
@@ -89,7 +91,7 @@ export function PreviewCopy({
           {status === "copied"
             ? t.common.copied
             : status === "selected"
-              ? t.connect.preview.copySelected
+              ? t.connect.preview.copySelected(keys)
               : t.connect.preview.copyHint}
         </span>
       </span>

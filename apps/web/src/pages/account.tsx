@@ -21,6 +21,7 @@ import {
   type ReactNode,
   useEffect,
   useId,
+  useRef,
   useState,
 } from "react";
 import { track } from "../analytics.js";
@@ -799,16 +800,19 @@ function ConnectMessage({
   readonly copyLabel: string;
 }) {
   const [sentence, ...commands] = message.split("\n");
+  const shown = useRef<HTMLDivElement>(null);
   return (
     <div className={styles.message}>
-      <p>{sentence}</p>
-      <p className={styles.messageCommands}>
-        {commands.map((line) => (
-          <code key={line}>{line}</code>
-        ))}
-      </p>
+      <div ref={shown} className={styles.messageWords}>
+        <p>{sentence}</p>
+        <p className={styles.messageCommands}>
+          {commands.map((line) => (
+            <code key={line}>{line}</code>
+          ))}
+        </p>
+      </div>
       <div>
-        <CopyButton text={message} label={copyLabel} variant="secondary" size="md" />
+        <CopyButton text={message} target={shown} label={copyLabel} variant="secondary" size="md" />
       </div>
     </div>
   );
