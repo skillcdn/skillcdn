@@ -562,7 +562,7 @@ describe("the other pages of a deployment without a landing or a git host", () =
     expect(messagesFor("ko").errors.packNotFound.title).toContain("팩");
   });
 
-  it("leads the connect guide with the apps that run on the person's own machine", () => {
+  it("lists the clients of the connect guide in one order, with a git host or without", () => {
     const mount: RestMount = {
       address: PEOPLE.address,
       repository: PEOPLE.repository,
@@ -596,12 +596,11 @@ describe("the other pages of a deployment without a landing or a git host", () =
       [t.connect.clients.cursor.label, t.connect.clients.chatgpt.label].map((label) =>
         html.indexOf(`>${label}<`),
       );
-    const [cursor = -1, chatgpt = -1] = order(guide(BARE));
-    expect(cursor).toBeGreaterThan(-1);
-    expect(cursor).toBeLessThan(chatgpt);
-    const [usualCursor = -1, usualChatgpt = -1] = order(guide({ packs: "public" }));
-    expect(usualChatgpt).toBeGreaterThan(-1);
-    expect(usualChatgpt).toBeLessThan(usualCursor);
+    for (const features of [BARE, { packs: "public" as const }]) {
+      const [cursor = -1, chatgpt = -1] = order(guide(features));
+      expect(chatgpt).toBeGreaterThan(-1);
+      expect(chatgpt).toBeLessThan(cursor);
+    }
   });
 
   it("says in llms.txt and on the site's card what the deployment is, not what a landing promises", () => {

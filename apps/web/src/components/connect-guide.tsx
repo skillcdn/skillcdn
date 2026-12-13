@@ -8,7 +8,6 @@ import {
 } from "@skillcdn/core";
 import { useState } from "react";
 import { track } from "../analytics.js";
-import { useFeatures } from "../features.js";
 import { useI18n } from "../i18n/index.js";
 import { Link } from "../navigation.js";
 import { accountHref, docsHref, tokensHref } from "../router.js";
@@ -20,7 +19,6 @@ import {
   type ConnectClient,
   clientConfiguration,
   clientSignInCommand,
-  connectClientsFor,
   isTerminalClient,
   vscodeAddCommand,
 } from "./connect-clients.js";
@@ -317,9 +315,8 @@ export function ConnectGuide({
   readonly mount: RestMount | undefined;
 }) {
   const { t } = useI18n();
-  const clients = connectClientsFor(useFeatures().gitHost);
   // The client the visitor is looking at, for what the first message is copied for.
-  const [chosen, setChosen] = useState<ConnectClient>(clients[0] ?? CONNECT_CLIENTS[0]);
+  const [chosen, setChosen] = useState<ConnectClient>(CONNECT_CLIENTS[0]);
   const url = `${origin}${formatAddress(address)}`;
   const manifest = mount?.index.status === "ready" ? mount.index.manifest : undefined;
   const name = serverNameOf(address, manifest?.name);
@@ -340,7 +337,7 @@ export function ConnectGuide({
   // The message names the server as the steps told the visitor to name it, so that an agent with
   // other servers and skills connected is asked about this one and not about everything it has.
   const message = t.connect.firstMessage.text(name);
-  const tabs = clients.map((client) => ({
+  const tabs = CONNECT_CLIENTS.map((client) => ({
     id: client,
     label: t.connect.clients[client].label,
     icon: <ClientIcon client={client} />,
