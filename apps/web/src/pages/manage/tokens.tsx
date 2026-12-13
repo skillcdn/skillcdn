@@ -5,6 +5,7 @@ import {
 } from "@skillcdn/core";
 import { type FormEvent, useId, useReducer, useState } from "react";
 import { type ApiError, manageApi } from "../../api/client.js";
+import { AddServerMessage } from "../../components/add-server-message.js";
 import { CodeBlock } from "../../components/code-block.js";
 import { tokenSetup } from "../../components/connect-clients.js";
 import { Badge, Button, EmptyState, Skeleton } from "../../components/ui.js";
@@ -349,9 +350,10 @@ function MakeToken(props: {
             event.currentTarget.closest("dialog")?.close();
           }}
         >
-          {lines !== undefined && (
+          {lines !== undefined && made !== undefined && (
             <>
               <h4 className={styles.legend}>{k.made.give}</h4>
+              <AddServerMessage origin={origin} address={made.address} token={secret.secret} />
               {lines.publish !== undefined && (
                 <>
                   <CodeBlock code={lines.publish} label={k.made.publish} copy />

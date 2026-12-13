@@ -42,6 +42,13 @@ export const connectKo: typeof connectEn = {
     copy: "이 메시지 복사하기",
     link: "가이드에서 자세히 보기",
   },
+  addServer: {
+    lead: "MCP 서버를 직접 추가할 수 있는 에이전트에게는 이렇게 말하세요:",
+    text: (url: string, token: string) =>
+      `MCP 서버를 추가해 줘. 주소: ${url}, 요청마다 헤더 "Authorization: Bearer ${token}"을 보내야 해. 추가한 뒤 이 서버에 어떤 스킬과 문서가 있는지 알려 줘.`,
+    copy: "이 메시지 복사하기",
+    anyPack: "주소의 <name>을 읽을 팩의 이름으로 바꿔서 보내세요.",
+  },
   privatePack: {
     title: "비공개 팩이에요",
     body: "AI 앱은 이 팩을 위해 만든 토큰으로 읽어요. 앱에 토큰을 Bearer 토큰으로 넣어 주세요. 이 팩의 권한을 받았다면 내 계정 페이지에서 토큰을 만들 수 있어요.",

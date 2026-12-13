@@ -403,7 +403,14 @@ describe("the account of an installation's own", () => {
       expect(empty).not.toContain(k.form.publish);
       expect(empty).toContain(k.form.title);
       expect(empty).toContain(k.none.title);
-      expect(empty).not.toContain(t.account.tokens.connect.title);
+      // What to tell an agent comes first, as the console says it, then the commands by hand.
+      expect(empty).toContain(k.connect.body);
+      expect(empty).toContain(k.connect.rest);
+      expect(empty).toContain(
+        "npm install -g @skillcdn/cli skillcdn login --url https://skills.example local/atlas",
+      );
+      expect(empty).toContain(k.connect.byHand);
+      expect(empty).not.toContain(t.account.tokens.lead);
 
       const reader = {
         ...TOKEN,

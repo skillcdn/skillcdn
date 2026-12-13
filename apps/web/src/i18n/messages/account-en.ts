@@ -373,10 +373,17 @@ export const accountEn = {
       every: "Every pack",
       grantRead: "to read",
       grantPublish: "to read and publish",
+      /** The way that needs no token made here, said as the console says it: what to tell an agent. */
       connect: {
-        title: "Let the skillcdn command connect by itself",
-        body: "The skillcdn command needs no token from this page. Run this line, open the page it shows, check that it shows the same code, and approve:",
-        publish: "To publish as well, add --publish:",
+        title: "Let your agent connect by itself",
+        body: "Tell your agent, in its own chat:",
+        quote: (origin: string, reach: string) =>
+          `Run these two commands, and do what the second says:\nnpm install -g @skillcdn/cli\nskillcdn login --url ${origin} ${reach}`,
+        publish: "To let it publish as well, tell it:",
+        copy: "Copy this message",
+        rest: "An agent that can run commands does the rest: it shows you an address on this site and a code. Open the address, check that it shows the same code, and approve.",
+        byHand: "By hand, where no agent runs the command for you:",
+        byHandPublish: "To publish as well, add --publish to the second line.",
       },
       form: {
         title: "Make a token",

@@ -29,6 +29,7 @@ import { ApiError, api } from "../api/client.js";
 import { resourceKeys } from "../api/keys.js";
 import { useResource } from "../api/use-resource.js";
 import { useSession } from "../auth/session.js";
+import { AddServerMessage } from "../components/add-server-message.js";
 import { placeText, samePlace } from "../components/client-place.js";
 import { CodeBlock, CopyButton } from "../components/code-block.js";
 import { tokenSetup } from "../components/connect-clients.js";
@@ -946,6 +947,7 @@ function LocalTokens({ user, origin }: SectionProps) {
           </Callout>
           <CodeBlock code={made.token} label={k.made.token} copy />
           <h3 className={styles.subheading}>{k.made.give}</h3>
+          <AddServerMessage origin={origin} address={made.item.address} token={made.token} />
           <p className={styles.rowText}>{k.made.giveBody}</p>
           <CodeBlock
             code={`skillcdn login --url ${origin} ${made.item.address.replace(/^\//, "")} --token-stdin`}
@@ -967,19 +969,30 @@ function LocalTokens({ user, origin }: SectionProps) {
           </EmptyState>
         ) : (
           <>
+            {/* As the console says it: what to tell an agent, which runs the command itself. */}
             <div className={styles.tokenForm}>
               <h3 className={styles.subheading}>{k.connect.title}</h3>
               <p className={styles.rowText}>{k.connect.body}</p>
-              <CodeBlock code={`skillcdn login --url ${origin} ${connecting}`} copy />
+              <ConnectMessage
+                message={k.connect.quote(origin, connecting)}
+                copyLabel={k.connect.copy}
+              />
               {publishable && (
                 <>
                   <p className={styles.rowText}>{k.connect.publish}</p>
-                  <CodeBlock
-                    code={`skillcdn login --url ${origin} ${connectingToPublish} --publish`}
-                    copy
+                  <ConnectMessage
+                    message={k.connect.quote(origin, `${connectingToPublish} --publish`)}
+                    copyLabel={k.connect.copy}
                   />
                 </>
               )}
+              <p className={styles.rowText}>{k.connect.rest}</p>
+              <p className={styles.rowText}>{k.connect.byHand}</p>
+              <CodeBlock
+                code={`npm install -g @skillcdn/cli\nskillcdn login --url ${origin} ${connecting}`}
+                copy
+              />
+              {publishable && <p className={styles.hint}>{k.connect.byHandPublish}</p>}
             </div>
             <form className={styles.tokenForm} onSubmit={make}>
               <h3 className={styles.subheading}>{k.form.title}</h3>

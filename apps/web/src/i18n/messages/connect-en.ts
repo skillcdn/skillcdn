@@ -57,6 +57,19 @@ export const connectEn = {
     link: "How it works, in the guide",
   },
   /**
+   * Right after a pack token is made, on the account page and the administrators' Tokens page:
+   * the sentence for an agent that adds an MCP server by itself, with the address and the
+   * header. Its one place in each language, so that the wording changes with one edit.
+   */
+  addServer: {
+    lead: "Tell an agent that can add an MCP server itself:",
+    text: (url: string, token: string) =>
+      `Add the MCP server at ${url}, sending the header "Authorization: Bearer ${token}" with every request. Then tell me what skills and documents it offers.`,
+    copy: "Copy this message",
+    /** Where the token reaches more than one pack, and so no one server is named. */
+    anyPack: "Put the name of the pack it is to read in place of <name> in the address.",
+  },
+  /**
    * On the page of a private repository: the app has to sign in, once, before it can read it.
    * One sentence per app says how that app starts it; the steps that differ are given whole.
    */
