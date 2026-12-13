@@ -33,16 +33,20 @@ import ui from "./ui.module.css";
 /**
  * A name an MCP client can show for the server: the name the repository gives itself in its
  * manifest, else the mounted directory, else the repository; as a slug, since clients use it as
- * a key.
+ * a key. A name with no letter of a slug in it, such as one written in Hangul, gives way to the
+ * address, so that two packs with such names are not added under one key.
  */
 export function serverNameOf(address: Address, manifestName?: string | null): string {
   const last = address.path.split("/").at(-1);
-  const base = manifestName ?? (last === undefined || last === "" ? address.repo : last);
-  const name = base
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return name.length === 0 ? "skills" : name;
+  const where = last === undefined || last === "" ? address.repo : last;
+  for (const base of [manifestName, where]) {
+    const name = (base ?? "")
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    if (name.length > 0) return name;
+  }
+  return "skills";
 }
 
 /** How much of a description an app's form is given: a sentence or two, as such a field holds. */

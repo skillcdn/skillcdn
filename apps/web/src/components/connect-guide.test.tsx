@@ -298,6 +298,17 @@ describe("connection onboarding", () => {
     expect(serverNameOf(address, String.fromCodePoint(0xd300))).toBe("skills");
   });
 
+  it("names a server after its address when its manifest's name has nothing of a slug", () => {
+    const hangul = String.fromCodePoint(0xbcf4, 0xc548);
+    const local = parseAddress("/local/handbook/security");
+    const folder = parseAddress("/gh/acme/skills/docs/guides");
+    if (!local.ok || !folder.ok) throw new Error("the addresses parse");
+    expect(serverNameOf(local.value, hangul)).toBe("security");
+    expect(serverNameOf(folder.value, hangul)).toBe("guides");
+    expect(serverNameOf(local.value, "Team Skills")).toBe("team-skills");
+    expect(serverNameOf(local.value)).toBe("security");
+  });
+
   it("shows installation then enabled tools in Cursor, with no unexpected manual editor", () => {
     const install = renderToStaticMarkup(
       <ConnectPreview
