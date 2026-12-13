@@ -1104,7 +1104,10 @@ describe("an index rebuilt under newer reading rules", () => {
     await cached.close();
     // A request starts its mount's indexing without waiting for it: a start that is still on
     // its way when the row goes back below would claim it before the process this test plays.
+    // Waiting for what has started is not enough, since a request may not have reached its start
+    // yet (CI saw the claim below fail so): this process stops claiming, and reads on.
     await h.snapshots.idle();
+    await h.snapshots.close();
 
     // A process with newer rules sends the snapshot back and rebuilds it under the same id.
     const { database } = testDatabase;
