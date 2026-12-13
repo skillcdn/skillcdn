@@ -234,6 +234,15 @@ export function loginAt(
   );
 }
 
+/** The login kept at a deployment for exactly this repository, or none: the one a new login replaces. */
+export function keptAt(
+  credentials: Credentials,
+  url: string,
+  repository: string | undefined,
+): Login | undefined {
+  return credentials.logins.find((kept) => samePlace(kept, { url, repository }));
+}
+
 /** With a login kept, in place of the one at the same deployment for the same repository. */
 export function withLogin(credentials: Credentials, login: Login): Credentials {
   return {

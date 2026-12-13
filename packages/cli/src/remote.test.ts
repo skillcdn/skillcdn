@@ -537,6 +537,7 @@ describe("a pack at a deployment", () => {
     );
     expect(connected.out).toContain('"Claude Code on a laptop" until 2027-01-16');
     expect(connected.out).not.toContain("scdn_");
+    expect(connected.out).not.toContain("replaced");
     expect(claims).toBe(3);
 
     // Kept for the repository: presented there, and nowhere else at the deployment.
@@ -571,6 +572,21 @@ describe("a pack at a deployment", () => {
       { store, directory },
     );
     expect(again.code).toBe(0);
+    // It replaces the token kept for the same repository, which lives on at the deployment.
+    expect(again.out).toContain(
+      "the person ends it on their account page. The token kept before, since 2026-10-18, is replaced here; disconnect it on the account page.\n",
+    );
+    expect((await run(["logins"], deployment, { store })).out.split("\n")).toHaveLength(2);
+    // And so does a token made by hand, kept for the same place.
+    const byHand = await run(
+      ["login", "--url", "https://skillcdn.example", "gh/acme/skills", "--token-stdin"],
+      deployment,
+      { store, stdin: `scdn_repo_${"h".repeat(24)}\n` },
+    );
+    expect(byHand.out).toContain(
+      "Reads there present it. The token kept before, since 2026-10-18, is replaced here; disconnect it on the account page.\n",
+    );
+    expect(byHand.out).not.toContain("hhhh");
 
     // Declined, or not approved in time: the command says so and keeps nothing.
     approved = false;

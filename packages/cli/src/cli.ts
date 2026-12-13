@@ -75,6 +75,8 @@ import {
   type CredentialStore,
   createMemoryStore,
   EMPTY_CREDENTIALS,
+  keptAt,
+  type Login,
   localReachIn,
   loginAt,
   originOf,
@@ -1786,9 +1788,13 @@ async function loginCommand(args: readonly string[], io: CliIo): Promise<number>
   }
   const store = io.store ?? createMemoryStore();
   const now = (): Date => io.now?.() ?? new Date();
-  const keep = async (token: string): Promise<string> => {
+  /** Keeps the token, and says where, and which token kept for the same place it replaces. */
+  const keep = async (
+    token: string,
+  ): Promise<{ readonly path: string; readonly replaced: Login | undefined }> => {
     const credentials = (await store.load()) ?? EMPTY_CREDENTIALS;
-    return store.save(
+    const replaced = keptAt(credentials, url, repository);
+    const path = await store.save(
       withLogin(credentials, {
         url,
         repository,
@@ -1797,7 +1803,14 @@ async function loginCommand(args: readonly string[], io: CliIo): Promise<number>
         since: now().toISOString(),
       }),
     );
+    return { path, replaced };
   };
+  // The token replaced here stays alive at the deployment, where no token ends itself: as
+  // `logout` does, the command says where it is ended.
+  const replacedLine = (replaced: Login | undefined): string =>
+    replaced === undefined
+      ? ""
+      : ` The token kept before${replaced.since === undefined ? "" : `, since ${replaced.since.slice(0, 10)},`} is replaced here; disconnect it on the account page.`;
 
   if (parsed.values["token-stdin"] === true) {
     if (io.readStdin === undefined) {
@@ -1807,9 +1820,9 @@ async function loginCommand(args: readonly string[], io: CliIo): Promise<number>
     if (token.length === 0 || token.length > 1024 || /\s/.test(token)) {
       throw new Misuse("A token is one line of up to 1024 characters, with no whitespace.");
     }
-    const path = await keep(token);
+    const { path, replaced } = await keep(token);
     io.stdout(
-      `A token is kept for ${repository ?? "every repository"} at ${url}, in ${path}. Reads there present it.\n`,
+      `A token is kept for ${repository ?? "every repository"} at ${url}, in ${path}. Reads there present it.${replacedLine(replaced)}\n`,
     );
     return 0;
   }
@@ -1873,9 +1886,9 @@ async function loginCommand(args: readonly string[], io: CliIo): Promise<number>
     if (claimed.status === "pending") {
       continue;
     }
-    const path = await keep(claimed.token);
+    const { path, replaced } = await keep(claimed.token);
     io.stdout(
-      `Connected: a token for ${repository} at ${url} is kept in ${path}, listed on the account page as ${JSON.stringify(claimed.item.label)} ${claimed.item.expiresAt === null ? "with no end" : `until ${claimed.item.expiresAt.slice(0, 10)}`}. ${publish ? "Publishing and reads" : "Reads"} of ${repository} there present it; the person ends it on their account page.\n`,
+      `Connected: a token for ${repository} at ${url} is kept in ${path}, listed on the account page as ${JSON.stringify(claimed.item.label)} ${claimed.item.expiresAt === null ? "with no end" : `until ${claimed.item.expiresAt.slice(0, 10)}`}. ${publish ? "Publishing and reads" : "Reads"} of ${repository} there present it; the person ends it on their account page.${replacedLine(replaced)}\n`,
     );
     return 0;
   }
