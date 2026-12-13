@@ -1,16 +1,24 @@
 import { shellLine } from "@skillcdn/core/address";
+import { shownAtTerminal } from "./terminal.js";
 
 // `@skillcdn/cli/line` (ADR-0142): the line an agent is given to run and what stands in its
 // place where it has none, for a program that starts often and prints such a line without
-// reading a pack. It loads the address scheme of `@skillcdn/core` and nothing else: not the
-// reads, not zod, not yaml. Every name here is also exported by the main entry point, as the
-// same value.
+// reading a pack, and what such a program writes as a terminal is to show it (ADR-0184). It
+// loads the address scheme of `@skillcdn/core` and nothing else: not the reads, not zod, not
+// yaml. Every name here is also exported by the main entry point, as the same value.
 
 // The lines a read prints for an agent to run hold words the agent gave and words the pack
 // names: a pack, a path, the words of a search, a cursor. They are spelled by `shellLine` of
 // `@skillcdn/core`, which the pages spell their lines with too (ADR-0135, ADR-0152).
 
 export { shellLine };
+
+// What a program writes at a terminal holds text that is not its own, a pack's above all: the
+// command writes it through `shownAtTerminal` where the output is a terminal and as it is
+// through a pipe (ADR-0150), and a program with commands of its own does the same with the
+// same function.
+
+export { shownAtTerminal };
 
 /**
  * @deprecated A line is made by {@link shellLine}, which says when a word has no spelling that

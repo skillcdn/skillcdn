@@ -584,6 +584,7 @@ describe("the reads of a pack as a library", () => {
         "readOnWithoutLine",
         "shellLine",
         "shellWord",
+        "shownAtTerminal",
       ]);
       for (const [name, value] of Object.entries(line)) {
         expect(main[name], name).toBe(value);

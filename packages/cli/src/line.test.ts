@@ -17,12 +17,26 @@ describe("@skillcdn/cli/line", () => {
     expect(entry.shellLine(["it's $HOME"])).toBeUndefined();
   });
 
-  it("imports the address scheme of core alone", async () => {
-    const source = await readFile(new URL("./line.ts", import.meta.url), "utf8");
-    const imported = [...source.matchAll(/^import\s[^;]*?from\s+"([^"]+)";/gms)].map(
-      (match) => match[1],
+  it("imports the address scheme of core alone, and the terminal's rule, which imports nothing", async () => {
+    const importsOf = async (file: string) => {
+      const source = await readFile(new URL(file, import.meta.url), "utf8");
+      return [...source.matchAll(/^(?:import|export)\s[^;]*?from\s+"([^"]+)";/gms)].map(
+        (match) => match[1],
+      );
+    };
+    expect(await importsOf("./line.ts")).toEqual(["@skillcdn/core/address", "./terminal.js"]);
+    expect(await importsOf("./terminal.ts")).toEqual([]);
+  });
+
+  it("shows a pack's text as a terminal is to show it, as the command does (ADR-0184)", async () => {
+    const { shownAtTerminal } = await import("./line.js");
+    const ESC = String.fromCodePoint(0x1b);
+    const PLACEHOLDER = String.fromCodePoint(0xfffd);
+    expect(shownAtTerminal(`title${ESC}]0;owned${ESC}\\ ends\r\nnext\tline\n`)).toBe(
+      `title${PLACEHOLDER}]0;owned${PLACEHOLDER}\\ ends\r\nnext\tline\n`,
     );
-    expect(imported).toEqual(["@skillcdn/core/address"]);
+    const plain = "nothing to show otherwise\n";
+    expect(shownAtTerminal(plain)).toBe(plain);
   });
 
   it("would notice a module that loads the whole of core", async () => {
