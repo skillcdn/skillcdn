@@ -14,6 +14,9 @@
 #                  workflow of the product's repository, with gh where it is signed in, else
 #                  with cosign; offline, take only a bundle that was made with --verify
 #   --url ORIGIN   the origin people and agents use, such as https://skills.example.com
+#   --allow-host NAME
+#                  another name people and agents reach it by, as many times as there are,
+#                  added to ALLOWED_HOSTS; with a git host, naming one keeps it to its names too
 #   --port PORT    the port of this host the server answers on (11188 unless said)
 #   --packs DIR    serve the packs of this directory at /local/<owner>/<name>
 #   --private      serve those packs only to a request that presents a token made for the pack
@@ -22,6 +25,11 @@
 #                  writes the directory of --packs, which the user of the image has to be
 #                  allowed to write; with no directory named, a volume of the installation
 #                  holds the packs
+#   --no-git-host  read repositories from no git host (GIT_HOSTS=none): the packs of --packs, of
+#                  --publish or of the bundle are all it serves, and it answers only under
+#                  localhost, an IP address, the host of --url and the --allow-host names, this
+#                  host's own name unless one is given. It stays on at later runs: to undo it,
+#                  take compose.no-git-host.yaml out of COMPOSE_FILE in .env and run this again
 #   --meaning     the search by meaning: the embedding server beside the bundle
 #   --rerank       the reranker as well; implies --meaning
 #   --gpu          both on an NVIDIA GPU; implies --rerank
@@ -59,6 +67,8 @@ port=""
 packs=""
 private=false
 publish=false
+no_git_host=false
+allow=()
 meaning=false
 rerank=false
 gpu=false
@@ -82,6 +92,8 @@ while [ $# -gt 0 ]; do
     --packs) [ $# -ge 2 ] || fail "--packs takes a directory"; packs=$2; shift 2 ;;
     --private) private=true; shift ;;
     --publish) publish=true; shift ;;
+    --no-git-host) no_git_host=true; shift ;;
+    --allow-host) [ $# -ge 2 ] || fail "--allow-host takes a host name"; allow+=("$2"); shift 2 ;;
     --meaning) meaning=true; shift ;;
     --rerank) meaning=true; rerank=true; shift ;;
     --gpu) meaning=true; rerank=true; gpu=true; shift ;;
@@ -89,7 +101,7 @@ while [ $# -gt 0 ]; do
     --with) [ $# -ge 2 ] || fail "--with takes a compose file"; with+=("$2"); shift 2 ;;
     --admin) [ $# -ge 2 ] || fail "--admin takes an email"; admin=$2; shift 2 ;;
     --no-start) start=false; shift ;;
-    -h | --help) sed -n '2,41p' "$0" | sed 's/^# {0,1}//'; exit 0 ;;
+    -h | --help) sed -n '2,49p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) fail "unknown option: $1 (see --help)" ;;
   esac
 done
@@ -109,6 +121,29 @@ case "$admin" in
   *@*) [ ${#admin} -le 254 ] || fail "--admin takes an email of 254 characters at most" ;;
   *) fail "--admin takes an email, such as dana@example.com" ;;
 esac
+
+# A host name as the server takes one in ALLOWED_HOSTS (ADR-0177): labels of letters, digits and
+# hyphens with dots between, compared in lower case. One whose last label is a number is an IP
+# address, or reads as one, and an IP address is answered as it is.
+lower() {
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
+}
+host_name='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$'
+is_host_name() {
+  [ ${#1} -le 253 ] && [[ $1 =~ $host_name ]]
+}
+is_address() {
+  [[ ${1##*.} =~ ^[0-9]+$ ]]
+}
+# The names given, separated by spaces, which no name holds.
+given_names=""
+for name in ${allow[@]+"${allow[@]}"}; do
+  name=$(lower "$name")
+  is_host_name "$name" || fail "--allow-host takes a host name people reach the installation by, as packs.example: letters, digits, hyphens and dots, with no scheme and no port"
+  ! is_address "$name" || fail "--allow-host takes a name, and $name is an IP address, or reads as one: the installation answers under an IP address as it is"
+  given_names="$given_names $name"
+done
+
 if $build && [ -n "$image" ]; then
   fail "--build and --image name two different images"
 fi
@@ -160,6 +195,25 @@ if [ -n "$admin" ]; then
   if [ -f "$env_file" ] && grep -q '^GITHUB_APP_[A-Z_]*=.' "$env_file"; then
     fail "people of this installation sign in at a git host (GITHUB_APP_* in $env_file); --admin is for one that keeps accounts of its own, and the two do not go together"
   fi
+fi
+
+# An installation without a git host (ADR-0168), set up so by this run or by one before: the
+# packs of a directory are all it serves, and its server does not start without one. A run that
+# names none, where neither the settings nor the bundle hold one, is refused before anything is
+# pulled or written.
+no_git_host_asked=$no_git_host
+case ":$(setting COMPOSE_FILE):" in *:compose.no-git-host.yaml:*) no_git_host=true ;; esac
+if $no_git_host && [ -z "$packs" ] && ! $publish && [ -z "$(setting PACKS_PATH)" ] &&
+  ! { [ -f "$here/VERSION" ] && [ -d "$here/packs" ]; }; then
+  case ":$(setting COMPOSE_FILE):" in
+    *:compose.publish.yaml:*) ;;
+    *) fail "an installation without a git host (--no-git-host) serves the packs of a directory alone: name one with --packs, or take published packs with --publish" ;;
+  esac
+fi
+# Offline, a git host inside the network the settings name (GITHUB_API_URL) is reached, and any
+# other is not: an address of a repository waits for it before it fails.
+if $offline && ! $no_git_host && [ -z "$(setting GITHUB_API_URL)" ]; then
+  echo "offline, the installation still has a git host unless --no-git-host says it has none, and every address of a repository fails slowly" >&2
 fi
 
 # The digest of what a `docker pull` fetched, read from what the pull printed: the digest of
@@ -314,6 +368,56 @@ if [ -n "$admin" ]; then
   [ -n "$(setting ADMIN_TOKEN)" ] || set_setting ADMIN_TOKEN "$(secret)"
 fi
 
+# This host's own names, separated by commas: the one `hostname` gives, and the fully qualified
+# one /etc/hosts gives beside it, where that differs. No name server is asked, which a closed
+# network may not have. Never localhost or an IP address, which are answered as they are, and
+# nothing the server would refuse.
+own_names() {
+  local short full="" line name found candidate
+  short=$(lower "$(hostname 2>/dev/null || printf '%s' "${HOSTNAME:-}")")
+  is_host_name "$short" && ! is_address "$short" && [ "$short" != localhost ] || return 0
+  if [ -r /etc/hosts ]; then
+    set -f
+    while IFS= read -r line; do
+      # shellcheck disable=SC2046 # the address and the names of the line, split where it splits them
+      set -- $(lower "${line%%#*}")
+      [ $# -gt 1 ] || continue
+      shift
+      found=false
+      candidate=""
+      for name in "$@"; do
+        case "$name" in
+          "$short") found=true ;;
+          "$short".*) [ -n "$candidate" ] || candidate=$name ;;
+        esac
+      done
+      if $found && [ -n "$candidate" ]; then
+        full=$candidate
+        break
+      fi
+    done </etc/hosts
+    set +f
+  fi
+  printf '%s' "$short"
+  if [ -n "$full" ] && is_host_name "$full"; then
+    printf ',%s' "$full"
+  fi
+}
+# The names it answers under beside localhost, an IP address and the host of PUBLIC_URL
+# (ADR-0177): those given are added to the ones the settings hold. Set up here without a git
+# host, with neither a name nor an origin, it answers under this host's own names.
+named_here=""
+if [ -n "$given_names" ]; then
+  hosts=$(setting ALLOWED_HOSTS)
+  for name in $given_names; do
+    case ",$hosts," in *",$name,"*) ;; *) hosts=${hosts:+$hosts,}$name ;; esac
+  done
+  set_setting ALLOWED_HOSTS "$hosts"
+elif $no_git_host_asked && [ -z "$(setting PUBLIC_URL)" ] && [ -z "$(setting ALLOWED_HOSTS)" ]; then
+  named_here=$(own_names)
+  [ -z "$named_here" ] || set_setting ALLOWED_HOSTS "$named_here"
+fi
+
 files=compose.yaml
 if [ -n "$packs" ]; then
   [ -d "$packs" ] || fail "--packs names no directory: $packs"
@@ -367,6 +471,11 @@ if $publish; then
   # The tokens that publish are made through the admin API, and the server asks for its token.
   [ -n "$(setting ADMIN_TOKEN)" ] || set_setting ADMIN_TOKEN "$(secret)"
 fi
+# Without a git host, GIT_HOSTS=none goes to the two roles the packs overlay gives the directory
+# it needs. A line of the settings would reach migrate as well, which has none, and stop it.
+if $no_git_host; then
+  files=$files:compose.no-git-host.yaml
+fi
 if $private; then
   [ -n "$served" ] || $volume || fail "--private is about the packs of a directory: name one with --packs, or take published packs with --publish"
   set_setting PACKS_ACCESS token
@@ -403,7 +512,7 @@ IFS=:
 for file in $own; do
   case ":$files:" in *":$file:"*) continue ;; esac
   case "$file" in
-    "" | compose.yaml | compose.packs.yaml | compose.publish.yaml | compose.meaning.yaml | compose.rerank.yaml | compose.gpu.yaml) continue ;;
+    "" | compose.yaml | compose.packs.yaml | compose.publish.yaml | compose.no-git-host.yaml | compose.meaning.yaml | compose.rerank.yaml | compose.gpu.yaml) continue ;;
     */* | *:*) IFS=$old_ifs; fail "an overlay is a compose file beside this script, by its name: $file" ;;
   esac
   [ -f "$here/$file" ] || { IFS=$old_ifs; fail "there is no $file beside this script"; }
@@ -417,6 +526,9 @@ set_setting COMPOSE_FILE "$files"
 
 if ! $start; then
   echo "settings written; bring the bundle up with: (cd $here && docker compose up -d)"
+  if [ -n "$named_here" ]; then
+    echo "it answers under localhost, an IP address and this host's own names, $named_here, written to ALLOWED_HOSTS; run this again with --allow-host NAME to add one"
+  fi
   if $publish && ! $volume; then
     echo "published packs are written into $served by the user of the image, which has to be allowed to write it"
   fi
@@ -475,9 +587,38 @@ for _ in $(seq 1 60); do
 done
 $ready || fail "the server did not become ready; see: (cd $here && docker compose logs migrate api)"
 
+# An installation that keeps to its names (ADR-0177), one without a git host or one given names,
+# is reached under those alone: the host of PUBLIC_URL and the names of ALLOWED_HOSTS, beside an
+# IP address of this host.
+hosts=$(setting ALLOWED_HOSTS)
+keeps_names=false
+reach=""
+if $no_git_host || [ -n "$hosts" ]; then
+  keeps_names=true
+  reach=$(setting PUBLIC_URL)
+  old_ifs=$IFS
+  IFS=,
+  for name in $hosts; do
+    name=$(lower "${name// /}")
+    [ -z "$name" ] || reach="${reach:+$reach, }http://$name:$listening"
+  done
+  IFS=$old_ifs
+fi
+
 echo
 echo "SkillCDN ${release:+$release }is running at http://$at:$listening (image $image)."
-if [ -n "$others" ]; then
+if [ -n "$others" ] && $keeps_names && [ -z "$reach" ]; then
+  echo "Other machines reach it at an IP address of this host, port $listening, wherever this host's firewall lets them in: it answers under no name until this is run again with --allow-host NAME or --url ORIGIN."
+  echo "To keep it to this host, set SKILLCDN_BIND=127.0.0.1 in $env_file and run this again."
+elif [ -n "$others" ] && $keeps_names; then
+  echo "Other machines reach it at $reach, or at an IP address of this host, wherever this host's firewall lets them in."
+  if [ -n "$named_here" ]; then
+    echo "It answers under no other name (this host's own were written to ALLOWED_HOSTS): run this again with --allow-host NAME to add one."
+  else
+    echo "It answers under no other name: run this again with --allow-host NAME to add one."
+  fi
+  echo "To keep it to this host, set SKILLCDN_BIND=127.0.0.1 in $env_file and run this again."
+elif [ -n "$others" ]; then
   echo "Other machines reach it at http://$others:$listening, wherever this host's firewall lets them in."
   echo "To keep it to this host, set SKILLCDN_BIND=127.0.0.1 in $env_file and run this again."
 else

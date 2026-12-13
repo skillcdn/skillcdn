@@ -1,0 +1,14 @@
+# An overlay on compose.yaml and compose.packs.yaml: an installation that reads repositories from
+# no git host and serves the packs of its directory alone (deploy/README.md, "An installation
+# without a git host"). GIT_HOSTS=none needs the PACKS_DIR the packs overlay gives to `api` and
+# `worker`, so it is given to those two here: a line of deploy/.env would reach `migrate` as
+# well, which has no directory, and stop it.
+#
+#   docker compose -f deploy/compose.yaml -f deploy/compose.packs.yaml -f deploy/compose.no-git-host.yaml up -d
+
+services:
+  api:
+    environment: &no-git-host
+      GIT_HOSTS: none
+  worker:
+    environment: *no-git-host
