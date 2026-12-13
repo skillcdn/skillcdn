@@ -440,6 +440,10 @@ export const ko: Messages = {
     title: "문제가 발생했습니다",
     generic: "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.",
     network: "서버에 연결하지 못했습니다. 네트워크 상태를 확인하고 다시 시도해 주세요.",
+    packNotFound: {
+      title: "팩을 찾을 수 없습니다",
+      body: "존재하지 않거나 비공개 팩입니다.",
+    },
     codes: {
       "index.indexing": {
         title: "이 커밋을 색인하는 중…",

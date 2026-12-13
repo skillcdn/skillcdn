@@ -43,6 +43,11 @@ export const accountKo: typeof accountEn = {
     privateSignedIn:
       "비공개 저장소는 SkillCDN GitHub 앱이 설치되어 있고 내 계정으로 볼 수 있을 때 열립니다.",
     privateManage: "내 저장소 보기",
+    privatePack: {
+      signedOut: "비공개 팩인가요? 로그인하면 내 계정으로 읽을 수 있는 팩을 열 수 있어요.",
+      signedIn:
+        "그런 팩이 없거나, 내 계정으로는 읽을 수 없는 팩이에요. 누가 어떤 팩을 읽을지는 관리자가 정해요.",
+    },
     failures: {
       expired: {
         title: "로그인 시간이 지났어요",

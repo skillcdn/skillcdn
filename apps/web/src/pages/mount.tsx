@@ -10,7 +10,7 @@ import { pageOfMount, track, useAnalyticsPage } from "../analytics.js";
 import { ApiError, api } from "../api/client.js";
 import { resourceKeys } from "../api/keys.js";
 import { useResource } from "../api/use-resource.js";
-import { useSession, useUser } from "../auth/session.js";
+import { type Session, useSession, useUser } from "../auth/session.js";
 import { AddressForm } from "../components/address-form.js";
 import { ConnectGuide } from "../components/connect-guide.js";
 import { ConnectStrip } from "../components/connect-strip.js";
@@ -314,51 +314,82 @@ function NewestNotice(props: { readonly mount: RestMount }) {
 }
 
 /**
- * Under a repository that was not found: it may be one the visitor has to sign in for, or one
- * the git host's app is not installed on. The server answers the same for those and for a name
- * that does not exist (docs/specs/permissions.md), so this says what to try, not what is the case.
+ * What stands under an address that was not found, for whoever looks. A repository of a git host
+ * may be one to sign in there for, or one the host's app is not installed on. A pack of the
+ * deployment's own directory may be private (ADR-0180): signing in may show it, where the
+ * installation keeps accounts, and a member reads what an administrator lets them; an
+ * administrator reads every pack, and nobody else reads one by signing in. Without a git host an
+ * address of one is nothing to anyone, and nothing is said of a host. The server answers the same
+ * for each of these and for a name that does not exist (docs/specs/permissions.md), so this says
+ * what to try, not what is the case.
  */
-function PrivateHint() {
+export function notFoundHint(
+  address: Address,
+  gitHost: boolean,
+  session: Session,
+): "host-signed-out" | "host-signed-in" | "pack-signed-out" | "pack-signed-in" | undefined {
+  if (address.host === LOCAL_HOST_KEY) {
+    if (session.status === "anonymous") {
+      return session.signsInWith === "local" ? "pack-signed-out" : undefined;
+    }
+    return session.status === "user" && session.user.role === "member"
+      ? "pack-signed-in"
+      : undefined;
+  }
+  if (!gitHost) {
+    return undefined;
+  }
+  return session.status === "anonymous"
+    ? "host-signed-out"
+    : session.status === "user"
+      ? "host-signed-in"
+      : undefined;
+}
+
+/** The hint {@link notFoundHint} chooses, with the way on it offers. */
+export function PrivateHint(props: { readonly address: Address }) {
   const { t } = useI18n();
   const { session } = useSession();
+  const features = useFeatures();
   const openSignIn = useSignInDialog();
-  if (session.status === "anonymous") {
-    return (
-      <Callout
-        action={
-          // The dialog opens over this page, which shows itself again once they are signed in.
-          <Button
-            size="sm"
-            onClick={() => {
-              track("sign_in_open", { from: "private" });
-              openSignIn();
-            }}
-          >
-            {t.auth.signIn}
-          </Button>
-        }
-      >
-        {t.auth.privateSignedOut}
-      </Callout>
-    );
+  // The dialog opens over this page, which shows itself again once they are signed in: at the
+  // git host, or as an account of the installation, as the deployment signs people in.
+  const signIn = (
+    <Button
+      size="sm"
+      onClick={() => {
+        track("sign_in_open", { from: "private" });
+        openSignIn();
+      }}
+    >
+      {t.auth.signIn}
+    </Button>
+  );
+  switch (notFoundHint(props.address, features.gitHost, session)) {
+    case "pack-signed-out":
+      return <Callout action={signIn}>{t.auth.privatePack.signedOut}</Callout>;
+    case "pack-signed-in":
+      return <Callout>{t.auth.privatePack.signedIn}</Callout>;
+    case "host-signed-out":
+      return <Callout action={signIn}>{t.auth.privateSignedOut}</Callout>;
+    case "host-signed-in":
+      return (
+        <Callout
+          action={
+            <Link
+              className={cx(ui.button, ui.secondary, ui.small)}
+              href={accountHref("repositories")}
+            >
+              {t.auth.privateManage}
+            </Link>
+          }
+        >
+          {t.auth.privateSignedIn}
+        </Callout>
+      );
+    default:
+      return null;
   }
-  if (session.status === "user") {
-    return (
-      <Callout
-        action={
-          <Link
-            className={cx(ui.button, ui.secondary, ui.small)}
-            href={accountHref("repositories")}
-          >
-            {t.auth.privateManage}
-          </Link>
-        }
-      >
-        {t.auth.privateSignedIn}
-      </Callout>
-    );
-  }
-  return null;
 }
 
 function MountBody(props: {
@@ -496,8 +527,16 @@ export function MountPage(props: MountPageProps) {
       )}
       <div className={styles.content}>
         {mount.state === "loading" && <Skeleton lines={6} label={t.common.loading} />}
-        {mount.state === "error" && <ErrorCallout error={mount.error} onRetry={mount.reload} />}
-        {mount.state === "error" && mount.error.code === "mount.repo_not_found" && <PrivateHint />}
+        {mount.state === "error" && (
+          <ErrorCallout
+            error={mount.error}
+            onRetry={mount.reload}
+            {...(address.host === LOCAL_HOST_KEY ? { about: "pack" as const } : {})}
+          />
+        )}
+        {mount.state === "error" && mount.error.code === "mount.repo_not_found" && (
+          <PrivateHint address={address} />
+        )}
         {/* An address that resolves to nothing is, most of the time, a slip of a character: the
             address stays in a field to fix, and the featured skills are a way out. */}
         {mount.state === "error" && mount.error.status === 404 && (

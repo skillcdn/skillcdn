@@ -499,6 +499,11 @@ export const en = {
     title: "Something went wrong",
     generic: "The request could not be served. Try again in a moment.",
     network: "The server could not be reached. Check your connection and try again.",
+    /** `mount.repo_not_found` at the address of a pack of the deployment's own directory. */
+    packNotFound: {
+      title: "Pack not found",
+      body: "It does not exist, or it is private.",
+    },
     codes: {
       "index.indexing": {
         title: "Indexing this commit…",

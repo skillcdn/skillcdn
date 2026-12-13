@@ -464,6 +464,30 @@ describe("the other pages of a deployment without a landing or a git host", () =
     expect(bad).not.toContain(`placeholder="${t.address.placeholder}"`);
   });
 
+  it("calls a pack of the directory that is not found a pack, one answer for missing and private", () => {
+    for (const features of [BARE, { packs: "public" as const }]) {
+      for (const language of ["en", "ko"] as const) {
+        const words = messagesFor(language);
+        const { html } = renderAddressPage(TEMPLATE, {
+          language,
+          origin: ORIGIN,
+          pathname: "/local/harbour/nothing",
+          search: language === "ko" ? "?lang=ko" : "",
+          features,
+          data: {
+            mount: {
+              error: { status: 404, code: "mount.repo_not_found", message: "Not found." },
+            },
+          },
+        });
+        expect(html).toContain(words.errors.packNotFound.title);
+        expect(html).toContain(words.errors.packNotFound.body);
+        expect(html).not.toContain(words.errors.codes["mount.repo_not_found"].title);
+      }
+    }
+    expect(messagesFor("ko").errors.packNotFound.title).toContain("팩");
+  });
+
   it("leads the connect guide with the apps that run on the person's own machine", () => {
     const mount: RestMount = {
       address: PEOPLE.address,

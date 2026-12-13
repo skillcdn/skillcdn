@@ -56,6 +56,15 @@ export const accountEn = {
     privateSignedIn:
       "A private repository opens once the SkillCDN GitHub app is installed on it and your account can see it.",
     privateManage: "See your repositories",
+    /**
+     * Under a pack of the deployment's own directory that was not found: one that signing in may
+     * show, or one the account may not read. Never which of the two, nor whether there is one.
+     */
+    privatePack: {
+      signedOut: "Is it private? Sign in to open a pack your account may read.",
+      signedIn:
+        "There is no such pack, or your account may not read it: an administrator decides what each person reads.",
+    },
     /** Why a sign-in did not complete, when it was not the person who stopped it. */
     failures: {
       expired: {
