@@ -11,16 +11,28 @@ function fakePage(options: {
   readonly secure: boolean;
   readonly clipboard?: "writes" | "refuses";
   readonly execCommand?: "copies" | "refuses" | "throws";
+  /** The button pressed is in an open modal dialog, outside which the page is inert. */
+  readonly inDialog?: boolean;
+  /** The field takes no focus, as one outside an open modal dialog does. */
+  readonly fieldInert?: boolean;
 }) {
   const written: string[] = [];
   const events: string[] = [];
   let selected = "";
   const body: Node[] = [];
+  const dialog: Node[] = [];
   const button = {
-    focus: () => events.push("button focused"),
+    focus: () => {
+      document.activeElement = button;
+      events.push("button focused");
+    },
+    closest: (selector: string) =>
+      options.inDialog === true && selector === "dialog[open]"
+        ? { append: (node: Node) => dialog.push(node) }
+        : null,
   };
   const document = {
-    activeElement: button,
+    activeElement: button as unknown,
     body: { append: (node: Node) => body.push(node) },
     createElement: (tag: string) => {
       events.push(`created ${tag}`);
@@ -29,12 +41,31 @@ function fakePage(options: {
         readOnly: false,
         tabIndex: 0,
         className: "",
+        selectionStart: 0,
+        selectionEnd: 0,
         setAttribute: () => undefined,
-        focus: () => events.push("field focused"),
-        select: () => {
-          selected = field.value;
+        focus: () => {
+          if (options.fieldInert === true) {
+            return;
+          }
+          document.activeElement = field;
+          events.push("field focused");
         },
-        setSelectionRange: () => undefined,
+        select: () => {
+          if (document.activeElement !== field) {
+            return;
+          }
+          selected = field.value;
+          field.selectionEnd = field.value.length;
+        },
+        setSelectionRange: (start: number, end: number) => {
+          if (document.activeElement !== field) {
+            return;
+          }
+          selected = field.value.slice(start, end);
+          field.selectionStart = start;
+          field.selectionEnd = end;
+        },
         remove: () => events.push("field removed"),
       };
       return field;
@@ -50,7 +81,7 @@ function fakePage(options: {
       written.push(selected);
       return true;
     },
-  } as unknown as Document;
+  };
   const page: CopyPage = {
     isSecureContext: options.secure,
     clipboard:
@@ -64,10 +95,10 @@ function fakePage(options: {
               written.push(text);
             },
           },
-    document,
+    document: document as unknown as Document,
     userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
   };
-  return { page, written, events, body };
+  return { page, written, events, body, dialog };
 }
 
 describe("copying a text", () => {
@@ -102,6 +133,32 @@ describe("copying a text", () => {
     });
     expect(await copyText(TEXT, page)).toBe(true);
     expect(written).toEqual([TEXT]);
+  });
+
+  it("copies from inside an open modal dialog, outside which nothing takes the focus", async () => {
+    const { page, written, body, dialog } = fakePage({
+      secure: false,
+      execCommand: "copies",
+      inDialog: true,
+    });
+    expect(await copyText(TEXT, page)).toBe(true);
+    expect(written).toEqual([TEXT]);
+    expect(dialog).toHaveLength(1);
+    expect(body).toEqual([]);
+  });
+
+  it("says it did not copy where the field took no focus, though the browser would say it did", async () => {
+    // A browser answers true to execCommand("copy") with nothing selected, and keeps what the
+    // clipboard held: a copy counts only from a field that holds the focus and all its text.
+    const { page, written, events } = fakePage({
+      secure: false,
+      execCommand: "copies",
+      fieldInert: true,
+    });
+    expect(await copyText(TEXT, page)).toBe(false);
+    expect(written).toEqual([]);
+    expect(events).not.toContain("execCommand copy");
+    expect(events).toContain("field removed");
   });
 
   it("says it did not copy where nothing copies, so the text is selected for the keys", async () => {

@@ -36,7 +36,13 @@ export async function copyText(text: string, page: CopyPage = browserPage()): Pr
   return copyThroughSelection(text, page.document);
 }
 
-/** The older way, which needs no secure context: select a hidden field's text and copy it. */
+/**
+ * The older way, which needs no secure context: select a hidden field's text and copy it. A
+ * browser answers true to `execCommand("copy")` even when nothing is selected, and leaves the
+ * clipboard as it was, so the copy counts only from a field that holds the focus with all its
+ * text selected; anything less is said as not copied, and the caller has the shown text copied
+ * by hand.
+ */
 function copyThroughSelection(text: string, document: Document): boolean {
   const focused = document.activeElement;
   const field = document.createElement("textarea");
@@ -45,16 +51,25 @@ function copyThroughSelection(text: string, document: Document): boolean {
   field.tabIndex = -1;
   field.setAttribute("aria-hidden", "true");
   field.className = "visually-hidden";
-  document.body.append(field);
+  // An open modal dialog makes the rest of the page inert, where a field takes no focus: the
+  // field goes into the dialog the button was pressed in.
+  (focused?.closest("dialog[open]") ?? document.body).append(field);
   field.focus({ preventScroll: true });
   field.select();
-  // A browser that does not select a read-only field's text with `select` selects it so.
-  field.setSelectionRange(0, text.length);
+  // A browser that does not select a read-only field's text with `select` selects it so. The
+  // field's own value is measured, since a field keeps a line's end as one character.
+  field.setSelectionRange(0, field.value.length);
   let copied = false;
-  try {
-    copied = document.execCommand("copy");
-  } catch {
-    copied = false;
+  if (
+    document.activeElement === field &&
+    field.selectionStart === 0 &&
+    field.selectionEnd === field.value.length
+  ) {
+    try {
+      copied = document.execCommand("copy");
+    } catch {
+      copied = false;
+    }
   }
   field.remove();
   if (focused !== null && "focus" in focused && typeof focused.focus === "function") {
