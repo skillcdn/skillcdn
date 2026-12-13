@@ -642,7 +642,8 @@ export const accountEn = {
         publish:
           "It gets a token of yours that reads these packs and publishes to them. It reaches nothing else.",
       },
-      kept: "The token is named after the command and ends in 90 days. You disconnect it sooner under Tokens for agents on your account page.",
+      nameHint:
+        "It is listed under Tokens for agents on your account page by this name, where you disconnect it; left empty, it takes the command's name.",
       notCovered: {
         title: "What it asks is not granted to you",
         body: "You can approve only what you are granted, and this asks for more. An administrator of this server decides what you are granted. The command was given nothing.",

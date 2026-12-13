@@ -58,8 +58,9 @@ const requestSchema = z.object({
     .transform((value) => value.replace(/\s+/gu, " ").trim())
     .pipe(z.string().min(1).max(PACK_TOKEN_MAX_LABEL_LENGTH))
     .refine((value) => !hasForbiddenCodePoint(value)),
-  // A token an account makes always ends: what is forgotten in an agent's settings stops by itself.
-  expiresInDays: z.number().int().min(1).max(PACK_TOKEN_MAX_DAYS).optional(),
+  // A lifetime in days, or null for a token without an end (ADR-0181), which the maker's grants
+  // still bound at every use; the pages' default when left out.
+  expiresInDays: z.number().int().min(1).max(PACK_TOKEN_MAX_DAYS).nullable().optional(),
 });
 
 /** A grant's packs as a token's reach: every pack, an owner's, or one. */
@@ -184,7 +185,7 @@ export function registerAccountTokens(
       return c.json(
         errorBody(
           "token.invalid",
-          `A token takes an address, /${LOCAL_HOST_KEY}/<owner>/<name> for one pack, /${LOCAL_HOST_KEY}/<owner> for the packs of an owner or /${LOCAL_HOST_KEY} for every pack; a label of up to ${PACK_TOKEN_MAX_LABEL_LENGTH} characters; optionally may, read or publish; and optionally expiresInDays, 1 to ${PACK_TOKEN_MAX_DAYS}, ${PACK_TOKEN_DEFAULT_DAYS} when left out.`,
+          `A token takes an address, /${LOCAL_HOST_KEY}/<owner>/<name> for one pack, /${LOCAL_HOST_KEY}/<owner> for the packs of an owner or /${LOCAL_HOST_KEY} for every pack; a label of up to ${PACK_TOKEN_MAX_LABEL_LENGTH} characters; optionally may, read or publish; and optionally expiresInDays, 1 to ${PACK_TOKEN_MAX_DAYS} or null for no end, ${PACK_TOKEN_DEFAULT_DAYS} when left out.`,
         ),
         400,
       );
@@ -207,7 +208,10 @@ export function registerAccountTokens(
       reach,
       may,
       label: parsed.data.label,
-      expiresInDays: parsed.data.expiresInDays ?? PACK_TOKEN_DEFAULT_DAYS,
+      expiresInDays:
+        parsed.data.expiresInDays === undefined
+          ? PACK_TOKEN_DEFAULT_DAYS
+          : parsed.data.expiresInDays,
       madeBy: userId,
       ownAgents: true,
     });

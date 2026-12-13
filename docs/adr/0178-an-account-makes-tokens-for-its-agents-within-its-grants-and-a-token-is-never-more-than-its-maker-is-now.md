@@ -1,6 +1,6 @@
 # ADR-0178: An account makes tokens for its agents within its grants, and a token is never more than its maker is now
 
-- Status: Accepted
+- Status: Accepted; point 6 (a token an account makes always ends) and the rejected item on tokens without an end are amended by [ADR-0181](0181-a-token-of-an-account-may-have-no-end-and-a-command-is-given-the-name-and-the-lifetime-its-person-chose.md), under which an account's token may have no end
 - Date: 2026-12-13
 - Builds on [ADR-0171](0171-an-installation-keeps-accounts-of-its-own-which-are-made-for-people-and-sign-in-with-an-email-and-a-password.md) (the accounts), [ADR-0172](0172-an-account-is-an-administrator-or-a-member-a-member-reads-what-grants-cover-and-an-administrator-is-given-a-part-of-the-admin-api.md) (roles and grants), [ADR-0173](0173-a-pack-of-the-directory-is-published-to-the-deployment.md) (packs published to the directory, and the tokens that publish), [ADR-0088](0088-the-packs-of-a-directory-may-be-read-with-a-token-only-and-a-password-is-used-once.md) (pack tokens) and [ADR-0170](0170-what-is-done-through-the-admin-api-and-who-is-refused-at-it-is-kept-in-a-record-no-route-changes.md) (the audit record). Amends point 2 of ADR-0172 (what a grant allows) and point 7 of it with point 15 of ADR-0171 (an account makes no token), and replaces what ADR-0172 left of an administrator's token holding whatever becomes of its maker.
 

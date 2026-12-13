@@ -66,9 +66,9 @@ export const PACK_TOKEN_MAX_LABEL_LENGTH = 100;
 /** The longest a pack token may be good for, in days; a token may also have no end. */
 export const PACK_TOKEN_MAX_DAYS = 366;
 /**
- * The lifetimes the pages offer a token an account makes for its own agents (ADR-0178), and what
- * one is given unless it says: a token made for a command that connected with a code too
- * (ADR-0179).
+ * The lifetimes the pages offer a token an account makes for its own agents (ADR-0178), beside
+ * no end (ADR-0181), and what one is given unless it says: a token made for a command that
+ * connected with a code too (ADR-0179).
  */
 export const PACK_TOKEN_LIFETIMES_DAYS = [7, 30, 90, 365] as const;
 export const PACK_TOKEN_DEFAULT_DAYS = 90;
@@ -307,10 +307,11 @@ export const restAccountTokenRequestSchema = z.object({
   may: z.optional(z.enum(PACK_TOKEN_ABILITIES)),
   label: z.string(),
   /**
-   * From a day to {@link PACK_TOKEN_MAX_DAYS}; {@link PACK_TOKEN_DEFAULT_DAYS} when left out. A
-   * token an account makes always ends.
+   * From a day to {@link PACK_TOKEN_MAX_DAYS}, or `null` for a token without an end, which the
+   * account's grants still bound at every use (ADR-0181); {@link PACK_TOKEN_DEFAULT_DAYS} when
+   * left out.
    */
-  expiresInDays: z.optional(z.int()),
+  expiresInDays: z.optional(z.nullable(z.int())),
 });
 
 /** The answer to `POST /api/v1/me/pack-tokens`: the secret, this once, and what is stored about it. */

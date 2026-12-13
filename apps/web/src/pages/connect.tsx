@@ -1,4 +1,5 @@
 import {
+  PACK_TOKEN_MAX_LABEL_LENGTH,
   parseConnectCode,
   REPO_TOKEN_DEFAULT_DAYS,
   REPO_TOKEN_LIFETIMES_DAYS,
@@ -127,9 +128,9 @@ function EnterCode() {
  *
  * A command may ask for packs of the server's own directory instead (ADR-0179), to read or to
  * publish: an account of the installation signs in with its email and password, and approves
- * only what it is granted; the token is named after the command and ends by itself, so there is
- * nothing to name or choose. Where the grants do not cover the request, the page says that an
- * administrator decides, and offers nothing to approve.
+ * only what it is granted, naming the token and choosing its lifetime as for a repository
+ * (ADR-0181). Where the grants do not cover the request, the page says that an administrator
+ * decides, and offers nothing to approve.
  */
 export function ConnectPage(props: ConnectPageProps) {
   const { t, language } = useI18n();
@@ -266,8 +267,7 @@ export function ConnectPage(props: ConnectPageProps) {
     api
       .decideConnection(
         code,
-        // A token of the directory is named after the command and ends by itself (ADR-0179).
-        approve && !local
+        approve
           ? { approve, ...(name.length === 0 ? {} : { label: name }), expiresInDays: days }
           : { approve },
       )
@@ -359,19 +359,9 @@ export function ConnectPage(props: ConnectPageProps) {
             {k.otherAddress.body}
           </Callout>
         )}
-        {openable && local ? (
+        {openable ? (
           <>
-            <p className={shared.text}>{k.local.what[view.may]}</p>
-            <p className={shared.hint}>{k.local.kept}</p>
-            <p className={shared.hint}>{k.selfNamed}</p>
-          </>
-        ) : !openable && local ? (
-          <Callout tone="warning" title={k.local.notCovered.title}>
-            <p>{k.local.notCovered.body}</p>
-          </Callout>
-        ) : openable ? (
-          <>
-            <p className={shared.text}>{k.what}</p>
+            <p className={shared.text}>{local ? k.local.what[view.may] : k.what}</p>
             <div className={styles.fields}>
               <div className={styles.field}>
                 <label htmlFor="connect-name">{k.form.name}</label>
@@ -380,7 +370,7 @@ export function ConnectPage(props: ConnectPageProps) {
                   className={styles.control}
                   type="text"
                   autoComplete="off"
-                  maxLength={REPO_TOKEN_MAX_LABEL_LENGTH}
+                  maxLength={local ? PACK_TOKEN_MAX_LABEL_LENGTH : REPO_TOKEN_MAX_LABEL_LENGTH}
                   placeholder={view.agent}
                   aria-describedby="connect-name-hint"
                   value={label}
@@ -409,10 +399,14 @@ export function ConnectPage(props: ConnectPageProps) {
               </div>
             </div>
             <p id="connect-name-hint" className={shared.hint}>
-              {k.form.nameHint}
+              {local ? k.local.nameHint : k.form.nameHint}
             </p>
             <p className={shared.hint}>{k.selfNamed}</p>
           </>
+        ) : local ? (
+          <Callout tone="warning" title={k.local.notCovered.title}>
+            <p>{k.local.notCovered.body}</p>
+          </Callout>
         ) : view.visible === false ? (
           <Callout tone="warning" title={k.notVisible.title}>
             <p>{k.notVisible.body}</p>

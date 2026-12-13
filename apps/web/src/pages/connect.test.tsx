@@ -147,7 +147,7 @@ describe("the page that connects a command", () => {
   };
 
   it.each(LANGUAGES)(
-    "asks an account to approve what it is granted, to read or to publish, and nothing to name, in %s",
+    "asks an account to approve what it is granted, to read or to publish, under a name and a lifetime, in %s",
     (language) => {
       const k = messagesFor(language).connectCommand;
       const html = connectPage(LOCAL, language);
@@ -155,9 +155,13 @@ describe("the page that connects a command", () => {
       expect(read).toContain(`${k.local.packs.one} local/atlas/rivers`);
       expect(read).toContain(`${k.local.may} ${k.local.read}`);
       expect(read).toContain(k.local.what.read);
-      expect(read).toContain(k.local.kept);
-      expect(html).not.toContain('id="connect-name"');
-      expect(html).not.toContain('id="connect-expires"');
+      // The token is named and given a lifetime as for a repository, no end included (ADR-0181).
+      expect(read).toContain(k.local.nameHint);
+      expect(html).toContain('id="connect-name"');
+      expect(html).toContain('id="connect-expires"');
+      const never = messagesFor(language).account.tokens.form.never;
+      expect(html).toContain(`<option value="never">${never}</option>`);
+      expect(html).toMatch(/<option value="90" selected=""/);
       expect(html).not.toContain("<img");
       expect(buttonOf(html, k.approve)).toBeDefined();
 

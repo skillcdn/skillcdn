@@ -1,6 +1,6 @@
 # ADR-0179: A command connects to packs of the directory with a code an account approves
 
-- Status: Accepted
+- Status: Accepted; point 3 (named after the command, ending in 90 days) and the rejected item on a label and a lifetime chosen on the page are amended by [ADR-0181](0181-a-token-of-an-account-may-have-no-end-and-a-command-is-given-the-name-and-the-lifetime-its-person-chose.md), under which the person names the token and chooses its lifetime, none included, as for a repository
 - Date: 2026-12-13
 - Builds on [ADR-0059](0059-the-command-connects-with-a-code-a-person-approves.md) (connecting with a code), [ADR-0167](0167-a-request-to-connect-lasts-fifteen-minutes-and-says-where-it-came-from.md) (what a request keeps and shows), [ADR-0178](0178-an-account-makes-tokens-for-its-agents-within-its-grants-and-a-token-is-never-more-than-its-maker-is-now.md) (tokens an account makes, and what bounds them) and [ADR-0173](0173-a-pack-of-the-directory-is-published-to-the-deployment.md) (publishing). Amends point 15 of [ADR-0171](0171-an-installation-keeps-accounts-of-its-own-which-are-made-for-people-and-sign-in-with-an-email-and-a-password.md) (no connecting with a code).
 

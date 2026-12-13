@@ -27,7 +27,7 @@ Where you sign in to the installation with an email and a password, and an admin
 skillcdn login --url https://skills.example.com local/acme/handbook --publish
 ```
 
-It prints the address of a page and a code. Open the page, sign in, check that it shows the same code, and approve: the page names the packs and says that the command will publish there. The command keeps the token, named after it and your machine, for 90 days, and `publish`, `pull` and `versions` take it from then on, with `--url` or `SKILLCDN_URL`. `local/acme` asks for every pack of that owner. Where your grants do not cover what the command asks for, the page says so and offers nothing to approve: an administrator decides what you are granted.
+It prints the address of a page and a code. Open the page, sign in, check that it shows the same code, and approve: the page names the packs and says that the command will publish there. The page also asks what to call the token and how long it lasts, the command and your machine and 90 days unless you say otherwise, or no end. The command keeps the token, and `publish`, `pull` and `versions` take it from then on, with `--url` or `SKILLCDN_URL`. `local/acme` asks for every pack of that owner. Where your grants do not cover what the command asks for, the page says so and offers nothing to approve: an administrator decides what you are granted.
 
 The token is your account's: your account page lists it under "Tokens for agents", where you end it, and it stops when your grant does. The same section makes a token by hand, for an agent that runs where the command cannot open a page, within what you are granted.
 

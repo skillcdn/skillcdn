@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   AUTH_ROUTES,
+  PACK_TOKEN_DEFAULT_DAYS,
   PACK_TOKEN_MAX_DAYS,
   PACK_TOKEN_MAX_LABEL_LENGTH,
   REST_ROUTES,
@@ -209,7 +210,7 @@ async function makeMine(
     address: string;
     label?: string;
     may?: "read" | "publish";
-    expiresInDays?: number;
+    expiresInDays?: number | null;
   },
 ) {
   const response = await mine(h, who.cookie, {
@@ -499,7 +500,7 @@ describe("the tokens an account makes for its agents", () => {
       { address: RIVERS, label: "   " },
       { address: RIVERS, label: "a label", expiresInDays: PACK_TOKEN_MAX_DAYS + 1 },
       { address: RIVERS, label: "a label", expiresInDays: 0 },
-      { address: RIVERS, label: "a label", expiresInDays: null },
+      { address: RIVERS, label: "a label", expiresInDays: 1.5 },
       { address: `${RIVERS}/docs`, label: "a label" },
       { address: "/gh/acme/skills", label: "a label" },
       { address: RIVERS, label: "a label", may: "write" },
@@ -510,6 +511,13 @@ describe("the tokens an account makes for its agents", () => {
     }
     const forever = await makeMine(h, member, { address: RIVERS, expiresInDays: 7 });
     expect(Date.parse(forever.item.expiresAt ?? "") - Date.now()).toBeLessThanOrEqual(7 * DAY_MS);
+    // A token without an end (ADR-0181), which its maker's grants still bound at every use.
+    const endless = await makeMine(h, member, { address: RIVERS, expiresInDays: null });
+    expect(endless.item.expiresAt).toBeNull();
+    expect(await reads(h, RIVERS, endless.token)).toBe(200);
+    expect(
+      (await mine(h, member.cookie, { method: "DELETE", path: `/${endless.item.id}` })).status,
+    ).toBe(204);
 
     const theirs = await mine(h, other.cookie, { method: "DELETE", path: `/${forever.item.id}` });
     expect(theirs.status).toBe(404);
@@ -775,6 +783,61 @@ describe("connecting a command with a code an account approves", () => {
     }
     expect(read.token.startsWith(PACK_TOKEN_PREFIX)).toBe(true);
     expect((await publishes(h, "/local/atlas/maps", read.token)).status).toBe(401);
+  });
+
+  it("approves under the name and for the lifetime the person chose, none meaning no end", async () => {
+    const h = installation();
+    const member = await account(h, fresh("ines"), { grants: [{ address: "/local/atlas" }] });
+    const decideWith = (code: string, body: unknown) =>
+      h.request(`${CONNECT}/${code}/decision`, {
+        method: "POST",
+        headers: { cookie: member.cookie, origin: h.origin, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const connected = async (body: unknown) => {
+      const asked = await started(h, "/local/atlas/rivers");
+      const decided = await decideWith(asked.code, body);
+      expect(decided.status, await decided.clone().text()).toBe(200);
+      const claimed = restConnectClaimedSchema.parse(await (await claim(h, asked.secret)).json());
+      if (claimed.status !== "connected") {
+        throw new Error(`not connected: ${claimed.status}`);
+      }
+      return claimed;
+    };
+
+    const named = await connected({
+      approve: true,
+      label: "  the valley's   laptop ",
+      expiresInDays: null,
+    });
+    expect(named.item).toMatchObject({ label: "the valley's laptop", expiresAt: null });
+    expect(await reads(h, RIVERS, named.token)).toBe(200);
+
+    const week = await connected({ approve: true, expiresInDays: 7 });
+    expect(week.item.label).toBe("the skillcdn command on a laptop");
+    const weekLeft = Date.parse(week.item.expiresAt ?? "") - Date.now();
+    expect(weekLeft).toBeGreaterThan(6 * DAY_MS);
+    expect(weekLeft).toBeLessThanOrEqual(7 * DAY_MS);
+
+    // Left out, the lifetime the pages offer first.
+    const usual = await connected({ approve: true });
+    const usualLeft = Date.parse(usual.item.expiresAt ?? "") - Date.now();
+    expect(usualLeft).toBeGreaterThan((PACK_TOKEN_DEFAULT_DAYS - 1) * DAY_MS);
+    expect(usualLeft).toBeLessThanOrEqual(PACK_TOKEN_DEFAULT_DAYS * DAY_MS);
+
+    const asked = await started(h, "/local/atlas/rivers");
+    for (const body of [
+      { approve: true, expiresInDays: 0 },
+      { approve: true, expiresInDays: PACK_TOKEN_MAX_DAYS + 1 },
+      { approve: true, label: "x".repeat(PACK_TOKEN_MAX_LABEL_LENGTH + 1) },
+      { approve: true, label: "   " },
+    ]) {
+      const refused = await decideWith(asked.code, body);
+      expect(refused.status, JSON.stringify(body)).toBe(400);
+      expect(await codeOf(refused)).toBe("connect.invalid");
+    }
+    // A refused answer leaves the request to be answered.
+    expect((await decideWith(asked.code, { approve: false })).status).toBe(200);
   });
 
   it("offers nothing to approve where no grant covers what is asked", async () => {

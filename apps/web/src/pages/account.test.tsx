@@ -402,6 +402,8 @@ describe("the account of an installation's own", () => {
       expect(empty).not.toContain("--publish");
       expect(empty).not.toContain(k.form.publish);
       expect(empty).toContain(k.form.title);
+      // A token may have no end, which the grants still bound (ADR-0181).
+      expect(empty).toContain(t.account.tokens.form.never);
       expect(empty).toContain(k.none.title);
       // What to tell an agent comes first, as the console says it, then the commands by hand.
       expect(empty).toContain(k.connect.body);

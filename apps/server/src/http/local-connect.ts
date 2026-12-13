@@ -3,6 +3,7 @@ import {
   hasForbiddenCodePoint,
   LOCAL_HOST_KEY,
   PACK_TOKEN_DEFAULT_DAYS,
+  PACK_TOKEN_MAX_DAYS,
   PACK_TOKEN_MAX_LABEL_LENGTH,
   parseConnectCode,
   REST_ROUTES,
@@ -40,7 +41,8 @@ import { restPlace, restUser } from "./session-routes.js";
 // command asks as nobody, for one pack, an owner's packs or every pack, to read or to publish,
 // and is given a code for a person and a secret for itself; the person approves on the
 // installation's own pages, signed in with an email and a password, and only what a grant of
-// theirs covers; the command claims with its secret, and a pack token of that account is made
+// theirs covers, naming the token and choosing how long it lasts, or that it has no end, as a
+// person of a git host does (ADR-0181); the command claims with its secret, and a pack token of that account is made
 // then, bounded by its grants as every token an account makes is (ADR-0178), and handed over
 // once. The limits of connecting and the record apply as they do for a git host's person.
 
@@ -73,7 +75,21 @@ const requestSchema = z.object({
   agent: plainText(CONNECT_AGENT_MAX_LENGTH),
   may: z.enum(["read", "publish"]).optional(),
 });
-const decisionSchema = z.object({ approve: z.boolean() });
+/**
+ * Yes or no; with a yes, what the token is listed under and how long it is good for, as a
+ * person of a git host answers (ADR-0181): the command's own name and the pages' default when
+ * left out, and null for a token without an end.
+ */
+const decisionSchema = z.object({
+  approve: z.boolean(),
+  label: z
+    .string()
+    .transform((value) => value.replace(/\s+/gu, " ").trim())
+    .pipe(z.string().min(1).max(PACK_TOKEN_MAX_LABEL_LENGTH))
+    .refine((value) => !hasForbiddenCodePoint(value))
+    .optional(),
+  expiresInDays: z.number().int().min(1).max(PACK_TOKEN_MAX_DAYS).nullable().optional(),
+});
 /** A secret is a prefix and a few dozen characters; this is far more than any is. */
 const claimSchema = z.object({ secret: z.string().min(1).max(256) });
 
@@ -222,7 +238,13 @@ export function registerLocalConnect(
     }
     const parsed = decisionSchema.safeParse(await c.req.json().catch(() => undefined));
     if (!parsed.success) {
-      return c.json(errorBody("connect.invalid", "The answer is yes or no."), 400);
+      return c.json(
+        errorBody(
+          "connect.invalid",
+          `The answer is yes or no; a yes may name the token, in up to ${PACK_TOKEN_MAX_LABEL_LENGTH} characters, and give expiresInDays, 1 to ${PACK_TOKEN_MAX_DAYS} or null for no end.`,
+        ),
+        400,
+      );
     }
     const searching = refusalOf(rateLimits, c, "connect-code", { person: user, count: false });
     if (searching !== undefined) {
@@ -248,10 +270,14 @@ export function registerLocalConnect(
       return beyondGrants(c);
     }
     const approved = await connections.approve(request.code, user, {
-      // The command and the machine as the request named them, so that the person knows the
-      // token in their list; and the lifetime every such token has, which they end sooner there.
-      label: connectLabelOf(request.agent, PACK_TOKEN_MAX_LABEL_LENGTH),
-      expiresInDays: PACK_TOKEN_DEFAULT_DAYS,
+      // The person's name for the token, else the command and the machine as the request named
+      // them, so that the person knows it in their list; and the lifetime they chose, else the
+      // pages' default.
+      label: parsed.data.label ?? connectLabelOf(request.agent, PACK_TOKEN_MAX_LABEL_LENGTH),
+      expiresInDays:
+        parsed.data.expiresInDays === undefined
+          ? PACK_TOKEN_DEFAULT_DAYS
+          : parsed.data.expiresInDays,
     });
     if (!approved) {
       return noSuchConnection(c);

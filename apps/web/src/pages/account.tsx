@@ -851,7 +851,8 @@ function LocalTokens({ user, origin }: SectionProps) {
   const [typed, setTyped] = useState<string>();
   const [may, setMay] = useState<PackTokenAbility>("read");
   const [label, setLabel] = useState("");
-  const [days, setDays] = useState<number>(PACK_TOKEN_DEFAULT_DAYS);
+  /** The lifetime chosen, in days; `null` for a token without an end (ADR-0181). */
+  const [days, setDays] = useState<number | null>(PACK_TOKEN_DEFAULT_DAYS);
   const [making, setMaking] = useState(false);
   const [made, setMade] = useState<RestNewAccountToken>();
   const [ending, setEnding] = useState<string>();
@@ -1062,15 +1063,18 @@ function LocalTokens({ user, origin }: SectionProps) {
                   <select
                     id="pack-token-expires"
                     className={styles.control}
-                    value={days}
+                    value={days ?? "never"}
                     disabled={making}
-                    onChange={(event) => setDays(Number(event.target.value))}
+                    onChange={(event) =>
+                      setDays(event.target.value === "never" ? null : Number(event.target.value))
+                    }
                   >
                     {PACK_TOKEN_LIFETIMES_DAYS.map((lifetime) => (
                       <option key={lifetime} value={lifetime}>
                         {dates.form.lifetime(lifetime)}
                       </option>
                     ))}
+                    <option value="never">{dates.form.never}</option>
                   </select>
                 </div>
               </div>

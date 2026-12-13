@@ -617,8 +617,8 @@ export type RestConnectView = z.infer<typeof restConnectViewSchema>;
 
 /**
  * What `POST /api/v1/connect/<code>/decision` is sent: yes, with what to call the token and how
- * long it is good for, or no. For the packs of the directory the token is named after the
- * command and given the default lifetime (ADR-0179), and these two are not read.
+ * long it is good for, or no; for a repository of a git host and for the packs of the directory
+ * alike (ADR-0181).
  */
 export const restConnectDecisionSchema = z.object({
   approve: z.boolean(),
