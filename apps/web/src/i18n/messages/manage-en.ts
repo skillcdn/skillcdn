@@ -370,7 +370,7 @@ export const manageEn = {
           "Publishes the packs it reaches, and reads them. Whoever publishes a pack decides what the agents that read it are told.",
       },
       ends: "Ends",
-      lifetime: (days: number) => `In ${days} days`,
+      lifetime: (days: number) => (days === 365 ? "In 1 year" : `In ${days} days`),
       never: "Never",
       submit: "Make the token",
       submitting: "Making…",

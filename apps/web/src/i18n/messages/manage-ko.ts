@@ -358,7 +358,7 @@ export const manageKo: ManageMessages = {
           "범위 안의 팩을 게시하고 읽어요. 팩을 게시하는 사람이 그 팩을 읽는 에이전트가 받을 지시를 정해요.",
       },
       ends: "만료",
-      lifetime: (days: number) => `${days}일 뒤`,
+      lifetime: (days: number) => (days === 365 ? "1년 뒤" : `${days}일 뒤`),
       never: "만료 없음",
       submit: "토큰 만들기",
       submitting: "만드는 중…",
