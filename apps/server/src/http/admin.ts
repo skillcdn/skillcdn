@@ -1148,7 +1148,7 @@ export function registerAdminOperations(
       return c.json(
         errorBody(
           "embeddings.unavailable",
-          "This process has no job queue to ask the worker with.",
+          "Indexing now goes through the worker's queue, which a deployment has with the search by meaning alone: here an address is indexed when it is next read.",
         ),
         503,
       );

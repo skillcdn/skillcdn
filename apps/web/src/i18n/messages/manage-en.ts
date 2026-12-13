@@ -175,7 +175,8 @@ export const manageEn = {
       "Something else is being done to this pack right now. Try again once it has ended.",
     "publish.not_found": "There is no such pack, or no such version of it.",
     "publish.busy": "The server is busy with other uploads. Try again shortly.",
-    "embeddings.unavailable": "The server can't ask for indexing right now. Try again later.",
+    "embeddings.unavailable":
+      "This server indexes a pack when it is next read. Indexing it now takes the search by meaning, which is not set up here.",
   } as Record<string, string>,
 
   overview: {

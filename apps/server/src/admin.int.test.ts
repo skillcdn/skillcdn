@@ -859,14 +859,18 @@ describe("the search by meaning in the admin API (ADR-0064)", () => {
     ).json()) as State;
     expect(state).toMatchObject({ configured: null, pending: null, queues: null, failures: null });
     expect(typeof state.vectors).toBe("boolean");
-    expect(
-      (
-        await h.request("/admin/v1/embeddings/index/gh/acme/single-skill", {
-          method: "POST",
-          headers: authorized,
-        })
-      ).status,
-    ).toBe(503);
+    // Without the search by meaning there is no queue: what is said is how an address is indexed.
+    const unqueued = await h.request("/admin/v1/embeddings/index/gh/acme/single-skill", {
+      method: "POST",
+      headers: authorized,
+    });
+    expect(unqueued.status).toBe(503);
+    expect(await unqueued.json()).toMatchObject({
+      error: {
+        code: "embeddings.unavailable",
+        message: expect.stringContaining("indexed when it is next read"),
+      },
+    });
     expect(
       (
         await h.request("/admin/v1/embeddings/import", {

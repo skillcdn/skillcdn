@@ -164,7 +164,8 @@ export const manageKo: ManageMessages = {
     "publish.in_progress": "지금 이 팩에 다른 작업이 진행 중이에요. 끝난 뒤에 다시 해 주세요.",
     "publish.not_found": "그런 팩이나 그런 버전이 없어요.",
     "publish.busy": "서버가 다른 업로드를 처리하느라 바빠요. 잠시 후 다시 해 주세요.",
-    "embeddings.unavailable": "지금은 서버가 색인을 요청할 수 없어요. 나중에 다시 해 주세요.",
+    "embeddings.unavailable":
+      "이 서버는 팩을 다음에 읽을 때 색인해요. 지금 바로 색인하려면 의미 검색이 설정되어 있어야 해요.",
   },
 
   overview: {
