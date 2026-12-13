@@ -9,16 +9,6 @@ const day = (iso: string): string =>
     timeZone: "UTC",
   });
 
-/** A day and a time of it, in the reader's own time zone. Drawn in the browser alone. */
-const dayTime = (iso: string): string =>
-  new Date(iso).toLocaleString("ko", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-
 /** A time of today, in the reader's own time zone. */
 const time = (iso: string): string =>
   new Date(iso).toLocaleTimeString("ko", { hour: "numeric", minute: "2-digit" });
@@ -212,8 +202,8 @@ export const accountKo: typeof accountEn = {
         title: "연결된 앱이 없어요",
         body: "AI 앱이 내 비공개 저장소에 연결을 요청하고 내가 허용하면 여기에 나타나요.",
       },
-      connected: (iso: string) => `${day(iso)} 연결`,
-      lastUsed: (iso: string) => `${day(iso)} 마지막 사용`,
+      connected: (when: string) => `${when} 연결`,
+      lastUsed: (when: string) => `${when} 마지막 사용`,
       neverUsed: "아직 사용한 적 없음",
       remove: "연결 끊기",
       removeLabel: (client: string, address: string) => `${address}에서 ${client} 연결 끊기`,
@@ -227,9 +217,9 @@ export const accountKo: typeof accountEn = {
       unknownBrowser: "알 수 없는 브라우저",
       current: "현재 세션",
       activeNow: "지금 사용 중",
-      lastActive: (iso: string) => `마지막 사용 ${dayTime(iso)}`,
-      signedIn: (iso: string) => `${dayTime(iso)} 로그인`,
-      signedInWith: (iso: string, host: string) => `${dayTime(iso)} ${host}로 로그인`,
+      lastActive: (when: string) => `마지막 사용 ${when}`,
+      signedIn: (when: string) => `${when} 로그인`,
+      signedInWith: (when: string, host: string) => `${when} ${host}로 로그인`,
       signedInFrom: (place: string) => `로그인한 곳 ${place}`,
       hosts: { gh: "GitHub", local: "이메일과 비밀번호" },
       end: "로그아웃",
@@ -241,12 +231,12 @@ export const accountKo: typeof accountEn = {
         kept: (days: number) => `지난 로그인은 ${days}일 동안 보관해요.`,
         none: "아직 지난 로그인이 없어요.",
         endedBy: {
-          sign_out: (iso: string, _days: number) => `${dayTime(iso)} 로그아웃함`,
-          ended: (iso: string, _days: number) => `${dayTime(iso)} 다른 세션에서 로그아웃함`,
-          expired: (iso: string, days: number) =>
-            `${days}일 동안 쓰지 않아 ${dayTime(iso)} 자동 로그아웃됨`,
-          access: (iso: string, _days: number) =>
-            `GitHub 로그인이 더 이상 유효하지 않아 ${dayTime(iso)} 로그아웃됨`,
+          sign_out: (when: string, _days: number) => `${when} 로그아웃함`,
+          ended: (when: string, _days: number) => `${when} 다른 세션에서 로그아웃함`,
+          expired: (when: string, days: number) =>
+            `${days}일 동안 쓰지 않아 ${when} 자동 로그아웃됨`,
+          access: (when: string, _days: number) =>
+            `GitHub 로그인이 더 이상 유효하지 않아 ${when} 로그아웃됨`,
         },
       },
     },
@@ -303,10 +293,10 @@ export const accountKo: typeof accountEn = {
         title: "토큰이 없어요",
         body: "만든 토큰이 여기에 나타나요. 비밀 값은 다시 보이지 않아요.",
       },
-      madeAt: (iso: string) => `${day(iso)} 만듦`,
-      expiresAt: (iso: string) => `${day(iso)} 만료`,
+      madeAt: (when: string) => `${when} 만듦`,
+      expiresAt: (when: string) => `${when} 만료`,
       noEnd: "만료 없음",
-      lastUsed: (iso: string) => `${day(iso)} 마지막 사용`,
+      lastUsed: (when: string) => `${when} 마지막 사용`,
       neverUsed: "아직 사용한 적 없음",
       remove: "연결 끊기",
       removeLabel: (label: string, address: string) => `${address}의 토큰 ${label} 연결 끊기`,
@@ -364,6 +354,7 @@ export const accountKo: typeof accountEn = {
         title: "토큰이 없어요",
         body: "내가 만든 토큰과, 내가 코드를 승인해서 명령이 받은 토큰이 비밀 값 없이 여기에 나와요.",
       },
+      reads: "읽기",
       publishes: "게시",
       end: "연결 끊기",
       endLabel: (label: string, address: string) => `${address}에 쓰는 토큰 ${label} 연결 끊기`,
@@ -413,8 +404,8 @@ export const accountKo: typeof accountEn = {
       addingIssuer: "추가하는 중…",
       removeIssuer: "삭제",
       removeIssuerLabel: (issuer: string) => `${issuer} 신뢰 그만하기`,
-      madeAt: (iso: string) => `${day(iso)} 만듦`,
-      lastUsed: (iso: string) => `${day(iso)} 마지막 사용`,
+      madeAt: (when: string) => `${when} 만듦`,
+      lastUsed: (when: string) => `${when} 마지막 사용`,
       neverUsed: "아직 사용한 적 없음",
       remove: "삭제",
       removeLabel: (repository: string) => `${repository}의 자동 연결 삭제`,

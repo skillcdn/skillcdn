@@ -86,6 +86,12 @@ export const ko: Messages = {
     yesterday: (time: string) => `어제 ${time}`,
     todayDay: "오늘",
     yesterdayDay: "어제",
+    inSentence: {
+      today: (time: string) => `오늘 ${time}`,
+      yesterday: (time: string) => `어제 ${time}`,
+      todayDay: "오늘",
+      yesterdayDay: "어제",
+    },
   },
 
   address: {

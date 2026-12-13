@@ -1,26 +1,17 @@
 // The words of signing in and of what follows from it: the menu in the header, the page of an
 // account, the pages of whoever is signed in, and the page that asks about a connecting app.
 
-/** A day as people write one, for a list of things that happened. */
+/**
+ * A day as people write one, in UTC so that the server and the browser write the same: for the
+ * public repositories of an account's page. What is a person's own is drawn in the browser and
+ * says its moments as every page does (`components/when.tsx`).
+ */
 const day = (iso: string): string =>
   new Date(iso).toLocaleDateString("en", {
     year: "numeric",
     month: "short",
     day: "numeric",
     timeZone: "UTC",
-  });
-
-/**
- * A day and a time of it, in the reader's own time zone: for what a person recognizes by when
- * it happened, a session that was used or a request that was made. Drawn in the browser alone.
- */
-const dayTime = (iso: string): string =>
-  new Date(iso).toLocaleString("en", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
   });
 
 /** A time of today, in the reader's own time zone. */
@@ -240,8 +231,8 @@ export const accountEn = {
         title: "No connected apps",
         body: "When an AI app connects to one of your private repositories and you allow it, it appears here.",
       },
-      connected: (iso: string) => `Connected ${day(iso)}`,
-      lastUsed: (iso: string) => `Last used ${day(iso)}`,
+      connected: (when: string) => `Connected ${when}`,
+      lastUsed: (when: string) => `Last used ${when}`,
       neverUsed: "Not used yet",
       remove: "Disconnect",
       removeLabel: (client: string, address: string) => `Disconnect ${client} from ${address}`,
@@ -257,9 +248,9 @@ export const accountEn = {
       unknownBrowser: "Unknown browser",
       current: "Current session",
       activeNow: "Active now",
-      lastActive: (iso: string) => `Last active ${dayTime(iso)}`,
-      signedIn: (iso: string) => `Signed in ${dayTime(iso)}`,
-      signedInWith: (iso: string, host: string) => `Signed in with ${host} ${dayTime(iso)}`,
+      lastActive: (when: string) => `Last active ${when}`,
+      signedIn: (when: string) => `Signed in ${when}`,
+      signedInWith: (when: string, host: string) => `Signed in with ${host} ${when}`,
       /** Before the place and the address a session signed in from, where it was seen elsewhere since. */
       signedInFrom: (place: string) => `Signed in from ${place}`,
       /** The sign-ins a session may name: a git host by its key, or the installation's own accounts. */
@@ -274,12 +265,11 @@ export const accountEn = {
         none: "No past sign-ins yet.",
         /** How a session ended and when; `days` is how long a session lasts unused. */
         endedBy: {
-          sign_out: (iso: string, _days: number) => `Signed out ${dayTime(iso)}`,
-          ended: (iso: string, _days: number) => `Signed out from another session ${dayTime(iso)}`,
-          expired: (iso: string, days: number) =>
-            `Signed out after ${days} days unused, ${dayTime(iso)}`,
-          access: (iso: string, _days: number) =>
-            `Signed out ${dayTime(iso)}, when GitHub no longer accepted the sign-in`,
+          sign_out: (when: string, _days: number) => `Signed out ${when}`,
+          ended: (when: string, _days: number) => `Signed out from another session ${when}`,
+          expired: (when: string, days: number) => `Signed out after ${days} days unused, ${when}`,
+          access: (when: string, _days: number) =>
+            `Signed out ${when}, when GitHub no longer accepted the sign-in`,
         },
       },
     },
@@ -338,10 +328,10 @@ export const accountEn = {
         title: "No tokens",
         body: "The tokens you make are listed here, without their secret.",
       },
-      madeAt: (iso: string) => `Made ${day(iso)}`,
-      expiresAt: (iso: string) => `Expires ${day(iso)}`,
+      madeAt: (when: string) => `Made ${when}`,
+      expiresAt: (when: string) => `Expires ${when}`,
       noEnd: "Does not expire",
-      lastUsed: (iso: string) => `Last used ${day(iso)}`,
+      lastUsed: (when: string) => `Last used ${when}`,
       neverUsed: "Not used yet",
       remove: "Disconnect",
       removeLabel: (label: string, address: string) =>
@@ -400,6 +390,7 @@ export const accountEn = {
         title: "No tokens",
         body: "The tokens you make, and those a command receives when you approve its code, are listed here without their secret.",
       },
+      reads: "Reads",
       publishes: "Publishes",
       end: "Disconnect",
       endLabel: (label: string, address: string) => `Disconnect the token ${label} for ${address}`,
@@ -450,8 +441,8 @@ export const accountEn = {
       addingIssuer: "Adding…",
       removeIssuer: "Remove",
       removeIssuerLabel: (issuer: string) => `Stop trusting ${issuer}`,
-      madeAt: (iso: string) => `Made ${day(iso)}`,
-      lastUsed: (iso: string) => `Last used ${day(iso)}`,
+      madeAt: (when: string) => `Made ${when}`,
+      lastUsed: (when: string) => `Last used ${when}`,
       neverUsed: "Not used yet",
       remove: "Remove",
       removeLabel: (repository: string) => `Remove auto-connect for ${repository}`,

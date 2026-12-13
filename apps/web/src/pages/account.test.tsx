@@ -6,6 +6,7 @@ import { resourceKeys } from "../api/keys.js";
 import { SessionContext } from "../auth/session.js";
 import { countryName, placeText, samePlace } from "../components/client-place.js";
 import { SignInDialogProvider } from "../components/sign-in-dialog.js";
+import { dateText, whenText } from "../components/when.js";
 import { DEFAULT_FEATURES, FeaturesContext, type SiteFeatures } from "../features.js";
 import { I18nContext, messagesFor } from "../i18n/index.js";
 import { LANGUAGES, type Language } from "../i18n/languages.js";
@@ -119,6 +120,12 @@ const rowsOf = (html: string): string[] =>
 
 const text = (html: string): string => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
 
+/** A moment as the pages say it within a phrase, reckoned from now as the page is. */
+const said = (language: Language, iso: string): string =>
+  whenText(messagesFor(language), language, iso, new Date(), true);
+const saidDay = (language: Language, iso: string): string =>
+  dateText(messagesFor(language), language, iso, new Date(), true);
+
 describe("the sessions of an account", () => {
   it.each(LANGUAGES)(
     "lists the browsers signed in, this one marked and the others with their way out, in %s",
@@ -145,7 +152,9 @@ describe("the sessions of an account", () => {
         `${placeText(SEOUL, language, t.clientPlace.where)} ${t.clientPlace.address("203.0.113.7")}`,
       );
       expect(desk).toContain(countryName("KR", language));
-      expect(desk).toContain(s.signedInWith(DESK.createdAt, "GitHub"));
+      expect(desk).toContain(s.signedInWith(said(language, DESK.createdAt), "GitHub"));
+      // The whole moment is on the element, for whatever reads the page.
+      expect(desk).toMatch(new RegExp(`<time [^>]*datetime="${DESK.createdAt}"`, "i"));
       // Seen where it signed in: the place is said once.
       expect(desk?.split("203.0.113.7")).toHaveLength(2);
 
@@ -153,7 +162,7 @@ describe("the sessions of an account", () => {
       expect(phone).toContain("Safari 17 · iOS 17.5");
       expect(phone).not.toContain(s.current);
       expect(phone).toContain(s.devices.phone);
-      expect(phone).toContain(s.lastActive(PHONE.lastSeenAt));
+      expect(phone).toContain(s.lastActive(said(language, PHONE.lastSeenAt)));
       expect(phone).toContain(countryName("JP", language));
       expect(phone).toContain(t.clientPlace.address("192.0.2.44"));
       expect(phone).toContain(
@@ -169,7 +178,7 @@ describe("the sessions of an account", () => {
       // A browser that said nothing of itself: named as unknown, and nothing made up about it.
       expect(unknown).toContain(s.unknownBrowser);
       expect(unknown).toContain(s.devices.unknown);
-      expect(unknown).toContain(s.signedIn(UNKNOWN.createdAt));
+      expect(unknown).toContain(s.signedIn(said(language, UNKNOWN.createdAt)));
       expect(text(unknown ?? "")).not.toContain("IP");
       expect(text(unknown ?? "")).not.toContain("GitHub");
       expect(text(unknown ?? "")).not.toContain("null");
@@ -201,7 +210,7 @@ describe("the sessions of an account", () => {
     expect(html).toContain(s.past.kept(90));
     const past = rowsOf(html).slice(1);
     expect(past).toHaveLength(4);
-    const ended = "2026-12-07T03:00:00.000Z";
+    const ended = said(language, "2026-12-07T03:00:00.000Z");
     expect(past[0]).toContain(s.past.endedBy.sign_out(ended, 30));
     expect(past[1]).toContain(s.past.endedBy.ended(ended, 30));
     expect(past[2]).toContain(s.past.endedBy.expired(ended, 30));
@@ -396,8 +405,14 @@ describe("the account of an installation's own", () => {
       expect(empty).toContain(k.none.title);
       expect(empty).not.toContain(t.account.tokens.connect.title);
 
+      const reader = {
+        ...TOKEN,
+        id: "b2222222-2222-4222-8222-222222222222",
+        may: "read" as const,
+        label: "atlas reader",
+      };
       const held = tokensPage(language, {
-        items: [TOKEN],
+        items: [TOKEN, reader],
         limit: 50,
         grants: [{ address: "/local/atlas", may: "publish" }],
         publishing: true,
@@ -407,7 +422,11 @@ describe("the account of an installation's own", () => {
       );
       expect(held).toContain(k.form.publish);
       expect(text(held)).toContain(TOKEN.label);
-      expect(text(held)).toContain(k.publishes);
+      // Every token says what it may do: publishing in the caution tone, reading quietly.
+      expect(text(held)).toContain(`${TOKEN.label} ${k.publishes}`);
+      expect(text(held)).toContain(`${reader.label} ${k.reads}`);
+      expect(held).toContain(t.account.tokens.madeAt(saidDay(language, TOKEN.createdAt)));
+      expect(held).toContain(t.account.tokens.expiresAt(saidDay(language, TOKEN.expiresAt)));
       expect(held).toContain(k.endLabel(TOKEN.label, "atlas/rivers"));
       expect(held).not.toContain(k.none.title);
 
@@ -454,7 +473,7 @@ describe("the account of an installation's own", () => {
         idleDays: 30,
         historyDays: 90,
       });
-      expect(html).toContain(s.signedInWith(DESK.createdAt, s.hosts.local));
+      expect(html).toContain(s.signedInWith(said(language, DESK.createdAt), s.hosts.local));
       expect(html).not.toContain("GitHub");
     },
   );

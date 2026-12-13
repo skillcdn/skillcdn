@@ -15,7 +15,14 @@ import {
   ROOT_PATH,
   type SessionDevice,
 } from "@skillcdn/core";
-import { type ComponentType, type FormEvent, useEffect, useId, useState } from "react";
+import {
+  type ComponentType,
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useState,
+} from "react";
 import { track } from "../analytics.js";
 import { ApiError, api } from "../api/client.js";
 import { resourceKeys } from "../api/keys.js";
@@ -45,6 +52,7 @@ import {
   Skeleton,
 } from "../components/ui.js";
 import ui from "../components/ui.module.css";
+import { When } from "../components/when.js";
 import { type SiteFeatures, useFeatures } from "../features.js";
 import { useI18n } from "../i18n/index.js";
 import type { Messages } from "../i18n/messages/en.js";
@@ -488,10 +496,12 @@ function Apps({ user }: SectionProps) {
                     <Link href={grant.address}>{grant.address.replace(/^\/gh\//, "")}</Link>
                   </p>
                   <p className={styles.rowMeta}>
-                    <span>{a.connected(grant.createdAt)}</span>
-                    <span>
-                      {grant.lastUsedAt === null ? a.neverUsed : a.lastUsed(grant.lastUsedAt)}
-                    </span>
+                    <When iso={grant.createdAt} show="day" say={a.connected} />
+                    {grant.lastUsedAt === null ? (
+                      <span>{a.neverUsed}</span>
+                    ) : (
+                      <When iso={grant.lastUsedAt} say={a.lastUsed} />
+                    )}
                   </p>
                 </div>
                 <Button
@@ -565,7 +575,7 @@ function DeviceIcon({ device }: { readonly device: SessionDevice | null }) {
 function SessionFacts(props: {
   readonly session: LiveSession | PastSession;
   /** The first line under the name: that it is in use, when it last was, or how it ended. */
-  readonly latest: string;
+  readonly latest: ReactNode;
   readonly name: string;
   readonly current?: boolean;
 }) {
@@ -592,11 +602,10 @@ function SessionFacts(props: {
         {seen.address !== null && <span>{t.clientPlace.address(seen.address)}</span>}
       </p>
       <p className={cx(styles.rowMeta, styles.sessionMeta)}>
-        <span>
-          {host === undefined
-            ? s.signedIn(session.createdAt)
-            : s.signedInWith(session.createdAt, host)}
-        </span>
+        <When
+          iso={session.createdAt}
+          say={host === undefined ? s.signedIn : (when) => s.signedInWith(when, host)}
+        />
         {fromPlace !== undefined && <span>{s.signedInFrom(fromPlace)}</span>}
         {moved && from.address !== null && <span>{t.clientPlace.address(from.address)}</span>}
       </p>
@@ -705,7 +714,9 @@ function Sessions({ user }: SectionProps) {
                     session={item}
                     name={name}
                     current={item.current}
-                    latest={item.current ? s.activeNow : s.lastActive(item.lastSeenAt)}
+                    latest={
+                      item.current ? s.activeNow : <When iso={item.lastSeenAt} say={s.lastActive} />
+                    }
                   />
                   {!item.current && (
                     <Button
@@ -742,7 +753,12 @@ function Sessions({ user }: SectionProps) {
                         <SessionFacts
                           session={past}
                           name={nameOf(past)}
-                          latest={s.past.endedBy[past.endedBy](past.endedAt, listed.idleDays)}
+                          latest={
+                            <When
+                              iso={past.endedAt}
+                              say={(when) => s.past.endedBy[past.endedBy](when, listed.idleDays)}
+                            />
+                          }
                         />
                       </li>
                     );
@@ -1071,23 +1087,25 @@ function LocalTokens({ user, origin }: SectionProps) {
                     <div>
                       <div className={styles.rowHead}>
                         <strong>{token.label}</strong>
-                        {token.may === "publish" && <Badge tone="point">{k.publishes}</Badge>}
+                        <Badge tone={token.may === "publish" ? "warning" : "neutral"}>
+                          {token.may === "publish" ? k.publishes : k.reads}
+                        </Badge>
                       </div>
                       <p className={styles.rowText}>
                         <code>{reach}</code>
                       </p>
                       <p className={styles.rowMeta}>
-                        <span>{dates.madeAt(token.createdAt)}</span>
-                        <span>
-                          {token.expiresAt === null
-                            ? dates.noEnd
-                            : dates.expiresAt(token.expiresAt)}
-                        </span>
-                        <span>
-                          {token.lastUsedAt === null
-                            ? dates.neverUsed
-                            : dates.lastUsed(token.lastUsedAt)}
-                        </span>
+                        <When iso={token.createdAt} show="day" say={dates.madeAt} />
+                        {token.expiresAt === null ? (
+                          <span>{dates.noEnd}</span>
+                        ) : (
+                          <When iso={token.expiresAt} show="day" say={dates.expiresAt} />
+                        )}
+                        {token.lastUsedAt === null ? (
+                          <span>{dates.neverUsed}</span>
+                        ) : (
+                          <When iso={token.lastUsedAt} say={dates.lastUsed} />
+                        )}
                       </p>
                     </div>
                     <Button
@@ -1362,11 +1380,17 @@ function RepositoryTokens({ user, origin }: SectionProps) {
                     <Link href={token.address}>{shortName(token.address)}</Link>
                   </p>
                   <p className={styles.rowMeta}>
-                    <span>{k.madeAt(token.createdAt)}</span>
-                    <span>{token.expiresAt === null ? k.noEnd : k.expiresAt(token.expiresAt)}</span>
-                    <span>
-                      {token.lastUsedAt === null ? k.neverUsed : k.lastUsed(token.lastUsedAt)}
-                    </span>
+                    <When iso={token.createdAt} show="day" say={k.madeAt} />
+                    {token.expiresAt === null ? (
+                      <span>{k.noEnd}</span>
+                    ) : (
+                      <When iso={token.expiresAt} show="day" say={k.expiresAt} />
+                    )}
+                    {token.lastUsedAt === null ? (
+                      <span>{k.neverUsed}</span>
+                    ) : (
+                      <When iso={token.lastUsedAt} say={k.lastUsed} />
+                    )}
                   </p>
                 </div>
                 <Button
@@ -1567,10 +1591,12 @@ function AutoConnect({ user }: SectionProps) {
                     </Badge>
                   </div>
                   <p className={styles.rowMeta}>
-                    <span>{c.madeAt(grant.createdAt)}</span>
-                    <span>
-                      {grant.lastUsedAt === null ? c.neverUsed : c.lastUsed(grant.lastUsedAt)}
-                    </span>
+                    <When iso={grant.createdAt} show="day" say={c.madeAt} />
+                    {grant.lastUsedAt === null ? (
+                      <span>{c.neverUsed}</span>
+                    ) : (
+                      <When iso={grant.lastUsedAt} say={c.lastUsed} />
+                    )}
                   </p>
                   <CodeBlock code={grant.tenant} label={c.tenant} copy />
                   <p className={styles.hint}>{c.tenantHint}</p>

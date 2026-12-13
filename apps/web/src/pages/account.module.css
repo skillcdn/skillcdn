@@ -276,7 +276,8 @@
 }
 
 .sessionName,
-.sessionMeta span {
+.sessionMeta span,
+.sessionMeta time {
   overflow-wrap: anywhere;
 }
 

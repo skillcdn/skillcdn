@@ -102,6 +102,13 @@ export const en = {
     yesterday: (time: string) => `Yesterday, ${time}`,
     todayDay: "Today",
     yesterdayDay: "Yesterday",
+    /** The same within a sentence: "Made today", "Last used yesterday, 9:40 PM". */
+    inSentence: {
+      today: (time: string) => `today, ${time}`,
+      yesterday: (time: string) => `yesterday, ${time}`,
+      todayDay: "today",
+      yesterdayDay: "yesterday",
+    },
   },
 
   address: {

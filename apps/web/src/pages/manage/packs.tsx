@@ -438,7 +438,9 @@ export function PackPage(props: { readonly pack: Address }) {
 
   /** A version as people know it: when it was published, else its name. */
   const whenOf = (version: RestPackVersion): string =>
-    version.publishedAt === null ? version.id : whenText(t, language, version.publishedAt, now);
+    version.publishedAt === null
+      ? version.id
+      : whenText(t, language, version.publishedAt, now, true);
   const published = pack.published;
   return (
     <>

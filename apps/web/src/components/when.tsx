@@ -28,13 +28,26 @@ function nearDay(date: Date, now: Date): "today" | "yesterday" | undefined {
   return key === dayKey(dayBefore(now)) ? "yesterday" : undefined;
 }
 
-/** A moment, short: "Today, 8:17 PM", "Dec 11, 9:40 PM", "Dec 11, 2025, 9:40 PM". */
-export function whenText(t: Messages, language: Language, iso: string, now: Date): string {
+/** The words for today and yesterday, alone or within a sentence, where a language tells them apart. */
+const nearWords = (t: Messages, inSentence: boolean) => (inSentence ? t.when.inSentence : t.when);
+
+/**
+ * A moment, short: "Today, 8:17 PM", "Dec 11, 9:40 PM", "Dec 11, 2025, 9:40 PM"; "today, 8:17 PM"
+ * within a sentence.
+ */
+export function whenText(
+  t: Messages,
+  language: Language,
+  iso: string,
+  now: Date,
+  inSentence = false,
+): string {
   const date = new Date(iso);
   const time = date.toLocaleTimeString(language, { hour: "numeric", minute: "2-digit" });
   const near = nearDay(date, now);
   if (near !== undefined) {
-    return near === "today" ? t.when.today(time) : t.when.yesterday(time);
+    const words = nearWords(t, inSentence);
+    return near === "today" ? words.today(time) : words.yesterday(time);
   }
   return date.toLocaleString(language, {
     ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
@@ -45,12 +58,19 @@ export function whenText(t: Messages, language: Language, iso: string, now: Date
   });
 }
 
-/** A day without its time: "Today", "Dec 11", "Dec 11, 2027". */
-export function dateText(t: Messages, language: Language, iso: string, now: Date): string {
+/** A day without its time: "Today", "Dec 11", "Dec 11, 2027"; "today" within a sentence. */
+export function dateText(
+  t: Messages,
+  language: Language,
+  iso: string,
+  now: Date,
+  inSentence = false,
+): string {
   const date = new Date(iso);
   const near = nearDay(date, now);
   if (near !== undefined) {
-    return near === "today" ? t.when.todayDay : t.when.yesterdayDay;
+    const words = nearWords(t, inSentence);
+    return near === "today" ? words.todayDay : words.yesterdayDay;
   }
   return date.toLocaleDateString(language, {
     ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
@@ -106,12 +126,14 @@ export function When(props: {
   const { t, language } = useI18n();
   const now = useNow();
   const show = props.show ?? "moment";
+  // Said in a phrase, today and yesterday are words of its sentence.
+  const inSentence = props.say !== undefined;
   const text =
     show === "day"
-      ? dateText(t, language, props.iso, now)
+      ? dateText(t, language, props.iso, now, inSentence)
       : show === "time"
         ? timeText(language, props.iso)
-        : whenText(t, language, props.iso, now);
+        : whenText(t, language, props.iso, now, inSentence);
   return (
     <time className={props.className} dateTime={props.iso} title={fullText(language, props.iso)}>
       {props.say === undefined ? text : props.say(text)}
