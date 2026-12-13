@@ -196,7 +196,7 @@ export function registerPacks(app: Hono<AppEnv>, dependencies: PacksDependencies
       : c.json(
           errorBody(
             "auth.required",
-            "Publishing takes a credential: a token the operator of this deployment made to publish at this address.",
+            "Publishing takes a credential: a token that may publish at this address, made by the operator of this deployment or by an account a grant lets publish there.",
           ),
           401,
         );

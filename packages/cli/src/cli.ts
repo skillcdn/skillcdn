@@ -2194,7 +2194,7 @@ function publishRefused(error: unknown, url: string): never {
     throw new PackError(
       401,
       error.code,
-      `${error.message} The token has to be one the operator of ${url} made to publish at this address.`,
+      `${error.message} The token has to be one that may publish at this address, made by the operator of ${url} or by an account a grant still lets publish there.`,
     );
   }
   throw new PackError(error.status, error.code, error.message);

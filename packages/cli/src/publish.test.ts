@@ -775,7 +775,7 @@ describe("skillcdn publish", () => {
     });
     expect(denied.code).toBe(EXIT_MISSING);
     expect(denied.err).toBe(
-      `auth.invalid_token: Not a token for this. The token has to be one the operator of ${ORIGIN} made to publish at this address.\n`,
+      `auth.invalid_token: Not a token for this. The token has to be one that may publish at this address, made by the operator of ${ORIGIN} or by an account a grant still lets publish there.\n`,
     );
 
     at.refuse = json({ error: { code: "publish.in_progress", message: "Being published." } }, 409);
