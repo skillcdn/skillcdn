@@ -587,63 +587,13 @@ for _ in $(seq 1 60); do
 done
 $ready || fail "the server did not become ready; see: (cd $here && docker compose logs migrate api)"
 
-# An installation that keeps to its names (ADR-0177), one without a git host or one given names,
-# is reached under those alone: the host of PUBLIC_URL and the names of ALLOWED_HOSTS, beside an
-# IP address of this host.
-hosts=$(setting ALLOWED_HOSTS)
-keeps_names=false
-reach=""
-if $no_git_host || [ -n "$hosts" ]; then
-  keeps_names=true
-  reach=$(setting PUBLIC_URL)
-  old_ifs=$IFS
-  IFS=,
-  for name in $hosts; do
-    name=$(lower "${name// /}")
-    [ -z "$name" ] || reach="${reach:+$reach, }http://$name:$listening"
-  done
-  IFS=$old_ifs
-fi
-
-echo
-echo "SkillCDN ${release:+$release }is running at http://$at:$listening (image $image)."
-if [ -n "$others" ] && $keeps_names && [ -z "$reach" ]; then
-  echo "Other machines reach it at an IP address of this host, port $listening, wherever this host's firewall lets them in: it answers under no name until this is run again with --allow-host NAME or --url ORIGIN."
-  echo "To keep it to this host, set SKILLCDN_BIND=127.0.0.1 in $env_file and run this again."
-elif [ -n "$others" ] && $keeps_names; then
-  echo "Other machines reach it at $reach, or at an IP address of this host, wherever this host's firewall lets them in."
-  if [ -n "$named_here" ]; then
-    echo "It answers under no other name (this host's own were written to ALLOWED_HOSTS): run this again with --allow-host NAME to add one."
-  else
-    echo "It answers under no other name: run this again with --allow-host NAME to add one."
-  fi
-  echo "To keep it to this host, set SKILLCDN_BIND=127.0.0.1 in $env_file and run this again."
-elif [ -n "$others" ]; then
-  echo "Other machines reach it at http://$others:$listening, wherever this host's firewall lets them in."
-  echo "To keep it to this host, set SKILLCDN_BIND=127.0.0.1 in $env_file and run this again."
-else
-  echo "Only this host reaches it (SKILLCDN_BIND=$bind)."
-fi
-if $volume; then
-  echo "Packs: one published to it is served at /local/<owner>/<name>, and kept in the volume packs of the installation."
-elif [ -n "$served" ]; then
-  echo "Packs: a directory <owner>/<name> under $served is served at /local/<owner>/<name>."
-fi
-[ "$(setting PACKS_ACCESS)" != token ] || echo "They are read with a token only: make one per agent with POST $admin_url/admin/v1/pack-tokens (deploy/README.md)."
-if $publish; then
-  # The second line is printed to be run, never run here: it reads the operator's token from the
-  # settings into that one command, so the token is in nothing this script writes out.
-  echo "A pack is published with a token made to publish, one per author's agent; the ADMIN_TOKEN publishes nothing and is taken by the admin API alone. To make one (deploy/README.md, \"Publishing to the directory\"):"
-  echo "  SKILLCDN_ADMIN_TOKEN=\$(sed -n 's/^ADMIN_TOKEN=//p' \"$env_file\") skillcdn admin tokens new local/<owner>/<name> --label \"<whose it is>\" --may publish --url $admin_url"
-fi
-echo "Settings and secrets: $env_file."
-[ -z "$(setting ADMIN_TOKEN)" ] || echo "The admin API answers on this host alone, at $admin_url/admin/v1, to the ADMIN_TOKEN written there."
-[ -z "$others" ] || echo "Requests arrive in plain HTTP, tokens with them: put TLS in front where the network is not trusted (deploy/README.md, \"Behind a reverse proxy\")."
-
 # The first administrator (ADR-0171), made through the admin API from inside the api container,
 # which has the admin token in its environment: the token is in no command line of this host,
 # and the email reaches the script as an argument, never as code. The answer's password is the
-# one secret this script prints, once; an account the email has already is left as it is.
+# one secret this script prints, once, among the closing lines; an account the email has
+# already is left as it is. Made before those lines are written, so that they say how it went.
+made=""
+password=""
 if [ -n "$admin" ]; then
   # Run by node in the container; the shell of this host expands nothing in it.
   # shellcheck disable=SC2016
@@ -673,18 +623,95 @@ if [ -n "$admin" ]; then
     );'
   made=0
   password=$(docker compose exec -T api node -e "$make_admin" "$admin") || made=$?
-  echo
-  case "$made" in
-    0)
-      echo "The first administrator is $admin. Sign in at $(setting PUBLIC_URL) with that email and this password, made by the server and shown this once:"
-      echo "  $password"
-      echo "It signs nobody in by itself: the sign-in asks for a password of your own, and that one signs you in."
-      ;;
-    3)
-      echo "$admin is an account of this installation already: nothing of it was changed, its password included. A new password is made for an account through the admin API (deploy/README.md, \"People of the installation\")."
-      ;;
-    *)
-      fail "the first administrator could not be made, and the installation runs without one; run this again with --admin $admin, or make one through the admin API (deploy/README.md, \"People of the installation\")"
-      ;;
-  esac
 fi
+
+# Where people and agents reach it: at the origin of the settings, where there is one, and at
+# the names it answers under. An installation that keeps to its names (ADR-0177), one without a
+# git host or one given names, answers under those of ALLOWED_HOSTS and an IP address alone;
+# any other, under whatever name reaches this host.
+hosts=$(setting ALLOWED_HOSTS)
+keeps_names=false
+addresses=()
+[ -z "$(setting PUBLIC_URL)" ] || addresses+=("$(setting PUBLIC_URL)")
+if $no_git_host || [ -n "$hosts" ]; then
+  keeps_names=true
+  old_ifs=$IFS
+  IFS=,
+  for name in $hosts; do
+    name=$(lower "${name// /}")
+    [ -z "$name" ] || addresses+=("http://$name:$listening")
+  done
+  IFS=$old_ifs
+elif [ -n "$others" ]; then
+  addresses+=("http://$others:$listening")
+fi
+# Addresses in a row, as a sentence lists them: `a`, `a or b`, `a, b or c`.
+listed() {
+  local row=""
+  while [ $# -gt 1 ]; do
+    row="${row:+$row, }$1"
+    shift
+  done
+  printf '%s' "${row:+$row or }${1:-}"
+}
+reach=$(listed ${addresses[@]+"${addresses[@]}"})
+provenance=""
+if $verify && $offline; then
+  provenance="built by the release workflow of $source_repo, checked with $how when the bundle was made"
+elif $verify; then
+  provenance="built by the release workflow of $source_repo, checked with $verified"
+fi
+
+echo
+echo "SkillCDN ${release:+$release }is running at http://$at:$listening (image $image${provenance:+, $provenance})."
+if [ -z "$others" ]; then
+  echo "Only this host reaches it (SKILLCDN_BIND=$bind)."
+else
+  if [ -n "$reach" ] && $keeps_names; then
+    echo "Other machines reach it at $reach, and at an IP address of this host, wherever this host's firewall lets them in."
+  elif [ -n "$reach" ]; then
+    echo "Other machines reach it at $reach, wherever this host's firewall lets them in."
+  else
+    echo "Other machines reach it at an IP address of this host, port $listening, wherever this host's firewall lets them in."
+  fi
+  if $keeps_names && [ -z "$reach" ]; then
+    echo "It answers under no name but localhost: run this again with --allow-host NAME or --url ORIGIN to give it one."
+  elif $keeps_names && [ -n "$named_here" ]; then
+    echo "It answers under no other name, this host's own written to ALLOWED_HOSTS: run this again with --allow-host NAME to add one."
+  elif $keeps_names; then
+    echo "It answers under no other name: run this again with --allow-host NAME to add one."
+  fi
+  echo "To keep it to this host, set SKILLCDN_BIND=127.0.0.1 in $env_file and run this again."
+fi
+if $volume; then
+  echo "Packs: one published to it is served at /local/<owner>/<name>, and kept in the volume packs of the installation."
+elif [ -n "$served" ]; then
+  echo "Packs: a directory <owner>/<name> under $served is served at /local/<owner>/<name>."
+fi
+[ "$(setting PACKS_ACCESS)" != token ] || echo "They are read with a token only: make one per agent with POST $admin_url/admin/v1/pack-tokens (deploy/README.md)."
+if [ -n "$(setting ADMIN_TOKEN)" ]; then
+  echo "The admin API answers on this host alone, at $admin_url/admin/v1, to the ADMIN_TOKEN of $env_file, which holds the settings and secrets."
+else
+  echo "Settings and secrets: $env_file."
+fi
+case "$made" in
+  0)
+    echo "The first administrator is $admin. Sign in at $(setting PUBLIC_URL) with that email and this password, made by the server and shown this once:"
+    echo "  $password"
+    echo "It signs nobody in by itself: the sign-in asks for a password of your own, and that one signs you in."
+    ;;
+  3)
+    echo "$admin is an account of this installation already: nothing of it was changed, its password included. A new password is made for an account through the admin API (deploy/README.md, \"People of the installation\")."
+    ;;
+esac
+if $publish; then
+  # The second line is printed to be run, never run here: it reads the operator's token from the
+  # settings into that one command, so the token is in nothing this script writes out.
+  echo "A pack is published with a token made to publish, one per author's agent; the ADMIN_TOKEN publishes nothing and is taken by the admin API alone. To make one (deploy/README.md, \"Publishing to the directory\"):"
+  echo "  SKILLCDN_ADMIN_TOKEN=\$(sed -n 's/^ADMIN_TOKEN=//p' \"$env_file\") skillcdn admin tokens new local/<owner>/<name> --label \"<whose it is>\" --may publish --url $admin_url"
+fi
+[ -z "$others" ] || echo "Requests arrive in plain HTTP, tokens with them: put TLS in front where the network is not trusted (deploy/README.md, \"Behind a reverse proxy\")."
+case "$made" in
+  "" | 0 | 3) ;;
+  *) fail "the first administrator could not be made, and the installation runs without one; run this again with --admin $admin, or make one through the admin API (deploy/README.md, \"People of the installation\")" ;;
+esac
