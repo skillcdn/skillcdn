@@ -264,6 +264,23 @@ describe("checking a working tree", () => {
     );
   });
 
+  it("names the skills as a deployment serves the pack of its directory at that place", async () => {
+    // A pack directory is served as <root>/<owner>/<name>: its parent's name and its own.
+    const root = join(await mkdtemp(join(tmpdir(), "skillcdn-check-uri-")), "harbour", "handbook");
+    await mkdir(join(root, "tides"), { recursive: true });
+    await writeFile(
+      join(root, "tides", "SKILL.md"),
+      "---\nname: tides\ndescription: Reads the tides.\n---\n# Tides\n",
+    );
+    const { code, report } = await check(root);
+    expect(code).toBe(0);
+    const connection = report.split("What a client is told on connect")[1];
+    expect(connection).toContain(
+      "Skills are also served through the MCP skills extension as skill://local/harbour/handbook/<path>.",
+    );
+    expect(report).not.toContain("skill://gh/");
+  });
+
   it("says what the bound of the instructions cost the folders (ADR-0112)", async () => {
     const root = await mkdtemp(join(tmpdir(), "skillcdn-check-room-"));
     const description = "Releases, incidents and the reviews after them, for whoever is on call. ";

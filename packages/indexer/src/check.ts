@@ -1,5 +1,5 @@
 import { stat } from "node:fs/promises";
-import { basename, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import type { IndexEntry } from "@skillcdn/core";
 import {
   BROWSE_DEFAULT_LIMIT,
@@ -23,6 +23,7 @@ import {
   isWithinRepoPath,
   KINDS_MAX_LENGTH,
   kindsOf,
+  LOCAL_HOST_KEY,
   MCP_RESULT_MAX_BYTES,
   type MountCatalog,
   outlineMarkdown,
@@ -730,7 +731,12 @@ async function report(
       path: ROOT_PATH,
       verified: true,
       truncated: index.truncated,
-      skillUri: skillUriPrefix({ host: "gh", owner: "local", repo: basename(root) }),
+      // As a deployment serves a pack of its directory, <root>/<owner>/<name> (ADR-0071).
+      skillUri: skillUriPrefix({
+        host: LOCAL_HOST_KEY,
+        owner: encodeURIComponent(basename(dirname(root))),
+        repo: encodeURIComponent(basename(root)),
+      }),
     },
     manifest:
       manifest?.description === undefined
