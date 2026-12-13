@@ -68,7 +68,7 @@ On a host with docker and its compose plugin, from this directory of a checkout 
 | `--private` | Makes those packs private: read by a request that presents a token made for the pack, a member a grant covers and an administrator. Either way, an administrator can still make an owner or a pack public or private, one by one ([packs that not everyone may read](#packs-that-not-everyone-may-read)). |
 | `--publish` | Takes packs published to the installation ([below](#publishing-to-the-directory)), into the directory of `--packs` or, with none named, into a volume of its own. |
 | `--no-git-host` | Reads no git host ([below](#an-installation-without-a-git-host)). It needs packs, of `--packs`, of `--publish` or of the bundle, and refuses to begin without. With no `--url` and no `--allow-host`, and neither in the settings, it writes the host's own name to `ALLOWED_HOSTS`, as `hostname` gives it, with the fully qualified name `/etc/hosts` gives it where that differs, and says so. |
-| `--meaning`, `--rerank`, `--gpu` | The servers of the search by meaning, fetching the model files of the base profile when there are none. |
+| `--meaning`, `--rerank`, `--gpu` | The servers of the search by meaning, fetching the model files of the base profile when there are none. With a directory of packs, `EMBEDDINGS_SCOPE=all` unless the settings name a scope, so that a pack made private is still searched by meaning. |
 | `--image REF`, `--build` | Another image, or one built from the checkout. |
 | `--verify` | Installs only an image the release workflow built ([Verifying a release](#verifying-a-release)). |
 | `--offline` | Reaches nothing outside the host, with what a bundle carries ([below](#an-installation-without-internet)). Without `--no-git-host` it says that the installation still has a git host, whose every address then fails slowly. |
@@ -234,7 +234,7 @@ curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -H "content-type: applicati
   http://127.0.0.1:11187/admin/v1/pack-tokens
 ```
 
-The answer holds the token, this once; the deployment keeps its hash. `"address":"/local/acme"` makes a token for every pack of that owner, `"address":"/local"` one for every pack of the directory, and leaving `expiresInDays` out one without an end. Give each agent a token of its own, so that one can be ended without the others, and keep a token as you keep a password: in the agent's own settings, never in a pack. With the search by meaning, such packs are embedded only where `EMBEDDINGS_SCOPE` is `all`, since their text then goes to the embedding server, which is yours. A proxy in front has to pass the `authorization` header through.
+The answer holds the token, this once; the deployment keeps its hash. `"address":"/local/acme"` makes a token for every pack of that owner, `"address":"/local"` one for every pack of the directory, and leaving `expiresInDays` out one without an end. Give each agent a token of its own, so that one can be ended without the others, and keep a token as you keep a password: in the agent's own settings, never in a pack. With the search by meaning, a private pack is embedded only where `EMBEDDINGS_SCOPE` is `all`, since its text then goes to the embedding server, which is yours; the install script sets `all` with `--meaning` wherever the installation has a directory, unless the settings already name a scope. A proxy in front has to pass the `authorization` header through.
 
 ### An installation without a git host
 

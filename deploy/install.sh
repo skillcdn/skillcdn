@@ -493,9 +493,10 @@ if $meaning; then
     "$here/get-models.sh" "$models" base
   fi
 fi
-# Packs read with a token only are not public: they are embedded where the deployment says
-# that what is not public is, and the embedding server here is the installation's own.
-if $meaning && [ "$(setting PACKS_ACCESS)" = token ] && [ -z "$(setting EMBEDDINGS_SCOPE)" ]; then
+# A pack of the directory may be private, every pack with --private or any an administrator
+# makes so later (ADR-0180): what is not public is embedded where the deployment says it is, and
+# the embedding server here is the installation's own.
+if $meaning && { [ -n "$served" ] || $volume; } && [ -z "$(setting EMBEDDINGS_SCOPE)" ]; then
   set_setting EMBEDDINGS_SCOPE all
 fi
 if $rerank; then files=$files:compose.rerank.yaml; fi
