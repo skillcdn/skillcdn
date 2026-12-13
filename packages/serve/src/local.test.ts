@@ -23,7 +23,13 @@ import { createMemoryIndex, Reader } from "@skillcdn/reader";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import * as z from "zod";
-import { createLocalApp, localMountBody, serveOverStdio } from "./local.js";
+import {
+  createLocalApp,
+  listensBeyondLoopback,
+  localMountBody,
+  localNames,
+  serveOverStdio,
+} from "./local.js";
 import type { ServedMount } from "./mount.js";
 import { clientAppOf, registerAddressRoutes } from "./rest.js";
 
@@ -991,6 +997,171 @@ describe("the address a directory served from a machine answers at", () => {
     const unnamed = createLocalApp({ mounts: [mount], ...options() });
     expect((await unnamed.request(`http://localhost:11189${guide}`)).status).toBe(200);
     refused(await unnamed.request(`http://local.test${guide}`));
+  });
+
+  it("answers at the machine's own name where it listens beyond the loopback, and not on the loopback alone (ADR-0164)", async () => {
+    const { mount } = await pack();
+    const listening = (host: string | undefined, machine: string) =>
+      createLocalApp({ mounts: [mount], ...options(), host, machine });
+    for (const host of ["0.0.0.0", "::", "192.0.2.10", "bench.lab.example"]) {
+      const app = listening(host, "Workbench-7");
+      // As written and under .local, whatever the case it is asked in.
+      for (const name of ["workbench-7", "WORKBENCH-7", "workbench-7.local", "Workbench-7.Local"]) {
+        expect((await app.request(`http://${name}:11190${guide}`)).status).toBe(200);
+        const asked = await app.request(`http://192.0.2.10:11190${guide}`, {
+          headers: { host: `${name}:11190` },
+        });
+        expect({ host, name, status: asked.status }).toEqual({ host, name, status: 200 });
+        expect((await app.request(`http://${name}:11190${at}`, initialize())).status).toBe(200);
+      }
+      // A name that is not the machine's is still refused, one that only begins or ends as it does too.
+      for (const name of [
+        "pages.example",
+        "workbench-7.pages.example",
+        "workbench-7.localhost",
+        "my-workbench-7",
+        "workbench-7.local.",
+      ]) {
+        refused(await app.request(`http://${name}:11190${guide}`));
+        refused(
+          await app.request(`http://192.0.2.10:11190${guide}`, {
+            headers: { host: `${name}:11190` },
+          }),
+        );
+      }
+    }
+    // A machine named with its domain is called by its first label as well.
+    const domain = listening("0.0.0.0", "bench.lab.example");
+    for (const name of ["bench.lab.example", "bench", "bench.local"]) {
+      expect((await domain.request(`http://${name}:11190${guide}`)).status).toBe(200);
+    }
+    refused(await domain.request(`http://lab.example:11190${guide}`));
+    refused(await domain.request(`http://bench.lab.example.local:11190${guide}`));
+    // On the loopback alone nothing reaches the server by the machine's name, so it is no name of it.
+    for (const host of [
+      undefined,
+      "127.0.0.1",
+      "127.1",
+      "127.8.9.10",
+      "localhost",
+      "LOCALHOST",
+      "::1",
+      "[::1]",
+      "0:0:0:0:0:0:0:1",
+      "::ffff:127.0.0.1",
+    ]) {
+      const app = listening(host, "Workbench-7");
+      for (const name of ["workbench-7", "workbench-7.local"]) {
+        const asked = await app.request(`http://${name}:11189${guide}`);
+        expect({ host, name, status: asked.status }).toEqual({ host, name, status: 403 });
+      }
+      expect((await app.request(`http://localhost:11189${guide}`)).status).toBe(200);
+    }
+  });
+
+  it("answers at the names it is given, on the loopback as well, and at no other (ADR-0164)", async () => {
+    const { mount } = await pack();
+    for (const host of ["127.0.0.1", "0.0.0.0"]) {
+      const app = createLocalApp({
+        mounts: [mount],
+        ...options(),
+        host,
+        names: ["packs.example", "Alias.Lab.Example"],
+      });
+      for (const name of ["packs.example", "PACKS.example", "alias.lab.example"]) {
+        expect((await app.request(`http://${name}${guide}`)).status).toBe(200);
+        // Whatever port a proxy or a forwarded port gives it.
+        expect((await app.request(`http://${name}:8443${at}`, initialize())).status).toBe(200);
+      }
+      for (const name of ["pages.example", "lab.example", "packs.example.pages.example"]) {
+        refused(await app.request(`http://${name}${guide}`));
+      }
+    }
+    // What is no host name alone names nothing, and never everything.
+    const odd = createLocalApp({
+      mounts: [mount],
+      ...options(),
+      names: ["*", "", "pages.example:8080", "http://pages.example", "a b", "pages.example/x"],
+    });
+    refused(await odd.request(`http://pages.example:8080${guide}`));
+    refused(await odd.request(`http://pages.example${guide}`));
+    refused(await odd.request(`http://anything.example${guide}`));
+  });
+
+  it("takes the origin of its own page under any of its names, and no other (ADR-0164)", async () => {
+    const { mount } = await pack();
+    const app = createLocalApp({
+      mounts: [mount],
+      ...options(),
+      host: "0.0.0.0",
+      machine: "Workbench-7",
+      names: ["packs.example"],
+    });
+    for (const origin of [
+      "http://workbench-7:11190",
+      "http://workbench-7.local:11190",
+      "http://packs.example",
+      "http://192.0.2.10:11190",
+    ]) {
+      const own = await app.request(`${origin}${guide}`, { headers: { origin } });
+      expect({ origin, status: own.status }).toEqual({ origin, status: 200 });
+      expect(own.headers.get("access-control-allow-origin")).toBeNull();
+      expect((await app.request(`${origin}${at}`, initialize({ origin }))).status).toBe(200);
+    }
+    // Another port, another scheme or another of its names is another origin, as to a browser.
+    for (const origin of [
+      "http://workbench-7:3000",
+      "https://workbench-7:11190",
+      "http://packs.example",
+      "http://workbench-7.local:11190",
+      "http://pages.example",
+      "null",
+    ]) {
+      refused(await app.request(`http://workbench-7:11190${guide}`, { headers: { origin } }));
+      refused(await app.request(`http://workbench-7:11190${at}`, initialize({ origin })));
+    }
+  });
+
+  it("says which names it answers at, and whether it listens beyond the loopback (ADR-0164)", () => {
+    expect(localNames({})).toEqual([]);
+    expect(localNames({ host: "127.0.0.1", machine: "Workbench-7" })).toEqual([]);
+    expect(localNames({ host: "0.0.0.0", machine: "Workbench-7" })).toEqual([
+      "workbench-7",
+      "workbench-7.local",
+    ]);
+    expect(localNames({ host: "::", machine: "bench.lab.example" })).toEqual([
+      "bench.lab.example",
+      "bench",
+      "bench.local",
+    ]);
+    // A machine already named under .local is not named so twice.
+    expect(localNames({ host: "0.0.0.0", machine: "Bench.local" })).toEqual([
+      "bench.local",
+      "bench",
+    ]);
+    // The host listened on first where it is a name, then the machine's, then the names given.
+    expect(
+      localNames({
+        host: "Bench.Lab.Example",
+        machine: "bench",
+        names: ["packs.example", "bench", "192.0.2.10", "localhost", "[::1]"],
+      }),
+    ).toEqual(["bench.lab.example", "bench", "bench.local", "packs.example"]);
+    expect(localNames({ host: "localhost", names: ["Packs.Example"] })).toEqual(["packs.example"]);
+    // A name with letters outside ASCII is the one a browser asks for, as DNS spells it.
+    expect(localNames({ host: "0.0.0.0", machine: "Bücher" })).toEqual([
+      "xn--bcher-kva",
+      "xn--bcher-kva.local",
+    ]);
+    // A machine with no name, or one no URL would write, adds nothing.
+    expect(localNames({ host: "0.0.0.0", machine: "" })).toEqual([]);
+    expect(localNames({ host: "0.0.0.0", machine: "work bench" })).toEqual([]);
+    for (const host of ["0.0.0.0", "::", "192.0.2.10", "bench", "localhost.pages.example"]) {
+      expect({ host, beyond: listensBeyondLoopback(host) }).toEqual({ host, beyond: true });
+    }
+    for (const host of [undefined, "127.0.0.1", "127.1", "localhost", "::1", "[::1]"]) {
+      expect({ host, beyond: listensBeyondLoopback(host) }).toEqual({ host, beyond: false });
+    }
   });
 
   it("leaves a deployment's address routes readable from a page of any origin", async () => {

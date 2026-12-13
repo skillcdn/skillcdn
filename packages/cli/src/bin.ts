@@ -142,6 +142,8 @@ async function run(args: readonly string[], version: string | undefined): Promis
     vectors: createFileVectorCache(defaultCacheDir(process.env, homedir()), process.pid),
     userAgent: `skillcdn-cli/${version ?? "0"} (node ${process.versions.node}; ${process.platform})`,
     agentName: agentName(),
+    // What a server that listens for other machines is called by them.
+    hostname: hostname(),
     hold,
     streams: { stdin: process.stdin, stdout: process.stdout },
   });

@@ -39,13 +39,29 @@ export interface LocalServerOptions<M extends ServedMount> {
   readonly rawFile?: ((mount: M, path: RepoPath) => Promise<RawFile | undefined>) | undefined;
 }
 
-export interface LocalAppOptions<M extends ServedMount> extends LocalServerOptions<M> {
+/** What says which names a server of a machine's own answers at (ADR-0151, ADR-0164). */
+export interface LocalNameOptions {
   /**
-   * The host the app is listened on, as `listenOn` is given it. A request is answered when the
-   * host it is addressed to is `localhost`, an IP address or this one; left out, the first two.
+   * The host the app is listened on, as `listenOn` is given it: a name it answers at, and what
+   * says whether it listens beyond the loopback. Left out, it is taken to listen on the loopback.
    */
   readonly host?: string | undefined;
+  /** The other names the app is reached by: a proxy's, an alias of the machine. */
+  readonly names?: readonly string[] | undefined;
+  /**
+   * This machine's own name, `os.hostname()`: answered at where `host` is beyond the loopback,
+   * with its first label and that label under `.local`. Left out, no such name is answered.
+   */
+  readonly machine?: string | undefined;
 }
+
+/**
+ * A request is answered when the host it is addressed to is `localhost`, an IP address or one of
+ * `localNames` of these options.
+ */
+export interface LocalAppOptions<M extends ServedMount>
+  extends LocalServerOptions<M>,
+    LocalNameOptions {}
 
 /**
  * The name of the host an authority (`host` or `host:port`) addresses, as a URL writes it; nothing
@@ -64,6 +80,78 @@ function hostNameOf(authority: string): string | undefined {
 /** An IP address, as a URL writes one: four numbers, or anything in brackets. */
 const isAddress = (name: string): boolean =>
   name.startsWith("[") || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(name);
+
+/** A host as an authority writes it: an IPv6 address given bare is put in its brackets. */
+const bracketed = (host: string): string =>
+  host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+
+/**
+ * `localhost` and the addresses of the loopback, as a URL writes them: 127.0.0.0/8, `::1`, and
+ * the first of the two as IPv6 maps it.
+ */
+const LOOPBACK =
+  /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\]|\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\])$/;
+
+/**
+ * Whether a server listening on `host` listens beyond the loopback: on anything but `localhost`
+ * and a loopback address (ADR-0164). A name is taken as beyond it, since what it resolves to is
+ * not asked; no host at all is the loopback.
+ */
+export function listensBeyondLoopback(host: string | undefined): boolean {
+  if (host === undefined) {
+    return false;
+  }
+  let written: string;
+  try {
+    // However the address is spelled, `127.1` or `0:0:0:0:0:0:0:1`, a URL writes it one way.
+    written = new URL(`http://${bracketed(host)}`).hostname;
+  } catch {
+    written = host.toLowerCase();
+  }
+  return !LOOPBACK.test(written);
+}
+
+/**
+ * The names a server of a machine's own answers at beside `localhost` and an IP address, as a
+ * URL writes them, each once (ADR-0151, ADR-0164): the host it listens on, the names it was
+ * given, and, where it listens beyond the loopback, this machine's own name, its first label
+ * and that label under `.local`. On the loopback alone the machine's name is not among them:
+ * nothing reaches the server by it there. What is no host name alone, one with a port or a
+ * path beside it, is left out, and a name with letters outside ASCII is written as DNS spells
+ * it, which is how a browser asks for it.
+ */
+export function localNames(options: LocalNameOptions): readonly string[] {
+  const names = new Set<string>();
+  const add = (name: string): void => {
+    if (/[\s/:@?#\\]/.test(name)) {
+      return;
+    }
+    let written: string;
+    try {
+      written = new URL(`http://${name}`).hostname;
+    } catch {
+      return;
+    }
+    if (written !== "" && written !== "localhost" && !isAddress(written)) {
+      names.add(written);
+    }
+  };
+  if (options.host !== undefined) {
+    add(options.host);
+  }
+  if (options.machine !== undefined && listensBeyondLoopback(options.host)) {
+    const [label] = options.machine.split(".");
+    add(options.machine);
+    if (label !== undefined && label.length > 0) {
+      add(label);
+      add(`${label}.local`);
+    }
+  }
+  for (const name of options.names ?? []) {
+    add(name);
+  }
+  return [...names];
+}
 
 /**
  * A mount as it is served over HTTP at `origin` (ADR-0077): where a result sends a reader for
@@ -141,20 +229,15 @@ export function createLocalApp<M extends ServedMount>(options: LocalAppOptions<M
   // What is served is the person's own, and any page open in a browser on the machine can send
   // a request to the port. A browser lets a page read only its own origin's answers, but a page
   // whose host name is made to resolve to this machine has the port as its own origin: so a
-  // request for a host name other than localhost or the one listened on is refused, and so is a
-  // request a page of another origin sent. A request with no origin, a command's or an MCP
-  // client's, is answered. An IP address resolves to nothing else, so a request for one is too.
-  const listened =
-    options.host === undefined
-      ? undefined
-      : hostNameOf(
-          options.host.includes(":") && !options.host.startsWith("[")
-            ? `[${options.host}]`
-            : options.host,
-        );
+  // request for a host name other than localhost and the names the server is known by is
+  // refused, and so is a request a page of another origin sent. A request with no origin, a
+  // command's or an MCP client's, is answered. An IP address resolves to nothing else, so a
+  // request for one is too. The origin a request may carry is the one it was addressed to,
+  // scheme, name and port: a page of the server's own, under whichever of its names.
+  const names = new Set(localNames(options));
   const addressedHere = (authority: string): boolean => {
     const name = hostNameOf(authority);
-    return name !== undefined && (name === "localhost" || name === listened || isAddress(name));
+    return name !== undefined && (name === "localhost" || isAddress(name) || names.has(name));
   };
   app.use(async (c, next) => {
     const url = new URL(c.req.url);

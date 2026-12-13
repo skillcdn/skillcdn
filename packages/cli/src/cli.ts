@@ -42,7 +42,14 @@ import {
   withQueryCache,
 } from "@skillcdn/inference";
 import { ReaderInputError } from "@skillcdn/reader";
-import { createLocalApp, listenOn, type ServeLogger, serveOverStdio } from "@skillcdn/serve";
+import {
+  createLocalApp,
+  listenOn,
+  listensBeyondLoopback,
+  localNames,
+  type ServeLogger,
+  serveOverStdio,
+} from "@skillcdn/serve";
 import { catalogTable, writeCatalogRegions } from "./catalog.js";
 import {
   type CredentialStore,
@@ -124,6 +131,13 @@ export interface CliIo {
   readonly hold?: (() => Promise<void>) | undefined;
   /** The process's standard input and output, which `mcp` speaks the protocol over. */
   readonly streams?: { readonly stdin: Readable; readonly stdout: Writable } | undefined;
+  /**
+   * This machine's own name, which `serve` answers at where it listens beyond the loopback
+   * (ADR-0164); no such name when left out.
+   */
+  readonly hostname?: string | undefined;
+  /** How `serve` listens on its host and port; over HTTP when left out. */
+  readonly listen?: typeof listenOn | undefined;
   /**
    * Where the vectors of a directory's sections are kept between runs, for the search by
    * meaning; in memory, for this run only, when left out.
@@ -250,7 +264,7 @@ const TABLE = {
     group: "serve",
     takes: "<directory>...",
     summary: "Over HTTP on this machine: MCP and the REST API.",
-    options: ["as", "port", "host"],
+    options: ["as", "port", "host", "allow-host"],
   },
   embed: {
     group: "serve",
@@ -523,17 +537,18 @@ ${MEANING_NOTE}
 
 The INDEX_* and READ_MAX_FILE_BYTES variables set the limits a deployment would apply.
 `,
-  serve: `usage: skillcdn serve <directory>... [--port <port>] [--host <host>] [--as <address>]
+  serve: `usage: skillcdn serve <directory>... [--port <port>] [--host <host>] [--allow-host <name>]... [--as <address>]
 
-Serves directories over HTTP on this machine, each as a deployment serves a pack: an MCP server
-at http://<host>:<port>/local/<owner>/<name>, which any MCP client connects to over HTTP, and
-the REST API of the address under /api/v1/. A directory is addressed after its parent's name
-and its own, or as --as says when one directory is served. The directories are read again when
-their files change. Nothing in them is executed. Listens on ${DEFAULT_HOST} at port ${DEFAULT_PORT} unless
---host and --port say otherwise; --port 0 takes any free port. Whoever reaches the port reads
-everything served, since nothing signs anyone in: keep it on this machine, or on a network of
-your own. It answers requests addressed to localhost, to an IP address or to the --host name,
-and none that a web page of another origin sends. Runs until stopped (Ctrl+C).
+Serves directories over HTTP, each as a deployment serves a pack: an MCP server at
+http://<host>:<port>/local/<owner>/<name> and the REST API of the address under /api/v1/. A
+directory is addressed after its parent's name and its own, or as --as says when one is served,
+and read again when its files change. Nothing in it is executed. Listens on ${DEFAULT_HOST} at port
+${DEFAULT_PORT} unless --host and --port say otherwise; --port 0 takes any free port. Whoever reaches
+the port reads everything served, since nothing signs anyone in: keep it on this machine, or on
+a network of your own. It answers requests addressed to localhost, an IP address, the --host
+name and each --allow-host name (a proxy's, an alias), and where it listens beyond this
+machine, as with --host 0.0.0.0, to the machine's own name; none that a web page of another
+origin sends. Runs until stopped (Ctrl+C).
 
 ${MEANING_NOTE}
 
@@ -663,6 +678,7 @@ const OPTIONS = {
   path: { type: "string" },
   port: { type: "string" },
   host: { type: "string" },
+  "allow-host": { type: "string", multiple: true },
   "token-stdin": { type: "boolean" },
   agent: { type: "string" },
   heading: { type: "string" },
@@ -2330,6 +2346,24 @@ function hostOf(value: string | undefined): string {
   return value;
 }
 
+/** A host name as DNS has one: labels of letters, digits and hyphens, with dots between. */
+const HOST_NAME =
+  /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
+
+/** The names `--allow-host` gives: what else the server is reached by (ADR-0164). */
+function allowedHostsOf(values: readonly string[] | undefined): readonly string[] {
+  if (values?.some((value) => !HOST_NAME.test(value)) === true) {
+    throw new Misuse(
+      "--allow-host takes a host name the server is reached by, as packs.example: letters, digits, hyphens and dots, with no scheme and no port.",
+    );
+  }
+  return values ?? [];
+}
+
+/** Words in a row, as a sentence lists them: `a`, `a and b`, `a, b and c`. */
+const listed = (words: readonly string[]): string =>
+  words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+
 async function serveCommand(args: readonly string[], io: CliIo): Promise<number> {
   const parsed = argumentsOf("serve", args, true);
   if (parsed.values.help === true) {
@@ -2341,6 +2375,13 @@ async function serveCommand(args: readonly string[], io: CliIo): Promise<number>
   }
   const port = portOf(parsed.values.port);
   const host = hostOf(parsed.values.host);
+  // Where it listens, what else it is reached by, and what this machine is called: the names
+  // it answers at beside localhost and an IP address (ADR-0164).
+  const reach = {
+    host,
+    names: allowedHostsOf(parsed.values["allow-host"]),
+    machine: io.hostname,
+  };
   const meaning = meaningOf(io);
   const mounted = await mountAll(parsed.positionals, parsed.values.as, io, meaning);
   const logger = stderrLogger(io);
@@ -2354,18 +2395,31 @@ async function serveCommand(args: readonly string[], io: CliIo): Promise<number>
     // Over HTTP the bytes of a file are sent from here (ADR-0077): a path on this machine means
     // nothing to a client elsewhere.
     rawFile: (mount, path) => openWorkingTreeFile(mount.root, path),
-    // The name it listens on is one it answers at, beside localhost and an address.
-    host,
+    ...reach,
   });
-  const listening = await listenOn(app, { host, port }).catch((error: unknown) => {
+  const listening = await (io.listen ?? listenOn)(app, { host, port }).catch((error: unknown) => {
     throw new Error(
       `Cannot listen on ${host} at port ${port}: ${error instanceof Error ? error.message : String(error)}`,
     );
   });
+  // Where it is reached beside this machine, said once when it starts: by which names, and
+  // that whoever reaches it reads, where it listens for other machines.
+  const names = localNames(reach);
+  const byName = `by the name${names.length === 1 ? "" : "s"} ${listed(names)}`;
+  const listenedPort = new URL(listening.url).port;
+  const example = `http://${names[0]}${listenedPort === "" ? "" : `:${listenedPort}`}`;
+  const reached = listensBeyondLoopback(host)
+    ? [
+        `Reached from other machines at an IP address of this one${names.length === 0 ? "" : `, or ${byName}, as ${example}`}. Nothing signs anyone in: whoever reaches the port reads everything served.`,
+      ]
+    : names.length === 0
+      ? []
+      : [`Answers ${byName} as well, as ${example}.`];
   io.stdout(
     [
       `Serving ${mounts.length === 1 ? "one pack" : `${mounts.length} packs`} at ${listening.url}: MCP at each address, the REST API under /api/v1/.`,
       ...mounts.map((mount) => `  ${listening.url}${formatAddress(mount.address)}  ${mount.root}`),
+      ...reached,
       "The directories are read again as their files change. Press Ctrl+C to stop.",
       "",
     ].join("\n"),

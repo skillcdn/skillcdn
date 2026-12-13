@@ -272,4 +272,154 @@ describe("skillcdn serve and whom it answers", () => {
       page: "403 -",
     });
   }, 30_000);
+
+  it("answers on the loopback at the names it is given, and not at the machine's own (ADR-0164)", async () => {
+    const root = await repository(FILES);
+    const guide = `/api/v1/files${addressOf(root)}?path=docs%2Fguide.md`;
+    const seen: Record<string, string> = {};
+    const h = harness({
+      hostname: "Workbench-7",
+      hold: async () => {
+        const url = new URL(/at (http:\/\/[^\s]+:\d+):/.exec(h.out())?.[1] ?? "");
+        seen.given = await ask(url, guide, { host: `packs.example:${url.port}` });
+        seen.cased = await ask(url, guide, { host: "ALIAS.lab.example" });
+        seen.other = await ask(url, guide, { host: `pages.example:${url.port}` });
+        seen.machine = await ask(url, guide, { host: `workbench-7:${url.port}` });
+        seen.local = await ask(url, guide, { host: `workbench-7.local:${url.port}` });
+        seen.own = await ask(url, guide, {
+          host: `packs.example:${url.port}`,
+          origin: `http://packs.example:${url.port}`,
+        });
+        seen.page = await ask(url, guide, {
+          host: `packs.example:${url.port}`,
+          origin: "http://pages.example",
+        });
+      },
+    });
+    const code = await runCli(
+      [
+        "serve",
+        root,
+        "--port",
+        "0",
+        "--allow-host",
+        "packs.example",
+        "--allow-host",
+        "Alias.Lab.Example",
+      ],
+      h.io,
+    );
+    expect(h.err()).toBe("");
+    expect(code).toBe(0);
+    expect(seen).toEqual({
+      given: "200 -",
+      cased: "200 -",
+      other: "403 -",
+      machine: "403 -",
+      local: "403 -",
+      own: "200 -",
+      page: "403 -",
+    });
+    const port = /at http:\/\/[^\s]+:(\d+):/.exec(h.out())?.[1];
+    expect(h.out()).toContain(
+      `\nAnswers by the names packs.example and alias.lab.example as well, as http://packs.example:${port}.\n`,
+    );
+    // It listens on this machine alone, and says nothing of other machines.
+    expect(h.out()).not.toContain("other machines");
+    expect(h.out()).not.toContain("workbench-7");
+  }, 30_000);
+
+  it("answers at the machine's own name where it listens beyond the loopback, and says where it is reached (ADR-0164)", async () => {
+    const root = await repository(FILES);
+    const guide = `/api/v1/files${addressOf(root)}?path=docs%2Fguide.md`;
+    // The app as the command made it, asked without a socket: a test listens on no interface
+    // but the loopback.
+    type Listen = NonNullable<CliIo["listen"]>;
+    const made: { app?: Parameters<Listen>[0]; host?: string } = {};
+    const listen: Listen = async (app, { host, port }) => {
+      made.app = app;
+      made.host = host;
+      return {
+        url: `http://${host.includes(":") ? `[${host}]` : host}:${port}`,
+        close: async () => undefined,
+      };
+    };
+    const status = async (url: string, headers: Record<string, string> = {}): Promise<number> =>
+      (await made.app?.request(url, { headers }))?.status ?? 0;
+    const seen: Record<string, number> = {};
+    const h = harness({
+      hostname: "Workbench-7",
+      listen,
+      hold: async () => {
+        seen.address = await status(`http://192.0.2.10:11190${guide}`);
+        seen.machine = await status(`http://workbench-7:11190${guide}`);
+        seen.cased = await status(`http://192.0.2.10:11190${guide}`, { host: "WORKBENCH-7:11190" });
+        seen.local = await status(`http://workbench-7.local:11190${guide}`);
+        seen.given = await status(`http://packs.example${guide}`);
+        seen.other = await status(`http://pages.example:11190${guide}`);
+        seen.own = await status(`http://workbench-7:11190${guide}`, {
+          origin: "http://workbench-7:11190",
+        });
+        seen.page = await status(`http://workbench-7:11190${guide}`, {
+          origin: "http://pages.example",
+        });
+      },
+    });
+    const code = await runCli(
+      ["serve", root, "--host", "0.0.0.0", "--port", "11190", "--allow-host", "packs.example"],
+      h.io,
+    );
+    expect(h.err()).toBe("");
+    expect(code).toBe(0);
+    expect(made.host).toBe("0.0.0.0");
+    expect(seen).toEqual({
+      address: 200,
+      machine: 200,
+      cased: 200,
+      local: 200,
+      given: 200,
+      other: 403,
+      own: 200,
+      page: 403,
+    });
+    expect(h.out()).toContain(
+      "\nReached from other machines at an IP address of this one, or by the names workbench-7, workbench-7.local and packs.example, as http://workbench-7:11190. Nothing signs anyone in: whoever reaches the port reads everything served.\n",
+    );
+    // A machine whose name is not known is reached by its address.
+    const unnamed = harness({ listen });
+    expect(await runCli(["serve", root, "--host", "::", "--port", "11190"], unnamed.io)).toBe(0);
+    expect(unnamed.out()).toContain(
+      "\nReached from other machines at an IP address of this one. Nothing signs anyone in: whoever reaches the port reads everything served.\n",
+    );
+    // On the loopback, with nothing else named, the command says what it said.
+    const alone = harness({ listen, hostname: "Workbench-7" });
+    expect(await runCli(["serve", root, "--port", "11190"], alone.io)).toBe(0);
+    expect(alone.out().split("\n")).toHaveLength(4);
+  });
+
+  it("takes a host name for --allow-host, and nothing else", async () => {
+    const root = await repository(FILES);
+    for (const name of [
+      "",
+      "http://packs.example",
+      "packs.example:8443",
+      "packs.example/x",
+      "*",
+      "*.example",
+      "packs..example",
+      "-packs.example",
+      "packs example",
+      "[::1]",
+    ]) {
+      const h = harness();
+      const code = await runCli(["serve", root, "--port", "0", `--allow-host=${name}`], h.io);
+      expect({ name, code }).toEqual({ name, code: EXIT_USAGE });
+      expect(h.err()).toContain("--allow-host takes a host name");
+      expect(h.out()).toBe("");
+    }
+    // Only serve takes it.
+    const other = harness({ streams: { stdin: new PassThrough(), stdout: new PassThrough() } });
+    expect(await runCli(["mcp", root, "--allow-host", "packs.example"], other.io)).toBe(EXIT_USAGE);
+    expect(other.err()).toContain("skillcdn mcp takes no --allow-host.");
+  });
 });
