@@ -346,29 +346,32 @@ export function AuditRecord() {
             <option value="nobody">{f.nobody}</option>
           </select>
         </div>
-        <div className={cx(styles.filter, styles.filterDate)}>
-          <label htmlFor={`${id}-from`}>{f.from}</label>
-          <input
-            id={`${id}-from`}
-            className={styles.control}
-            type="date"
-            aria-describedby={`${id}-hint`}
-            value={from}
-            max={to === "" ? undefined : to}
-            onChange={(event) => setFrom(event.target.value)}
-          />
-        </div>
-        <div className={cx(styles.filter, styles.filterDate)}>
-          <label htmlFor={`${id}-to`}>{f.to}</label>
-          <input
-            id={`${id}-to`}
-            className={styles.control}
-            type="date"
-            aria-describedby={`${id}-hint`}
-            value={to}
-            min={from === "" ? undefined : from}
-            onChange={(event) => setTo(event.target.value)}
-          />
+        {/* The two days wrap together, so that neither is left on a row alone. */}
+        <div className={styles.filterDates}>
+          <div className={cx(styles.filter, styles.filterDate)}>
+            <label htmlFor={`${id}-from`}>{f.from}</label>
+            <input
+              id={`${id}-from`}
+              className={styles.control}
+              type="date"
+              aria-describedby={`${id}-hint`}
+              value={from}
+              max={to === "" ? undefined : to}
+              onChange={(event) => setFrom(event.target.value)}
+            />
+          </div>
+          <div className={cx(styles.filter, styles.filterDate)}>
+            <label htmlFor={`${id}-to`}>{f.to}</label>
+            <input
+              id={`${id}-to`}
+              className={styles.control}
+              type="date"
+              aria-describedby={`${id}-hint`}
+              value={to}
+              min={from === "" ? undefined : from}
+              onChange={(event) => setTo(event.target.value)}
+            />
+          </div>
         </div>
         <div className={styles.filterFoot}>
           <p id={`${id}-hint`} className={styles.filterHint}>

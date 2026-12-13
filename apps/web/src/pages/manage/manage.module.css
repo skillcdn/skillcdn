@@ -473,6 +473,14 @@
   flex: 0 1 var(--manage-date-width);
 }
 
+/* The two days of the filters, which wrap to a row together, never one without the other. */
+.filterDates {
+  display: flex;
+  flex: 0 1 auto;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
 .filter > label {
   color: var(--color-text-muted);
   font-size: var(--text-xs);
@@ -928,6 +936,10 @@ fieldset:disabled .option {
 
   .filterDate {
     flex: 1 1 var(--manage-date-width);
+  }
+
+  .filterDates {
+    flex: 1 1 100%;
   }
 }
 
