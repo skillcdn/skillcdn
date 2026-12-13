@@ -54,7 +54,6 @@ export interface RepoScope {
   readonly repoId: string;
 }
 
-/** The repository an `owner/name` spelling was last seen to mean, however long ago that was. */
 /** The state of the index of a repository named under a host, at the commit its default resolves to. */
 export interface AliasIndexState {
   readonly owner: string;
@@ -100,6 +99,7 @@ export async function listAliasIndexStates(
     .where(eq(repoAliases.host, host));
 }
 
+/** The repository an `owner/name` spelling was last seen to mean, however long ago that was. */
 export async function findRepoByAlias(
   database: Database,
   alias: RepoAlias,
