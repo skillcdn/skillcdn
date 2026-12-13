@@ -40,7 +40,8 @@
 #                  a bundle was made with (bundle.sh --overlay) is on without it
 #   --admin EMAIL  keep accounts of the installation's own (LOCAL_ACCOUNTS=true), with this
 #                  email as the first administrator, made through the admin API once the server
-#                  is up; needs --url, the address people sign in at
+#                  is up; needs --url, the one address people sign in at: on a network, the
+#                  address its people open, not localhost or 127.0.0.1
 #   --no-start     pull the image, write the settings and stop
 #
 # It reads no secret from its arguments and takes none: the database password, the admin token
@@ -635,14 +636,33 @@ if [ -n "$admin" ]; then
   password=$(docker compose exec -T api node -e "$make_admin" "$admin") || made=$?
 fi
 
-# Where people and agents reach it: at the origin of the settings, where there is one, and at
-# the names it answers under. An installation that keeps to its names (ADR-0177), one without a
-# git host or one given names, answers under those of ALLOWED_HOSTS and an IP address alone;
-# any other, under whatever name reaches this host.
+# Accounts of the installation's own sign in at the origin of PUBLIC_URL alone (ADR-0171): a
+# sign-in, and every request of a session that changes something, from another origin is refused.
+# A PUBLIC_URL of localhost, 127.* or ::1 is then an address only this host reaches.
+public=$(setting PUBLIC_URL)
+accounts=false
+[ "$(setting LOCAL_ACCOUNTS)" != true ] || accounts=true
+public_here=false
+if [ -n "$public" ]; then
+  public_host=${public#*://}
+  public_host=${public_host%%/*}
+  public_host=${public_host##*@}
+  case "$public_host" in
+    "["*) public_host=${public_host%%]*}] ;;
+    *) public_host=${public_host%%:*} ;;
+  esac
+  case "$(lower "$public_host")" in
+    localhost | 127.* | "[::1]") public_here=true ;;
+  esac
+fi
+# Where people and agents reach it: at the origin of the settings, where there is one that is not
+# this host's alone, and at the names it answers under. An installation that keeps to its names
+# (ADR-0177), one without a git host or one given names, answers under those of ALLOWED_HOSTS and
+# an IP address alone; any other, under whatever name reaches this host.
 hosts=$(setting ALLOWED_HOSTS)
 keeps_names=false
 addresses=()
-[ -z "$(setting PUBLIC_URL)" ] || addresses+=("$(setting PUBLIC_URL)")
+[ -z "$public" ] || $public_here || addresses+=("$public")
 if $no_git_host || [ -n "$hosts" ]; then
   keeps_names=true
   old_ifs=$IFS
@@ -691,7 +711,14 @@ else
   elif $keeps_names; then
     echo "It answers under no other name: run this again with --allow-host NAME to add one."
   fi
-  echo "To keep it to this host, set SKILLCDN_BIND=127.0.0.1 in $env_file and run this again."
+  # A trial on this host alone is no mistake, so this warns and fails nothing.
+  if $accounts && $public_here; then
+    echo "Warning: people on other machines read here but sign in only at $public, which only this host reaches. Run this again with --url naming this host as they reach it, such as --url http://<name or IP address of this host>:$listening, or set SKILLCDN_BIND=127.0.0.1 in $env_file to keep the installation to this host."
+  else
+    [ -z "$public" ] || ! $accounts ||
+      echo "People sign in, and approve the code a command connects with, at $public alone; at the other addresses they read without signing in."
+    echo "To keep it to this host, set SKILLCDN_BIND=127.0.0.1 in $env_file and run this again."
+  fi
 fi
 if $volume; then
   echo "Packs: one published to it is served at /local/<owner>/<name>, and kept in the volume packs of the installation."
@@ -706,7 +733,7 @@ else
 fi
 case "$made" in
   0)
-    echo "The first administrator is $admin. Sign in at $(setting PUBLIC_URL) with that email and this password, made by the server and shown this once:"
+    echo "The first administrator is $admin. Sign in at $public with that email and this password, made by the server and shown this once:"
     echo "  $password"
     echo "It signs nobody in by itself: the sign-in asks for a password of your own, and that one signs you in."
     ;;
@@ -714,10 +741,17 @@ case "$made" in
     echo "$admin is an account of this installation already: nothing of it was changed, its password included. A new password is made for an account through the admin API (deploy/README.md, \"People of the installation\")."
     ;;
 esac
+[ -z "$public" ] || ! $accounts ||
+  echo "Administrators manage people, grants, tokens, packs and who reads them at $public/manage, after they sign in."
 if $publish; then
-  # The second line is printed to be run, never run here: it reads the operator's token from the
-  # settings into that one command, so the token is in nothing this script writes out.
-  echo "A pack is published with a token made to publish, one per author's agent; the ADMIN_TOKEN publishes nothing and is taken by the admin API alone. To make one (deploy/README.md, \"Publishing to the directory\"):"
+  # The line with the token is printed to be run, never run here: it reads the operator's token
+  # from the settings into that one command, so the token is in nothing this script writes out.
+  if [ -n "$public" ] && $accounts; then
+    echo "A member an administrator granted publishing connects the command with: skillcdn login --url $public local/<owner>[/<name>] --publish"
+    echo "For an author without an account, make a token to publish, one per author's agent; the ADMIN_TOKEN publishes nothing (deploy/README.md, \"Publishing to the directory\"):"
+  else
+    echo "A pack is published with a token made to publish, one per author's agent; the ADMIN_TOKEN publishes nothing and is taken by the admin API alone. To make one (deploy/README.md, \"Publishing to the directory\"):"
+  fi
   echo "  SKILLCDN_ADMIN_TOKEN=\$(sed -n 's/^ADMIN_TOKEN=//p' \"$env_file\") skillcdn admin tokens new local/<owner>/<name> --label \"<whose it is>\" --may publish --url $admin_url"
 fi
 [ -z "$others" ] || echo "Requests arrive in plain HTTP, tokens with them: put TLS in front where the network is not trusted (deploy/README.md, \"Behind a reverse proxy\")."
