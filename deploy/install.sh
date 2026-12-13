@@ -44,6 +44,11 @@
 #                  address its people open, not localhost or 127.0.0.1
 #   --no-start     pull the image, write the settings and stop
 #
+# The server answers on every address of this host unless SKILLCDN_BIND in .env names one, such
+# as 127.0.0.1 to keep it to this host; the admin API answers on 127.0.0.1 alone, at the port of
+# SKILLCDN_ADMIN_PORT (11187 unless set). Set in the environment of this script, SKILLCDN_BIND,
+# SKILLCDN_PORT and SKILLCDN_ADMIN_PORT win over .env, as they do for compose.
+#
 # It reads no secret from its arguments and takes none: the database password, the admin token
 # and the key of the usage statistics are made here, written to .env beside this script with
 # the owner alone allowed to read it, and stay there. The one secret it prints is the password
@@ -176,6 +181,17 @@ env_file=$here/.env
 setting() {
   [ -f "$env_file" ] || return 0
   sed -n "s/^$1=//p" "$env_file" | tail -n 1
+}
+
+# A variable compose.yaml is filled in with, read as compose reads it: from the environment where
+# it is set, even empty, else from the settings file. What this script says of the ports is then
+# what compose published.
+compose_setting() {
+  if [ -n "${!1+set}" ]; then
+    printf '%s\n' "${!1}"
+  else
+    setting "$1"
+  fi
 }
 
 # Writes a setting, in place of the line that set it before.
@@ -565,14 +581,14 @@ else
   docker compose up -d
 fi
 
-listening=$(setting SKILLCDN_PORT)
+listening=$(compose_setting SKILLCDN_PORT)
 listening=${listening:-11188}
 # Where the admin API answers (ADR-0169): a port of its own, published on this host alone.
 # Whatever this script asks of the admin API, it asks there.
-admin_port=$(setting SKILLCDN_ADMIN_PORT)
+admin_port=$(compose_setting SKILLCDN_ADMIN_PORT)
 admin_url=http://127.0.0.1:${admin_port:-11187}
 # Where the server is published: every address of this host unless the settings name one.
-bind=$(setting SKILLCDN_BIND)
+bind=$(compose_setting SKILLCDN_BIND)
 bind=${bind:-0.0.0.0}
 case "$bind" in
   0.0.0.0 | :: | "[::]") at=127.0.0.1; others=${HOSTNAME:-$(hostname 2>/dev/null || echo this-host)} ;;
