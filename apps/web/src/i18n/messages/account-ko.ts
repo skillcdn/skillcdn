@@ -141,7 +141,7 @@ export const accountKo: typeof accountEn = {
       "auto-connect": "자동 연결",
     },
     overview: {
-      lead: "GitHub로 로그인되어 있어요. SkillCDN은 내가 무엇을 볼 수 있는지만 GitHub에 물어보고, 거기서 아무것도 바꾸지 못해요.",
+      lead: "GitHub로 로그인되어 있어요. SkillCDN은 내가 볼 수 있는 저장소를 확인할 때만 이 로그인을 써요. GitHub에서 받은 권한은 읽기뿐이라, 저장소나 계정의 어떤 것도 바꿀 수 없어요.",
       profile: "공개 프로필",
       profileBody: "누구에게나 보이는 내용이에요. GitHub의 내 공개 저장소와 그 안의 스킬입니다.",
       profileAction: "내 프로필 보기",

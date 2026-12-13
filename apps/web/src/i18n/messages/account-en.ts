@@ -173,7 +173,7 @@ export const accountEn = {
       "auto-connect": "Auto-connect",
     },
     overview: {
-      lead: "You are signed in with GitHub. SkillCDN only ever asks GitHub what you can see; it cannot change anything there.",
+      lead: "You are signed in with GitHub. SkillCDN uses this sign-in only to check which repositories you can see. It holds read access at GitHub and nothing more, so it cannot change anything in your repositories or your account.",
       profile: "Public profile",
       profileBody: "What everyone sees: your public repositories on GitHub and the skills in them.",
       profileAction: "View your profile",
