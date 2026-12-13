@@ -828,11 +828,12 @@ const PACK_TOPIC = `What a pack is made of, for whoever writes one: a directory 
 the rules skillcdn check applies, holding a SKILLCDN.md at its root, a skill or a document.
 ${WHAT_MAKES_A_PACK.join("\n")}
 
-SKILLCDN.md, the manifest, is optional. It begins with YAML front matter between two ---
-lines: description is required (who the pack is for, and for which tasks); name, documents
-(the directories documents are read from: docs unless it names others), language (the tag of
-the language it is written in) and exclude (files and folders left out) are the keys to know
-first. Its Markdown body is the pack's rules: an agent is given them with every skill it
+SKILLCDN.md, the manifest, is optional. One begins with YAML front matter between two ---
+lines, in which description is required (who the pack is for, and for which tasks); name,
+documents (the directories documents are read from: docs unless it names others), language
+(the tag of the language it is written in) and exclude (files and folders left out) are the
+keys to know first. A value that holds ": " or begins with a quote, #, [ or { goes in double
+quotes. Its Markdown body is the pack's rules: an agent is given them with every skill it
 loads. A first one, of invented names:
 
   ---
@@ -851,8 +852,9 @@ directories of the SKILLCDN.md nearest above them, or under docs/ at the root wh
 Its title is title in its front matter, else its first # heading; its description is
 description there, else its first paragraph. Headings make its sections, which a search
 answers with and a read takes one at a time: a document without a heading is one section,
-found and read as a whole. Any other file there is listed and read, never searched. A name
-may hold spaces; skillcdn publish refuses one that not every file system holds.
+found and read as a whole. Any other file there, a .txt note too, is listed and read, never
+searched: give a note .md to have it searched. A name may hold spaces; skillcdn publish
+refuses only one that not every file system holds, such as a name with < > : " | ? *.
 
 Skills: a folder with a SKILL.md, at any depth. Its front matter gives name (lowercase
 letters, digits and hyphens, the folder's name) and description (what it does and when to use
