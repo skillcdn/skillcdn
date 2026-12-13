@@ -569,3 +569,283 @@ describe("auto-connect", () => {
     });
   });
 });
+
+describe("publishing to the deployment's directory (ADR-0173)", () => {
+  const VERSION = "20260501T101500123Z-ab12cd34";
+  const published = {
+    address: "/local/acme/handbook",
+    outcome: "published",
+    unchanged: false,
+    commit: COMMIT,
+    previousCommit: null,
+    version: VERSION,
+    files: 3,
+    bytes: 420,
+    leftOut: [],
+    notes: [],
+    notesTotal: 0,
+    warnings: [],
+    warningsTotal: 0,
+    truncated: false,
+    changes: {
+      rules: { added: ["SKILLCDN.md"], changed: [], removed: [], total: 1 },
+      skills: { added: [], changed: [], removed: [], total: 0 },
+      scripts: { items: [], total: 0 },
+      otherFiles: 2,
+    },
+    index: "/api/v1/mounts/local/acme/handbook",
+  };
+  const tree = {
+    id: VERSION,
+    commit: COMMIT,
+    publishedAt: "2026-05-01T10:15:00.123Z",
+    publishedBy: { kind: "operator" },
+    files: 3,
+    bytes: 420,
+  };
+  const pack = address("/local/acme/handbook");
+  const route = "https://skillcdn.example/api/v1/packs/local/acme/handbook";
+  /** What the request at `index` was sent with. */
+  const sentAt = (calls: readonly Call[], index: number): RequestInit & { duplex?: string } => {
+    const call = calls[index];
+    if (call === undefined) throw new Error(`no request ${index}`);
+    return call.init;
+  };
+
+  it("sends an archive as it comes, to the pack's own path, and reads what was done", async () => {
+    const { fetch, calls } = fakeFetch(() => json(published));
+    const client = createClient({
+      baseUrl: "https://skillcdn.example",
+      fetch,
+      token: "scdn_pub_secret",
+    });
+    const chunks = [new Uint8Array([1, 2, 3]), new Uint8Array([4])];
+    const archive = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const chunk = chunks.shift();
+        if (chunk === undefined) {
+          controller.close();
+        } else {
+          controller.enqueue(chunk);
+        }
+      },
+    });
+    const answer = await client.publishPack(pack, archive);
+    expect(answer.commit).toBe(COMMIT);
+    expect(answer.changes.rules.added).toEqual(["SKILLCDN.md"]);
+    const [call] = calls;
+    expect(call?.url).toBe(route);
+    expect(call?.init.method).toBe("PUT");
+    // The stream itself is the body, sent one way, and never to where a redirect points.
+    expect(call?.init.body).toBe(archive);
+    expect(sentAt(calls, 0).duplex).toBe("half");
+    expect(call?.init.redirect).toBe("error");
+    const headers = call?.init.headers as Record<string, string>;
+    expect(headers["content-type"]).toBe("application/x-tar");
+    expect(headers.authorization).toBe("Bearer scdn_pub_secret");
+
+    // Bytes that are whole are a body of their own, with no stream to say so of.
+    await client.publishPack(pack, new Uint8Array([7, 8]));
+    const whole = sentAt(calls, 1);
+    expect(whole.body).toBeInstanceOf(Blob);
+    expect(new Uint8Array(await new Response(whole.body).arrayBuffer())).toEqual(
+      new Uint8Array([7, 8]),
+    );
+    expect(whole.duplex).toBeUndefined();
+  });
+
+  it("says what a refused publish held, entry by entry", async () => {
+    const { fetch } = fakeFetch(() =>
+      json(
+        {
+          error: {
+            code: "publish.check_failed",
+            message: "The pack has 2 index diagnostics.",
+            failures: [
+              { path: "ads/SKILL.md", code: "invalid_front_matter", message: "No description." },
+            ],
+            total: 2,
+          },
+        },
+        422,
+      ),
+    );
+    const client = createClient({ baseUrl: "https://skillcdn.example", fetch });
+    await expect(client.publishPack(pack, new Uint8Array([1]))).rejects.toMatchObject({
+      status: 422,
+      code: "publish.check_failed",
+      failures: [{ path: "ads/SKILL.md", code: "invalid_front_matter" }],
+      failuresTotal: 2,
+    });
+    // Any other refusal carries none.
+    const other = createClient({
+      baseUrl: "https://skillcdn.example",
+      fetch: async () =>
+        json({ error: { code: "publish.busy", message: "Busy." } }, 503, { "retry-after": "5" }),
+    });
+    await expect(other.publishPack(pack, new Uint8Array([1]))).rejects.toMatchObject({
+      status: 503,
+      code: "publish.busy",
+      retryAfterSeconds: 5,
+      failures: [],
+      failuresTotal: 0,
+    });
+  });
+
+  it("gives an upload its own time, apart from the time of an answer", async () => {
+    const waited: string[] = [];
+    const client = createClient({
+      baseUrl: "https://skillcdn.example",
+      timeoutMs: 20,
+      transferTimeoutMs: 400,
+      fetch: (url, init) =>
+        new Promise((resolve, reject) => {
+          const timer = setTimeout(
+            () => resolve(url.includes("/packs/") ? json(published) : json(ready)),
+            80,
+          );
+          init.signal?.addEventListener("abort", () => {
+            clearTimeout(timer);
+            waited.push(url);
+            reject(new Error("aborted"));
+          });
+        }),
+    });
+    // An answer that takes longer than an answer may is given up; an upload that long is not.
+    await expect(client.mount(address("/gh/acme/skills"))).rejects.toMatchObject({
+      code: "network",
+    });
+    expect((await client.publishPack(pack, new Uint8Array([1]))).version).toBe(VERSION);
+    expect(waited).toEqual(["https://skillcdn.example/api/v1/mounts/gh/acme/skills"]);
+  });
+
+  it("reads a pack back, fetches its archive as it comes, restores and withdraws", async () => {
+    const bytes = new Uint8Array([9, 9, 9, 9]);
+    const { fetch, calls } = fakeFetch((url, init) => {
+      if (url.endsWith("/archive")) {
+        return new Response(bytes, { headers: { "content-type": "application/x-tar" } });
+      }
+      if (url.endsWith("/restore")) {
+        return json({ ...published, outcome: "restored" });
+      }
+      if (init.method === "DELETE") {
+        return json({
+          address: "/local/acme/handbook",
+          outcome: "withdrawn",
+          commit: COMMIT,
+          version: VERSION,
+          files: 3,
+          bytes: 420,
+        });
+      }
+      return json({
+        address: "/local/acme/handbook",
+        commit: COMMIT,
+        published: tree,
+        versions: [],
+        index: "/api/v1/mounts/local/acme/handbook",
+      });
+    });
+    const client = createClient({ baseUrl: "https://skillcdn.example", fetch, token: "t" });
+    expect((await client.pack(pack)).published?.id).toBe(VERSION);
+    const archive = await client.packArchive(pack);
+    expect(new Uint8Array(await new Response(archive).arrayBuffer())).toEqual(bytes);
+    expect((await client.restorePack(pack, VERSION)).outcome).toBe("restored");
+    expect((await client.withdrawPack(pack)).outcome).toBe("withdrawn");
+    expect(calls.map((call) => [call.init.method, call.url.slice(route.length)])).toEqual([
+      ["GET", ""],
+      ["GET", "/archive"],
+      ["POST", `/versions/${VERSION}/restore`],
+      ["DELETE", ""],
+    ]);
+    expect(sentAt(calls, 1).headers).toMatchObject({ accept: "application/x-tar" });
+
+    // An archive that is refused is refused in the API's words.
+    const refusing = createClient({
+      baseUrl: "https://skillcdn.example",
+      fetch: async () =>
+        json({ error: { code: "auth.invalid_token", message: "Not a token for this." } }, 401),
+    });
+    await expect(refusing.packArchive(pack)).rejects.toMatchObject({
+      status: 401,
+      code: "auth.invalid_token",
+    });
+  });
+
+  it("reads the operator's lists and makes and ends a token at the admin routes", async () => {
+    const token = {
+      id: "55555555-5555-4555-8555-555555555555",
+      address: "/local/acme/handbook",
+      may: "publish",
+      madeBy: null,
+      label: "the author's agent",
+      createdAt: "2026-05-01T10:00:00.000Z",
+      expiresAt: null,
+      lastUsedAt: null,
+    };
+    const { fetch, calls } = fakeFetch((url, init) => {
+      const path = new URL(url).pathname;
+      if (path === "/admin/v1/pack-tokens") {
+        return init.method === "POST"
+          ? json({ token: "scdn_pub_secret", item: token }, 201)
+          : json({ items: [token] });
+      }
+      if (path.startsWith("/admin/v1/pack-tokens/")) {
+        return new Response(null, { status: 204 });
+      }
+      if (path === "/admin/v1/packs") {
+        return json({ items: [], truncated: false });
+      }
+      if (path === "/admin/v1/publications") {
+        return json({ items: [], nextCursor: null });
+      }
+      return json({ address: "/local/acme/handbook", queued: true }, 202);
+    });
+    const client = createClient({ baseUrl: "https://skillcdn.example", fetch, token: "admin" });
+    expect((await client.packTokens()).items).toEqual([token]);
+    const made = await client.makePackToken({
+      address: "/local/acme/handbook",
+      label: "the author's agent",
+      may: "publish",
+      expiresInDays: 30,
+    });
+    expect(made.token).toBe("scdn_pub_secret");
+    await client.endPackToken(token.id);
+    expect((await client.directoryPacks(10)).truncated).toBe(false);
+    expect(
+      (await client.publications({ address: "/local/acme/handbook", limit: 5, before: "c~d" }))
+        .nextCursor,
+    ).toBeNull();
+    expect((await client.indexAddressNow(pack)).queued).toBe(true);
+    expect(
+      calls.map((call) => [
+        call.init.method,
+        call.url.slice("https://skillcdn.example".length),
+        call.init.body === undefined ? undefined : JSON.parse(String(call.init.body)),
+      ]),
+    ).toEqual([
+      ["GET", "/admin/v1/pack-tokens", undefined],
+      [
+        "POST",
+        "/admin/v1/pack-tokens",
+        {
+          address: "/local/acme/handbook",
+          label: "the author's agent",
+          may: "publish",
+          expiresInDays: 30,
+        },
+      ],
+      ["DELETE", `/admin/v1/pack-tokens/${token.id}`, undefined],
+      ["GET", "/admin/v1/packs?limit=10", undefined],
+      [
+        "GET",
+        "/admin/v1/publications?address=%2Flocal%2Facme%2Fhandbook&limit=5&before=c%7Ed",
+        undefined,
+      ],
+      ["POST", "/admin/v1/embeddings/index/local/acme/handbook", undefined],
+    ]);
+    for (const call of calls) {
+      expect((call.init.headers as Record<string, string>).authorization).toBe("Bearer admin");
+    }
+  });
+});

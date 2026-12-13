@@ -158,8 +158,10 @@ describe("the skillcdn command", () => {
     expect([...help.matchAll(/^(\S[^\n]*):$/gm)].map((match) => match[1])).toEqual([
       "Read a pack",
       "Write a pack",
+      "Publish a pack",
       "Serve a directory",
       "Connect",
+      "Operate a deployment",
     ]);
     for (const name of names) {
       const page = (await run(["help", name])).out;

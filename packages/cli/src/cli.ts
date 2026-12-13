@@ -1,9 +1,19 @@
 import { readFileSync } from "node:fs";
-import { readFile, stat, writeFile } from "node:fs/promises";
-import { dirname, relative, resolve, sep } from "node:path";
-import type { Readable, Writable } from "node:stream";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { Readable, type Writable } from "node:stream";
 import { parseArgs } from "node:util";
-import { ApiError, createClient, type FetchLike } from "@skillcdn/client";
+import { ApiError, createClient, type FetchLike, type SkillCdnClient } from "@skillcdn/client";
 import {
   type Address,
   BROWSE_DEFAULT_LIMIT,
@@ -25,15 +35,23 @@ import {
   READ_FILE_MAX_LIMIT,
   type RestConnectClaimed,
   type RestConnectStarted,
+  type RestMount,
+  type RestPublished,
+  ROOT_PATH,
   renderHubResult,
 } from "@skillcdn/core";
 import {
   checkDirectory,
+  listPackedFiles,
   openWorkingTreeFile,
   type PackReferenceAsked,
   type PackReferenceVerdict,
+  packFiles,
   readDirectory,
   readIndexLimits,
+  reviewDirectory,
+  type TarLimits,
+  unpackTar,
 } from "@skillcdn/indexer";
 import {
   createEmbeddingsApi,
@@ -90,6 +108,17 @@ import {
   runTransport,
   systemAddresses,
 } from "./plain-http.js";
+import {
+  failureLines,
+  newTokenText,
+  packsText,
+  publicationsText,
+  publishedText,
+  sizeOf,
+  tokensText,
+  versionsText,
+  withdrawnText,
+} from "./publish.js";
 import {
   COMMAND_WORDS,
   FILE_PAGE_CHARS,
@@ -186,8 +215,10 @@ export { COMMAND_WORDS, FILE_PAGE_CHARS, OUTPUT_CHARS } from "./read.js";
 const GROUPS = [
   { key: "read", title: "Read a pack" },
   { key: "write", title: "Write a pack" },
+  { key: "publish", title: "Publish a pack" },
   { key: "serve", title: "Serve a directory" },
   { key: "connect", title: "Connect" },
+  { key: "operate", title: "Operate a deployment" },
 ] as const;
 
 interface CommandRow {
@@ -253,20 +284,38 @@ const TABLE = {
   search: {
     group: "read",
     takes: "<words...>",
-    summary: "What the words find across every pack of a deployment.",
+    summary: "What the words find across a deployment's packs.",
     options: ["url", "json", "limit", "full"],
   },
   check: {
     group: "write",
     takes: "[<directory>]",
-    summary: "What an agent would get from the directory, before pushing.",
+    summary: "What an agent would get from it, before pushing.",
     options: ["references", "offline", "url"],
   },
   catalog: {
     group: "write",
     takes: "[<directory>]",
-    summary: "The table of its skills for a README: print, write or check it.",
+    summary: "Its skills as a table for a README.",
     options: ["folder", "write", "check"],
+  },
+  publish: {
+    group: "publish",
+    takes: "<directory> <address>",
+    summary: "Check a directory and put it in place.",
+    options: ["url", "json", "wait", "token-stdin"],
+  },
+  pull: {
+    group: "publish",
+    takes: "<address> <directory>",
+    summary: "Fetch a published pack to change it.",
+    options: ["url", "token-stdin"],
+  },
+  versions: {
+    group: "publish",
+    takes: "<address>",
+    summary: "What is in place, and what is kept.",
+    options: ["url", "json", "token-stdin"],
   },
   mcp: {
     group: "serve",
@@ -309,6 +358,12 @@ const TABLE = {
     takes: "",
     summary: "Where a token is kept.",
     options: [],
+  },
+  admin: {
+    group: "operate",
+    takes: "<verb>",
+    summary: "The operator's commands.",
+    options: ["url", "json", "token-stdin", "limit", "label", "may", "days", "before"],
   },
 } as const satisfies Record<string, CommandRow>;
 
@@ -358,19 +413,19 @@ const COMMAND_LIST = GROUPS.map(({ key, title }) => {
  * needs alone is on its own page, so that this one stays short for whoever reads it first.
  */
 export const USAGE = `usage: skillcdn <command> [arguments]
-       skillcdn help <command>    One command in full: its arguments, its options, its limits.
+       skillcdn help <command>    One command in full.
 
-Reads a pack as SkillCDN serves one: a pack at a deployment, by its address, or a directory on
-this machine in the SkillCDN Format. Nothing in a directory is executed.
+Reads a pack as SkillCDN serves one, at a deployment or in a directory on this machine in the
+SkillCDN Format. Nothing in a directory is executed.
 
 ${COMMAND_LIST}
 
 A <pack> is an address, gh/<owner>/<repo>[@<ref>][/<path>], the URL of a pack at a deployment, a
 skill:// URI, or a directory. Left out, it is the pack this directory is bound to (${DIRECTORY_FILE}),
 and a directory is then written as a path, ./<name>: a bare word there is a folder of the pack.
-Paths start at the pack's root, as marketing/ads/SKILL.md. A read prints the words an MCP
-client's model is given, at most ${COMMAND_OUTPUT_MAX_BYTES} bytes, and says how to read on where it ends before
-what was asked for; --json prints the JSON of the REST API.
+Paths start at the pack's root, as marketing/ads/SKILL.md. A read prints what an MCP client's
+model is given, at most ${COMMAND_OUTPUT_MAX_BYTES} bytes, and says how to read on where it ends early;
+--json prints the REST API's JSON.
 
 Exit codes: 0 done; 1 the pack does not have it, or refuses it; 2 the pack cannot be read;
 64 a usage error; 78 a variable that cannot be read; 70 a failure. -v prints the version.
@@ -661,6 +716,91 @@ A directory outside the working directory is bound, and read through the file, o
 a pack, with a SKILLCDN.md at its root: the file is committed, and a read that names no pack
 follows it. Any other directory is read by naming it to the command.
 `,
+  publish: `usage: skillcdn publish <directory> <address> [--wait] [--url <origin>] [--token-stdin] [--json]
+
+Publishes a directory in the SkillCDN Format to a deployment that takes packs into its own
+directory, at local/<owner>/<name>: what a push is where there is no git host. The directory
+is read as skillcdn check reads it, and an index diagnostic stops the publish. Then every
+file a reader of it reads is sent as one archive (.git and node_modules are left out); the
+deployment checks it again and puts it in place whole, or refuses it and changes nothing.
+
+Prints the commit, what changes for the agents that read the pack (rule files, skills,
+scripts), the notes, and the line that reads it. The pack is served once it is indexed,
+usually within seconds: --wait waits for that. Publishing what is in place changes nothing.
+
+To change a published pack: skillcdn pull <address> <directory> fetches it into a new
+directory; change the files there; publish that directory to the same address. The trees
+before stay kept (skillcdn versions <address>), and the operator can put one back.
+
+The deployment is --url, else SKILLCDN_URL, else the one this directory is bound to, else
+${DEFAULT_ORIGIN}. The token is one its operator made to publish at the address:
+SKILLCDN_TOKEN beside SKILLCDN_URL, or the one kept by
+skillcdn login --url <origin> --token-stdin, or, with --token-stdin and --url here, read
+from standard input. It is never an argument. --json prints the REST API's answer.
+
+Exit codes: 0 published, or unchanged; 1 the directory has diagnostics or holds no pack, or
+the deployment refuses it; 2 the directory or the deployment cannot be read, or --wait ran
+out; 64 a usage error.
+`,
+  pull: `usage: skillcdn pull <address> <directory> [--url <origin>] [--token-stdin]
+
+Fetches the pack published at local/<owner>/<name> into a directory that is empty or not
+there yet: every file of the tree in place, the originals among them, which the reads do not
+carry. For changing a pack someone else made, or one made on another machine: pull it, change
+the files, and skillcdn publish the directory to the same address.
+
+The archive is checked as a deployment checks an upload before anything is put in the
+directory: paths that stay inside it, no links, the sizes and the number of files a
+deployment takes by default, or what PACKS_PUBLISH_MAX_BYTES, PACKS_PUBLISH_MAX_FILE_BYTES
+and PACKS_PUBLISH_MAX_FILES say. An archive that fails leaves nothing behind. The files keep
+the times they have at the deployment.
+
+The deployment and the token are found as skillcdn publish finds them: the token is one that
+may publish at the address, since a tree holds files the reads do not serve.
+
+Exit codes: 0 fetched; 1 the deployment has no such pack, or refuses the token; 2 the archive
+or the deployment cannot be read; 64 a usage error, a directory that is not empty among them.
+`,
+  versions: `usage: skillcdn versions <address> [--url <origin>] [--token-stdin] [--json]
+
+The pack published at local/<owner>/<name> as its publisher sees it: the commit it is served
+as; the tree in place, with its version, when it was published and by whom, its files and its
+size; and the trees kept from before, newest first, as many as the deployment keeps. A kept
+tree is put back by the operator, with skillcdn admin restore <address> <version>: it then
+becomes the tree in place, and the one it replaces is kept in its turn.
+
+The deployment and the token are found as skillcdn publish finds them. --json prints the
+REST API's answer.
+`,
+  admin: `usage: skillcdn admin tokens
+       skillcdn admin tokens new <reach> --label <label> [--may read|publish] [--days <n>]
+       skillcdn admin tokens end <id>
+       skillcdn admin packs [--limit <n>]
+       skillcdn admin publications [<address>] [--limit <n>] [--before <cursor>]
+       skillcdn admin index <address>
+       skillcdn admin restore <address> <version>
+       skillcdn admin withdraw <address>
+       Each with --url <origin>, and --json or --token-stdin where wanted.
+
+For the operator of a deployment, through its admin API. --url names the deployment and is
+always given. The operator's token is SKILLCDN_ADMIN_TOKEN, or with --token-stdin it is read
+from standard input; never an argument, and never kept.
+
+tokens lists the tokens of the directory's packs, never a token itself. tokens new makes one
+and prints it once: <reach> is local/<owner>/<name> for one pack, local/<owner> for every
+pack of an owner, local for all; --may publish lets it publish and read (read alone when left
+out); --days ends it after that many days. Give each agent its own, with the narrowest reach
+that does its work. tokens end removes one, at once.
+
+packs lists the packs of the directory: commit, index, when and by whom each was published,
+and the versions kept. publications is the record, newest first, of one pack when an address
+is given: who published what, from where, and what it changed for agents; a page ends with
+the line that reads the next. index asks the worker to index an address now.
+
+restore puts a kept version of a pack back in place (skillcdn versions lists them). withdraw
+takes a pack out of the directory: its address is nothing from then on, and its index is
+removed; its tree and its versions stay on disk for the operator.
+`,
   status: `usage: skillcdn status
 
 What this directory reads, without reading the pack: the pack it is bound to and where it is
@@ -711,6 +851,11 @@ const OPTIONS = {
   folder: { type: "string" },
   write: { type: "string", multiple: true },
   check: { type: "string", multiple: true },
+  wait: { type: "boolean" },
+  label: { type: "string" },
+  may: { type: "string" },
+  days: { type: "string" },
+  before: { type: "string" },
 } as const;
 
 type Values = ReturnType<typeof parseArgs<{ options: typeof OPTIONS }>>["values"];
@@ -786,7 +931,7 @@ function wholeNumberOf(
   if (value === undefined) {
     return fallback;
   }
-  const number = /^\d{1,9}$/.test(value) ? Number(value) : Number.NaN;
+  const number = /^\d{1,15}$/.test(value) ? Number(value) : Number.NaN;
   if (Number.isNaN(number) || number < min || number > max) {
     problems.push({ variable: name, rule: `must be an integer between ${min} and ${max}` });
     return fallback;
@@ -1835,6 +1980,593 @@ async function searchCommand(args: readonly string[], io: CliIo): Promise<number
   return 0;
 }
 
+// Publishing to a deployment's own directory (ADR-0173): the commands of an author, publish,
+// pull and versions, and the operator's word. The archive and its checks are the indexer's, the
+// routes the client's, the words publish.ts's; what is here is the arguments, the token and the
+// exit codes.
+
+/** The address a pack is published at: a pack of a deployment's directory, and nothing more of it. */
+function publishedAddressOf(given: string): Address {
+  const parsed = parseAddress(given.startsWith("/") ? given : `/${given}`);
+  if (
+    !parsed.ok ||
+    isGitHostAddress(parsed.value) ||
+    parsed.value.ref !== undefined ||
+    parsed.value.path !== ROOT_PATH
+  ) {
+    throw new Misuse(
+      `Not the address of a pack of a deployment's directory: ${given}. Say local/<owner>/<name>.`,
+    );
+  }
+  return parsed.value;
+}
+
+/** A token read from standard input: one line, as `login --token-stdin` takes one. */
+async function tokenFromStdin(io: CliIo): Promise<string> {
+  if (io.readStdin === undefined) {
+    throw new Misuse("Standard input is not available here.");
+  }
+  const token = (await io.readStdin()).trim();
+  if (token.length === 0 || token.length > 1024 || /\s/.test(token)) {
+    throw new Misuse("A token is one line of up to 1024 characters, with no whitespace.");
+  }
+  return token;
+}
+
+/**
+ * The deployment a pack is published at, and the token that may: as a read finds them, the
+ * environment's pair or the login kept for the deployment; or, when asked, a token from standard
+ * input, which goes to the deployment `--url` names and to no other.
+ */
+async function publisherAt(
+  io: CliIo,
+  values: Values,
+  address: Address,
+): Promise<{ readonly url: string; readonly client: SkillCdnClient }> {
+  let url: string;
+  let token: string | undefined;
+  if (values["token-stdin"] === true) {
+    if (values.url === undefined) {
+      throw new Misuse("--token-stdin goes with --url: say which deployment the token is for.");
+    }
+    url = originFor(io, values.url, undefined, undefined);
+    token = await tokenFromStdin(io);
+  } else {
+    const bound = await io.directory?.load();
+    ({ url, token } = await deploymentOf(io, values.url, undefined, bound?.url, address));
+  }
+  if (token === undefined) {
+    throw new PackError(
+      401,
+      "auth.required",
+      `No token is kept for ${url}. Publishing takes a token its operator made to publish at the address: keep it with ${shellLine(["skillcdn", "login", "--url", url, "--token-stdin"]) ?? "skillcdn login --token-stdin"}, or set SKILLCDN_URL and SKILLCDN_TOKEN.`,
+    );
+  }
+  return {
+    url,
+    client: createClient({
+      baseUrl: url,
+      fetch: io.fetch ?? ((input, init) => fetch(input, init)),
+      token,
+      userAgent: io.userAgent,
+    }),
+  };
+}
+
+/** What a deployment refused of a publish, a pull or a look at the versions, in the command's words. */
+function publishRefused(error: unknown, url: string): never {
+  if (!(error instanceof ApiError)) {
+    throw error;
+  }
+  if (error.status === 404 && error.code !== "publish.not_found") {
+    throw new PackError(
+      404,
+      error.code,
+      `${url} takes no published packs: publishing is not turned on there, or it runs a version without it.`,
+    );
+  }
+  if (error.status === 401) {
+    throw new PackError(
+      401,
+      error.code,
+      `${error.message} The token has to be one the operator of ${url} made to publish at this address.`,
+    );
+  }
+  throw new PackError(error.status, error.code, error.message);
+}
+
+/** How long `publish --wait` asks for the new commit, a look a second: indexing takes seconds, a large pack minutes. */
+const PUBLISH_WAIT_LOOKS = 600;
+
+/** Waits until the deployment serves `commit` at the address: served, failed with its code, or not yet. */
+async function servedAt(
+  client: SkillCdnClient,
+  address: Address,
+  commit: string,
+  sleep: (ms: number) => Promise<void>,
+): Promise<"served" | "not_yet" | { readonly failed: string }> {
+  for (let looks = 0; looks < PUBLISH_WAIT_LOOKS; looks += 1) {
+    let mount: RestMount | undefined;
+    try {
+      mount = await client.mount(address);
+    } catch (error) {
+      // A deployment that does not answer just now will; anything else it says is the answer.
+      if (!(error instanceof ApiError && (error.status === 0 || error.status >= 500))) {
+        throw error;
+      }
+    }
+    if (mount !== undefined) {
+      if (mount.commit === commit && mount.index.status === "ready") {
+        return "served";
+      }
+      if (mount.commit === commit && mount.index.status === "failed") {
+        return { failed: mount.index.errorCode };
+      }
+      if (mount.newest?.commit === commit && mount.newest.status === "failed") {
+        return { failed: mount.newest.errorCode ?? "unknown" };
+      }
+    }
+    await sleep(1000);
+  }
+  return "not_yet";
+}
+
+async function publishCommand(args: readonly string[], io: CliIo): Promise<number> {
+  const parsed = argumentsOf("publish", args, true);
+  if (parsed.values.help === true) {
+    io.stdout(HELP.publish);
+    return 0;
+  }
+  const [directory, given, ...more] = parsed.positionals;
+  if (directory === undefined || given === undefined || more.length > 0) {
+    throw new Misuse(
+      "Say the directory to publish, then the address to publish it at: local/<owner>/<name>.",
+    );
+  }
+  const address = publishedAddressOf(given);
+  const root = resolve(io.cwd ?? ".", directory);
+  const review = await reviewDirectory({ directory: root, limits: limitsOf(io) });
+  if (review === undefined) {
+    throw new Unreadable(`${directory}: not a directory that can be read`, EXIT_UNREADABLE);
+  }
+  // What the deployment would refuse is said here, before anything is sent.
+  if (review.diagnostics.length > 0) {
+    io.stderr(
+      `Not published: ${counted(review.diagnostics.length, "index diagnostic")} in ${directory}. skillcdn check says what an agent would get from it.\n${failureLines(review.diagnostics.slice(0, 50), review.diagnostics.length).join("\n")}\n`,
+    );
+    return EXIT_MISSING;
+  }
+  if (!review.manifest && review.skills === 0 && review.documents === 0) {
+    io.stderr(
+      `Not published: ${directory} holds no pack, no manifest, no skill and no document.\n`,
+    );
+    return EXIT_MISSING;
+  }
+  const { url, client } = await publisherAt(io, parsed.values, address);
+  const { files } = await listPackedFiles(root);
+  // Read from disk as it is sent: the archive is never whole in memory. What fails on this
+  // side, a file that changed or went away while it was read, is told from what the
+  // deployment or the network refused.
+  let unread: unknown;
+  const archive = Readable.toWeb(
+    Readable.from(
+      (async function* () {
+        try {
+          yield* packFiles(files);
+        } catch (error) {
+          unread = error;
+          throw error;
+        }
+      })(),
+    ),
+  ) as ReadableStream<Uint8Array>;
+  let published: RestPublished;
+  try {
+    published = await client.publishPack(address, archive);
+  } catch (error) {
+    if (unread !== undefined) {
+      throw new Unreadable(
+        `${directory}: ${unread instanceof Error ? unread.message : String(unread)}`,
+        EXIT_UNREADABLE,
+      );
+    }
+    if (error instanceof ApiError && error.status === 422) {
+      io.stderr(
+        `${error.code}: ${error.message}\n${failureLines(error.failures, error.failuresTotal)
+          .map((line) => `${line}\n`)
+          .join("")}Nothing changed at ${url}.\n`,
+      );
+      return EXIT_MISSING;
+    }
+    return publishRefused(error, url);
+  }
+  const named = formatAddress(address).replace(/^\//, "");
+  const where = parsed.values.url === undefined ? [] : ["--url", parsed.values.url];
+  const reads =
+    shellLine(["skillcdn", "skills", named, ...where]) ??
+    lineWithout("skillcdn skills", "the address,");
+  // What was done is said at once: the pack is in place whatever the wait for its index finds.
+  const json = parsed.values.json === true;
+  const say = (line: string): void => {
+    if (!json) {
+      io.stdout(`${line}\n`);
+    }
+  };
+  io.stdout(
+    json ? `${JSON.stringify(published, null, 2)}\n` : `${publishedText(published, url)}\n`,
+  );
+  if (published.commit === null) {
+    say(`${reads} says what the deployment makes of it.`);
+    return 0;
+  }
+  if (parsed.values.wait !== true) {
+    say(
+      `It is served once indexed, usually within seconds (--wait waits for it). Read it: ${reads}`,
+    );
+    return 0;
+  }
+  const waited = await servedAt(client, address, published.commit, io.sleep ?? defaultSleep).catch(
+    asPackError,
+  );
+  if (waited === "served") {
+    say(`It is served. Read it: ${reads}`);
+    return 0;
+  }
+  io.stderr(
+    waited === "not_yet"
+      ? `The new commit is not served yet: its index is still being built. ${reads} reads it once it is.\n`
+      : `The new commit could not be indexed (${waited.failed}); the commit before answers. ${reads} says what is served.\n`,
+  );
+  return EXIT_UNREADABLE;
+}
+
+/** The bytes of a response as they come, for whatever reads them a piece at a time. */
+async function* chunksOf(stream: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
+  const reader = stream.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        return;
+      }
+      yield value;
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+}
+
+/** What an archive may hold when it is pulled: what a deployment takes by default, or what the variables say. */
+function pullLimitsOf(io: CliIo): TarLimits {
+  const problems: ConfigurationProblem[] = [];
+  const env = io.environment;
+  const limits = {
+    maxBytes: wholeNumberOf(
+      env,
+      "PACKS_PUBLISH_MAX_BYTES",
+      1024 ** 3,
+      1024 ** 2,
+      64 * 1024 ** 3,
+      problems,
+    ),
+    maxFileBytes: wholeNumberOf(
+      env,
+      "PACKS_PUBLISH_MAX_FILE_BYTES",
+      256 * 1024 ** 2,
+      1024,
+      64 * 1024 ** 3,
+      problems,
+    ),
+    maxFiles: wholeNumberOf(env, "PACKS_PUBLISH_MAX_FILES", 20_000, 1, 1_000_000, problems),
+  };
+  if (problems.length > 0) {
+    throw new ConfigurationError(problems);
+  }
+  return limits;
+}
+
+async function pullCommand(args: readonly string[], io: CliIo): Promise<number> {
+  const parsed = argumentsOf("pull", args, true);
+  if (parsed.values.help === true) {
+    io.stdout(HELP.pull);
+    return 0;
+  }
+  const [given, directory, ...more] = parsed.positionals;
+  if (given === undefined || directory === undefined || more.length > 0) {
+    throw new Misuse("Say the address of the pack, then the directory to fetch it into.");
+  }
+  const address = publishedAddressOf(given);
+  const limits = pullLimitsOf(io);
+  const target = resolve(io.cwd ?? ".", directory);
+  const there = await stat(target).catch(() => undefined);
+  if (there !== undefined && (!there.isDirectory() || (await readdir(target)).length > 0)) {
+    throw new Misuse(
+      `${directory} is there and not empty: a pack is pulled into a directory that is empty or not there yet.`,
+    );
+  }
+  const { url, client } = await publisherAt(io, parsed.values, address);
+  const archive = await client
+    .packArchive(address)
+    .catch((error: unknown) => publishRefused(error, url));
+  // Unpacked beside the directory and moved into its place whole: an archive that fails, or
+  // stops arriving, leaves nothing behind.
+  await mkdir(dirname(target), { recursive: true });
+  const staging = await mkdtemp(join(dirname(target), ".skillcdn-pull-"));
+  try {
+    let unpacked: Awaited<ReturnType<typeof unpackTar>>;
+    try {
+      unpacked = await unpackTar({ source: chunksOf(archive), directory: staging, limits });
+    } catch {
+      throw new Unreadable(
+        `The archive of ${formatAddress(address)} stopped arriving from ${url}. Nothing was written; run the command again.`,
+        EXIT_UNREADABLE,
+      );
+    }
+    if (!unpacked.ok) {
+      io.stderr(
+        `The archive of ${formatAddress(address)} from ${url} is not unpacked:\n${failureLines(unpacked.error.failures, unpacked.error.total).join("\n")}\nNothing was written.\n`,
+      );
+      return EXIT_UNREADABLE;
+    }
+    if (there !== undefined) {
+      await rmdir(target);
+    }
+    await rename(staging, target);
+    const named = formatAddress(address).replace(/^\//, "");
+    const where = parsed.values.url === undefined ? [] : ["--url", parsed.values.url];
+    const again =
+      shellLine(["skillcdn", "publish", directory, named, ...where]) ??
+      lineWithout("skillcdn publish", "the directory and the address, each");
+    io.stdout(
+      `Pulled ${named} from ${url} into ${target}: ${counted(unpacked.value.files.length, "file")}, ${sizeOf(unpacked.value.bytes)}.\nChange the files there, then publish them: ${again}\n`,
+    );
+    return 0;
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+}
+
+async function versionsCommand(args: readonly string[], io: CliIo): Promise<number> {
+  const parsed = argumentsOf("versions", args, true);
+  if (parsed.values.help === true) {
+    io.stdout(HELP.versions);
+    return 0;
+  }
+  const [given, ...more] = parsed.positionals;
+  if (given === undefined || more.length > 0) {
+    throw new Misuse("Say the address of the pack: local/<owner>/<name>.");
+  }
+  const address = publishedAddressOf(given);
+  const { url, client } = await publisherAt(io, parsed.values, address);
+  const pack = await client.pack(address).catch((error: unknown) => publishRefused(error, url));
+  io.stdout(
+    parsed.values.json === true
+      ? `${JSON.stringify(pack, null, 2)}\n`
+      : `${versionsText(pack, url)}\n`,
+  );
+  return 0;
+}
+
+/** The options a verb of `admin` takes beside the three every verb takes. */
+const ADMIN_VERB_OPTIONS = ["limit", "label", "may", "days", "before"] as const;
+
+/**
+ * The operator's commands, under one word (ADR-0131): the tokens of the directory's packs, its
+ * packs, the record of publications, an address indexed now, a version put back and a pack
+ * withdrawn. The deployment is always named, and the operator's token comes from its own
+ * variable or from standard input: it is never an argument and never kept.
+ */
+async function adminCommand(args: readonly string[], io: CliIo): Promise<number> {
+  const parsed = argumentsOf("admin", args, true);
+  const { values } = parsed;
+  if (values.help === true) {
+    io.stdout(HELP.admin);
+    return 0;
+  }
+  const [verb, ...words] = parsed.positionals;
+  const VERBS = ["tokens", "packs", "publications", "index", "restore", "withdraw"];
+  if (verb === undefined || !VERBS.includes(verb)) {
+    throw new Misuse(
+      `${verb === undefined ? "Say what to do" : `Not a verb of skillcdn admin: ${verb}`}. The verbs are ${VERBS.join(", ")}.`,
+    );
+  }
+  /** Refuses an option the verb does not take, and a word past what it takes. */
+  const taking = (
+    name: string,
+    options: readonly (typeof ADMIN_VERB_OPTIONS)[number][],
+    wordsAtMost: number,
+  ): void => {
+    const stray = ADMIN_VERB_OPTIONS.find(
+      (option) => values[option] !== undefined && !options.includes(option),
+    );
+    if (stray !== undefined) {
+      throw new Misuse(`skillcdn admin ${name} takes no --${stray}.`);
+    }
+    if (words.length > wordsAtMost) {
+      throw new Misuse(`skillcdn admin ${name} takes no ${JSON.stringify(words[wordsAtMost])}.`);
+    }
+  };
+  const addressOf = (given: string | undefined, what: string): Address => {
+    const parsedAddress =
+      given === undefined ? undefined : parseAddress(given.startsWith("/") ? given : `/${given}`);
+    if (parsedAddress === undefined || !parsedAddress.ok) {
+      throw new Misuse(`Say ${what}.`);
+    }
+    return parsedAddress.value;
+  };
+  const url = values.url === undefined ? undefined : originOf(values.url);
+  if (url === undefined) {
+    throw new Misuse("Say which deployment: --url https://<host>.");
+  }
+  // Everything the verb takes is read before the token is: a misuse costs no secret a look.
+  type Work = (
+    client: SkillCdnClient,
+  ) => Promise<{ readonly json: unknown; readonly text: string }>;
+  let work: Work;
+  const line = (rest: readonly string[]): string =>
+    shellLine(["skillcdn", "admin", ...rest, "--url", url]) ??
+    lineWithout("skillcdn admin", "its words, each");
+  switch (verb) {
+    case "tokens": {
+      const [sub, subject] = words;
+      if (sub === undefined || sub === "list") {
+        taking("tokens", [], 1);
+        work = async (client) => {
+          const tokens = await client.packTokens();
+          return { json: tokens, text: tokensText(tokens) };
+        };
+      } else if (sub === "new") {
+        taking("tokens new", ["label", "may", "days"], 2);
+        const reach = subject === undefined ? undefined : `/${subject.replace(/^\/+/, "")}`;
+        if (reach === undefined || !/^\/local(?:\/[^/]+){0,2}$/.test(reach)) {
+          throw new Misuse(
+            "Say what the token reaches: local/<owner>/<name>, local/<owner>, or local.",
+          );
+        }
+        const { label, may } = values;
+        if (label === undefined || label.trim().length === 0) {
+          throw new Misuse("Say whose the token is: --label <label>.");
+        }
+        if (may !== undefined && may !== "read" && may !== "publish") {
+          throw new Misuse("--may takes read or publish.");
+        }
+        const days = count(values.days, "days", 366);
+        work = async (client) => {
+          const made = await client.makePackToken({
+            address: reach,
+            label,
+            ...(may === undefined ? {} : { may }),
+            ...(days === undefined ? {} : { expiresInDays: days }),
+          });
+          return {
+            json: made,
+            text: `${newTokenText(made)}\nIts holder keeps it with skillcdn login --url <this deployment, as they reach it> --token-stdin.`,
+          };
+        };
+      } else if (sub === "end") {
+        taking("tokens end", [], 2);
+        if (subject === undefined) {
+          throw new Misuse("Say which token: its id, as skillcdn admin tokens lists it.");
+        }
+        work = async (client) => {
+          await client.endPackToken(subject);
+          return { json: { ended: subject }, text: `The token ${subject} is ended.` };
+        };
+      } else {
+        throw new Misuse(`skillcdn admin tokens takes new or end, not ${JSON.stringify(sub)}.`);
+      }
+      break;
+    }
+    case "packs": {
+      taking("packs", ["limit"], 0);
+      const limit = count(values.limit, "limit", 500);
+      work = async (client) => {
+        const packs = await client.directoryPacks(limit);
+        return { json: packs, text: packsText(packs) };
+      };
+      break;
+    }
+    case "publications": {
+      taking("publications", ["limit", "before"], 1);
+      const address = words[0] === undefined ? undefined : publishedAddressOf(words[0]);
+      const limit = count(values.limit, "limit", 500);
+      work = async (client) => {
+        const record = await client.publications({
+          address: address === undefined ? undefined : formatAddress(address),
+          limit,
+          before: values.before,
+        });
+        const next =
+          record.nextCursor === null
+            ? ""
+            : `\nThe rows before these: ${line(["publications", ...(words[0] === undefined ? [] : [words[0]]), ...(values.limit === undefined ? [] : ["--limit", values.limit]), "--before", record.nextCursor])}`;
+        return { json: record, text: `${publicationsText(record)}${next}` };
+      };
+      break;
+    }
+    case "index": {
+      taking("index", [], 1);
+      const address = addressOf(
+        words[0],
+        "which address to index: gh/<owner>/<repo>[@<ref>] or local/<owner>/<name>",
+      );
+      work = async (client) => {
+        const asked = await client.indexAddressNow(address);
+        return {
+          json: asked,
+          text: asked.queued
+            ? `${formatAddress(address)} is queued: the worker indexes it ahead of everything else.`
+            : `${formatAddress(address)} waits in the queue already.`,
+        };
+      };
+      break;
+    }
+    case "restore": {
+      taking("restore", [], 2);
+      const [given, version] = words;
+      if (given === undefined || version === undefined) {
+        throw new Misuse(
+          "Say the address of the pack and the version to put back, as skillcdn versions lists it.",
+        );
+      }
+      const address = publishedAddressOf(given);
+      work = async (client) => {
+        const restored = await client.restorePack(address, version);
+        return { json: restored, text: publishedText(restored, url) };
+      };
+      break;
+    }
+    default: {
+      taking("withdraw", [], 1);
+      if (words[0] === undefined) {
+        throw new Misuse("Say the address of the pack to withdraw: local/<owner>/<name>.");
+      }
+      const address = publishedAddressOf(words[0]);
+      work = async (client) => {
+        const withdrawn = await client.withdrawPack(address);
+        return { json: withdrawn, text: withdrawnText(withdrawn, url) };
+      };
+    }
+  }
+  const token =
+    values["token-stdin"] === true
+      ? await tokenFromStdin(io)
+      : textOf(io.environment, "SKILLCDN_ADMIN_TOKEN");
+  if (token === undefined) {
+    throw new ConfigurationError([
+      {
+        variable: "SKILLCDN_ADMIN_TOKEN",
+        rule: "required: the operator's token of the deployment, or --token-stdin reads it from standard input",
+      },
+    ]);
+  }
+  const client = createClient({
+    baseUrl: url,
+    fetch: io.fetch ?? ((input, init) => fetch(input, init)),
+    token,
+    userAgent: io.userAgent,
+  });
+  const done = await work(client).catch((error: unknown) => {
+    if (error instanceof ApiError && error.status === 404 && !error.code.includes("not_found")) {
+      throw new PackError(
+        404,
+        error.code,
+        `${url} does not answer that: its admin API is not at this address, or it is not set up for this (ADMIN_TOKEN, PACKS_DIR, PACKS_PUBLISH), or it runs a version without it.`,
+      );
+    }
+    if (error instanceof ApiError && error.status === 422) {
+      throw new PackError(
+        422,
+        error.code,
+        `${error.message}\n${failureLines(error.failures, error.failuresTotal).join("\n")}`,
+      );
+    }
+    return refused(error);
+  });
+  io.stdout(values.json === true ? `${JSON.stringify(done.json, null, 2)}\n` : `${done.text}\n`);
+  return 0;
+}
+
 /**
  * The outputs as the command writes to them: one that is a terminal shows the control
  * characters of what is written as a placeholder, since much of it is a pack's text or a
@@ -1914,6 +2646,14 @@ export async function runCli(args: readonly string[], given: CliIo): Promise<num
         return await serveCommand(rest, io);
       case "search":
         return await searchCommand(rest, io);
+      case "publish":
+        return await publishCommand(rest, io);
+      case "pull":
+        return await pullCommand(rest, io);
+      case "versions":
+        return await versionsCommand(rest, io);
+      case "admin":
+        return await adminCommand(rest, io);
       default:
         return await readCommand(name, rest, io);
     }

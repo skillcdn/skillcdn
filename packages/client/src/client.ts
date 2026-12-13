@@ -20,6 +20,8 @@ import {
   type RestConnectRequest,
   type RestConnectStarted,
   type RestConnectView,
+  type RestDiagnostic,
+  type RestDirectoryPacks,
   type RestFeatured,
   type RestFile,
   type RestFind,
@@ -32,9 +34,14 @@ import {
   type RestMount,
   type RestMyIndex,
   type RestMyRepositories,
+  type RestNewPackToken,
   type RestNewRepoToken,
   type RestOwner,
+  type RestPack,
   type RestPacks,
+  type RestPackTokens,
+  type RestPublications,
+  type RestPublished,
   type RestRepoTokenRequest,
   type RestRepoTokens,
   type RestRows,
@@ -43,6 +50,7 @@ import {
   type RestSessionsEnded,
   type RestShowcase,
   type RestSkill,
+  type RestWithdrawn,
   restAuthorizationDecisionSchema,
   restAuthorizationSchema,
   restAutoConnectItemSchema,
@@ -53,6 +61,7 @@ import {
   restConnectDecidedSchema,
   restConnectStartedSchema,
   restConnectViewSchema,
+  restDirectoryPacksSchema,
   restErrorSchema,
   restFeaturedSchema,
   restFileSchema,
@@ -66,10 +75,16 @@ import {
   restMountSchema,
   restMyIndexSchema,
   restMyRepositoriesSchema,
+  restNewPackTokenSchema,
   restNewRepoTokenSchema,
   restOwnerSchema,
+  restPackSchema,
   restPacksSchema,
+  restPackTokensSchema,
   restPath,
+  restPublicationsSchema,
+  restPublishedSchema,
+  restPublishRefusedSchema,
   restRepoTokensSchema,
   restRowsSchema,
   restSearchSchema,
@@ -77,6 +92,7 @@ import {
   restSessionsSchema,
   restShowcaseSchema,
   restSkillSchema,
+  restWithdrawnSchema,
 } from "@skillcdn/core/rest";
 
 // The REST API of a deployment (docs/specs/rest.md) as typed functions: every answer parsed with
@@ -104,11 +120,18 @@ export interface ClientOptions {
   readonly timeoutMs?: number | undefined;
   /** The largest body read; a longer one is an answer in an unexpected shape. */
   readonly maxBodyBytes?: number | undefined;
+  /** How long sending or fetching the archive of a pack may take, from its first byte to its last. */
+  readonly transferTimeoutMs?: number | undefined;
 }
 
 export const DEFAULT_TIMEOUT_MS = 30_000;
 /** A mount overview lists at most a couple of hundred skills and documents; a page of a file is up to 100,000 characters. */
 export const DEFAULT_MAX_BODY_BYTES = 4 * 1024 * 1024;
+/** An archive travels at the speed of its network: a deployment gives an upload a quarter of an hour unless told otherwise. */
+export const DEFAULT_TRANSFER_TIMEOUT_MS = 15 * 60_000;
+
+/** The bytes of an archive: whole, or as they come. */
+export type ByteSource = Uint8Array | ReadableStream<Uint8Array>;
 
 /** The API said no, or could not be reached, or answered in a shape this client does not read. */
 export class ApiError extends Error {
@@ -122,6 +145,10 @@ export class ApiError extends Error {
   readonly sourceUrl: string | undefined;
   /** With a `503` of the git host: when to try again. */
   readonly retryAfterSeconds: number | undefined;
+  /** With a publish refused for what it held: what failed, the first of them. */
+  readonly failures: readonly RestDiagnostic[];
+  /** How many failed in all, `failures` being the first of them. */
+  readonly failuresTotal: number;
 
   constructor(
     status: number,
@@ -131,6 +158,8 @@ export class ApiError extends Error {
       readonly directories?: readonly string[] | undefined;
       readonly sourceUrl?: string | undefined;
       readonly retryAfterSeconds?: number | undefined;
+      readonly failures?: readonly RestDiagnostic[] | undefined;
+      readonly failuresTotal?: number | undefined;
     } = {},
   ) {
     super(message);
@@ -140,6 +169,8 @@ export class ApiError extends Error {
     this.directories = extra.directories ?? [];
     this.sourceUrl = extra.sourceUrl;
     this.retryAfterSeconds = extra.retryAfterSeconds;
+    this.failures = extra.failures ?? [];
+    this.failuresTotal = extra.failuresTotal ?? this.failures.length;
   }
 }
 
@@ -298,7 +329,58 @@ export interface SkillCdnClient {
   connection(code: string, signal?: AbortSignal): Promise<RestConnectView>;
   /** The person's answer to a command that asks to connect. */
   decideConnection(code: string, decision: RestConnectDecision): Promise<RestConnectDecided>;
+  // Publishing to the deployment's own directory (ADR-0173), where the deployment takes it: by a
+  // pack token that may publish at the address, or the operator's token, as the bearer.
+  /**
+   * Publishes a pack at `local/<owner>/<name>`: its tree as a tar archive, sent as it comes. A
+   * publish refused for what it held is an `ApiError` with the `failures`.
+   */
+  publishPack(address: Address, archive: ByteSource, signal?: AbortSignal): Promise<RestPublished>;
+  /** The pack as its publisher sees it: the tree in place and the ones kept before it. */
+  pack(address: Address, signal?: AbortSignal): Promise<RestPack>;
+  /**
+   * The tree in place as a tar archive, as it comes. Whoever unpacks it bounds it and checks
+   * it: the bytes are a deployment's, and nothing here reads them.
+   */
+  packArchive(address: Address, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>>;
+  /** Puts a kept version back in place; the operator's. */
+  restorePack(address: Address, version: string): Promise<RestPublished>;
+  /** Withdraws a pack; the operator's. */
+  withdrawPack(address: Address): Promise<RestWithdrawn>;
+  // The operator's lists (the admin API): by the deployment's admin token as the bearer.
+  packTokens(signal?: AbortSignal): Promise<RestPackTokens>;
+  /** Makes a pack token and answers with its secret, which the server shows this once. */
+  makePackToken(request: PackTokenRequest): Promise<RestNewPackToken>;
+  endPackToken(id: string): Promise<void>;
+  /** The packs of the deployment's directory, with what is known of each. */
+  directoryPacks(limit?: number, signal?: AbortSignal): Promise<RestDirectoryPacks>;
+  /** The record of publications, newest first: a page. */
+  publications(
+    query: {
+      /** One pack's rows, by its address as text. */
+      readonly address?: string | undefined;
+      readonly limit?: number | undefined;
+      readonly before?: string | undefined;
+    },
+    signal?: AbortSignal,
+  ): Promise<RestPublications>;
+  /** Asks the worker to index an address now; answers whether it was queued. */
+  indexAddressNow(address: Address): Promise<RestIndexNow>;
 }
+
+/** What a pack token is made from: what it reaches, whose it is, what it may do and for how long. */
+export interface PackTokenRequest {
+  /** `/local/<owner>/<name>`, `/local/<owner>` or `/local`. */
+  readonly address: string;
+  readonly label: string;
+  /** `read` when left out. */
+  readonly may?: "read" | "publish" | undefined;
+  /** Left out or `null`: a token without an end. */
+  readonly expiresInDays?: number | null | undefined;
+}
+
+/** The admin API of a deployment, which its operator's token opens. */
+const ADMIN = "/admin/v1";
 
 export function createClient(options: ClientOptions): SkillCdnClient {
   const send: FetchLike = options.fetch ?? ((input, init) => fetch(input, init));
@@ -306,31 +388,59 @@ export function createClient(options: ClientOptions): SkillCdnClient {
   const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const base = options.baseUrl.replace(/\/+$/, "");
 
-  const headersOf = (body: boolean): Record<string, string> => ({
-    accept: "application/json",
-    ...(body ? { "content-type": "application/json" } : {}),
+  const transferTimeoutMs = options.transferTimeoutMs ?? DEFAULT_TRANSFER_TIMEOUT_MS;
+
+  const headersOf = (contentType: string | undefined, accept: string): Record<string, string> => ({
+    accept,
+    ...(contentType === undefined ? {} : { "content-type": contentType }),
     ...(options.token === undefined ? {} : { authorization: `Bearer ${options.token}` }),
     ...(options.userAgent === undefined ? {} : { "user-agent": options.userAgent }),
   });
 
-  /** One request, and its body as the API's JSON; what went wrong is an ApiError. */
-  const exchange = async (
-    method: "GET" | "POST" | "PATCH" | "DELETE",
+  /** What a request carries beside its path: a JSON body, or the bytes of an archive. */
+  interface Sent {
+    readonly json?: unknown;
+    readonly archive?: ByteSource | undefined;
+    /** What the answer is asked for as; the API's JSON unless said. */
+    readonly accept?: string | undefined;
+    /** How long the request may take; an archive travels longer than an answer. */
+    readonly timeoutMs?: number | undefined;
+  }
+
+  /** One request, sent: its response before anything of its body is read. */
+  const request = async (
+    method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
     path: string,
-    body: unknown,
+    sent: Sent,
     signal: AbortSignal | undefined,
-  ): Promise<{ readonly response: Response; readonly json: unknown }> => {
-    const timeout = AbortSignal.timeout(timeoutMs);
-    let response: Response;
+  ): Promise<Response> => {
+    const timeout = AbortSignal.timeout(sent.timeoutMs ?? timeoutMs);
+    const init: RequestInit & { duplex?: "half" } = {
+      method,
+      headers: headersOf(
+        sent.archive !== undefined
+          ? "application/x-tar"
+          : sent.json !== undefined
+            ? "application/json"
+            : undefined,
+        sent.accept ?? "application/json",
+      ),
+      // A token goes to the origin it was made for and nowhere it is sent on to.
+      redirect: "error",
+      signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
+    };
+    if (sent.archive instanceof Uint8Array) {
+      // The bytes of the view and no more of its buffer, as a body of their own.
+      init.body = new Blob([Uint8Array.from(sent.archive)]);
+    } else if (sent.archive !== undefined) {
+      init.body = sent.archive;
+      // Bytes sent as they come are sent one way: the answer is read when they are all out.
+      init.duplex = "half";
+    } else if (sent.json !== undefined) {
+      init.body = JSON.stringify(sent.json);
+    }
     try {
-      response = await send(`${base}${path}`, {
-        method,
-        headers: headersOf(body !== undefined),
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        // A token goes to the origin it was made for and nowhere it is sent on to.
-        redirect: "error",
-        signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
-      });
+      return await send(`${base}${path}`, init);
     } catch (error) {
       if (signal?.aborted === true) {
         throw error;
@@ -341,6 +451,13 @@ export function createClient(options: ClientOptions): SkillCdnClient {
         timeout.aborted ? "The server did not answer in time." : "The server could not be reached.",
       );
     }
+  };
+
+  /** The body of a response as the API's JSON; an answer that says no is an ApiError. */
+  const answerOf = async (
+    response: Response,
+    signal: AbortSignal | undefined,
+  ): Promise<{ readonly response: Response; readonly json: unknown }> => {
     const declared = Number(response.headers.get("content-length") ?? "0");
     if (declared > maxBodyBytes) {
       await response.body?.cancel();
@@ -375,17 +492,44 @@ export function createClient(options: ClientOptions): SkillCdnClient {
     if (!response.ok) {
       const parsed = restErrorSchema.safeParse(json);
       const retryAfter = Number(response.headers.get("retry-after") ?? "");
+      // A publish refused for what it held says what failed, entry by entry.
+      const refused = restPublishRefusedSchema.safeParse(json);
       throw parsed.success
         ? new ApiError(response.status, parsed.data.error.code, parsed.data.error.message, {
             directories: parsed.data.error.directories,
             sourceUrl: parsed.data.error.sourceUrl,
             retryAfterSeconds:
               Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+            failures: refused.success ? refused.data.error.failures : undefined,
+            failuresTotal: refused.success ? refused.data.error.total : undefined,
           })
         : new ApiError(response.status, "invalid_response", "The server answered unexpectedly.");
     }
     return { response, json };
   };
+
+  /** One request, and its body as the API's JSON; what went wrong is an ApiError. */
+  const exchange = async (
+    method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
+    path: string,
+    body: unknown,
+    signal: AbortSignal | undefined,
+  ): Promise<{ readonly response: Response; readonly json: unknown }> =>
+    answerOf(await request(method, path, { json: body }, signal), signal);
+
+  /** An answer that must have the shape its schema says. */
+  const shaped = <T>(
+    { response, json }: { readonly response: Response; readonly json: unknown },
+    schema: Schema<T>,
+  ): T => {
+    const parsed = schema.safeParse(json);
+    if (!parsed.success) {
+      throw new ApiError(response.status, "invalid_response", "The server answered unexpectedly.");
+    }
+    return parsed.data;
+  };
+  /** The path of the routes that publish, for an address as it was given: the server judges it. */
+  const packRoute = (address: Address): string => `${REST_ROUTES.packs}${formatAddress(address)}`;
 
   const read = async <T>(
     path: string,
@@ -629,5 +773,73 @@ export function createClient(options: ClientOptions): SkillCdnClient {
       }
       return answer;
     },
+    publishPack: async (address, archive, signal) =>
+      shaped(
+        await answerOf(
+          await request(
+            "PUT",
+            packRoute(address),
+            { archive, timeoutMs: transferTimeoutMs },
+            signal,
+          ),
+          signal,
+        ),
+        restPublishedSchema,
+      ),
+    pack: (address, signal) => read(packRoute(address), restPackSchema, signal),
+    packArchive: async (address, signal) => {
+      const response = await request(
+        "GET",
+        `${packRoute(address)}/archive`,
+        { accept: "application/x-tar", timeoutMs: transferTimeoutMs },
+        signal,
+      );
+      if (!response.ok) {
+        // What refused it is the API's JSON, as everywhere.
+        await answerOf(response, signal);
+      }
+      if (response.body === null) {
+        throw new ApiError(response.status, "invalid_response", "The server answered no archive.");
+      }
+      return response.body;
+    },
+    restorePack: async (address, version) =>
+      shaped(
+        await exchange(
+          "POST",
+          `${packRoute(address)}/versions/${encodeURIComponent(version)}/restore`,
+          undefined,
+          undefined,
+        ),
+        restPublishedSchema,
+      ),
+    withdrawPack: async (address) =>
+      shaped(
+        await exchange("DELETE", packRoute(address), undefined, undefined),
+        restWithdrawnSchema,
+      ),
+    packTokens: (signal) => read(`${ADMIN}/pack-tokens`, restPackTokensSchema, signal),
+    makePackToken: (request) =>
+      answered(write("POST", `${ADMIN}/pack-tokens`, request, restNewPackTokenSchema)),
+    endPackToken: async (id) => {
+      await write("DELETE", `${ADMIN}/pack-tokens/${encodeURIComponent(id)}`, undefined, undefined);
+    },
+    directoryPacks: (limit, signal) =>
+      read(`${ADMIN}/packs${queryOf({ limit })}`, restDirectoryPacksSchema, signal),
+    publications: (query, signal) =>
+      read(
+        `${ADMIN}/publications${queryOf({ address: query.address, limit: query.limit, before: query.before })}`,
+        restPublicationsSchema,
+        signal,
+      ),
+    indexAddressNow: (address) =>
+      answered(
+        write(
+          "POST",
+          `${ADMIN}/embeddings/index${formatAddress(address)}`,
+          undefined,
+          restIndexNowSchema,
+        ),
+      ),
   };
 }

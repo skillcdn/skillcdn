@@ -10,7 +10,7 @@
   <a href="https://github.com/skillcdn/skillcdn/blob/main/LICENSE.md"><img alt="License: FSL-1.1-ALv2" src="https://img.shields.io/badge/license-FSL--1.1--ALv2-3a6dd4"></a>
 </p>
 
-The `skillcdn` command, for two kinds of people. An author runs `skillcdn check` to see what an agent would get from a pack before pushing it, and `skillcdn catalog` to keep the list of skills in its README. An agent with a shell runs `skillcdn skills`, `browse`, `find`, `skill` and `file` to read a pack as an MCP client's model reads it, and `rows` and `code` to take its tables and code blocks as data, and `skillcdn search` to find the pack to read among every pack a deployment serves, without an MCP connection: the same text, from the same reading rules, from a pack at a deployment or from a directory on the machine ([ADR-0055](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0055-the-command-reads-a-pack-as-a-deployment-serves-it.md), [ADR-0056](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0056-the-rest-api-has-a-client-and-the-command-reads-a-deployment-through-it.md)). Either runs `skillcdn mcp` or `skillcdn serve` to serve a directory as a deployment would, to the MCP client that started the command or to any client on the machine, where there is no deployment or the pack is not pushed yet ([ADR-0057](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0057-a-directory-is-served-by-the-command-over-stdio-and-http.md)).
+The `skillcdn` command, for two kinds of people. An author runs `skillcdn check` to see what an agent would get from a pack before pushing it, and `skillcdn catalog` to keep the list of skills in its README, and, where a deployment takes packs into a directory of its own, `skillcdn publish` to put a finished one in place and `skillcdn pull` to fetch it back and change it ([ADR-0173](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0173-a-pack-of-the-directory-is-published-to-the-deployment.md)). An agent with a shell runs `skillcdn skills`, `browse`, `find`, `skill` and `file` to read a pack as an MCP client's model reads it, and `rows` and `code` to take its tables and code blocks as data, and `skillcdn search` to find the pack to read among every pack a deployment serves, without an MCP connection: the same text, from the same reading rules, from a pack at a deployment or from a directory on the machine ([ADR-0055](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0055-the-command-reads-a-pack-as-a-deployment-serves-it.md), [ADR-0056](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0056-the-rest-api-has-a-client-and-the-command-reads-a-deployment-through-it.md)). Either runs `skillcdn mcp` or `skillcdn serve` to serve a directory as a deployment would, to the MCP client that started the command or to any client on the machine, where there is no deployment or the pack is not pushed yet ([ADR-0057](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0057-a-directory-is-served-by-the-command-over-stdio-and-http.md)).
 
 ```sh
 npm install -g @skillcdn/cli                 # or: npx @skillcdn/cli@latest <command> ...
@@ -30,6 +30,8 @@ skillcdn login --url https://skillcdn.ai gh/acme/private   # connect to a privat
 skillcdn embed ./packs/acme                  # embed its documents ahead of the first search (with EMBEDDINGS_URL and EMBEDDINGS_MODEL)
 skillcdn mcp ./packs/acme                    # serve the directory to the MCP client that started the command
 skillcdn serve ./packs/acme ./packs/other    # serve directories over HTTP: MCP at http://127.0.0.1:11189/local/packs/acme
+skillcdn publish ./handbook local/acme/handbook --url https://skills.example.com   # put a pack in place at a deployment that takes them
+skillcdn pull local/acme/handbook ./handbook --url https://skills.example.com      # fetch a published pack, to change it
 ```
 
 ## Reading a pack
@@ -115,6 +117,33 @@ The region lists the skills under the folder the file stands in, or under the fo
 ```yaml
 - run: npx @skillcdn/cli@latest catalog --check README.md
 ```
+
+## Publishing a pack to a deployment
+
+A deployment that serves packs from a directory of its own, with no git host, takes a finished pack over its REST API where its operator turned that on ([ADR-0173](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0173-a-pack-of-the-directory-is-published-to-the-deployment.md), [the routes](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/rest.md#publishing-to-the-directory)): what a push is elsewhere.
+
+| Command | What it does |
+|---|---|
+| `publish <directory> <address>` | Reads the directory as `check` reads it and stops on an index diagnostic; then sends every file a reader of it reads as one tar archive, read from disk as it is sent, to `local/<owner>/<name>`. The deployment checks it again and puts it in place whole, or refuses it and changes nothing. Prints the commit, what changes for the agents that read the pack (rule files, skills, scripts), the notes and the line that reads it; `--wait` waits until the new commit is the one served; `--json` prints the API's answer. Publishing what is in place changes nothing. |
+| `pull <address> <directory>` | Fetches the tree in place into a directory that is empty or not there yet, the originals among them, checked as a deployment checks an upload before anything is written (`PACKS_PUBLISH_MAX_BYTES`, `PACKS_PUBLISH_MAX_FILE_BYTES` and `PACKS_PUBLISH_MAX_FILES` set the bounds, with a deployment's defaults). To change a published pack: pull, change, publish. |
+| `versions <address>` | The tree in place and the ones the deployment keeps from before, each with its version, commit, when and by whom it was published. |
+
+The deployment is `--url`, else `SKILLCDN_URL`, else the one the directory is bound to. The token is one the operator made to publish at the address, which begins `scdn_pub_`: `SKILLCDN_TOKEN` beside `SKILLCDN_URL`, or the one kept by `skillcdn login --url <origin> --token-stdin`, or, with `--token-stdin` and `--url` on the command itself, read from standard input. It is never an argument. Exit codes: `0` published or unchanged; `1` the directory has diagnostics or holds no pack, or the deployment refuses it; `2` the directory or the deployment cannot be read, or `--wait` ran out.
+
+## The operator's commands
+
+`skillcdn admin <verb>` is for the operator of a deployment, through its [admin API](https://github.com/skillcdn/skillcdn/blob/main/deploy/README.md#the-admin-api) (ADR-0131: one word with verbs, so that the list every agent reads does not grow with what one operator uses). `--url` names the deployment and is always given; the token is `SKILLCDN_ADMIN_TOKEN`, or read from standard input with `--token-stdin`, never an argument and never kept. `--json` prints the API's answer.
+
+| Verb | What it does |
+|---|---|
+| `tokens` | The tokens of the directory's packs: id, what each may, its reach, label and dates. Never a token. |
+| `tokens new <reach> --label <label> [--may read\|publish] [--days <n>]` | Makes a token and prints it once. The reach is `local/<owner>/<name>` for one pack, `local/<owner>` for every pack of an owner, `local` for all. |
+| `tokens end <id>` | Ends a token, at once. |
+| `packs [--limit <n>]` | The packs of the directory: commit, index, when and by whom each was published, the versions kept. |
+| `publications [<address>] [--limit <n>] [--before <cursor>]` | The record, newest first: who published what, from where, and what it changed for agents. A page ends with the line that reads the next. |
+| `index <address>` | Asks the worker to index an address now. |
+| `restore <address> <version>` | Puts a kept version back in place. |
+| `withdraw <address>` | Takes a pack out of the directory: its address is nothing from then on, and its index is removed. |
 
 ## Exit codes and limits
 
