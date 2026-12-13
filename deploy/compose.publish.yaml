@@ -1,0 +1,22 @@
+# An overlay on compose.yaml and compose.packs.yaml: packs are published to the deployment over
+# its REST API (deploy/README.md, "Publishing to the directory"). The api role, which takes
+# them, mounts the directory writable; the worker goes on reading it and writes nothing.
+#
+# PACKS_PATH names a directory of this host, which the user of the image has to be allowed to
+# write, with what it holds. Left unset, the packs are kept in a volume of the installation,
+# which that user owns from its first use.
+#
+#   docker compose -f deploy/compose.yaml -f deploy/compose.packs.yaml -f deploy/compose.publish.yaml up -d
+
+services:
+  api:
+    environment:
+      PACKS_PUBLISH: "on"
+    volumes:
+      - ${PACKS_PATH:-packs}:/packs
+  worker:
+    volumes:
+      - ${PACKS_PATH:-packs}:/packs:ro
+
+volumes:
+  packs:

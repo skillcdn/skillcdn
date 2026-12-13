@@ -7,6 +7,7 @@
         { "file": "docs/guide/write-a-repository.md", "slug": "write-a-repository" },
         { "file": "docs/guide/write-skills.md", "slug": "write-skills" },
         { "file": "docs/guide/write-documents.md", "slug": "write-documents" },
+        { "file": "docs/guide/publish-a-pack.md", "slug": "publish-a-pack" },
         { "file": "docs/guide/auto-connect.md", "slug": "auto-connect" }
       ]
     },

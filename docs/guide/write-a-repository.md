@@ -91,4 +91,4 @@ Push to a repository on GitHub and open its page: `https://skillcdn.ai/gh/<owner
 
 - **Tags for versions.** An address with a tag, `@v1.2.0`, serves exactly what was reviewed; recommend one to people who need their results to stay the same ([addresses](../specs/address.md)).
 
-A pack that cannot live at a git host, on a machine without one or in a network that reaches none, is served from a directory instead: by the `skillcdn` command from the machine that holds it, or by a deployment of your own from a directory it is given ([self-hosting](../../deploy/README.md#packs-from-a-directory-of-the-deployment)).
+A pack that cannot live at a git host, on a machine without one or in a network that reaches none, is served from a directory instead: by the `skillcdn` command from the machine that holds it, or by a deployment of your own from a directory it is given ([self-hosting](../../deploy/README.md#packs-from-a-directory-of-the-deployment)), which takes the finished pack with `skillcdn publish` where its operator turned that on ([publishing a pack to an installation](publish-a-pack.md)).

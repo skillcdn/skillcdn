@@ -63,6 +63,10 @@ ENV WEB_ROOT=/app/web
 # What the build stage wrote for the server to say of itself (the MCP server info, the user agent
 # of its calls). A deployment that sets SERVER_VERSION says that instead.
 ENV SERVER_VERSION_FILE=/app/version
+# Where the compose bundle mounts the packs of a deployment's directory. A volume first mounted
+# here takes this directory's owner, so that an installation that keeps the packs published to
+# it in a volume of its own needs nobody to set who may write it (deploy/compose.publish.yaml).
+RUN mkdir /packs && chown node:node /packs
 USER node
 EXPOSE 11188
 ENTRYPOINT ["node", "--enable-source-maps", "dist/main.js"]

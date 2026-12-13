@@ -18,7 +18,11 @@
 #   --packs DIR    serve the packs of this directory at /local/<owner>/<name>
 #   --private      serve those packs only to a request that presents a token made for the pack
 #                  through the admin API (PACKS_ACCESS=token)
-#   --meaning      the search by meaning: the embedding server beside the bundle
+#   --publish      take packs published to it over the REST API (PACKS_PUBLISH=on): the api role
+#                  writes the directory of --packs, which the user of the image has to be
+#                  allowed to write; with no directory named, a volume of the installation
+#                  holds the packs
+#   --meaning     the search by meaning: the embedding server beside the bundle
 #   --rerank       the reranker as well; implies --meaning
 #   --gpu          both on an NVIDIA GPU; implies --rerank
 #   --offline      reach nothing outside this host: load the images kept beside this script,
@@ -49,6 +53,7 @@ url=""
 port=""
 packs=""
 private=false
+publish=false
 meaning=false
 rerank=false
 gpu=false
@@ -70,13 +75,14 @@ while [ $# -gt 0 ]; do
     --port) [ $# -ge 2 ] || fail "--port takes a port"; port=$2; shift 2 ;;
     --packs) [ $# -ge 2 ] || fail "--packs takes a directory"; packs=$2; shift 2 ;;
     --private) private=true; shift ;;
+    --publish) publish=true; shift ;;
     --meaning) meaning=true; shift ;;
     --rerank) meaning=true; rerank=true; shift ;;
     --gpu) meaning=true; rerank=true; gpu=true; shift ;;
     --offline) offline=true; shift ;;
     --with) [ $# -ge 2 ] || fail "--with takes a compose file"; with+=("$2"); shift 2 ;;
     --no-start) start=false; shift ;;
-    -h | --help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,36p' "$0" | sed 's/^# {0,1}//'; exit 0 ;;
     *) fail "unknown option: $1 (see --help)" ;;
   esac
 done
@@ -281,13 +287,29 @@ if [ -n "$packs" ]; then
   [ -d "$packs" ] || fail "--packs names no directory: $packs"
   set_setting PACKS_PATH "$(cd "$packs" && pwd)"
 fi
+# What was turned on before stays on: the overlays are read back from the settings.
+before=$(setting COMPOSE_FILE)
+case ":$before:" in *:compose.publish.yaml:*) publish=true ;; esac
+case ":$before:" in *:compose.meaning.yaml:*) meaning=true ;; esac
+case ":$before:" in *:compose.rerank.yaml:*) rerank=true ;; esac
+case ":$before:" in *:compose.gpu.yaml:*) gpu=true ;; esac
+served=$(setting PACKS_PATH)
+# Packs published to the deployment (ADR-0173): the api role writes the directory, the worker
+# goes on reading it. Where no directory of this host is named, a volume of the installation
+# holds them, which the user of the image owns from its first use; nothing is copied into it
+# here, and a bundle's own directory is not written, since its digests cover it.
+volume=false
+if $publish && [ -z "$served" ]; then
+  volume=true
+fi
 # The packs a bundle carries (bundle.sh --packs, ADR-0115): served from the bundle, ./packs
 # beside this script, where the installation names no directory of its own, else put into that
 # directory, each where no pack of its name is yet. A pack that is there is the installation's
 # and is never replaced here.
-served=$(setting PACKS_PATH)
 if [ -f "$here/VERSION" ] && [ -d "$here/packs" ]; then
-  if [ -z "$served" ]; then
+  if $volume; then
+    echo "the packs of the bundle are left in $here/packs: this installation keeps its packs in a volume. Publish them to it, or name a directory with --packs"
+  elif [ -z "$served" ]; then
     # No setting is written: the overlay looks beside the script, in whatever bundle that is.
     served=$here/packs
   else
@@ -305,18 +327,18 @@ if [ -f "$here/VERSION" ] && [ -d "$here/packs" ]; then
     done
   fi
 fi
-if [ -n "$served" ]; then
+if [ -n "$served" ] || $volume; then
   files=$files:compose.packs.yaml
 fi
+if $publish; then
+  files=$files:compose.publish.yaml
+  # The tokens that publish are made through the admin API, and the server asks for its token.
+  [ -n "$(setting ADMIN_TOKEN)" ] || set_setting ADMIN_TOKEN "$(secret)"
+fi
 if $private; then
-  [ -n "$served" ] || fail "--private is about the packs of a directory: name one with --packs"
+  [ -n "$served" ] || $volume || fail "--private is about the packs of a directory: name one with --packs, or take published packs with --publish"
   set_setting PACKS_ACCESS token
 fi
-# What was turned on before stays on: the overlays are read back from the settings.
-before=$(setting COMPOSE_FILE)
-case ":$before:" in *:compose.meaning.yaml:*) meaning=true ;; esac
-case ":$before:" in *:compose.rerank.yaml:*) rerank=true ;; esac
-case ":$before:" in *:compose.gpu.yaml:*) gpu=true ;; esac
 if $meaning; then
   files=$files:compose.meaning.yaml
   models=$(setting MODELS_DIR)
@@ -349,7 +371,7 @@ IFS=:
 for file in $own; do
   case ":$files:" in *":$file:"*) continue ;; esac
   case "$file" in
-    "" | compose.yaml | compose.packs.yaml | compose.meaning.yaml | compose.rerank.yaml | compose.gpu.yaml) continue ;;
+    "" | compose.yaml | compose.packs.yaml | compose.publish.yaml | compose.meaning.yaml | compose.rerank.yaml | compose.gpu.yaml) continue ;;
     */* | *:*) IFS=$old_ifs; fail "an overlay is a compose file beside this script, by its name: $file" ;;
   esac
   [ -f "$here/$file" ] || { IFS=$old_ifs; fail "there is no $file beside this script"; }
@@ -363,7 +385,26 @@ set_setting COMPOSE_FILE "$files"
 
 if ! $start; then
   echo "settings written; bring the bundle up with: (cd $here && docker compose up -d)"
+  if $publish && ! $volume; then
+    echo "published packs are written into $served by the user of the image, which has to be allowed to write it"
+  fi
   exit 0
+fi
+
+# Where packs are published into a directory of this host, the api role writes it as the user
+# of the image, who is nobody of this host. The image is asked before anything starts, so that
+# a directory it may not write is said here, with what mends it, and not by a server that does
+# not come up.
+if $publish && ! $volume; then
+  as=(docker run --rm --entrypoint sh)
+  if $offline; then
+    as+=(--pull never)
+  fi
+  uid=$("${as[@]}" "$image" -c 'id -u') || fail "the image $image could not be run to see who writes the packs"
+  # A pack is exchanged by renaming it, which takes the directory, each owner's and each pack's.
+  if ! "${as[@]}" -v "$served:/packs" "$image" -c 'test -z "$(find /packs -maxdepth 2 -type d ! -writable -print -quit)"' >/dev/null 2>&1; then
+    fail "the api role writes $served as uid $uid, the user of the image, and may not write it or a pack in it. Give it the directory with what it holds (chown -R $uid $served), then run this again"
+  fi
 fi
 
 cd "$here"
@@ -407,8 +448,13 @@ if [ -n "$others" ]; then
 else
   echo "Only this host reaches it (SKILLCDN_BIND=$bind)."
 fi
-[ -z "$served" ] || echo "Packs: a directory <owner>/<name> under $served is served at /local/<owner>/<name>."
+if $volume; then
+  echo "Packs: one published to it is served at /local/<owner>/<name>, and kept in the volume packs of the installation."
+elif [ -n "$served" ]; then
+  echo "Packs: a directory <owner>/<name> under $served is served at /local/<owner>/<name>."
+fi
 [ "$(setting PACKS_ACCESS)" != token ] || echo "They are read with a token only: make one per agent with POST $admin_url/admin/v1/pack-tokens (deploy/README.md)."
+! $publish || echo "A pack is published with a token made to publish, one per author's agent: skillcdn admin tokens new --url $admin_url, or POST $admin_url/admin/v1/pack-tokens (deploy/README.md, \"Publishing to the directory\")."
 echo "Settings and secrets: $env_file."
 [ -z "$(setting ADMIN_TOKEN)" ] || echo "The admin API answers on this host alone, at $admin_url/admin/v1, to the ADMIN_TOKEN written there."
 [ -z "$others" ] || echo "Requests arrive in plain HTTP, tokens with them: put TLS in front where the network is not trusted (deploy/README.md, \"Behind a reverse proxy\")."

@@ -120,7 +120,7 @@ The region lists the skills under the folder the file stands in, or under the fo
 
 ## Publishing a pack to a deployment
 
-A deployment that serves packs from a directory of its own, with no git host, takes a finished pack over its REST API where its operator turned that on ([ADR-0173](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0173-a-pack-of-the-directory-is-published-to-the-deployment.md), [the routes](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/rest.md#publishing-to-the-directory)): what a push is elsewhere.
+A deployment that serves packs from a directory of its own, with no git host, takes a finished pack over its REST API where its operator turned that on ([ADR-0173](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0173-a-pack-of-the-directory-is-published-to-the-deployment.md), [the routes](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/rest.md#publishing-to-the-directory)): what a push is elsewhere. [The guide](https://github.com/skillcdn/skillcdn/blob/main/docs/guide/publish-a-pack.md) walks through it, for whoever publishes and for the operator.
 
 | Command | What it does |
 |---|---|

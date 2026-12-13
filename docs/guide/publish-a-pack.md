@@ -1,0 +1,101 @@
+# Publish a pack to an installation
+
+An installation without a git host, on one machine or in a closed network, serves its packs from a directory of its own, and takes a finished pack over its REST API where its operator turned that on. Publishing is there what a push is elsewhere: the pack is checked, put in place whole, and served under `local/<owner>/<name>` from the next request on. This page is for whoever publishes, a person or the agent that works for one, and its last section for the operator who lets them; the contract is [the REST API's](../specs/rest.md#publishing-to-the-directory), and what an installation sets up is in [self-hosting](../../deploy/README.md#publishing-to-the-directory).
+
+## Before you start
+
+- **The origin of the installation**, as you reach it: `https://skills.example.com` on this page.
+- **The address of the pack**, `local/<owner>/<name>`: two names of letters, digits, `.`, `_` and `-`. The operator says which you may publish at.
+- **A token made to publish there**, which the operator gives you once. It begins `scdn_pub_` and reaches one pack, every pack of one owner, or the whole directory. Keep it as you keep a password: in the environment your agent runs in, or in the command's own store. Never in a pack, a script or an argument.
+- **The `skillcdn` command**: `npm install -g @skillcdn/cli`, or `npx @skillcdn/cli@latest` in place of `skillcdn` in the lines below. A machine without the command publishes with [one line of `tar` and `curl`](#in-one-line-without-the-command).
+
+## Make the pack, and check it
+
+A pack is a directory in the SkillCDN Format: a manifest, skills, documents, or all three ([writing a pack](write-a-repository.md), [its skills](write-skills.md), [its documents](write-documents.md)). Read it as the installation will:
+
+```sh
+skillcdn check ./handbook
+```
+
+It prints what an agent would get and a diagnostic for everything that would not be served as you meant it. A pack with a diagnostic is not published, by the command or by the installation, so mend what it names first.
+
+## Publish it
+
+Say where and with what, once, in the environment:
+
+```sh
+export SKILLCDN_URL=https://skills.example.com
+read -rs SKILLCDN_TOKEN && export SKILLCDN_TOKEN    # paste the token: it is not shown, and not in the shell's history
+skillcdn publish ./handbook local/acme/handbook --wait
+```
+
+```
+Published local/acme/handbook at https://skills.example.com: commit 61615fad…, 4 files, 502 bytes, version 20261213T071306778Z-f8989c9e.
+What changes for the agents that read it:
+  rule files added: SKILLCDN.md
+  3 other files added, changed or removed
+It is served. Read it: skillcdn skills local/acme/handbook
+```
+
+The command checks the directory, sends every file a reader of it reads as one archive (`.git` and `node_modules` stay behind), and the installation checks it again before anything changes: it is put in place whole, or refused with what is wrong and nothing changed. `--wait` returns when the new commit is the one served, which takes seconds. Read what it says changes for agents: the rule files, skills and scripts of a pack are what the agents that read it act on.
+
+Two other ways to hand the token over, where the environment is not the place:
+
+- `skillcdn login --url https://skills.example.com --token-stdin` reads it from standard input and keeps it for that installation; `publish`, `pull` and `versions` then take `--url`, or `SKILLCDN_URL`, and no token.
+- `--token-stdin` with `--url` on the command itself reads it for that one run.
+
+| The command says | What to do |
+|---|---|
+| `Not published:` with diagnostics | Mend what `skillcdn check` names in the directory. Nothing was sent. |
+| `publish.archive_refused`, `publish.check_failed` or `publish.no_pack` | The installation refused what arrived, entry by entry: a file over its sizes, a link, a name not every file system holds. Nothing changed there. |
+| `auth.invalid_token` | The token does not reach this address, only reads, or has ended. Ask the operator; the answer is the same whether or not a pack is there. |
+| `takes no published packs` | Publishing is not turned on at that origin, or the installation runs a version without it. Ask the operator. |
+| `publish.in_progress` | Someone else is publishing this pack right now. Run it again. |
+
+## See it served
+
+```sh
+skillcdn skills local/acme/handbook
+skillcdn find local/acme/handbook when the east quay closes
+```
+
+An agent connects to it as to any pack: `https://skills.example.com/local/acme/handbook` is its MCP server ([using a pack](use-skills.md)). Where the installation serves its packs with a token only, the token that publishes also reads; an agent that only reads gets a token of its own from the operator.
+
+## Change it later
+
+A publish replaces the whole pack: what is not in the directory is no longer in the pack. Publish again from the directory you have, or, when you have none or someone else published since, fetch what is in place first:
+
+```sh
+skillcdn pull local/acme/handbook ./handbook    # into a directory that is empty or not there
+# change the files
+skillcdn check ./handbook
+skillcdn publish ./handbook local/acme/handbook --wait
+```
+
+Publishing what is in place changes nothing and says so. `skillcdn versions local/acme/handbook` lists the tree in place and the ones the installation keeps from before; the operator can put one back.
+
+## In one line, without the command
+
+The route takes a tar archive of the directory, compressed with gzip or not:
+
+```sh
+tar -C ./handbook -cf - . | curl -sS -T - -H "Authorization: Bearer $SKILLCDN_TOKEN" \
+  https://skills.example.com/api/v1/packs/local/acme/handbook
+```
+
+The answer is JSON: `outcome`, the `commit`, and `changes`, what changed for agents. A refusal is `422` with `failures`, each a path, a code and a sentence, and nothing changed. `GET` on the same path shows the pack and its versions, and `GET …/archive` sends the tree in place back as such an archive ([the routes](../specs/rest.md#publishing-to-the-directory)).
+
+## For the operator
+
+- **Turn it on.** With the compose bundle, `./install.sh --publish`; otherwise `PACKS_PUBLISH=on` beside `PACKS_DIR`, with the directory writable by the `api` role ([self-hosting](../../deploy/README.md#publishing-to-the-directory)).
+- **Make a token per author's agent, with the narrowest reach that does its work.** Whoever publishes a pack decides what the agents that read it take as instructions:
+
+  ```sh
+  read -rs SKILLCDN_ADMIN_TOKEN && export SKILLCDN_ADMIN_TOKEN    # the installation's ADMIN_TOKEN, pasted and not shown
+  skillcdn admin tokens new local/acme/handbook --label "the handbook's author" --may publish --days 90 \
+    --url https://skills.example.com
+  ```
+
+  The token is printed once. `local/acme` reaches every pack of that owner, those not there yet included, and `local` the whole directory. `skillcdn admin tokens` lists them without the tokens themselves, and `skillcdn admin tokens end <id>` ends one at once. Every `skillcdn admin` line names the installation with `--url`, as this one does.
+- **Read the record.** `skillcdn admin publications` lists who published what, from where, and which rule files, skills and scripts it changed, newest first, and for one pack when you name its address; `skillcdn admin packs` lists the packs of the directory with their commits and versions.
+- **Go back.** `skillcdn admin restore local/acme/handbook <version>` puts a kept version back in place, with a version from `skillcdn versions`; `skillcdn admin withdraw local/acme/handbook` takes the pack out, so that its address is nothing from then on. Both are yours alone: a token that publishes does neither.

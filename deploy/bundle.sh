@@ -130,7 +130,7 @@ out=${out:-skillcdn-bundle}
 [ ! -e "$out" ] || fail "$out is there already; name another directory, or remove it"
 
 # What the maker adds is checked before anything is fetched or written.
-own="compose.yaml compose.packs.yaml compose.meaning.yaml compose.rerank.yaml compose.gpu.yaml"
+own="compose.yaml compose.packs.yaml compose.publish.yaml compose.meaning.yaml compose.rerank.yaml compose.gpu.yaml"
 taken="$own install.sh get-models.sh README.md .env.example LICENSE.md THIRD-PARTY-NOTICES.md TRADEMARKS.md VERSION SHA256SUMS images models packs"
 for dir in ${packs[@]+"${packs[@]}"}; do
   [ -d "$dir" ] || fail "--packs names no directory: $dir"
@@ -199,7 +199,7 @@ mkdir -p "$out/images" "$out/models"
 out=$(cd "$out" && pwd)
 
 # These files, as the installation runs them. The settings file is the installation's own.
-for file in compose.yaml compose.packs.yaml compose.meaning.yaml compose.rerank.yaml compose.gpu.yaml install.sh get-models.sh README.md; do
+for file in compose.yaml compose.packs.yaml compose.publish.yaml compose.meaning.yaml compose.rerank.yaml compose.gpu.yaml install.sh get-models.sh README.md; do
   cp "$here/$file" "$out/$file"
 done
 cp "$here/../.env.example" "$out/.env.example"
