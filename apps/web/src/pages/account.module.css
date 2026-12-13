@@ -297,6 +297,43 @@
   font-size: var(--text-md);
 }
 
+/* What an account of the installation is kept as: a label over each fact, in a row where there
+   is room for one. */
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--account-field-width), 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+
+.fact {
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.fact dt {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.fact dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* What a role means, under its badge. */
+.factNote {
+  flex-basis: 100%;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
 .tokenForm,
 .made {
   display: grid;

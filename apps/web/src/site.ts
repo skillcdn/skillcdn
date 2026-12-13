@@ -1,4 +1,4 @@
-import { AUTH_META_NAME, REFERENCE_REPOSITORY_ADDRESS } from "@skillcdn/core";
+import { AUTH_META_NAME, LOCAL_HOST_KEY, REFERENCE_REPOSITORY_ADDRESS } from "@skillcdn/core";
 import type { Language } from "./i18n/languages.js";
 import { ORIGIN_META_NAME, ORIGIN_PLACEHOLDER, REPOSITORY_URL } from "./site-constants.js";
 
@@ -167,16 +167,26 @@ export function hostOf(origin: string): string {
 }
 
 /**
- * Whether people can sign in on this deployment, as the server wrote it into the head: a meta
- * tag naming the git host they sign in through. Prerendered pages carry none, so it is read after
- * mount. A development server has no server behind its pages to say so, and asks the API instead.
+ * How people sign in on this deployment: at a git host, or with an email and a password as the
+ * accounts the installation keeps (ADR-0171).
  */
-export function readSignIn(): boolean {
+export type SignInWay = "host" | "local";
+
+/**
+ * How people sign in on this deployment, as the server wrote it into the head: a meta tag naming
+ * the git host they sign in through, or `local`; `undefined` where nobody signs in. Prerendered
+ * pages carry none, so it is read after mount. A development server has no server behind its
+ * pages to say so, and asks the API instead, as at a git host unless the head says otherwise.
+ */
+export function readSignIn(): SignInWay | undefined {
   if (typeof document === "undefined") {
-    return false;
+    return undefined;
   }
   const declared = document
     .querySelector(`meta[name="${AUTH_META_NAME}"]`)
     ?.getAttribute("content");
-  return (declared !== null && declared !== undefined && declared !== "") || import.meta.env.DEV;
+  if (declared === null || declared === undefined || declared === "") {
+    return import.meta.env.DEV ? "host" : undefined;
+  }
+  return declared === LOCAL_HOST_KEY ? "local" : "host";
 }

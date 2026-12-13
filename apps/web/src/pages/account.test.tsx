@@ -6,9 +6,11 @@ import { resourceKeys } from "../api/keys.js";
 import { SessionContext } from "../auth/session.js";
 import { countryName, placeText, samePlace } from "../components/client-place.js";
 import { SignInDialogProvider } from "../components/sign-in-dialog.js";
+import { DEFAULT_FEATURES, FeaturesContext, type SiteFeatures } from "../features.js";
 import { I18nContext, messagesFor } from "../i18n/index.js";
 import { LANGUAGES, type Language } from "../i18n/languages.js";
 import { LocationProvider } from "../navigation.js";
+import { type AccountSection, PATHS } from "../router.js";
 import { AccountPage } from "./account.js";
 
 const USER: RestUser = {
@@ -222,6 +224,129 @@ describe("the sessions of an account", () => {
     expect(yet).toContain(s.past.none);
     expect(yet).toContain(s.past.kept(90));
   });
+});
+
+/** An account of the installation (ADR-0171): its email is its login, and it has no picture. */
+const ACCOUNT: RestUser = {
+  host: "local",
+  login: "dana@example.test",
+  name: "Dana",
+  avatar: "",
+  role: "member",
+};
+
+/** A section of the account pages as an account of the installation finds it. */
+function localPage(
+  language: Language,
+  section: AccountSection,
+  user: RestUser = ACCOUNT,
+  features: SiteFeatures = { ...DEFAULT_FEATURES, gitHost: false, packs: "token" },
+  sessions?: RestSessions,
+): string {
+  return renderToStaticMarkup(
+    <I18nContext value={{ language, t: messagesFor(language) }}>
+      <FeaturesContext value={features}>
+        <LocationProvider initial={{ pathname: `${PATHS.account}/${section}`, search: "" }}>
+          <SessionContext
+            value={{
+              session: { status: "user", user },
+              refresh: () => undefined,
+              signOut: async () => undefined,
+            }}
+          >
+            <InitialDataContext
+              value={
+                sessions === undefined
+                  ? {}
+                  : { [resourceKeys.mySessions(user.login)]: { ready: sessions } }
+              }
+            >
+              <SignInDialogProvider>
+                <AccountPage origin="https://skills.example" section={section} />
+              </SignInDialogProvider>
+            </InitialDataContext>
+          </SessionContext>
+        </LocationProvider>
+      </FeaturesContext>
+    </I18nContext>,
+  );
+}
+
+describe("the account of an installation's own", () => {
+  it.each(LANGUAGES)(
+    "shows its email, name and role, and the way to change its password, in %s",
+    (language) => {
+      const t = messagesFor(language);
+      const l = t.account.overview.local;
+      const html = localPage(language, "overview");
+      expect(html).toContain(l.lead);
+      expect(html).toContain(`>${l.email}</dt>`);
+      expect(html).toContain("<code>dana@example.test</code>");
+      expect(html).toContain(`>${l.name}</dt>`);
+      expect(html).toContain(">Dana</dd>");
+      expect(html).toContain(`>${l.role}</dt>`);
+      expect(html).toContain(l.roles.member);
+      expect(html).toContain(l.roleBody.member);
+      // The password, changed with the current one, in a form a password manager understands.
+      expect(html).toContain(t.account.password.title);
+      expect(html).toContain(t.account.password.lead);
+      const fields = html.match(/<input[^>]*>/g) ?? [];
+      expect(fields[0]).toContain('autoComplete="username"');
+      expect(fields[0]).toContain('value="dana@example.test"');
+      expect(fields[0]).toContain("hidden");
+      expect(fields[1]).toContain('autoComplete="current-password"');
+      expect(fields[2]).toContain('autoComplete="new-password"');
+      expect(fields[3]).toContain('autoComplete="new-password"');
+      expect(html).toContain(t.account.password.submit);
+      // Only what such an account has: no profile at a git host, no repositories, apps or tokens.
+      expect(html).toContain(`href="${PATHS.account}/sessions"`);
+      for (const section of ["repositories", "apps", "tokens", "auto-connect"]) {
+        expect(html, section).not.toContain(`href="${PATHS.account}/${section}"`);
+      }
+      expect(html).not.toContain(t.account.overview.lead);
+      expect(html).not.toContain(t.account.overview.profileAction);
+      expect(html).not.toContain("<img");
+    },
+  );
+
+  it("says an administrator reads every pack, and says nothing of reading where everyone reads", () => {
+    const l = messagesFor("en").account.overview.local;
+    const admin = localPage("en", "overview", { ...ACCOUNT, name: null, role: "admin" });
+    expect(admin).toContain(l.roles.admin);
+    expect(admin).toContain(l.roleBody.admin);
+    expect(admin).toContain(`>${l.noName}</dd>`);
+    const everyone = localPage("en", "overview", ACCOUNT, {
+      ...DEFAULT_FEATURES,
+      gitHost: false,
+      packs: "public",
+    });
+    expect(everyone).toContain(l.roles.member);
+    expect(everyone).not.toContain(l.roleBody.member);
+  });
+
+  it("has no section of what stands on a git host", () => {
+    const t = messagesFor("en");
+    for (const section of ["repositories", "apps", "tokens", "auto-connect"] as const) {
+      const html = localPage("en", section);
+      expect(html, section).toContain(t.notFound.title);
+      expect(html, section).not.toContain(t.account.sections[section]);
+    }
+  });
+
+  it.each(LANGUAGES)(
+    "says that a session signed in with an email and a password, in %s",
+    (language) => {
+      const s = messagesFor(language).account.sessions;
+      const html = localPage(language, "sessions", ACCOUNT, undefined, {
+        items: [{ ...DESK, signedInWith: "local" }],
+        past: [],
+        idleDays: 30,
+        historyDays: 90,
+      });
+      expect(html).toContain(s.signedInWith(DESK.createdAt, s.hosts.local));
+      expect(html).not.toContain("GitHub");
+    },
+  );
 });
 
 describe("where a client was, as words", () => {

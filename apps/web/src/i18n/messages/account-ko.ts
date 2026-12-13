@@ -62,6 +62,40 @@ export const accountKo: typeof accountEn = {
         body: "GitHub에서 로그인을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.",
       },
     },
+    local: {
+      email: "이메일",
+      password: "비밀번호",
+      submit: "로그인",
+      submitting: "로그인하는 중…",
+      help: "비밀번호를 잊었거나 아직 계정이 없나요? 이 서버의 관리자에게 문의해 주세요.",
+      choose: {
+        title: "내 비밀번호 정하기",
+        lead: "받은 비밀번호는 한 번만 쓸 수 있어요. 로그인을 마치려면 앞으로 쓸 비밀번호를 정해 주세요.",
+        submit: "비밀번호 정하고 로그인하기",
+        submitting: "비밀번호를 정하는 중…",
+        back: "뒤로",
+      },
+      problems: {
+        refused: "이메일 또는 비밀번호가 맞지 않아요.",
+        limited: (minutes: number) =>
+          `이곳에서 너무 여러 번 시도했어요. ${Math.max(minutes, 1)}분 뒤에 다시 시도해 주세요.`,
+        disabled: "사용이 중지된 계정이에요. 이 서버의 관리자에게 문의해 주세요.",
+        busy: "지금 로그인하는 사람이 많아요. 잠시 후 다시 시도해 주세요.",
+        failed: "로그인하지 못했어요. 잠시 후 다시 시도해 주세요.",
+        expired: "그 비밀번호는 더 이상 쓸 수 없어요. 관리자에게 새 비밀번호를 요청해 주세요.",
+      },
+    },
+    password: {
+      next: "새 비밀번호",
+      confirm: "새 비밀번호 확인",
+      hint: (min: number) => `${min}자 이상이어야 하고, 이메일과 같으면 안 돼요.`,
+      problems: {
+        length: (min: number, max: number) => `비밀번호는 ${min}자에서 ${max}자 사이여야 해요.`,
+        email: "이메일은 비밀번호로 쓸 수 없어요.",
+        unchanged: "새 비밀번호가 지금 비밀번호와 같아요.",
+        mismatch: "두 번 입력한 새 비밀번호가 서로 달라요.",
+      },
+    },
   },
 
   owner: {
@@ -124,6 +158,31 @@ export const accountKo: typeof accountEn = {
       autoConnectAction: "자동 연결 설정하기",
       signOutBody:
         "로그아웃하면 이 브라우저의 로그인만 끝나요. 연결한 앱은 직접 삭제하기 전까지 계속 동작해요.",
+      local: {
+        lead: "이메일과 비밀번호로 로그인되어 있어요.",
+        email: "이메일",
+        name: "이름",
+        noName: "이름 없음",
+        role: "역할",
+        roles: { admin: "관리자", member: "구성원" },
+        roleBody: {
+          admin: "이 서버의 모든 팩을 읽을 수 있어요.",
+          member: "어떤 팩을 읽을 수 있는지는 이 서버의 관리자가 정해요.",
+        },
+        signOutBody: "로그아웃하면 이 브라우저의 로그인이 끝나요.",
+      },
+    },
+    password: {
+      title: "비밀번호",
+      lead: "비밀번호를 바꾸면 다른 브라우저에서는 모두 로그아웃돼요.",
+      current: "지금 비밀번호",
+      submit: "비밀번호 바꾸기",
+      submitting: "바꾸는 중…",
+      wrong: "지금 비밀번호가 맞지 않아요.",
+      done: (ended: number) =>
+        ended === 0
+          ? "비밀번호를 바꿨어요."
+          : `비밀번호를 바꿨어요. 다른 브라우저 ${ended}곳에서 로그아웃됐어요.`,
     },
     repositories: {
       lead: "비공개 저장소는 GitHub에서 볼 수 있는 사람에게만 제공돼요. 저장소를 읽으려면 그 저장소에 SkillCDN GitHub 앱이 설치되어 있어야 해요.",

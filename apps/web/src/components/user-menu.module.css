@@ -33,6 +33,20 @@
   color: var(--color-text);
 }
 
+/* In place of a picture, for an account that has none. */
+.initial {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--user-menu-initial);
+  aspect-ratio: 1;
+  border: var(--border);
+  border-radius: 22%;
+  background: var(--color-bg-inset);
+  color: var(--color-text);
+  font-weight: var(--weight-medium);
+}
+
 /* A name can be long; the picture says who it is when there is no room for it. */
 .login {
   max-width: var(--user-menu-name-width);

@@ -171,6 +171,13 @@ export const en = {
       title: "Packs here are read with a token",
       body: "An agent reads a pack of this server with a token the operator made for it. This page lists none of them.",
       guide: "How a pack is read with a token",
+      /** Where the installation keeps accounts, to a visitor who is not signed in. */
+      signIn: "People of this server see the packs they may read once they sign in.",
+    },
+    /** Where the packs are read with a token, to a member no grant covers any pack for. */
+    member: {
+      title: "No packs for you yet",
+      body: "An administrator of this server decides which packs you read. Ask one for access.",
     },
     /** The page of an owner of such packs. */
     owner: {

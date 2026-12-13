@@ -12,7 +12,9 @@ import {
 import { useSession } from "../auth/session.js";
 import { useI18n } from "../i18n/index.js";
 import { type AppLocation, navigate, useLocation } from "../navigation.js";
+import type { SignInWay } from "../site.js";
 import { BrandSymbol } from "./brand.js";
+import { LocalSignIn } from "./local-sign-in.js";
 import { SignIn } from "./sign-in.js";
 import styles from "./sign-in-dialog.module.css";
 import { Callout } from "./ui.js";
@@ -47,6 +49,8 @@ export function useSignInDialog(): () => void {
 }
 
 function SignInDialog(props: {
+  /** At the git host, or with an email and a password where the installation keeps accounts. */
+  readonly way: SignInWay;
   readonly failure: "expired" | "failed" | undefined;
   readonly returnTo: string;
   readonly onClose: () => void;
@@ -89,15 +93,15 @@ function SignInDialog(props: {
           {t.auth.dialog.title}
         </h2>
         <p className={styles.lead}>{t.auth.dialog.lead}</p>
-        {props.failure !== undefined && (
+        {props.way === "host" && props.failure !== undefined && (
           <div className={styles.problem}>
             <Callout tone="warning" title={t.auth.failures[props.failure].title}>
               {t.auth.failures[props.failure].body}
             </Callout>
           </div>
         )}
-        <SignIn returnTo={props.returnTo} />
-        {/* After the way out in the document, so that the dialog opens with the focus on that. */}
+        {props.way === "local" ? <LocalSignIn /> : <SignIn returnTo={props.returnTo} />}
+        {/* After the way in in the document, so that the dialog opens with the focus on that. */}
         <button
           type="button"
           className={styles.close}
@@ -155,6 +159,7 @@ export function SignInDialogProvider(props: { readonly children: ReactNode }) {
       {props.children}
       {session.status === "anonymous" && request !== undefined && (
         <SignInDialog
+          way={session.signsInWith}
           // Someone who said no at the git host knows that they did: the dialog is back, with
           // the way in, and says nothing about it. What they did not choose is explained.
           failure={request === "expired" || request === "failed" ? request : undefined}

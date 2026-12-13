@@ -74,6 +74,49 @@ export const accountEn = {
         body: "GitHub could not confirm it. Try again in a moment.",
       },
     },
+    /**
+     * The sign-in of an installation that keeps accounts of its own (ADR-0171): an email and a
+     * password, and the password a person chooses after their first sign-in.
+     */
+    local: {
+      email: "Email",
+      password: "Password",
+      submit: "Sign in",
+      submitting: "Signing in…",
+      /** Under the form: there is no way to reset a password alone, and nobody registers. */
+      help: "Forgot your password, or have no account yet? Ask an administrator of this server.",
+      /** The step a first sign-in with the password an administrator handed over leads to. */
+      choose: {
+        title: "Choose your own password",
+        lead: "The password you were given works only once. Choose one of your own to finish signing in.",
+        submit: "Set password and sign in",
+        submitting: "Setting the password…",
+        back: "Back",
+      },
+      problems: {
+        refused: "The email or the password is wrong.",
+        limited: (minutes: number) =>
+          minutes <= 1
+            ? "Too many tries from here. Try again in a minute."
+            : `Too many tries from here. Try again in ${minutes} minutes.`,
+        disabled: "This account is disabled. Ask an administrator of this server.",
+        busy: "Many people are signing in right now. Try again in a moment.",
+        failed: "Signing in did not work. Try again in a moment.",
+        expired: "That password no longer works. Ask an administrator for a new one.",
+      },
+    },
+    /** Choosing a password: at the first sign-in, and on the account page. */
+    password: {
+      next: "New password",
+      confirm: "New password again",
+      hint: (min: number) => `At least ${min} characters, and not your email.`,
+      problems: {
+        length: (min: number, max: number) => `A password is ${min} to ${max} characters long.`,
+        email: "A password cannot be your email.",
+        unchanged: "The new password is the same as the current one.",
+        mismatch: "The two new passwords are not the same.",
+      },
+    },
   },
 
   owner: {
@@ -137,6 +180,35 @@ export const accountEn = {
       autoConnectAction: "Set up auto-connect",
       signOutBody:
         "Signing out ends this browser's session. Apps you connected keep working until you remove them.",
+      /** For an account of the installation, which signs in with an email and a password. */
+      local: {
+        lead: "You are signed in with your email and password.",
+        email: "Email",
+        name: "Name",
+        noName: "No name given",
+        role: "Role",
+        roles: { admin: "Administrator", member: "Member" },
+        roleBody: {
+          admin: "You read every pack on this server.",
+          member: "An administrator of this server decides which packs you read.",
+        },
+        signOutBody: "Signing out ends this browser's session.",
+      },
+    },
+    /** Changing the password of an account of the installation, on its overview. */
+    password: {
+      title: "Password",
+      lead: "Changing it signs you out on every other browser.",
+      current: "Current password",
+      submit: "Change password",
+      submitting: "Changing…",
+      wrong: "The current password is wrong.",
+      done: (ended: number) =>
+        ended === 0
+          ? "Your password is changed."
+          : ended === 1
+            ? "Your password is changed, and 1 other browser was signed out."
+            : `Your password is changed, and ${ended} other browsers were signed out.`,
     },
     repositories: {
       lead: "A private repository is served only to people GitHub lets see it. To read one, SkillCDN needs its GitHub app installed on that repository.",

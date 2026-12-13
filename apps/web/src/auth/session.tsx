@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 import { ApiError, api } from "../api/client.js";
-import { readSignIn } from "../site.js";
+import { readSignIn, type SignInWay } from "../site.js";
 
 // Who is signed in on this browser. Everything that depends on a person hangs off this one
 // value: the menu in the header, the pages of the account, and what a page of a private
@@ -21,7 +21,8 @@ export type Session =
   | { readonly status: "unknown" }
   /** Nobody can sign in on this deployment: nothing about signing in is shown. */
   | { readonly status: "disabled" }
-  | { readonly status: "anonymous" }
+  /** Nobody is signed in on this browser, and people sign in as `signsInWith` says. */
+  | { readonly status: "anonymous"; readonly signsInWith: SignInWay }
   | { readonly status: "user"; readonly user: RestUser };
 
 export interface SessionValue {
@@ -77,17 +78,17 @@ export function SessionProvider(props: { readonly children: ReactNode }) {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `asked` is the trigger
   useEffect(() => {
-    if (!readSignIn()) {
+    const way = readSignIn();
+    if (way === undefined) {
       setSession({ status: "disabled" });
       return;
     }
+    const anonymous: Session = { status: "anonymous", signsInWith: way };
     const controller = new AbortController();
     api.me(controller.signal).then(
       (me) => {
         if (!controller.signal.aborted) {
-          setSession(
-            me.user === null ? { status: "anonymous" } : { status: "user", user: me.user },
-          );
+          setSession(me.user === null ? anonymous : { status: "user", user: me.user });
         }
       },
       (error: unknown) => {
@@ -97,9 +98,7 @@ export function SessionProvider(props: { readonly children: ReactNode }) {
         // A server that does not know the question is one where nobody signs in. Anything else
         // is a server in trouble: the page works as it does for a visitor who is not signed in.
         setSession(
-          error instanceof ApiError && error.status === 404
-            ? { status: "disabled" }
-            : { status: "anonymous" },
+          error instanceof ApiError && error.status === 404 ? { status: "disabled" } : anonymous,
         );
       },
     );
@@ -110,7 +109,7 @@ export function SessionProvider(props: { readonly children: ReactNode }) {
   useEffect(() => onPageRestored(window, refresh), [refresh]);
   const signOut = useCallback(async () => {
     await api.signOut();
-    setSession({ status: "anonymous" });
+    setSession({ status: "anonymous", signsInWith: readSignIn() ?? "host" });
   }, []);
   const value = useMemo(() => ({ session, refresh, signOut }), [session, refresh, signOut]);
   return <SessionContext.Provider value={value}>{props.children}</SessionContext.Provider>;

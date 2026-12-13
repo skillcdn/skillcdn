@@ -1,11 +1,14 @@
 import type { RestPacks, RestRepositoryCard } from "@skillcdn/core";
 import { useEffect } from "react";
+import { track } from "../analytics.js";
 import { type ApiError, api } from "../api/client.js";
 import { resourceKeys } from "../api/keys.js";
 import { useMorePages } from "../api/use-more-pages.js";
 import { type Resource, useResource } from "../api/use-resource.js";
+import { useSession } from "../auth/session.js";
 import { ErrorCallout } from "../components/error-callout.js";
 import { RepositoryGrid } from "../components/repository-card.js";
+import { useSignInDialog } from "../components/sign-in-dialog.js";
 import { Button, Callout, Container, EmptyState, Skeleton } from "../components/ui.js";
 import { hasLanding, useFeatures } from "../features.js";
 import { useI18n } from "../i18n/index.js";
@@ -84,7 +87,9 @@ function More(props: { readonly more: OwnPacksState["more"] }) {
  * The deployment's own packs on the browse page, under the name of each owner, which leads to
  * the owner's page. A pack the operator features is shown with the featured ones and not again
  * here, and the heading says "other" where that is so. Where there is nothing to list the page
- * says why: no pack is in the directory yet, or the packs are read with a token.
+ * says why: no pack is in the directory yet, or the packs are read with a token. Where the
+ * installation keeps accounts (ADR-0172), a visitor is offered signing in, and a member no grant
+ * covers a pack for is told who decides what they read.
  */
 export function OwnPacks(props: {
   readonly packs: OwnPacksState;
@@ -95,6 +100,8 @@ export function OwnPacks(props: {
 }) {
   const { t } = useI18n();
   const features = useFeatures();
+  const { session } = useSession();
+  const openSignIn = useSignInDialog();
   const { packs, featured, settled } = props;
   if (features.packs === "none" || packs.first.state === "error") {
     return null;
@@ -106,11 +113,43 @@ export function OwnPacks(props: {
       </section>
     );
   }
+  // An account of the installation is told by its role: an administrator reads every pack, so
+  // to one an empty list is an empty directory; a member reads what grants cover.
+  const account =
+    session.status === "user" && session.user.host === "local" ? session.user.role : null;
   if (packs.items.length === 0) {
-    if (features.packs === "token") {
+    if (features.packs === "token" && account === "member") {
       return (
         <section className={styles.section}>
-          <EmptyState title={t.browse.token.title}>
+          <EmptyState title={t.browse.member.title}>{t.browse.member.body}</EmptyState>
+        </section>
+      );
+    }
+    if (features.packs === "token" && account !== "admin") {
+      // Known only once the browser has asked who is there; the server renders the rest alone.
+      const offered = session.status === "anonymous" && session.signsInWith === "local";
+      return (
+        <section className={styles.section}>
+          <EmptyState
+            title={t.browse.token.title}
+            action={
+              offered ? (
+                <>
+                  <p>{t.browse.token.signIn}</p>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => {
+                      track("sign_in_open", { from: "browse" });
+                      openSignIn();
+                    }}
+                  >
+                    {t.auth.signIn}
+                  </Button>
+                </>
+              ) : undefined
+            }
+          >
             {t.browse.token.body} <Link href={TOKEN_GUIDE}>{t.browse.token.guide}</Link>
           </EmptyState>
         </section>

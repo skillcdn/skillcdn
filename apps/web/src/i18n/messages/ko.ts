@@ -152,6 +152,11 @@ export const ko: Messages = {
       title: "이곳의 팩은 토큰으로 읽습니다",
       body: "AI 앱은 운영자가 발급한 토큰으로 이 서버의 팩을 읽습니다. 이 페이지에는 팩이 표시되지 않습니다.",
       guide: "토큰으로 팩을 읽는 방법",
+      signIn: "이 서버의 구성원은 로그인하면 읽을 수 있는 팩을 볼 수 있습니다.",
+    },
+    member: {
+      title: "아직 읽을 수 있는 팩이 없습니다",
+      body: "어떤 팩을 읽을 수 있는지는 이 서버의 관리자가 정합니다. 관리자에게 요청해 주세요.",
     },
     owner: {
       metaTitle: (owner: string) => `${owner} | SkillCDN`,

@@ -256,11 +256,17 @@ export function Skeleton(props: { readonly lines?: number; readonly label: strin
   );
 }
 
-export function EmptyState(props: { readonly title: string; readonly children?: ReactNode }) {
+export function EmptyState(props: {
+  readonly title: string;
+  readonly children?: ReactNode;
+  /** What a person can do about it, under the words: blocks of their own, a button among them. */
+  readonly action?: ReactNode;
+}) {
   return (
     <div className={styles.empty}>
       <p className={styles.emptyTitle}>{props.title}</p>
       {props.children !== undefined && <p className={styles.emptyBody}>{props.children}</p>}
+      {props.action !== undefined && <div className={styles.emptyAction}>{props.action}</div>}
     </div>
   );
 }

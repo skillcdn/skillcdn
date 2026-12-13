@@ -60,21 +60,21 @@ export function UserMenu() {
       disclosure.current.open = false;
     }
   };
-  const links = [
-    // The page of the person's account at the git host; an account of the installation has none.
-    ...(user.host === "local"
-      ? []
+  // An account of the installation has no page at a git host, and none of what stands on one:
+  // its private repositories, the apps it connected and its tokens.
+  const links =
+    user.host === "local"
+      ? [{ href: accountHref("overview"), label: t.auth.account }]
       : [
           {
             href: ownerHref({ host: user.host, owner: user.login.toLowerCase() }),
             label: t.auth.profile,
           },
-        ]),
-    { href: accountHref("overview"), label: t.auth.account },
-    { href: accountHref("repositories"), label: t.auth.repositories },
-    { href: accountHref("apps"), label: t.auth.apps },
-    { href: accountHref("tokens"), label: t.auth.tokens },
-  ];
+          { href: accountHref("overview"), label: t.auth.account },
+          { href: accountHref("repositories"), label: t.auth.repositories },
+          { href: accountHref("apps"), label: t.auth.apps },
+          { href: accountHref("tokens"), label: t.auth.tokens },
+        ];
   return (
     <details
       ref={disclosure}
@@ -87,7 +87,15 @@ export function UserMenu() {
       }}
     >
       <summary aria-label={t.auth.menu(user.login)}>
-        <Avatar src={user.avatar} size="sm" eager />
+        {user.avatar === "" ? (
+          // An account of the installation has no picture: its first letter stands for it, so
+          // that something says who is signed in where the name gives way.
+          <span className={styles.initial} aria-hidden="true">
+            {Array.from(user.login)[0]?.toUpperCase()}
+          </span>
+        ) : (
+          <Avatar src={user.avatar} size="sm" eager />
+        )}
         <span className={styles.login}>{user.login}</span>
         <svg
           className={styles.caret}

@@ -10,7 +10,7 @@ import {
   ROOT_PATH,
   type SessionDevice,
 } from "@skillcdn/core";
-import { type ComponentType, type FormEvent, useEffect, useState } from "react";
+import { type ComponentType, type FormEvent, useEffect, useId, useState } from "react";
 import { track } from "../analytics.js";
 import { ApiError, api } from "../api/client.js";
 import { resourceKeys } from "../api/keys.js";
@@ -21,6 +21,13 @@ import { CodeBlock, CopyButton } from "../components/code-block.js";
 import { tokenSetup } from "../components/connect-clients.js";
 import { serverNameOf } from "../components/connect-guide.js";
 import { ErrorCallout } from "../components/error-callout.js";
+import {
+  NewPasswordFields,
+  PasswordField,
+  type PasswordProblem,
+  problemOf,
+  problemText,
+} from "../components/local-sign-in.js";
 import { useSignInDialog } from "../components/sign-in-dialog.js";
 import {
   Avatar,
@@ -33,6 +40,7 @@ import {
   Skeleton,
 } from "../components/ui.js";
 import ui from "../components/ui.module.css";
+import { useFeatures } from "../features.js";
 import { useI18n } from "../i18n/index.js";
 import { Link, navigate, useLocation } from "../navigation.js";
 import {
@@ -82,11 +90,164 @@ function useEndedSession(refused: boolean): void {
 
 const isRefusal = (error: ApiError | undefined): boolean => error?.status === 401;
 
-/** Who is signed in, and the ways from here to what is theirs. */
-function Overview({ user }: SectionProps) {
+/**
+ * The sections an account of the installation has (ADR-0171): what stands on a git host, its
+ * private repositories, the apps and tokens of its people and auto-connect, is not there.
+ */
+const LOCAL_SECTIONS: readonly AccountSection[] = ["overview", "sessions"];
+
+/** The sections the person signed in has, in the order of the menu. */
+const sectionsOf = (user: RestUser): readonly AccountSection[] =>
+  user.host === "local" ? LOCAL_SECTIONS : ACCOUNT_SECTIONS;
+
+/**
+ * A new password for the account signed in, set with its current one. The server ends every
+ * other session of the account, and says how many there were.
+ */
+function ChangePassword({ user }: { readonly user: RestUser }) {
+  const { t } = useI18n();
+  const p = t.account.password;
+  const hint = useId();
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [working, setWorking] = useState(false);
+  const [outcome, setOutcome] = useState<
+    { readonly ended: number } | { readonly problem: PasswordProblem } | undefined
+  >(undefined);
+
+  const change = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (working) {
+      return;
+    }
+    if (next !== confirm) {
+      setOutcome({ problem: { kind: "mismatch" } });
+      return;
+    }
+    setWorking(true);
+    setOutcome(undefined);
+    try {
+      const changed = await api.setPassword({ current, password: next });
+      setOutcome({ ended: changed.ended });
+      setCurrent("");
+      setNext("");
+      setConfirm("");
+    } catch (error) {
+      setOutcome({ problem: problemOf(error, "wrong") });
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  return (
+    <form className={styles.tokenForm} onSubmit={change} aria-describedby={hint}>
+      <h3 className={styles.subheading}>{p.title}</h3>
+      <p id={hint} className={styles.rowText}>
+        {p.lead}
+      </p>
+      {/* The account the password is of, for a password manager to keep the new one under. */}
+      <input type="email" name="email" autoComplete="username" value={user.login} readOnly hidden />
+      <PasswordField
+        label={p.current}
+        autoComplete="current-password"
+        name="current-password"
+        value={current}
+        onChange={setCurrent}
+        disabled={working}
+      />
+      <NewPasswordFields
+        next={next}
+        confirm={confirm}
+        onNext={setNext}
+        onConfirm={setConfirm}
+        disabled={working}
+      />
+      {outcome !== undefined &&
+        ("ended" in outcome ? (
+          <Callout>{p.done(outcome.ended)}</Callout>
+        ) : (
+          <Callout tone="danger">{problemText(t, outcome.problem)}</Callout>
+        ))}
+      <div className={styles.formActions}>
+        <Button type="submit" variant="primary" disabled={working}>
+          {working ? p.submitting : p.submit}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * An account of the installation, as it is kept: its email, its name and its role, which says
+ * what it reads; the change of its password; and its sessions.
+ */
+function LocalOverview({ user }: SectionProps) {
   const { t } = useI18n();
   const { signOut } = useSession();
   const o = t.account.overview;
+  const l = o.local;
+  const role = user.role ?? "member";
+  // What the role says of reading matters where the packs are read with a token only: where
+  // everyone reads them, everyone does.
+  const reading = useFeatures().packs === "token";
+  return (
+    <>
+      <p className={styles.lead}>{l.lead}</p>
+      <dl className={styles.facts}>
+        <div className={styles.fact}>
+          <dt>{l.email}</dt>
+          <dd>
+            <code>{user.login}</code>
+          </dd>
+        </div>
+        <div className={styles.fact}>
+          <dt>{l.name}</dt>
+          <dd>{user.name ?? l.noName}</dd>
+        </div>
+        <div className={styles.fact}>
+          <dt>{l.role}</dt>
+          <dd>
+            <Badge tone={role === "admin" ? "point" : "neutral"}>{l.roles[role]}</Badge>
+            {reading && <span className={styles.factNote}>{l.roleBody[role]}</span>}
+          </dd>
+        </div>
+      </dl>
+      <ChangePassword user={user} />
+      <ul className={styles.ways}>
+        <li className={styles.way}>
+          <div>
+            <h3>{t.account.sections.sessions}</h3>
+            <p>{o.sessionsBody}</p>
+          </div>
+          <Link className={cx(ui.button, ui.secondary, ui.small)} href={accountHref("sessions")}>
+            {o.sessionsAction}
+          </Link>
+        </li>
+      </ul>
+      <div className={styles.leave}>
+        <p>{l.signOutBody}</p>
+        <Button
+          size="sm"
+          onClick={() => {
+            void signOut().then(() => navigate(PATHS.landing));
+          }}
+        >
+          {t.auth.signOut}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+/** Who is signed in, and the ways from here to what is theirs. */
+function Overview({ user, origin }: SectionProps) {
+  const { t } = useI18n();
+  const { signOut } = useSession();
+  const o = t.account.overview;
+  if (user.host === "local") {
+    return <LocalOverview user={user} origin={origin} />;
+  }
   const profile = profileHref(user);
   const ways = [
     ...(profile === undefined
@@ -1273,6 +1434,11 @@ export function AccountPage(props: AccountPageProps) {
     );
   }
 
+  const sections = sectionsOf(session.user);
+  // A section of what the person does not have is a page that is not there.
+  if (!sections.includes(section)) {
+    return <NotFoundPage />;
+  }
   const Section = SECTION_PAGES[section];
   return (
     <Container className={styles.page}>
@@ -1280,7 +1446,7 @@ export function AccountPage(props: AccountPageProps) {
       <div className={styles.layout}>
         <nav className={styles.nav} aria-label={t.account.navigation}>
           <ul>
-            {ACCOUNT_SECTIONS.map((name) => (
+            {sections.map((name) => (
               <li key={name}>
                 <Link href={accountHref(name)} aria-current={name === section ? "page" : undefined}>
                   {t.account.sections[name]}

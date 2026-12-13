@@ -35,7 +35,7 @@ function render(language: Language, pathname: string, search: string, session: S
   );
 }
 
-const ANONYMOUS: Session = { status: "anonymous" };
+const ANONYMOUS: Session = { status: "anonymous", signsInWith: "host" };
 
 describe("the sign-in dialog", () => {
   it.each(LANGUAGES)(

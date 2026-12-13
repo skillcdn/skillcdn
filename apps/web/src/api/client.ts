@@ -41,6 +41,11 @@ export const api = {
   /** Asks, as an administrator, that the repository be indexed now; answers whether it was queued. */
   indexNow: (address: Address) => client.indexNow(address),
   signOut: () => client.signOut(),
+  /** Signs an account of the installation in with its email and password (ADR-0171). */
+  signInWithPassword: (request: Parameters<typeof client.signInWithPassword>[0]) =>
+    client.signInWithPassword(request),
+  /** Sets the password of an account of the installation: its first, or another. */
+  setPassword: (request: Parameters<typeof client.setPassword>[0]) => client.setPassword(request),
   owner: (owner: OwnerPath, page: number, signal: AbortSignal) => client.owner(owner, page, signal),
   /** What a client asked a person to allow, for the consent page. */
   authorization: (request: string, signal: AbortSignal) => client.authorization(request, signal),

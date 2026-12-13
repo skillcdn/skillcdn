@@ -1,0 +1,92 @@
+/* An email and a password in the sign-in card: the fields read from the left, as a form is read,
+   inside a card that is otherwise centred; the button as wide as the column, as the way out to
+   a git host is; and under it the one thing to know when the password is gone. */
+
+.signIn {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.form {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  text-align: start;
+}
+
+.heading {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.heading h3 {
+  font-size: var(--text-md);
+}
+
+.heading p {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.field {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.field label {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.control {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-size);
+  padding-inline: var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-inset);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  transition:
+    border-color var(--transition),
+    box-shadow var(--transition);
+}
+
+.control:focus-visible {
+  border-color: var(--color-accent);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--color-accent-subtle);
+}
+
+/* The account the new password is of: there to be read, not to be changed. */
+.control:read-only {
+  color: var(--color-text-muted);
+}
+
+.hint {
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+}
+
+.submit {
+  width: 100%;
+  min-height: var(--control-large);
+  font-size: var(--text-md);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.help {
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  text-wrap: balance;
+}
