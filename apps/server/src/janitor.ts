@@ -1,6 +1,7 @@
 import type { Clock } from "@skillcdn/core";
 import {
   type Database,
+  deleteAuditEventsBefore,
   deleteEndedSessions,
   deleteExpiredAutoConnect,
   deleteExpiredConnectRequests,
@@ -28,13 +29,15 @@ const STALE_ANSWER_MS = 24 * 60 * 60_000;
  * idle time is written down as a past sign-in, and removed once it has been one for as long as
  * those are kept (ADR-0166). None of it is needed for correctness, since every read checks the
  * time itself; this only keeps the tables from growing. Every process may run it: deleting
- * twice deletes once.
+ * twice deletes once. The events of the audit record older than the deployment keeps them go the
+ * same way (ADR-0170).
  */
 export class Janitor {
   readonly #database: Database;
   readonly #clock: Clock;
   readonly #logger: Logger;
   readonly #sessionHistoryMs: number;
+  readonly #auditRetentionMs: number;
   #timer: ReturnType<typeof setInterval> | undefined;
   #running: Promise<void> = Promise.resolve();
 
@@ -44,11 +47,14 @@ export class Janitor {
     readonly logger: Logger;
     /** How long a session that ended stays as a past sign-in. 0: none is kept. */
     readonly sessionHistoryMs: number;
+    /** How long an event of the audit record is kept; 0 or left out, none is removed. */
+    readonly auditRetentionMs?: number | undefined;
   }) {
     this.#database = options.database;
     this.#clock = options.clock;
     this.#logger = options.logger;
     this.#sessionHistoryMs = options.sessionHistoryMs;
+    this.#auditRetentionMs = options.auditRetentionMs ?? 0;
   }
 
   /** One pass. Resolves when it is done, or given up on: a failed pass is the next one's work. */
@@ -75,6 +81,13 @@ export class Janitor {
           this.#database,
           new Date(now.getTime() - UNUSED_CLIENT_MS),
         );
+        const auditEvents =
+          this.#auditRetentionMs > 0
+            ? await deleteAuditEventsBefore(
+                this.#database,
+                new Date(now.getTime() - this.#auditRetentionMs),
+              )
+            : 0;
         const removed = {
           sessions,
           pastSessions,
@@ -87,6 +100,7 @@ export class Janitor {
           missing,
           missingRefs,
           clients,
+          auditEvents,
         };
         if (Object.values(removed).some((count) => count > 0)) {
           this.#logger.info(removed, "what time has ended was removed");

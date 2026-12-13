@@ -67,6 +67,7 @@ import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import * as z from "zod";
+import type { Audit } from "../audit/audit.js";
 import type { AutoConnect } from "../auth/auto-connect.js";
 import type { Connections } from "../auth/connections.js";
 import { CredentialsLostError, type UserCredentials } from "../auth/credentials.js";
@@ -157,6 +158,8 @@ export interface AppDependencies {
   readonly auth: AppAuth | undefined;
   /** What one client may ask in a time, and the request it is counted for (ADR-0165). */
   readonly rateLimits: Limits;
+  /** The record of what was done through the doors of the deployment (ADR-0170). */
+  readonly audit: Audit;
   /** The search across every pack (ADR-0070), at the root and on the REST API; left out, neither is there. */
   readonly hub: HubSearch | undefined;
   /**
@@ -967,6 +970,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     registerAdmin(dependencies.admin.on ?? app, {
       token: dependencies.admin.token,
       rateLimits,
+      audit: dependencies.audit,
       lists: dependencies.lists,
       showcase: dependencies.showcase,
       images: dependencies.images,

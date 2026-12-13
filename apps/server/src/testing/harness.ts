@@ -10,6 +10,7 @@ import {
 import type { TestDatabase } from "@skillcdn/db/testing";
 import type { Hono } from "hono";
 import { pino } from "pino";
+import type { Audit } from "../audit/audit.js";
 import type { DocumentFetcher } from "../auth/oauth/document-fetch.js";
 import type { HubConfig } from "../config/config.js";
 import type { AppAuth } from "../http/app.js";
@@ -39,6 +40,8 @@ export interface Harness {
   readonly app: Hono<AppEnv>;
   /** The app of the operator's own listener; `undefined` where the admin API has no port of its own. */
   readonly operator: Hono<AppEnv> | undefined;
+  /** The audit record, for a test to read what a request left there. */
+  readonly audit: Audit;
   readonly host: FixtureHost;
   /** The origin requests are made to: {@link SIGN_IN_URL} where people can sign in. */
   readonly origin: string;
@@ -186,7 +189,7 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
   const logs: Record<string, unknown>[] = [];
   const origin = options.login === undefined ? BASE_URL : SIGN_IN_URL;
   const ttlMs = options.ttlMs ?? 60_000;
-  const { app, operator, snapshots, lists, showcase, images, legal, auth } = createApi(
+  const { app, operator, audit, snapshots, lists, showcase, images, legal, auth } = createApi(
     {
       version: options.version,
       openaiAppsChallenge: options.openaiAppsChallenge,
@@ -285,6 +288,7 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
   return {
     app,
     operator,
+    audit,
     host,
     origin,
     logs,

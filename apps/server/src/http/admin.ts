@@ -7,6 +7,7 @@ import {
   ROOT_PATH,
 } from "@skillcdn/core";
 import {
+  type AuditEventRecord,
   type KeptRepository,
   OPERATOR_LIST_KINDS,
   type OperatorListKind,
@@ -17,6 +18,7 @@ import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
 import * as z from "zod";
+import { type Audit, NOBODY, OPERATOR, parseAuditCursor } from "../audit/audit.js";
 import {
   PACK_TOKEN_MAX_DAYS,
   PACK_TOKEN_MAX_LABEL_LENGTH,
@@ -38,6 +40,7 @@ import {
   type UsageRange,
   type UsageReads,
 } from "../stats/usage-reads.js";
+import { auditing, clientOf, noted, records } from "./audited.js";
 import { refusalOf } from "./limited.js";
 import type { AppEnv } from "./request-context.js";
 import { errorBody } from "./rest.js";
@@ -53,6 +56,8 @@ export interface AdminDependencies {
   readonly token: string;
   /** What one client may ask in a time: a token that is not the operator's counts (ADR-0169). */
   readonly rateLimits: Limits;
+  /** The record of what was done here and who was refused (ADR-0170). */
+  readonly audit: Audit;
   readonly lists: OperatorLists;
   readonly showcase: Showcase;
   readonly images: OperatorImages;
@@ -87,6 +92,38 @@ const repositoriesLimit = z.coerce
   .max(MAX_REPOSITORIES)
   .default(DEFAULT_REPOSITORIES);
 
+/** How many events a page of the audit record holds: 50 unless said, 200 at most. */
+const auditLimit = z.coerce.number().int().min(1).max(200).default(50);
+const auditAction = z.string().regex(/^[a-z0-9_.]{1,100}$/);
+const DAY_MS = 86_400_000;
+
+/**
+ * A time of the audit list's `from` or `to`: a day as `YYYY-MM-DD` in UTC, or an instant with
+ * its offset. A day as `to` is included whole, as it is in the usage statistics; an instant as
+ * `to` is where the events end.
+ */
+function auditTime(text: string, bound: "from" | "to"): Date | undefined {
+  if (z.iso.date().safeParse(text).success) {
+    const start = new Date(`${text}T00:00:00Z`).getTime();
+    return new Date(bound === "to" ? start + DAY_MS : start);
+  }
+  return z.iso.datetime({ offset: true }).safeParse(text).success ? new Date(text) : undefined;
+}
+
+/** An event as the audit list shows it. */
+function shownEvent(event: AuditEventRecord) {
+  return {
+    id: event.id,
+    createdAt: event.createdAt.toISOString(),
+    actor: { kind: event.actorKind, id: event.actorId, label: event.actorLabel },
+    client: { address: event.clientAddress, country: event.clientCountry },
+    action: event.action,
+    target: event.target,
+    outcome: event.outcome,
+    details: event.details,
+  };
+}
+
 /** Equal without leaking how far the comparison got; the hashes make the lengths equal. */
 function sameToken(presented: string, expected: string): boolean {
   const digest = (value: string): Buffer => createHash("sha256").update(value).digest();
@@ -105,10 +142,14 @@ const MAX_LOGGED_PATH = 200;
  * token, and with nothing else. One that presents another, or none, is counted for its client
  * address in the bucket `operator`; past the count every request of that address is refused
  * before anything is compared, the right token with it, until the time is over, so that a token
- * is guessed no faster than the bucket takes.
+ * is guessed no faster than the bucket takes. Each one counted is a line of the log and an event
+ * of the audit record (ADR-0170); one refused for the count is neither, so that what is written
+ * is bounded by the bucket too.
  */
-function operatorOnly(dependencies: Pick<AdminDependencies, "token" | "rateLimits" | "logger">) {
-  const { token, rateLimits, logger } = dependencies;
+function operatorOnly(
+  dependencies: Pick<AdminDependencies, "token" | "rateLimits" | "audit" | "logger">,
+) {
+  const { token, rateLimits, audit, logger } = dependencies;
   return createMiddleware<AppEnv>(async (c, next) => {
     const over = refusalOf(rateLimits, c, "operator", { count: false });
     if (over !== undefined) {
@@ -118,20 +159,32 @@ function operatorOnly(dependencies: Pick<AdminDependencies, "token" | "rateLimit
     const presented = header.startsWith("Bearer ") ? header.slice("Bearer ".length).trim() : "";
     if (presented.length === 0 || !sameToken(presented, token)) {
       rateLimits.take("operator", addressKey(c.get("clientAddress")));
-      // What was presented is in no line, nor any part of it: only whether there was one.
+      // What was presented is in no line and no event, nor any part of it: only whether there
+      // was one.
+      const path = c.req.path.slice(0, MAX_LOGGED_PATH);
+      const credential = presented.length === 0 ? "none" : "wrong";
       logger.warn(
         {
           requestId: c.get("requestId"),
           clientAddress: c.get("clientAddress"),
           method: c.req.method,
-          path: c.req.path.slice(0, MAX_LOGGED_PATH),
-          credential: presented.length === 0 ? "none" : "wrong",
+          path,
+          credential,
         },
         "a request to the admin API without the operator's token",
       );
+      await audit.record({
+        actor: NOBODY,
+        client: clientOf(c),
+        action: "operator.refused",
+        target: path,
+        outcome: "refused",
+        details: { method: c.req.method, credential },
+      });
       c.header("www-authenticate", 'Bearer realm="admin"');
       return c.json(errorBody("admin.unauthorized", "A valid admin token is required."), 401);
     }
+    c.set("actor", OPERATOR);
     await next();
   });
 }
@@ -149,20 +202,26 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
 /**
  * The operations of the admin API under a prefix, behind whatever authorization the caller
  * registered there before: they check no credential themselves, so that a subset of them can be
- * given to someone else than the operator under another prefix (ADR-0169).
+ * given to someone else than the operator under another prefix (ADR-0169). Each request that
+ * changes something leaves one event of the audit record, whose actor is whoever that
+ * authorization set as `actor` (ADR-0170).
  */
 export function registerAdminOperations(
   app: Hono<AppEnv>,
   prefix: string,
   dependencies: Omit<AdminDependencies, "token" | "rateLimits">,
 ): void {
-  const { lists, showcase, images, legal, usage, embeddings, logger } = dependencies;
+  const { lists, showcase, images, legal, usage, embeddings, audit, logger } = dependencies;
 
   // Every answer is one person's and never cached.
   app.use(`${prefix}/*`, async (c, next) => {
     c.header("cache-control", "no-store");
     await next();
   });
+  // A route that changes something says what it is with `records`, first of its handlers.
+  app.use(`${prefix}/*`, auditing(audit, prefix));
+  const idOf = (c: Context<AppEnv>) => c.req.param("id");
+  const kindParam = (c: Context<AppEnv>) => c.req.param("kind");
 
   /** The address after `start` in the request path, as the operator wrote it. */
   const addressAfter = (url: string, start: string): string =>
@@ -208,7 +267,8 @@ export function registerAdminOperations(
   });
 
   for (const method of ["put", "delete"] as const) {
-    app[method](`${prefix}/repositories/:kind/*`, async (c) => {
+    const action = method === "put" ? "list_entry.added" : "list_entry.removed";
+    app[method](`${prefix}/repositories/:kind/*`, records(action), async (c) => {
       const kind = kindOf(c.req.param("kind"));
       if (kind === undefined) {
         return c.json(
@@ -217,9 +277,11 @@ export function registerAdminOperations(
         );
       }
       const written = addressAfter(c.req.url, `${prefix}/repositories/${kind}`);
+      noted(c, { target: written, details: { kind } });
       try {
         if (method === "put") {
           const address = await lists.add(kind, written);
+          noted(c, { target: address });
           logger.info(
             { kind, address, requestId: c.get("requestId") },
             "operator list entry added",
@@ -245,6 +307,7 @@ export function registerAdminOperations(
 
   app.put(
     `${prefix}/showcase/:id`,
+    records("showcase_entry.written", idOf),
     bodyLimit({
       maxSize: MAX_ENTRY_BYTES,
       onError: (c) => c.json(errorBody("request.too_large", "The request body is too large."), 413),
@@ -266,7 +329,7 @@ export function registerAdminOperations(
     },
   );
 
-  app.delete(`${prefix}/showcase/:id`, async (c) => {
+  app.delete(`${prefix}/showcase/:id`, records("showcase_entry.removed", idOf), async (c) => {
     const id = c.req.param("id");
     const removed = await showcase.remove(id);
     logger.info({ entry: id, removed, requestId: c.get("requestId") }, "showcase entry removed");
@@ -282,6 +345,7 @@ export function registerAdminOperations(
 
   app.put(
     `${prefix}/organizations/:id`,
+    records("organization.written", idOf),
     bodyLimit({
       maxSize: MAX_ENTRY_BYTES,
       onError: (c) => c.json(errorBody("request.too_large", "The request body is too large."), 413),
@@ -306,7 +370,7 @@ export function registerAdminOperations(
     },
   );
 
-  app.delete(`${prefix}/organizations/:id`, async (c) => {
+  app.delete(`${prefix}/organizations/:id`, records("organization.removed", idOf), async (c) => {
     const id = c.req.param("id");
     const removed = await showcase.removeOrganization(id);
     logger.info(
@@ -329,6 +393,7 @@ export function registerAdminOperations(
 
   app.post(
     `${prefix}/media`,
+    records("media.uploaded"),
     bodyLimit({
       maxSize: MAX_MEDIA_BYTES,
       onError: (c) =>
@@ -341,6 +406,10 @@ export function registerAdminOperations(
       const bytes = new Uint8Array(await c.req.arrayBuffer());
       try {
         const uploaded = await showcase.addMedia(bytes, c.req.header("content-type") ?? "");
+        noted(c, {
+          target: uploaded.sha,
+          details: { type: uploaded.contentType, size: uploaded.size },
+        });
         logger.info(
           { sha: uploaded.sha, size: uploaded.size, requestId: c.get("requestId") },
           "media uploaded",
@@ -352,7 +421,8 @@ export function registerAdminOperations(
     },
   );
 
-  app.delete(`${prefix}/media/:sha`, async (c) => {
+  const shaOf = (c: Context<AppEnv>) => c.req.param("sha");
+  app.delete(`${prefix}/media/:sha`, records("media.removed", shaOf), async (c) => {
     const sha = c.req.param("sha");
     const outcome = await showcase.removeMedia(sha);
     logger.info({ sha, outcome, requestId: c.get("requestId") }, "media removal");
@@ -377,6 +447,7 @@ export function registerAdminOperations(
 
   app.put(
     `${prefix}/images/*`,
+    records("image.written", (c) => addressAfter(c.req.url, `${prefix}/images`)),
     bodyLimit({
       maxSize: MAX_ENTRY_BYTES,
       onError: (c) => c.json(errorBody("request.too_large", "The request body is too large."), 413),
@@ -391,6 +462,7 @@ export function registerAdminOperations(
       }
       try {
         const image = await images.put(written, body);
+        noted(c, { target: image.address });
         logger.info(
           { address: image.address, requestId: c.get("requestId") },
           "operator image written",
@@ -402,10 +474,12 @@ export function registerAdminOperations(
     },
   );
 
-  app.delete(`${prefix}/images/*`, async (c) => {
+  app.delete(`${prefix}/images/*`, records("image.removed"), async (c) => {
     const written = addressAfter(c.req.url, `${prefix}/images`);
+    noted(c, { target: written });
     try {
       const { address, removed } = await images.remove(written);
+      noted(c, { target: address });
       logger.info({ address, removed, requestId: c.get("requestId") }, "operator image removed");
       return removed
         ? c.json({ address, removed: true })
@@ -440,7 +514,7 @@ export function registerAdminOperations(
       c.json({ items: (await packTokens.list()).map(shown) }),
     );
 
-    app.post(`${prefix}/pack-tokens`, async (c) => {
+    app.post(`${prefix}/pack-tokens`, records("pack_token.made"), async (c) => {
       let body: unknown;
       try {
         body = await c.req.json();
@@ -457,6 +531,8 @@ export function registerAdminOperations(
           400,
         );
       }
+      // The address and the label are the operator's words for the token; its secret is none.
+      noted(c, { details: { address: parsed.data.address, label: parsed.data.label } });
       const every = parsed.data.address === `/${LOCAL_HOST_KEY}`;
       const address = every ? undefined : parseAddress(parsed.data.address);
       if (
@@ -485,7 +561,11 @@ export function registerAdminOperations(
           409,
         );
       }
-      // The secret is in the answer and nowhere else: never in a log line.
+      // The secret is in the answer and nowhere else: never in a log line or an event.
+      noted(c, {
+        target: made.record.id,
+        details: { expiresAt: made.record.expiresAt?.toISOString() ?? null },
+      });
       logger.info(
         { token: made.record.id, pack: made.record.pack, requestId: c.get("requestId") },
         "pack token made",
@@ -493,7 +573,7 @@ export function registerAdminOperations(
       return c.json({ token: made.token, item: shown(made.record) }, 201);
     });
 
-    app.delete(`${prefix}/pack-tokens/:id`, async (c) => {
+    app.delete(`${prefix}/pack-tokens/:id`, records("pack_token.ended", idOf), async (c) => {
       const id = z.uuid().safeParse(c.req.param("id"));
       const removed = id.success && (await packTokens.remove(id.data));
       if (!removed) {
@@ -508,6 +588,7 @@ export function registerAdminOperations(
 
   app.put(
     `${prefix}/legal/:kind`,
+    records("legal_document.written", kindParam),
     bodyLimit({
       maxSize: MAX_DOCUMENT_BYTES,
       onError: (c) => c.json(errorBody("request.too_large", "The request body is too large."), 413),
@@ -530,7 +611,7 @@ export function registerAdminOperations(
     },
   );
 
-  app.delete(`${prefix}/legal/:kind`, async (c) => {
+  app.delete(`${prefix}/legal/:kind`, records("legal_document.removed", kindParam), async (c) => {
     try {
       const kind = LegalDocuments.kindOf(c.req.param("kind"));
       const removed = await legal.remove(kind);
@@ -543,11 +624,13 @@ export function registerAdminOperations(
     }
   });
 
-  app.post(`${prefix}/purge/*`, async (c) => {
+  app.post(`${prefix}/purge/*`, records("purge.done"), async (c) => {
     const written = addressAfter(c.req.url, `${prefix}/purge`);
+    noted(c, { target: written });
     try {
       const address = OperatorLists.addressOf("blocked", written);
       const result = await dependencies.purge(`/${address.host}/${address.owner}/${address.repo}`);
+      noted(c, { details: result });
       logger.info({ address: written, result, requestId: c.get("requestId") }, "repository purged");
       return result === undefined
         ? c.json(errorBody("admin.unknown_repository", "The repository was never indexed."), 404)
@@ -555,6 +638,39 @@ export function registerAdminOperations(
     } catch (error) {
       return refused(c, error);
     }
+  });
+
+  // The audit record (ADR-0170): what was done through the doors of the deployment and who was
+  // refused at them, newest first. It is read here; no route changes an event or removes one.
+  app.get(`${prefix}/audit`, async (c) => {
+    const action = c.req.query("action");
+    const from = c.req.query("from");
+    const to = c.req.query("to");
+    const cursor = c.req.query("cursor");
+    const limit = auditLimit.safeParse(c.req.query("limit"));
+    const query = {
+      actionPrefix: action === undefined ? undefined : auditAction.safeParse(action).data,
+      from: from === undefined ? undefined : auditTime(from, "from"),
+      to: to === undefined ? undefined : auditTime(to, "to"),
+      cursor: cursor === undefined ? undefined : parseAuditCursor(cursor),
+    };
+    if (
+      !limit.success ||
+      (action !== undefined && query.actionPrefix === undefined) ||
+      (from !== undefined && query.from === undefined) ||
+      (to !== undefined && query.to === undefined) ||
+      (cursor !== undefined && query.cursor === undefined)
+    ) {
+      return c.json(
+        errorBody(
+          "audit.invalid_query",
+          "action is the start of an action's name; from and to are days written as YYYY-MM-DD or instants with their offset; limit is a number from 1 to 200; cursor is the nextCursor of the page before.",
+        ),
+        400,
+      );
+    }
+    const page = await audit.list({ ...query, limit: limit.data });
+    return c.json({ items: page.items.map(shownEvent), nextCursor: page.nextCursor });
   });
 
   // The usage statistics (docs/architecture.md): the deployment's totals per day, the rankings
@@ -718,8 +834,9 @@ export function registerAdminOperations(
     return c.json({ ...range, items: await embeddings.usage(range.from, range.to) });
   });
 
-  app.post(`${prefix}/embeddings/index/*`, async (c) => {
+  app.post(`${prefix}/embeddings/index/*`, records("index.requested"), async (c) => {
     const written = addressAfter(c.req.url, `${prefix}/embeddings/index`);
+    noted(c, { target: written });
     const outcome = await embeddings.designate(written);
     if (outcome === "invalid") {
       return c.json(
@@ -739,6 +856,7 @@ export function registerAdminOperations(
         503,
       );
     }
+    noted(c, { target: outcome.address, details: { queued: outcome.queued } });
     logger.info(
       { ...outcome, requestId: c.get("requestId") },
       "repository designated for indexing",
@@ -748,6 +866,7 @@ export function registerAdminOperations(
 
   app.post(
     `${prefix}/embeddings/import`,
+    records("vectors.imported"),
     bodyLimit({
       maxSize: MAX_IMPORT_BYTES,
       onError: (c) => c.json(errorBody("request.too_large", "The request body is too large."), 413),
@@ -762,6 +881,7 @@ export function registerAdminOperations(
       const outcome = await embeddings.importVectors(body);
       switch (outcome.status) {
         case "written":
+          noted(c, { details: { written: outcome.written, skipped: outcome.skipped } });
           logger.info(
             { written: outcome.written, skipped: outcome.skipped, requestId: c.get("requestId") },
             "vectors imported",

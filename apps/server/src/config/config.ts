@@ -244,6 +244,7 @@ const environmentSchema = z.object({
     .min(MIN_SECRET_LENGTH, `must be at least ${MIN_SECRET_LENGTH} characters`)
     .optional(),
   ADMIN_PORT: z.coerce.number().int().min(1).max(65_535).optional(),
+  AUDIT_RETENTION_DAYS: integer(365, 0, 3650),
   WEB_ROOT: z.string().min(1).optional(),
   SOCIAL_CARD_CONCURRENCY: integer(SOCIAL_CARD_CONCURRENCY, 1, 64),
   PACKS_DIR: z.string().min(1).optional(),
@@ -541,6 +542,8 @@ export interface Config {
      */
     readonly port: number | undefined;
   };
+  /** The audit record (ADR-0170): how long an event is kept; 0 keeps every event. */
+  readonly audit: { readonly retentionMs: number };
   /**
    * The token an app directory gave the operator to prove the deployment's hostname with, which
    * the server answers at `/.well-known/openai-apps-challenge` (deploy/README.md, "Listing an
@@ -969,6 +972,7 @@ export function loadConfig(
       socialConcurrency: env.SOCIAL_CARD_CONCURRENCY,
     },
     admin: { token: env.ADMIN_TOKEN, port: env.ADMIN_PORT },
+    audit: { retentionMs: env.AUDIT_RETENTION_DAYS * 86_400_000 },
     openaiAppsChallenge: env.OPENAI_APPS_CHALLENGE,
     stats: {
       enabled: env.USAGE_STATS,

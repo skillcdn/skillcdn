@@ -138,6 +138,7 @@ The server is configured only through environment variables. [`.env.example`](..
 | `PACKS_ACCESS` | `api`, `worker` | no | no | Who reads the packs of `PACKS_DIR` ([ADR-0088](../docs/adr/0088-the-packs-of-a-directory-may-be-read-with-a-token-only-and-a-password-is-used-once.md)): `public` (the default), everyone the deployment serves; `token`, only a request that presents a token the operator made for the pack through the [admin API](#the-admin-api), which therefore needs `ADMIN_TOKEN`. Give the two roles the same value. |
 | `ADMIN_TOKEN` | `api` | no | **yes** | Bearer token of the [admin API](#the-admin-api). At least 32 characters. Unset: the admin API does not exist. |
 | `ADMIN_PORT` | `api` | no | no | A port of the [admin API](#the-admin-api)'s own, on `HOST` ([ADR-0169](../docs/adr/0169-the-admin-api-answers-on-a-port-of-its-own-and-the-bundle-publishes-the-server-to-the-network-and-that-port-to-the-host-alone.md)). Set, `api` opens a second listener there that answers the admin API and nothing else, and the listener of `PORT` holds nothing of the admin API: a request to `/admin/` there is answered like any path that is nothing, whatever it presents. Publish the port where the operator's shell is and nowhere else: published to a network, the door is moved there, not closed. Unset: one listener, and the admin API answers on `PORT`. Another port than `PORT`; without `ADMIN_TOKEN` it opens nothing. The compose bundle sets `11187` and publishes it on the loopback of the host ([who reaches it](#who-reaches-it)). |
+| `AUDIT_RETENTION_DAYS` | `api` | no | no | How many days an event of [the audit record](#the-audit-record) is kept ([ADR-0170](../docs/adr/0170-what-is-done-through-the-admin-api-and-who-is-refused-at-it-is-kept-in-a-record-no-route-changes.md)). Default `365`, at most `3650`. `0` removes nothing: every event is kept until someone removes it from the database by hand. The record holds client addresses for as long as it is kept. |
 | `GOOGLE_SITE_VERIFICATION` | `api` | no | no | The content of the `google-site-verification` meta tag a search console asks for; written into the head of every page. |
 | `GOOGLE_ANALYTICS_ID` | `api` | no | no | A Google Analytics measurement id (`G-...`). Set, the pages run analytics ([ADR-0051](../docs/adr/0051-analytics-ask-first-only-where-the-visitors-region-asks-and-run-elsewhere.md)): where the visitor's region asks first (`ANALYTICS_CONSENT_REGIONS`), and whenever the visitor could not be placed (`CLIENT_COUNTRY_HEADER`), a banner asks once and the script loads only after they agree; elsewhere it loads at once and the footer offers to turn it off; a browser that signals Global Privacy Control is never asked and never loads it. The script's consent mode starts denied in the regions that ask and granted elsewhere, advertising denied everywhere. The content security policy allows the script's sources and nothing else new. The pages send their own page views and the events of one funnel, naming only public repositories ([ADR-0050](../docs/adr/0050-the-pages-tell-analytics-only-what-is-public-and-usage-is-counted-in-the-database.md)); the property is set up to match, once ([below](#the-analytics-property)). |
 | `ANALYTICS_CONSENT_REGIONS` | `api` | no | no | Where the pages ask before analytics run: a comma-separated list of regions (ISO 3166-1 alpha-2, or a subdivision as `US-CA`), `*` for everywhere, `none` for nowhere. Default: the European Economic Area, the United Kingdom and Switzerland. Matters only with `GOOGLE_ANALYTICS_ID`. |
@@ -286,7 +287,7 @@ The operator's lists and the takedown ([ADR-0026](../docs/adr/0026-serving-follo
 
 **Where it answers.** With `ADMIN_PORT` set, on that port and on no other ([ADR-0169](../docs/adr/0169-the-admin-api-answers-on-a-port-of-its-own-and-the-bundle-publishes-the-server-to-the-network-and-that-port-to-the-host-alone.md)): the port visitors reach answers `/admin/` like any path that is nothing, so the token is of no use from there. The compose bundle sets it and publishes the port on the loopback of the host, where the examples below ask: `http://127.0.0.1:11187`. The token is the whole of the operator's rights, so the port belongs where the operator's shell is: on the host, or behind a tunnel to it, never published to a network. Without `ADMIN_PORT` the admin API answers on the port of everything else, and whatever is in front must not forward it ([behind a reverse proxy](#behind-a-reverse-proxy)). A page of your own ([below](#a-ui-with-pages-of-your-own)) can call it only there, with the token typed into the page by whoever has it: the token is then in that browser, and is good for everything this API does.
 
-**A token that is not the operator's.** A request that presents another token, or none, is answered `401`, logged at warning with its address, method and path, never with what it presented, and counted for its client address: ten in ten minutes, the bucket `operator` of `RATE_LIMITS`. Past the count every request of that address to the admin API is answered `429` with `retry-after` until the time is over, the right token with it, so a token is guessed no faster than that; a right token resets nothing. Requests through a published port of a container arrive from one address, so on the host the count is one for everyone with a shell there.
+**A token that is not the operator's.** A request that presents another token, or none, is answered `401`, logged at warning with its address, method and path, never with what it presented, written to [the audit record](#the-audit-record) as `operator.refused`, and counted for its client address: ten in ten minutes, the bucket `operator` of `RATE_LIMITS`. Past the count every request of that address to the admin API is answered `429` with `retry-after` until the time is over, the right token with it, so a token is guessed no faster than that; a right token resets nothing. Requests through a published port of a container arrive from one address, so on the host the count is one for everyone with a shell there.
 
 | Request | What it does |
 |---|---|
@@ -322,6 +323,7 @@ The operator's lists and the takedown ([ADR-0026](../docs/adr/0026-serving-follo
 | `GET /admin/v1/usage/repositories?metric=[&from=&to=&limit=]` | The public repositories with the highest total of one metric (`connection`, `tool_call`, `skill_load`, `file_read`, `client`), most first: `address`, with `host`, `owner` and `name` as the host spells them, and `count`. `limit` is up to 500, 50 unless said. |
 | `GET /admin/v1/usage/subjects?metric=[&from=&to=&limit=]` | The subjects of one metric (`tool_call`, `skill_load`, `file_read`) with the highest totals across public repositories, each with its repository as above and its `subject`: the most loaded skills by directory, the most read files by path, the most called tools and REST routes. |
 | `GET /admin/v1/usage/gh/<owner>/<repo>[?from=&to=]` | What was counted for one public repository, summed over the days: `items` of `metric`, `subject` and `count`. `404` for a repository that is unknown or not public, which read the same. |
+| `GET /admin/v1/audit[?action=&from=&to=&limit=&cursor=]` | [The audit record](#the-audit-record), newest first: `items`, each an event, and `nextCursor`, which the next request sends as `cursor` for the page after, or `null` at the end. `limit` is up to 200, 50 unless said. `action` keeps the actions whose name begins so: `pack_token.` for everything about the tokens of packs. `from` and `to` are days as `YYYY-MM-DD` in UTC, both included, or instants with their offset such as `2026-12-13T09:30:00Z`, of which `to` is excluded. `400 audit.invalid_query` says what a question may be. Nothing changes an event or removes one through the API. |
 
 What the lists do: a `verified` repository carries no provenance notice on its default branch; a `featured` address is shown by the explorer, and while there is none the reference repository of this project is; a `blocked` repository answers exactly like one that does not exist. The sitemap lists the featured addresses and the verified repositories, minus anything blocked. A process sees a change made through another process within thirty seconds.
 
@@ -408,6 +410,39 @@ curl -X PUT -H "Authorization: Bearer $ADMIN_TOKEN" -H "content-type: applicatio
   }
 }
 ```
+
+### The audit record
+
+Every request to the admin API that changes something leaves one event in the database, and so does every request the API refused for its token ([ADR-0170](../docs/adr/0170-what-is-done-through-the-admin-api-and-who-is-refused-at-it-is-kept-in-a-record-no-route-changes.md)). Reads leave none. An event says:
+
+- `createdAt`: when.
+- `actor`: who, as a `kind` with an `id` and a `label` where there is one. `operator` is the operator's token, which has neither; `nobody` is a request that presented nothing the deployment knows; `account` and `token` are for what people of an installation do, which nothing records yet.
+- `client`: from where, as the `address` and the `country` a trusted proxy named, each `null` when unknown.
+- `action` and `target`: what, from the table below, and on what: an address, an id or a name.
+- `outcome`: `done`; `refused`, for what the request got wrong, a status from 400; or `failed`, for what the deployment could not do, a status from 500.
+- `details`: a few facts, with the `status` of the answer where it was not done. Never a token, a password or a header: a token is named by its id.
+
+| Action | What was asked | Target and details |
+|---|---|---|
+| `operator.refused` | A request to the admin API with another token than the operator's, or none. Recorded while the count of `RATE_LIMITS` lets the address ask; the requests refused with `429` are not. | The path, without its query; `method`, and `credential`: `wrong` or `none`. |
+| `list_entry.added`, `list_entry.removed` | An entry of the operator's lists. | The address; `kind`, the list. |
+| `purge.done` | What was indexed for a repository, removed. | The address; the `snapshots` and `blobs` removed. |
+| `showcase_entry.written`, `showcase_entry.removed` | An entry of the showcase. | Its name. |
+| `organization.written`, `organization.removed` | An organization named beside the showcase. | Its name. |
+| `media.uploaded`, `media.removed` | An upload. | Its hash; `type` and `size`. |
+| `image.written`, `image.removed` | The picture of an address. | The address. |
+| `legal_document.written`, `legal_document.removed` | One of the deployment's own pages. | `terms` or `privacy`. |
+| `pack_token.made`, `pack_token.ended` | A token that reads the packs of the directory. | The token's id; the `address` it reads, its `label` and `expiresAt`. |
+| `index.requested` | A repository indexed on request. | The address; `queued`. |
+| `vectors.imported` | Vectors computed elsewhere, brought in. | How many were `written` and `skipped`. |
+| `operation.unnamed` | A route that changes something and has not been given a name here yet. | The path; `method` and `route`. |
+
+```sh
+curl -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:11187/admin/v1/audit?action=pack_token.&from=2026-12-01"
+curl -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:11187/admin/v1/audit?action=operator.refused&limit=20"
+```
+
+An event is kept `AUDIT_RETENTION_DAYS`, a year unless set, and `0` keeps every one. The record is the operator's view of what went through the deployment's doors: it holds the client addresses of those requests for as long as it is kept, and whoever can write to the database can change it. An event the database did not take is in the log at `error`, whole.
 
 ## Signing in and private repositories
 

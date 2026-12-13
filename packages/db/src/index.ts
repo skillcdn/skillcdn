@@ -22,6 +22,20 @@ export {
   type RepositoryToIndexAhead,
 } from "./queries/ahead.js";
 export {
+  AUDIT_ACTOR_KINDS,
+  AUDIT_OUTCOMES,
+  type AuditActorKind,
+  type AuditDetails,
+  type AuditEventInput,
+  type AuditEventRecord,
+  type AuditOutcome,
+  type AuditPosition,
+  type AuditQuery,
+  deleteAuditEventsBefore,
+  listAuditEvents,
+  recordAuditEvent,
+} from "./queries/audit.js";
+export {
   type AutoConnectCandidate,
   type AutoConnectCreateOutcome,
   type AutoConnectGrantRecord,

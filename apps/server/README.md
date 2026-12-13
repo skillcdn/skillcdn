@@ -83,8 +83,11 @@ src/
                  and names made due, answers forgotten, the index of a repository the app was taken
                  off removed
   janitor.ts     ends the sessions nobody used and removes what time has ended: past sign-ins, tokens, express setup's tokens, the
-                 assertions remembered against replay, and answers of the git host that nothing
-                 believes any more
+                 assertions remembered against replay, answers of the git host that nothing
+                 believes any more, and the events of the audit record past their days
+  audit/         the audit record (ADR-0170): the vocabulary of actions and the one helper that
+                 writes an event, told who acted; http/audited.ts is how a route names its event
+                 and how a group of routes is recorded
   limits/        what one client may make the process work for in a time (ADR-0165): the buckets
                  and their defaults, the counts kept in memory per bucket and client, and the
                  request they are counted for, which travels with the work it started
@@ -169,6 +172,7 @@ Create directories when they get their first file. Do not add empty scaffolding.
 - The rest, each named for what it covers: `src/directory-packs.int.test.ts` (a deployment with a directory of packs), `src/pack-listing.int.test.ts` (the listing of those packs for whoever may read them, the browse page as the front page and the page of an owner, ADR-0168), `src/no-git-host.int.test.ts` (a deployment without a git host, whose fixture host is asked nothing), `src/hub.int.test.ts` and `src/hub-entries.int.test.ts` (the search across every pack, and the copy of the entries it reads), `src/index-now.int.test.ts` (what a person may ask of a repository's index), `src/rest-crawlers.int.test.ts` (what the REST API answers a request that names itself a crawler, ADR-0144), `src/serving.int.test.ts` (a moving ref whose newest commit is not ready) and `src/worker-rollout.int.test.ts` (a worker beside one of the build before). The evaluation of the search, `src/retrieval.test.ts`, `src/retrieval.int.test.ts` and `src/specification.test.ts`, is described with [its fixtures](fixtures/retrieval/README.md).
 - `src/rate-limits.int.test.ts` covers the limits per client (ADR-0165) through the whole server: a bucket taken so many times from one address and again when its time is over, an IPv6 `/64` and a client behind a trusted proxy, the people behind one address counted apart, a name nothing is known of refused before the git host is asked and the same for a private repository, an indexing and a search refused over REST, by a tool and by a page, the defaults, and the limits turned off. `src/limits/limits.test.ts` covers the counting and the setting by themselves.
 - `src/operator-door.int.test.ts` covers where the admin API answers (ADR-0169): with a port of its own, the listener everyone reaches answers `/admin/v1` as any path that is nothing, with the operator's token and without, and the operator's listener answers the admin API and nothing else; requests without the token counted for their address and refused past the count, the right token with them, until the time is over; the warning they leave, without what was presented; and the role opening both listeners and closing them.
+- `src/admin-audit.int.test.ts` covers the audit record (ADR-0170): one event for each request to the admin API that changes something, with the action, the target, the outcome and no secret, and none for a read; the requests the operator's door refused, while it counts them; the record read newest first, a page after another, by action and by time, and changed by no route; the operations under another prefix recorded as whoever that authorization found; and how long an event is kept. `src/http/audited.test.ts` covers how a group of routes is recorded by itself.
 - `src/testing/harness.ts` wires the app for all of them. A request is from nowhere, and limited by nothing, unless a test gives it a `peer`. Every test file has a database of its own; tests inside a file share it.
 
 ## Rules

@@ -288,6 +288,13 @@
       "when": 1797139723421,
       "tag": "0040_sessions-kept-and-request-origins",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797147169454,
+      "tag": "0041_audit-events",
+      "breakpoints": true
     }
   ]
 }

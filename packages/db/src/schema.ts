@@ -939,6 +939,45 @@ export const legalDocuments = pgTable(
 );
 
 /**
+ * What was done through a door of the deployment, or refused at one (ADR-0170): who acted, from
+ * where, what, on what, and how it ended. A row is written once and never changed, and ends
+ * with its age. Not tenant data: the operator reads it through the admin API, and nobody else.
+ */
+export const auditEvents = pgTable(
+  "audit_events",
+  {
+    id: id(),
+    /** Who acted: the operator's token, a signed-in account, a token somebody made, or nobody. */
+    actorKind: text({ enum: ["operator", "account", "token", "nobody"] }).notNull(),
+    /** The account's or the token's id, where the actor has one, and what it is called. */
+    actorId: text(),
+    actorLabel: text(),
+    /** The client address as resolved behind the trusted proxies, and the place a proxy named. */
+    clientAddress: text(),
+    clientCountry: text(),
+    /** A name of the documented vocabulary: `pack_token.made`. */
+    action: text().notNull(),
+    /** What it was done on: an address, an id, a name. */
+    target: text(),
+    outcome: text({ enum: ["done", "refused", "failed"] }).notNull(),
+    /** A few facts about it, flat and small, and never a secret. */
+    details: jsonb()
+      .$type<Readonly<Record<string, string | number | boolean | null>>>()
+      .notNull()
+      .default({}),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("audit_events_created_idx").on(table.createdAt, table.id),
+    check(
+      "audit_events_actor_kind_check",
+      sql`${table.actorKind} in ('operator', 'account', 'token', 'nobody')`,
+    ),
+    check("audit_events_outcome_check", sql`${table.outcome} in ('done', 'refused', 'failed')`),
+  ],
+);
+
+/**
  * A person who signed in through a git host (docs/specs/permissions.md): which account of the
  * host they are, and what the host calls them. Identity data, not tenant data: what is a
  * person's hangs off the user, and every query on it names the user.

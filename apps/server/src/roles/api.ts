@@ -36,6 +36,7 @@ import type { Hono } from "hono";
 import { LeftAlone, pauseDirectoryOnRateLimit, pauseOnRateLimit } from "../adapters/host-pause.js";
 import { createEmbedderOf, createRerankerOf, vectorKeyOf } from "../adapters/meaning.js";
 import { systemClock } from "../adapters/system-clock.js";
+import { Audit } from "../audit/audit.js";
 import { AutoConnect } from "../auth/auto-connect.js";
 import { Connections } from "../auth/connections.js";
 import { UserCredentials } from "../auth/credentials.js";
@@ -195,6 +196,8 @@ export function createApi(
    * (ADR-0169): the admin API is there, and `app` holds nothing of it.
    */
   readonly operator: Hono<AppEnv> | undefined;
+  /** The audit record (ADR-0170), for whatever else of the process writes to it or reads it. */
+  readonly audit: Audit;
   readonly snapshots: SnapshotService;
   readonly lists: OperatorLists;
   readonly showcase: Showcase;
@@ -212,6 +215,7 @@ export function createApi(
   // What one client may ask of this process in a time (ADR-0165): counted where a request is
   // received and where it turns into a question to the git host, an indexing or a search.
   const rateLimits = new Limits({ clock, limits: config.rateLimits });
+  const audit = new Audit({ database, clock, logger });
   const remoteHost =
     ports.gitHost === undefined ? undefined : pauseOnRateLimit(ports.gitHost, paused);
   // The packs of the deployment's own directory are read through the same port as a git host's
@@ -527,6 +531,7 @@ export function createApi(
     database,
     auth,
     rateLimits,
+    audit,
     hub,
     search: { cacheMs: hubConfig.cacheMs, sitemapTerms: hubConfig.sitemapTerms },
     rawFile:
@@ -589,7 +594,7 @@ export function createApi(
       version: config.version ?? UNRELEASED_VERSION,
     },
   });
-  return { app, operator, snapshots, lists, showcase, images, legal, auth };
+  return { app, operator, audit, snapshots, lists, showcase, images, legal, auth };
 }
 
 /** The `api` role as it runs: where it listens, and how it is stopped. */
@@ -744,6 +749,7 @@ export async function startApi(config: Config, logger: Logger): Promise<RunningA
     clock: systemClock,
     logger,
     sessionHistoryMs: config.auth?.sessionHistoryMs ?? 0,
+    auditRetentionMs: config.audit.retentionMs,
   });
   janitor.start(JANITOR_INTERVAL_MS);
 

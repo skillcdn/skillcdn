@@ -1,6 +1,7 @@
 import type { ClientPlace } from "@skillcdn/db";
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
+import type { AuditActor, AuditNote } from "../audit/audit.js";
 import type { Logger } from "../logger.js";
 import { acceptRequestId, type ClientAddressResolver } from "./client-address.js";
 import { normalizePlaceText } from "./client-place.js";
@@ -16,6 +17,10 @@ export interface AppEnv {
     /** The visitor's region and city as a trusted proxy named them, as text; unknown otherwise. */
     clientRegion: string | undefined;
     clientCity: string | undefined;
+    /** Who the authorization of a group of routes found the request to be, for the audit record (ADR-0170). */
+    actor?: AuditActor;
+    /** What the route said of the event the request leaves in the audit record. */
+    audited?: AuditNote;
   };
 }
 

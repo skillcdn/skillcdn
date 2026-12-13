@@ -214,6 +214,22 @@ describe("loadConfig", () => {
     }
   });
 
+  it("keeps an event of the audit record a year, or as long as it is told, or always", () => {
+    expect(loadConfig({ DATABASE_URL }, noFiles).audit.retentionMs).toBe(365 * 86_400_000);
+    expect(
+      loadConfig({ DATABASE_URL, AUDIT_RETENTION_DAYS: "30" }, noFiles).audit.retentionMs,
+    ).toBe(30 * 86_400_000);
+    // Zero removes nothing: an event is kept until someone removes it by hand.
+    expect(loadConfig({ DATABASE_URL, AUDIT_RETENTION_DAYS: "0" }, noFiles).audit.retentionMs).toBe(
+      0,
+    );
+    for (const days of ["-1", "3651", "a year"]) {
+      expect(problemsOf({ DATABASE_URL, AUDIT_RETENTION_DAYS: days }).problems[0]).toMatch(
+        /^AUDIT_RETENTION_DAYS: /,
+      );
+    }
+  });
+
   it("reads the indexing limits on their own, for the role that needs nothing else", () => {
     expect(loadIndexLimits({})).toEqual(loadConfig({ DATABASE_URL }, noFiles).indexing.limits);
     expect(loadIndexLimits({ INDEX_MAX_FILES: "5", DATABASE_URL: "" })).toMatchObject({
