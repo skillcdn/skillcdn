@@ -483,6 +483,9 @@ export function createApi(
         keepPastSessions: config.accounts.sessionHistoryMs > 0,
       }),
       embeddings,
+      // A command connects with a code an account approves (ADR-0179); the token made then is
+      // a pack token, which the routes make, so no repository token stands behind this.
+      connections: new Connections({ database, clock, logger, origin }),
     };
   }
 
@@ -597,7 +600,7 @@ export function createApi(
   // (ADR-0088, ADR-0173).
   const packTokens =
     packs !== undefined && (packs.access === "token" || packs.publish !== undefined)
-      ? new PackTokens({ database, clock, logger })
+      ? new PackTokens({ database, clock, logger, accounts: accounts !== undefined })
       : undefined;
   const packStore =
     packs?.publish === undefined ? undefined : new PackStore({ root: packs.root, clock });

@@ -1307,6 +1307,7 @@ describe("connect requests", () => {
       code: made.code,
       address: "/gh/acme/secret",
       agent: "Claude Code on a laptop",
+      may: "read",
       from: { address: undefined, country: undefined, region: undefined, city: undefined },
       userAgent: undefined,
       createdAt: T0,
@@ -1321,6 +1322,14 @@ describe("connect requests", () => {
       100,
     );
     expect(placed).toMatchObject({ from, userAgent: "skillcdn-cli/0.7.0 (node 24.1.0; linux)" });
+    // What a request asks to do is kept with it: reading unless it says publishing (ADR-0179).
+    expect(
+      await createConnectRequest(
+        database,
+        { ...request(), address: "/local/harbour", may: "publish" },
+        100,
+      ),
+    ).toMatchObject({ address: "/local/harbour", may: "publish" });
     expect(await findConnectRequestByCode(database, placed?.code ?? "", minutes(1))).toEqual(
       placed,
     );

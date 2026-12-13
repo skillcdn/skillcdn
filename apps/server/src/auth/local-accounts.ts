@@ -33,6 +33,7 @@ import {
   setLocalPassword,
 } from "@skillcdn/db";
 import type { Logger } from "../logger.js";
+import type { MakerReach } from "./pack-tokens.js";
 import { newOneTimePassword, oneTimePasswordAsTyped, type Passwords } from "./passwords.js";
 import type { SessionClient, Sessions } from "./sessions.js";
 
@@ -53,6 +54,22 @@ export const MAX_GRANTS_PER_ACCOUNT = 100;
 
 /** The packs a grant covers, without what it allows on them. */
 export type GrantedPacks = Pick<GrantScope, "owner" | "pack">;
+
+/**
+ * Grants as one account is to hold them: one a scope, the one that publishes where the same
+ * packs are named to read and to publish, since publishing reads too (ADR-0178).
+ */
+export function oneGrantAScope(grants: readonly GrantScope[]): GrantScope[] {
+  const kept = new Map<string, GrantScope>();
+  for (const grant of grants) {
+    const key = JSON.stringify([grant.owner, grant.pack]);
+    const held = kept.get(key);
+    if (held === undefined || (held.may === "read" && grant.may === "publish")) {
+      kept.set(key, grant);
+    }
+  }
+  return [...kept.values()];
+}
 
 /**
  * The packs a grant is asked for, as an address spells them: `/local` for every pack of the
@@ -290,8 +307,8 @@ export class LocalAccounts {
 
   /**
    * What a signed-in user reads of the directory's packs (ADR-0172): an administrator every
-   * pack, a member what its grants cover, and a disabled account or a user that is no account
-   * of the installation nothing.
+   * pack, a member what its grants cover, a grant that publishes as one that reads, and a
+   * disabled account or a user that is no account of the installation nothing.
    */
   async reading(userId: string): Promise<PackReading> {
     const access = await this.access(userId);
@@ -301,11 +318,25 @@ export class LocalAccounts {
     if (access.role === "admin") {
       return "every";
     }
-    const grants = access.grants.filter((grant) => grant.may === "read");
+    const { grants } = access;
     if (grants.some((grant) => grant.owner === null)) {
       return "every";
     }
     return grants.length === 0 ? undefined : grants;
+  }
+
+  /**
+   * What a signed-in user may hand an agent as a token (ADR-0178): every pack, to read or to
+   * publish, for an enabled administrator; what its grants cover and allow, for an enabled
+   * member; nothing for a disabled account and for a user that is no account of the
+   * installation.
+   */
+  async makerReach(userId: string): Promise<MakerReach> {
+    const access = await this.access(userId);
+    if (access === undefined || access.disabled) {
+      return undefined;
+    }
+    return access.role === "admin" ? "every" : access.grants;
   }
 
   list(): Promise<ListedLocalAccount[]> {
@@ -347,7 +378,7 @@ export class LocalAccounts {
         role: input.role,
         passwordHash: await passwords.hash(password),
         createdBy: input.by,
-        grants: input.grants ?? [],
+        grants: oneGrantAScope(input.grants ?? []),
         now: clock.now(),
       },
       MAX_LOCAL_ACCOUNTS,
@@ -383,13 +414,19 @@ export class LocalAccounts {
 
   /**
    * Gives an account a grant: what it may do on every pack, on an owner's or on one. `exists`
-   * with the grant it has for the same packs already, which changes nothing.
+   * with the grant it has for the same packs already, which changes nothing; `changed` where
+   * that grant allowed another thing, which it allows now in place of the other.
    */
   addGrant(
     userId: string,
     grant: GrantedPacks & { readonly may: GrantAbility; readonly by: string | undefined },
   ): Promise<
     | { readonly status: "made" | "exists"; readonly grant: AccountGrantRecord }
+    | {
+        readonly status: "changed";
+        readonly grant: AccountGrantRecord;
+        readonly was: GrantAbility;
+      }
     | { readonly status: "not_found" | "limit" }
   > {
     const { database, clock } = this.#options;

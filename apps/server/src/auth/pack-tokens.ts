@@ -1,10 +1,15 @@
-import type { Clock } from "@skillcdn/core";
+import { type Clock, PACK_TOKEN_MAX_DAYS, PACK_TOKEN_MAX_LABEL_LENGTH } from "@skillcdn/core";
 import {
   createPackToken,
   type Database,
   deletePackToken,
+  type FoundPackToken,
   findPackToken,
+  type GrantScope,
+  type ListedPackToken,
   listPackTokens,
+  listPackTokensMadeBy,
+  type PackTokenMaker,
   type PackTokenMay,
   type PackTokenRecord,
   touchPackToken,
@@ -13,13 +18,15 @@ import type { Logger } from "../logger.js";
 import { hashToken, newToken } from "./secrets.js";
 
 // Tokens for the packs of the deployment's own directory (docs/specs/permissions.md, ADR-0088,
-// ADR-0173). A deployment that reads its packs with a token only has no git host to ask who may
-// see what, and one that takes packs published to it has none to ask who may write: its
-// operator says both, by making a token and handing it to the agent that reads or publishes. A
+// ADR-0173, ADR-0178). A deployment that reads its packs with a token only has no git host to
+// ask who may see what, and one that takes packs published to it has none to ask who may write:
+// its operator says both, by making a token and handing it to the agent that reads or
+// publishes, and so does an account of the installation, within what its grants let it do. A
 // token reaches one pack, every pack of one owner, or every pack of the directory, and within
 // that it reads, or it publishes, which reads too. It is a random string stored as its hash,
-// like every other secret handed out here; it ends at its time or when the operator takes it
-// back, at once.
+// like every other secret handed out here; it ends at its time or when it is taken back, at
+// once. A token an account made is never more than its maker is now: it holds only while that
+// account is enabled and an administrator, or a grant of it still covers what is asked.
 
 /** What a token that reads begins with, so that whoever finds one knows what it found. */
 export const PACK_TOKEN_PREFIX = "scdn_pack_";
@@ -31,8 +38,11 @@ export const PACK_TOKEN_PREFIX = "scdn_pack_";
 export const PUBLISH_TOKEN_PREFIX = "scdn_pub_";
 /** How many tokens a deployment holds at once. */
 export const MAX_PACK_TOKENS = 1000;
-export const PACK_TOKEN_MAX_DAYS = 366;
-export const PACK_TOKEN_MAX_LABEL_LENGTH = 100;
+/** How many of them one account holds at once: one for each agent and machine, and a bound. */
+export const MAX_PACK_TOKENS_PER_ACCOUNT = 50;
+/** The bounds of a token are the contract's, for the routes that make one. */
+export { PACK_TOKEN_MAX_DAYS, PACK_TOKEN_MAX_LABEL_LENGTH };
+
 /** How often a token in use is noted as used. */
 const TOUCH_INTERVAL_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
@@ -41,6 +51,11 @@ export interface PackTokensOptions {
   readonly database: Database;
   readonly clock: Clock;
   readonly logger: Logger;
+  /**
+   * Whether the installation keeps accounts of its own (ADR-0171). Where it keeps none, nobody
+   * is an account that may do anything, and a token an account made holds nothing.
+   */
+  readonly accounts: boolean;
 }
 
 /**
@@ -58,17 +73,56 @@ export interface PackNamed {
 }
 
 /** A reach as the table holds it: `owner/name`, `owner`, or nothing. */
-const stored = (reach: PackTokenReach): string | null =>
+export const storedReach = (reach: PackTokenReach): string | null =>
   reach === undefined
     ? null
     : reach.name === undefined
       ? reach.owner
       : `${reach.owner}/${reach.name}`;
 
+/** A reach as the table holds it, read back. A stored reach is `owner` or `owner/name`, and no name holds a slash. */
+export function reachOfStored(stored: string | null): PackTokenReach {
+  if (stored === null) {
+    return undefined;
+  }
+  const [owner = "", name] = stored.split("/");
+  return { owner, name };
+}
+
 /** Whether a stored reach holds the pack: the names are compared as an address spells them. */
 function reaches(reach: string | null, pack: PackNamed): boolean {
   return reach === null || reach === pack.owner || reach === `${pack.owner}/${pack.repo}`;
 }
+
+/** Whether a grant covers the pack for what is asked: publishing needs a grant that publishes. */
+function grantCovers(grant: GrantScope, pack: PackNamed, action: PackTokenMay): boolean {
+  return (
+    (grant.owner === null ||
+      (grant.owner === pack.owner && (grant.pack === null || grant.pack === pack.repo))) &&
+    (action === "read" || grant.may === "publish")
+  );
+}
+
+/**
+ * Whether a reach lies within a grant: every pack within a grant of the directory, an owner's
+ * packs or one of them within a grant of that owner, a pack within a grant of it.
+ */
+export function reachWithin(reach: PackTokenReach, grant: Pick<GrantScope, "owner" | "pack">) {
+  if (grant.owner === null) {
+    return true;
+  }
+  if (reach === undefined || reach.owner !== grant.owner) {
+    return false;
+  }
+  return grant.pack === null || reach.name === grant.pack;
+}
+
+/**
+ * What a maker of tokens may hand out now: everything, for an enabled administrator; what its
+ * grants cover, for an enabled member; nothing for a disabled account, for a user that is no
+ * account of the installation, and wherever the installation keeps none.
+ */
+export type MakerReach = "every" | readonly GrantScope[] | undefined;
 
 export class PackTokens {
   readonly #options: PackTokensOptions;
@@ -77,9 +131,30 @@ export class PackTokens {
     this.#options = options;
   }
 
+  /** What an account may do as the maker of a token, read as {@link MakerReach} says. */
+  #makerReach(maker: PackTokenMaker | undefined): MakerReach {
+    if (!this.#options.accounts || maker === undefined || maker.disabled) {
+      return undefined;
+    }
+    return maker.role === "admin" ? "every" : maker.grants;
+  }
+
+  /** Whether a token's maker may still do `action` at the pack; always for the operator's. */
+  #makerAllows(record: FoundPackToken, pack: PackNamed, action: PackTokenMay): boolean {
+    if (record.madeBy === null) {
+      return true;
+    }
+    const allowed = this.#makerReach(record.maker);
+    return (
+      allowed === "every" || allowed?.some((grant) => grantCovers(grant, pack, action)) === true
+    );
+  }
+
   /**
    * Makes a token for what it is to reach and do, and answers with the secret, this once.
-   * `undefined` when the deployment holds as many as it may.
+   * `limit` when the deployment holds as many as it may; `maker_limit` when the account makes
+   * it for its own agents (`ownAgents`) and holds as many as one may. Whether the account may
+   * make it is the caller's to have asked.
    */
   async create(input: {
     readonly reach: PackTokenReach;
@@ -88,14 +163,22 @@ export class PackTokens {
     readonly expiresInDays: number | null;
     /** The account that made it; null, or left out, for the operator. */
     readonly madeBy?: string | null | undefined;
-  }): Promise<{ readonly token: string; readonly record: PackTokenRecord } | undefined> {
+    /**
+     * Whether the account makes it for its own agents, which bounds how many it holds; an
+     * administrator who makes tokens for other people at `/api/v1/manage` is bounded as the
+     * operator is, by the deployment's count alone.
+     */
+    readonly ownAgents?: boolean | undefined;
+  }): Promise<
+    { readonly token: string; readonly record: PackTokenRecord } | "limit" | "maker_limit"
+  > {
     const { database, clock } = this.#options;
     const now = clock.now();
     const token = newToken(input.may === "publish" ? PUBLISH_TOKEN_PREFIX : PACK_TOKEN_PREFIX);
     const record = await createPackToken(
       database,
       {
-        pack: stored(input.reach),
+        pack: storedReach(input.reach),
         may: input.may,
         label: input.label,
         tokenHash: hashToken(token),
@@ -106,24 +189,37 @@ export class PackTokens {
             : new Date(now.getTime() + input.expiresInDays * DAY_MS),
         now,
       },
-      MAX_PACK_TOKENS,
+      {
+        all: MAX_PACK_TOKENS,
+        perMaker: input.ownAgents === true ? MAX_PACK_TOKENS_PER_ACCOUNT : undefined,
+      },
     );
-    return record === undefined ? undefined : { token, record };
+    return typeof record === "string" ? record : { token, record };
   }
 
-  list(): Promise<PackTokenRecord[]> {
+  /** Every token that has not ended, each with the account that made it, where one did. */
+  list(): Promise<ListedPackToken[]> {
     return listPackTokens(this.#options.database, this.#options.clock.now());
   }
 
-  /** Takes a token back, which ends it at once. True when there was one. */
-  remove(id: string): Promise<boolean> {
-    return deletePackToken(this.#options.database, id);
+  /** The tokens an account made that have not ended. */
+  madeBy(userId: string): Promise<PackTokenRecord[]> {
+    return listPackTokensMadeBy(this.#options.database, userId, this.#options.clock.now());
+  }
+
+  /**
+   * Takes a token back, which ends it at once: any token, or with `madeBy` only one that account
+   * made. True when there was one.
+   */
+  remove(id: string, madeBy?: string | undefined): Promise<boolean> {
+    return deletePackToken(this.#options.database, id, madeBy);
   }
 
   /**
    * Whether what a request presents reads the pack: a token of this deployment that has not
-   * ended and reaches the pack, one that reads or one that publishes. Anything else reads
-   * nothing, in one answer for a token that is unknown, ended, taken back or of another reach.
+   * ended and reaches the pack, one that reads or one that publishes, whose maker may still
+   * read it. Anything else reads nothing, in one answer for a token that is unknown, ended,
+   * taken back, of another reach or of a maker who may no longer.
    */
   async verify(presented: string, pack: PackNamed): Promise<boolean> {
     return (await this.granted(presented, pack, "read")) !== undefined;
@@ -132,7 +228,8 @@ export class PackTokens {
   /**
    * The token a request presents, when it may do `action` at the pack: `undefined` for
    * anything else, whatever the reason. Nothing of the pack is looked at: the answer is the
-   * same whether or not it is there.
+   * same whether or not it is there. Any failure to read the token or its maker is an error the
+   * request fails with, never a token that holds.
    */
   async granted(
     presented: string,
@@ -150,16 +247,18 @@ export class PackTokens {
       return undefined;
     }
     const now = clock.now();
-    const record = await findPackToken(database, hashToken(presented), now);
+    const found = await findPackToken(database, hashToken(presented), now);
     if (
-      record === undefined ||
-      (record.may === "publish") !== publishes ||
-      !reaches(record.pack, pack)
+      found === undefined ||
+      (found.may === "publish") !== publishes ||
+      !reaches(found.pack, pack) ||
+      // A token an account made holds only while its maker still may do what is asked, read
+      // with the token in one statement (ADR-0178).
+      !this.#makerAllows(found, pack, action)
     ) {
       return undefined;
     }
-    // A token an account made (`madeBy`) is to hold only while its maker still may do what
-    // it does: that rule is asked here, when there are such accounts.
+    const { maker: _maker, ...record } = found;
     if (
       record.lastUsedAt === null ||
       now.getTime() - record.lastUsedAt.getTime() >= TOUCH_INTERVAL_MS
@@ -174,25 +273,38 @@ export class PackTokens {
 
   /**
    * Which packs a token could read, for whoever lists them (ADR-0168): `every` pack, the packs
-   * of one owner (`name` left out), the one pack it was made for, or nothing for whatever is no
-   * token that still holds. A token that publishes reads what it reaches, so it is answered as
-   * one that reads. One look, which decides no read: each pack is still read through `verify`.
+   * of one owner (`name` left out), the one pack it was made for, those a test says where an
+   * account made it and its grants are narrower, or nothing for whatever is no token that still
+   * holds. A token that publishes reads what it reaches, so it is answered as one that reads.
+   * One look, which decides no read: each pack is still read through `verify`.
    */
-  async reads(presented: string): Promise<"every" | NonNullable<PackTokenReach> | undefined> {
+  async reads(
+    presented: string,
+  ): Promise<
+    | "every"
+    | NonNullable<PackTokenReach>
+    | ((pack: { readonly owner: string; readonly name: string }) => boolean)
+    | undefined
+  > {
     const { database, clock } = this.#options;
     const publishes = presented.startsWith(PUBLISH_TOKEN_PREFIX);
     if (!publishes && !presented.startsWith(PACK_TOKEN_PREFIX)) {
       return undefined;
     }
-    const record = await findPackToken(database, hashToken(presented), clock.now());
-    if (record === undefined || (record.may === "publish") !== publishes) {
+    const found = await findPackToken(database, hashToken(presented), clock.now());
+    if (found === undefined || (found.may === "publish") !== publishes) {
       return undefined;
     }
-    if (record.pack === null) {
-      return "every";
+    const allowed = found.madeBy === null ? "every" : this.#makerReach(found.maker);
+    if (allowed === undefined || (allowed !== "every" && allowed.length === 0)) {
+      return undefined;
     }
-    // A stored reach is `owner` or `owner/name`, and no name holds a slash.
-    const [owner = "", name] = record.pack.split("/");
-    return { owner, name };
+    if (allowed !== "every") {
+      return (pack) =>
+        reaches(found.pack, { owner: pack.owner, repo: pack.name }) &&
+        allowed.some((grant) => grantCovers(grant, { owner: pack.owner, repo: pack.name }, "read"));
+    }
+    const reach = reachOfStored(found.pack);
+    return reach === undefined ? "every" : reach;
   }
 }

@@ -13,6 +13,7 @@ import { useResource } from "../api/use-resource.js";
 import { useSession } from "../auth/session.js";
 import { placeText } from "../components/client-place.js";
 import { ErrorCallout } from "../components/error-callout.js";
+import { LocalSignIn } from "../components/local-sign-in.js";
 import { SignIn } from "../components/sign-in.js";
 import { Avatar, Button, Callout, Container, cx, Skeleton, Spinner } from "../components/ui.js";
 import ui from "../components/ui.module.css";
@@ -123,6 +124,12 @@ function EnterCode() {
  *
  * As on the consent page, there is a question only when the person can open the repository;
  * when they cannot, the page says so in one sentence for every reason, and offers to look again.
+ *
+ * A command may ask for packs of the server's own directory instead (ADR-0179), to read or to
+ * publish: an account of the installation signs in with its email and password, and approves
+ * only what it is granted; the token is named after the command and ends by itself, so there is
+ * nothing to name or choose. Where the grants do not cover the request, the page says that an
+ * administrator decides, and offers nothing to approve.
  */
 export function ConnectPage(props: ConnectPageProps) {
   const { t, language } = useI18n();
@@ -166,12 +173,17 @@ export function ConnectPage(props: ConnectPageProps) {
     );
   }
   if (session.status === "anonymous") {
+    const local = session.signsInWith === "local";
     return (
       <Container className={shared.page}>
         <div className={shared.card}>
           <h1 className={shared.title}>{k.signIn.title}</h1>
-          <p className={shared.text}>{k.signIn.body}</p>
-          <SignIn returnTo={`${location.pathname}${location.search}`} from="connect" />
+          <p className={shared.text}>{local ? k.local.signIn : k.signIn.body}</p>
+          {local ? (
+            <LocalSignIn />
+          ) : (
+            <SignIn returnTo={`${location.pathname}${location.search}`} from="connect" />
+          )}
         </div>
       </Container>
     );
@@ -222,8 +234,12 @@ export function ConnectPage(props: ConnectPageProps) {
     return <Notice tone="info" title={k.already.title} body={k.already.body} />;
   }
   // Only someone who can open the repository has something to approve. `null` is the git host
-  // not answering: nothing is approved on no answer either.
+  // not answering: nothing is approved on no answer either. For packs of the directory, only
+  // someone whose grants cover what is asked.
   const openable = view.visible === true;
+  const local = view.user.host === "local";
+  const packs =
+    view.address === "/local" ? "every" : view.address.split("/").length > 3 ? "one" : "owner";
   // Where the request came from, as far as the server knows; what it does not know is not said.
   const from = [
     placeText(view.from, language, t.clientPlace.where),
@@ -248,7 +264,8 @@ export function ConnectPage(props: ConnectPageProps) {
     api
       .decideConnection(
         code,
-        approve
+        // A token of the directory is named after the command and ends by itself (ADR-0179).
+        approve && !local
           ? { approve, ...(name.length === 0 ? {} : { label: name }), expiresInDays: days }
           : { approve },
       )
@@ -263,7 +280,10 @@ export function ConnectPage(props: ConnectPageProps) {
             setOutcome("public");
             return;
           }
-          if (error instanceof ApiError && error.code === "mount.repo_not_found") {
+          if (
+            error instanceof ApiError &&
+            (error.code === "mount.repo_not_found" || error.code === "connect.beyond_grants")
+          ) {
             // They could open it when the page was drawn and cannot any more: the page says so.
             asked.reload();
             return;
@@ -291,13 +311,21 @@ export function ConnectPage(props: ConnectPageProps) {
           <dd>
             <strong>{view.agent}</strong>
           </dd>
-          <dt>{k.labels.address}</dt>
+          <dt>{local ? k.local.packs[packs] : k.labels.address}</dt>
           <dd>
-            <code>{view.address.replace(/^\/gh\//, "")}</code>
+            <code>{view.address.replace(/^\/gh\//, "").replace(/^\//, "")}</code>
           </dd>
+          {local && (
+            <>
+              <dt>{k.local.may}</dt>
+              <dd>
+                <strong>{view.may === "publish" ? k.local.publish : k.local.read}</strong>
+              </dd>
+            </>
+          )}
           <dt>{k.labels.account}</dt>
           <dd className={shared.account}>
-            <Avatar src={view.user.avatar} size="sm" eager />
+            {!local && <Avatar src={view.user.avatar} size="sm" eager />}
             <span>{view.user.login}</span>
           </dd>
           <dt>{k.labels.asked}</dt>
@@ -329,7 +357,17 @@ export function ConnectPage(props: ConnectPageProps) {
             {k.otherAddress.body}
           </Callout>
         )}
-        {openable ? (
+        {openable && local ? (
+          <>
+            <p className={shared.text}>{k.local.what[view.may]}</p>
+            <p className={shared.hint}>{k.local.kept}</p>
+            <p className={shared.hint}>{k.selfNamed}</p>
+          </>
+        ) : !openable && local ? (
+          <Callout tone="warning" title={k.local.notCovered.title}>
+            <p>{k.local.notCovered.body}</p>
+          </Callout>
+        ) : openable ? (
           <>
             <p className={shared.text}>{k.what}</p>
             <div className={styles.fields}>

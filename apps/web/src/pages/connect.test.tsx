@@ -15,6 +15,7 @@ const VIEW: RestConnectView = {
   code: CODE,
   agent: "A command on a laptop",
   address: "/gh/acme/private-skills",
+  may: "read",
   createdAt: "2026-12-08T12:00:00.000Z",
   expiresAt: "2026-12-08T12:15:00.000Z",
   from: { address: "203.0.113.7", country: "KR", region: "Seoul", city: "Gangnam-gu" },
@@ -137,6 +138,53 @@ describe("the page that connects a command", () => {
     expect(bare).toContain(`${k.labels.from} ${t.clientPlace.address("2001:db8::7")}`);
     expect(bare).toContain(`${k.labels.program} skillcdn `);
   });
+
+  /** A request for packs of the server's own directory, seen by an account of the installation. */
+  const LOCAL: RestConnectView = {
+    ...VIEW,
+    address: "/local/atlas/rivers",
+    user: { host: "local", login: "dana@example.test", name: "Dana", avatar: "", role: "member" },
+  };
+
+  it.each(LANGUAGES)(
+    "asks an account to approve what it is granted, to read or to publish, and nothing to name, in %s",
+    (language) => {
+      const k = messagesFor(language).connectCommand;
+      const html = connectPage(LOCAL, language);
+      const read = text(html);
+      expect(read).toContain(`${k.local.packs.one} local/atlas/rivers`);
+      expect(read).toContain(`${k.local.may} ${k.local.read}`);
+      expect(read).toContain(k.local.what.read);
+      expect(read).toContain(k.local.kept);
+      expect(html).not.toContain('id="connect-name"');
+      expect(html).not.toContain('id="connect-expires"');
+      expect(html).not.toContain("<img");
+      expect(buttonOf(html, k.approve)).toBeDefined();
+
+      const publish = text(
+        connectPage({ ...LOCAL, address: "/local/atlas", may: "publish" }, language),
+      );
+      expect(publish).toContain(`${k.local.packs.owner} local/atlas`);
+      expect(publish).toContain(`${k.local.may} ${k.local.publish}`);
+      expect(publish).toContain(k.local.what.publish);
+      const every = text(connectPage({ ...LOCAL, address: "/local" }, language));
+      expect(every).toContain(`${k.local.packs.every} local`);
+    },
+  );
+
+  it.each(LANGUAGES)(
+    "offers nothing to approve where what is asked is not granted, and says who decides, in %s",
+    (language) => {
+      const k = messagesFor(language).connectCommand;
+      const html = connectPage({ ...LOCAL, may: "publish", visible: false }, language);
+      expect(text(html)).toContain(k.local.notCovered.title);
+      expect(text(html)).toContain(k.local.notCovered.body);
+      expect(buttonOf(html, k.approve)).toBeUndefined();
+      expect(buttonOf(html, k.refused.recheck)).toBeDefined();
+      expect(buttonOf(html, k.deny)).toBeDefined();
+      expect(text(html)).not.toContain(k.notVisible.title);
+    },
+  );
 
   it("says nothing of where the request came from to someone who has nothing to approve", () => {
     const k = t.connectCommand;

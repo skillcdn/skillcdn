@@ -305,7 +305,12 @@ describe("publishing a pack to the deployment's directory", () => {
         id: answer.version,
         commit: answer.commit,
         publishedAt: expect.any(String),
-        publishedBy: { kind: "token", id: (await publisher(h)).id, label: PUBLISHER },
+        publishedBy: {
+          kind: "token",
+          id: (await publisher(h)).id,
+          label: PUBLISHER,
+          account: null,
+        },
         files: 4,
         bytes: answer.bytes,
       },
@@ -343,7 +348,7 @@ describe("publishing a pack to the deployment's directory", () => {
     ]);
     expect(record.items[0]).toMatchObject({
       address,
-      by: { kind: "token", id: (await publisher(h)).id, label: PUBLISHER },
+      by: { kind: "token", id: (await publisher(h)).id, label: PUBLISHER, account: null },
       commitBefore: first.commit,
       version: second.version,
       files: 4,
@@ -705,8 +710,8 @@ describe("who may publish", () => {
     // The record says which token, by its id and its label, and from where.
     const record = await recordOf(h, address);
     expect(record.items.map((row) => row.by)).toEqual([
-      { kind: "token", id: one.id, label: "the lights' agent" },
-      { kind: "token", id: owner.id, label: "the pier's agent" },
+      { kind: "token", id: one.id, label: "the lights' agent", account: null },
+      { kind: "token", id: owner.id, label: "the pier's agent", account: null },
     ]);
   });
 
@@ -1350,7 +1355,12 @@ describe("what the operator reads of what was published", () => {
           id: last?.version,
           commit: last?.commit,
           publishedAt: expect.any(String),
-          publishedBy: { kind: "token", id: (await publisher(h)).id, label: PUBLISHER },
+          publishedBy: {
+            kind: "token",
+            id: (await publisher(h)).id,
+            label: PUBLISHER,
+            account: null,
+          },
           files: 4,
           bytes: last?.bytes,
         },

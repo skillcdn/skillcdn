@@ -1,6 +1,14 @@
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { formatAddress, isGitHostAddress, parseAddress, ROOT_PATH } from "@skillcdn/core";
+import {
+  formatAddress,
+  isGitHostAddress,
+  LOCAL_HOST_KEY,
+  localOwnerOfPath,
+  localOwnerPath,
+  parseAddress,
+  ROOT_PATH,
+} from "@skillcdn/core";
 
 // Where the command keeps what `login` was given (ADR-0056, ADR-0059): for every deployment a
 // person connected it to or gave it a token for, the deployment's origin, the repository the
@@ -8,7 +16,9 @@ import { formatAddress, isGitHostAddress, parseAddress, ROOT_PATH } from "@skill
 // readable by them alone where the system can say so. A token is a secret the deployment
 // issued; this file is the one place it rests, and a token goes only to the origin it was kept
 // for: the command resolves which deployment a read goes to first, and then looks for the
-// login there, for the repository it reads, never the other way round.
+// login there, for the repository it reads, never the other way round. A login for the packs of
+// a deployment's own directory (ADR-0179) names what its token reaches instead: one pack, the
+// packs of an owner, or every pack, and whether it was asked to publish.
 
 /** One login: a deployment, the repository the token reads when it reads one, and the token. */
 export interface Login {
@@ -16,10 +26,13 @@ export interface Login {
   readonly url: string;
   /**
    * The repository the token is good at, canonical (`/gh/owner/repo`), as a repository token
-   * is; `undefined` for a token given through standard input without saying, which is tried at
-   * every repository of the deployment.
+   * is, or what a token of the deployment's own directory reaches (`/local/owner/name`,
+   * `/local/owner` or `/local`); `undefined` for a token given through standard input
+   * without saying, which is tried at every repository of the deployment.
    */
   readonly repository?: string | undefined;
+  /** `publish` for a token a person approved to publish (ADR-0179); left out for one that reads. */
+  readonly may?: "publish" | undefined;
   readonly token: string;
   /** When the login was kept, when known. */
   readonly since: string | undefined;
@@ -30,7 +43,28 @@ export function repositoryOf(address: Parameters<typeof formatAddress>[0]): stri
   return formatAddress({ ...address, ref: undefined, path: ROOT_PATH });
 }
 
-/** `text` as a repository a login may name, or nothing. */
+/**
+ * `text` as what a token of the deployment's own directory reaches, canonical: `/local`,
+ * `/local/<owner>` or `/local/<owner>/<name>`; nothing for anything else.
+ */
+export function localReachIn(text: string): string | undefined {
+  if (text === `/${LOCAL_HOST_KEY}`) {
+    return text;
+  }
+  const owner = localOwnerOfPath(text);
+  if (owner !== undefined) {
+    return localOwnerPath(owner);
+  }
+  const parsed = parseAddress(text);
+  return parsed.ok &&
+    parsed.value.host === LOCAL_HOST_KEY &&
+    parsed.value.ref === undefined &&
+    parsed.value.path === ROOT_PATH
+    ? formatAddress(parsed.value)
+    : undefined;
+}
+
+/** `text` as a repository a login may name, or what it reaches of a directory, or nothing. */
 function repositoryIn(text: string): string | undefined {
   const parsed = parseAddress(text);
   return parsed.ok &&
@@ -38,7 +72,23 @@ function repositoryIn(text: string): string | undefined {
     parsed.value.ref === undefined &&
     parsed.value.path === ROOT_PATH
     ? formatAddress(parsed.value)
-    : undefined;
+    : localReachIn(text);
+}
+
+/**
+ * Where a login for a repository or a pack may be kept, nearest first: the repository; or the
+ * pack, its owner's packs and every pack of the directory.
+ */
+function placesOf(repository: string): string[] {
+  const [, host, owner, name] = repository.split("/");
+  if (host !== LOCAL_HOST_KEY) {
+    return [repository];
+  }
+  return [
+    ...(owner !== undefined && name !== undefined ? [`/${host}/${owner}/${name}`] : []),
+    ...(owner !== undefined ? [`/${host}/${owner}`] : []),
+    `/${host}`,
+  ];
 }
 
 export interface Credentials {
@@ -129,9 +179,10 @@ export function parseCredentials(json: unknown): Credentials | undefined {
     if (typeof login !== "object" || login === null) {
       return undefined;
     }
-    const { url, repository, token, since } = login as {
+    const { url, repository, may, token, since } = login as {
       readonly url?: unknown;
       readonly repository?: unknown;
+      readonly may?: unknown;
       readonly token?: unknown;
       readonly since?: unknown;
     };
@@ -142,6 +193,7 @@ export function parseCredentials(json: unknown): Credentials | undefined {
       token.length === 0 ||
       token.length > MAX_TOKEN_LENGTH ||
       (since !== undefined && typeof since !== "string") ||
+      (may !== undefined && may !== "publish") ||
       (repository !== undefined &&
         (typeof repository !== "string" || repositoryIn(repository) !== repository))
     ) {
@@ -150,6 +202,7 @@ export function parseCredentials(json: unknown): Credentials | undefined {
     read.push({
       url,
       ...(repository === undefined ? {} : { repository }),
+      ...(may === undefined ? {} : { may }),
       token,
       since: since === undefined ? undefined : since.slice(0, 40),
     });
@@ -162,19 +215,22 @@ const samePlace = (a: Login, b: Pick<Login, "url" | "repository">): boolean =>
   a.url === b.url && (a.repository ?? undefined) === (b.repository ?? undefined);
 
 /**
- * The login a read at a deployment presents: the one kept for the repository it reads, else the
- * one kept for the deployment without a repository, else none.
+ * The login a read at a deployment presents: the one kept for the repository it reads, or for a
+ * pack of the directory the one kept for the pack, its owner or every pack, nearest first; else
+ * the one kept for the deployment without a repository; else none. To publish, one kept to
+ * publish goes before the others.
  */
 export function loginAt(
   credentials: Credentials,
   url: string,
   repository?: string | undefined,
+  purpose: "read" | "publish" = "read",
 ): Login | undefined {
+  const found = [...(repository === undefined ? [] : placesOf(repository)), undefined].flatMap(
+    (place) => credentials.logins.filter((login) => samePlace(login, { url, repository: place })),
+  );
   return (
-    (repository === undefined
-      ? undefined
-      : credentials.logins.find((login) => samePlace(login, { url, repository }))) ??
-    credentials.logins.find((login) => samePlace(login, { url, repository: undefined }))
+    (purpose === "publish" ? found.find((login) => login.may === "publish") : undefined) ?? found[0]
   );
 }
 
@@ -241,6 +297,7 @@ export function createFileStore(directory: string, pid: number): CredentialStore
         logins: credentials.logins.map((login) => ({
           url: login.url,
           ...(login.repository === undefined ? {} : { repository: login.repository }),
+          ...(login.may === undefined ? {} : { may: login.may }),
           token: login.token,
           since: login.since,
         })),

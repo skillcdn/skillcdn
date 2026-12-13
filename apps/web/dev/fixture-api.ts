@@ -1241,6 +1241,7 @@ function connectAnswer(
       code,
       agent: asked.agent,
       address: asked.address,
+      may: "read",
       createdAt: new Date(asked.createdAt).toISOString(),
       expiresAt: new Date(asked.expiresAt).toISOString(),
       ...asked.origin,

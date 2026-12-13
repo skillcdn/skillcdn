@@ -36,6 +36,7 @@ import { type PackLocks, packLockKey } from "../directory/pack-locks.js";
 import type { SnapshotService } from "../indexer/snapshot-service.js";
 import type { Logger } from "../logger.js";
 import type { Mount, MountService } from "../mounts/mount-service.js";
+import { publishersShown, type StoredPublisher } from "./publishers.js";
 import {
   fileTimesOf,
   type ManifestFile,
@@ -124,17 +125,19 @@ export interface PublishingOptions {
   readonly concurrency?: number | undefined;
 }
 
-const publisherOf = (by: Publisher): RestPublisher =>
+const publisherOf = (by: Publisher): StoredPublisher =>
   by.kind === "operator" ? { kind: "operator" } : { kind: by.kind, id: by.id, label: by.label };
 
-const versionOf = (manifest: PackManifest): RestPackVersion => ({
-  id: manifest.id,
-  commit: manifest.commit,
-  publishedAt: manifest.publishedAt,
-  publishedBy: manifest.publishedBy,
-  files: manifest.files.length,
-  bytes: manifest.bytes,
-});
+const versionOf =
+  (shown: (by: StoredPublisher) => RestPublisher) =>
+  (manifest: PackManifest): RestPackVersion => ({
+    id: manifest.id,
+    commit: manifest.commit,
+    publishedAt: manifest.publishedAt,
+    publishedBy: manifest.publishedBy === null ? null : shown(manifest.publishedBy),
+    files: manifest.files.length,
+    bytes: manifest.bytes,
+  });
 
 type Digested = { readonly path: string; readonly sha256: string };
 
@@ -676,14 +679,20 @@ export class Publishing {
       return undefined;
     }
     const commit = inPlace === undefined ? undefined : await this.#lastCommit(pack);
+    const shown = versionOf(
+      await publishersShown(this.#options.database, [
+        inPlace?.manifest?.publishedBy ?? null,
+        ...versions.map((kept) => kept.publishedBy),
+      ]),
+    );
     return {
       address: packAddress(pack),
       commit: commit ?? null,
       published:
         inPlace?.manifest === undefined || inPlace.manifest.publishedAt === null
           ? null
-          : versionOf({ ...inPlace.manifest, commit: commit ?? inPlace.manifest.commit }),
-      versions: versions.map(versionOf),
+          : shown({ ...inPlace.manifest, commit: commit ?? inPlace.manifest.commit }),
+      versions: versions.map(shown),
       index: `${REST_ROUTES.mounts}${packAddress(pack)}`,
     };
   }

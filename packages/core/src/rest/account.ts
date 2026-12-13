@@ -536,12 +536,21 @@ export function connectPagePath(code: string): string {
   return `${CONNECT_PAGE_PATH}/${code}`;
 }
 
-/** What `POST /api/v1/connect` is sent: the repository the command wants to read, and what it calls itself. */
+/**
+ * What `POST /api/v1/connect` is sent: what the command wants to read, what it calls itself,
+ * and, at a pack of the deployment's own directory, whether it is to publish (ADR-0179).
+ */
 export const restConnectRequestSchema = z.object({
-  /** An address without a ref or a path: `/gh/owner/repo`. */
+  /**
+   * A repository, as an address without a ref or a path (`/gh/owner/repo`); where the
+   * installation keeps accounts of its own, the packs of its directory: `/local/<owner>/<name>`,
+   * `/local/<owner>` or `/local`.
+   */
   address: z.string(),
   /** What the command calls itself and where it runs, for the person to recognize: `Claude Code on a laptop`. */
   agent: z.string(),
+  /** Read when left out; `publish` asks for a token that publishes, which only a pack of the directory takes. */
+  may: z.optional(z.enum(["read", "publish"])),
 });
 export type RestConnectRequest = z.infer<typeof restConnectRequestSchema>;
 
@@ -565,8 +574,13 @@ export const restConnectViewSchema = z.object({
   code: z.string(),
   /** What the command calls itself. It is the command's word: shown as text, vouched for by nobody. */
   agent: z.string(),
-  /** The repository it asks to read: canonical, an address without a ref or a path. */
+  /**
+   * What it asks to read: a repository, canonical, an address without a ref or a path; or the
+   * packs of the deployment's directory, `/local/<owner>/<name>`, `/local/<owner>` or `/local`.
+   */
   address: z.string(),
+  /** What the token is to do there: read, or publish, which reads too (ADR-0179). */
+  may: z.enum(["read", "publish"]),
   /** ISO 8601 instants: when the command asked, and until when a person may approve. */
   createdAt: z.string(),
   expiresAt: z.string(),
@@ -590,8 +604,10 @@ export const restConnectViewSchema = z.object({
   /** Who is signed in and would be approving. */
   user: restUserSchema,
   /**
-   * Whether that person can see the repository right now, `null` when the git host could not be
-   * asked. A repository that does not exist and one they may not see are the same `false`.
+   * Whether that person may give what is asked right now: can see the repository, `null` when
+   * the git host could not be asked, a repository that does not exist and one they may not see
+   * being the same `false`; for the packs of the directory, whether a grant of theirs covers
+   * them, for publishing where publishing is asked (ADR-0179).
    */
   visible: z.nullable(z.boolean()),
   /** Where the app is added to repositories at the host, for when `visible` is false. */
@@ -601,7 +617,8 @@ export type RestConnectView = z.infer<typeof restConnectViewSchema>;
 
 /**
  * What `POST /api/v1/connect/<code>/decision` is sent: yes, with what to call the token and how
- * long it is good for, or no.
+ * long it is good for, or no. For the packs of the directory the token is named after the
+ * command and given the default lifetime (ADR-0179), and these two are not read.
  */
 export const restConnectDecisionSchema = z.object({
   approve: z.boolean(),
@@ -621,7 +638,8 @@ export type RestConnectClaim = z.infer<typeof restConnectClaimSchema>;
 
 /**
  * The answer to a claim: wait, until the person approved; or the token, this once, with what the
- * person's token list says about it.
+ * person's token list says about it. For the packs of the directory `address` is what the
+ * token reaches.
  */
 export const restConnectClaimedSchema = z.union([
   z.object({ status: z.literal("pending"), expiresAt: z.string() }),

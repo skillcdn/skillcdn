@@ -8,6 +8,8 @@ import {
   ownerRestPath,
   REST_ROUTES,
   type RestAccountGrantRequest,
+  type RestAccountTokenRequest,
+  type RestAccountTokens,
   type RestAuditEvents,
   type RestAuditQuery,
   type RestAuthorization,
@@ -47,6 +49,7 @@ import {
   type RestMount,
   type RestMyIndex,
   type RestMyRepositories,
+  type RestNewAccountToken,
   type RestNewPackToken,
   type RestNewRepoToken,
   type RestOwner,
@@ -64,6 +67,7 @@ import {
   type RestShowcase,
   type RestSkill,
   type RestWithdrawn,
+  restAccountTokensSchema,
   restAuditEventsSchema,
   restAuthorizationDecisionSchema,
   restAuthorizationSchema,
@@ -94,6 +98,7 @@ import {
   restMountSchema,
   restMyIndexSchema,
   restMyRepositoriesSchema,
+  restNewAccountTokenSchema,
   restNewPackTokenSchema,
   restNewRepoTokenSchema,
   restOwnerSchema,
@@ -313,6 +318,15 @@ export interface SkillCdnClient extends AdminOperations {
   /** Makes a token and answers with its secret, which the server shows this once. */
   makeToken(request: RestRepoTokenRequest): Promise<RestNewRepoToken>;
   removeToken(id: string): Promise<void>;
+  /**
+   * The tokens an account of the installation made for its agents (ADR-0178), with the grants
+   * it makes them within; a token reaches no more than a grant and does no more than it allows.
+   */
+  myPackTokens(signal?: AbortSignal): Promise<RestAccountTokens>;
+  /** Makes a token for the account's agents and answers with its secret, which the server shows this once. */
+  makeMyPackToken(request: RestAccountTokenRequest): Promise<RestNewAccountToken>;
+  /** Ends one of the account's tokens at once. */
+  endMyPackToken(id: string): Promise<void>;
   /** The browsers the person is signed in on, and their past sign-ins (ADR-0166). */
   mySessions(signal?: AbortSignal): Promise<RestSessions>;
   /** Ends one of the person's sessions by its id: the one that asks is signed out by it. */
@@ -630,6 +644,7 @@ export function createClient(options: ClientOptions): SkillCdnClient {
     return answer;
   };
   const AUTO_CONNECT_ROUTE = `${REST_ROUTES.me}/auto-connect`;
+  const PACK_TOKENS_ROUTE = `${REST_ROUTES.me}/pack-tokens`;
   const autoConnectPath = (id: string): string => `${AUTO_CONNECT_ROUTE}/${encodeURIComponent(id)}`;
 
   /** The operations of the admin API under a prefix: the operator's, or an administrator's. */
@@ -825,6 +840,12 @@ export function createClient(options: ClientOptions): SkillCdnClient {
         undefined,
         undefined,
       );
+    },
+    myPackTokens: (signal) => read(PACK_TOKENS_ROUTE, restAccountTokensSchema, signal),
+    makeMyPackToken: (request) =>
+      answered(write("POST", PACK_TOKENS_ROUTE, request, restNewAccountTokenSchema)),
+    endMyPackToken: async (id) => {
+      await write("DELETE", `${PACK_TOKENS_ROUTE}/${encodeURIComponent(id)}`, undefined, undefined);
     },
     mySessions: (signal) => read(`${REST_ROUTES.me}/sessions`, restSessionsSchema, signal),
     endSession: async (id) => {

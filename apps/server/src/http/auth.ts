@@ -56,7 +56,12 @@ import {
   MAX_ISSUERS_PER_AUTO_CONNECT_GRANT,
   type OpenRepository,
 } from "../auth/auto-connect.js";
-import { type Connections, ConnectLimitError, connectCommandOf } from "../auth/connections.js";
+import {
+  type Connections,
+  ConnectLimitError,
+  connectCommandOf,
+  sameAddress,
+} from "../auth/connections.js";
 import { CredentialsLostError, type UserCredentials } from "../auth/credentials.js";
 import { type Login, type LoginStep, safeReturnTo } from "../auth/login.js";
 import {
@@ -70,7 +75,7 @@ import type { Sessions } from "../auth/sessions.js";
 import type { EmbeddingReads } from "../jobs/reads.js";
 import { type Limits, personKey } from "../limits/limits.js";
 import type { Logger } from "../logger.js";
-import { type Mount, MountError } from "../mounts/mount-service.js";
+import { type Mount, MountError, repositoryKey } from "../mounts/mount-service.js";
 import type { CrossOrigin } from "./browser-guard.js";
 import { browserSaidOf } from "./client-device.js";
 import { limitedResponse, refusalOf } from "./limited.js";
@@ -167,6 +172,7 @@ const plainText = (max: number) =>
 const connectRequestSchema = z.object({
   address: z.string().min(1).max(2048),
   agent: plainText(CONNECT_AGENT_MAX_LENGTH),
+  may: z.enum(["read", "publish"]).optional(),
 });
 
 const connectDecisionSchema = z.object({
@@ -230,17 +236,6 @@ function gitHostOf(user: UserRecord): GitHostKey {
     throw new Error("This account did not sign in through a git host.");
   }
   return user.host;
-}
-
-/**
- * Whether two addresses are the same one, as the server saw each: `null` when either is not
- * known. Addresses are compared as written, without their case: two machines behind one router
- * are the same address, and one machine at two addresses is not.
- */
-function sameAddress(one: string | undefined, other: string | undefined): boolean | null {
-  return one === undefined || other === undefined
-    ? null
-    : one.toLowerCase() === other.toLowerCase();
 }
 
 export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies): void {
@@ -1034,14 +1029,27 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
         400,
       );
     }
+    if (parsed.data.may === "publish") {
+      return c.json(
+        errorBody(
+          "connect.not_published",
+          "A repository of a git host is read, and changed by a push: nothing is published to it here.",
+        ),
+        400,
+      );
+    }
     try {
       // Nothing is asked about the repository here: a request is anyone's, and whether the
       // name is a private repository or nothing is for the person who approves to learn.
-      const started = await connections.begin(address.value, parsed.data.agent, {
-        // Where the request came from, for the person who approves (ADR-0167).
-        from: clientPlaceOf(c),
-        userAgent: c.req.header("user-agent"),
-      });
+      const started = await connections.begin(
+        { address: repositoryKey(address.value), may: "read" },
+        parsed.data.agent,
+        {
+          // Where the request came from, for the person who approves (ADR-0167).
+          from: clientPlaceOf(c),
+          userAgent: c.req.header("user-agent"),
+        },
+      );
       const body: RestConnectStarted = {
         code: started.code,
         url: started.url,
@@ -1084,6 +1092,7 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
       code: request.code,
       agent: request.agent,
       address: request.address,
+      may: request.may,
       createdAt: request.createdAt.toISOString(),
       expiresAt: request.expiresAt.toISOString(),
       from: restPlace(request.from),

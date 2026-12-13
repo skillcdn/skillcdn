@@ -1387,6 +1387,13 @@ export const connectRequests = pgTable(
     /** What the command calls itself and where it runs: its own word. */
     agent: text().notNull(),
     /**
+     * What the token is to do (ADR-0179): read, or publish, which reads too. Only a pack of the
+     * deployment's own directory is ever published to; a repository of a git host is read.
+     */
+    may: text({ enum: ["read", "publish"] })
+      .notNull()
+      .default("read"),
+    /**
      * Where the request came from (ADR-0167): the client address, the place a trusted proxy
      * named, and the command's `user-agent`, cut. Shown to the person who approves.
      */
@@ -1408,16 +1415,18 @@ export const connectRequests = pgTable(
     uniqueIndex("connect_requests_code_key").on(table.code),
     uniqueIndex("connect_requests_secret_hash_key").on(table.secretHash),
     index("connect_requests_expires_idx").on(table.expiresAt),
+    check("connect_requests_may_check", sql`${table.may} in ('read', 'publish')`),
   ],
 );
 
 /**
- * A token the operator made for the packs of the deployment's own directory (ADR-0088,
- * ADR-0173): the hash of the secret, what it reaches and what it may do there. `pack` is its
- * reach in the spelling of an address: `owner/name` for one pack, `owner` alone for every pack
- * under that owner, those that are not there yet included, or none for every pack of the
- * directory. Not tenant data: a pack of the directory belongs to the deployment, and only the
- * admin API writes here.
+ * A token for the packs of the deployment's own directory (ADR-0088, ADR-0173), made by the
+ * operator or by an account of the installation (ADR-0178): the hash of the secret, what it
+ * reaches and what it may do there. `pack` is its reach in the spelling of an address:
+ * `owner/name` for one pack, `owner` alone for every pack under that owner, those that are not
+ * there yet included, or none for every pack of the directory. Not tenant data: a pack of the
+ * directory belongs to the deployment. A token an account made is found by its maker as well, and
+ * holds only while that account still may do what it asks (ADR-0178).
  */
 export const packTokens = pgTable(
   "pack_tokens",
@@ -1441,6 +1450,7 @@ export const packTokens = pgTable(
   (table) => [
     uniqueIndex("pack_tokens_token_hash_key").on(table.tokenHash),
     index("pack_tokens_expires_idx").on(table.expiresAt),
+    index("pack_tokens_made_by_idx").on(table.madeBy),
     check("pack_tokens_may_check", sql`${table.may} in ('read', 'publish')`),
   ],
 );
@@ -1556,7 +1566,9 @@ export const localAccounts = pgTable(
 /**
  * What an account of the installation may do with the packs of the deployment's own directory
  * (ADR-0172): a scope, every pack (no owner), the packs of one owner (no pack) or one pack, and
- * what it allows there. An administrator needs none. Identity data: every query names the user.
+ * what it allows there, reading or publishing, which reads too (ADR-0178). One grant a scope:
+ * giving another for the same packs changes what it allows. An administrator needs none.
+ * Identity data: every query names the user.
  */
 export const accountGrants = pgTable(
   "account_grants",
@@ -1569,16 +1581,14 @@ export const accountGrants = pgTable(
     owner: text(),
     /** The one pack of that owner; null for every pack of the owner. */
     pack: text(),
-    may: text({ enum: ["read"] }).notNull(),
+    may: text({ enum: ["read", "publish"] }).notNull(),
     /** The administrator who made the grant; null for the operator. */
     createdBy: uuid().references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
   (table) => [
-    unique("account_grants_scope_key")
-      .on(table.userId, table.owner, table.pack, table.may)
-      .nullsNotDistinct(),
-    check("account_grants_may_check", sql`${table.may} in ('read')`),
+    unique("account_grants_scope_key").on(table.userId, table.owner, table.pack).nullsNotDistinct(),
+    check("account_grants_may_check", sql`${table.may} in ('read', 'publish')`),
     check("account_grants_scope_check", sql`${table.pack} is null or ${table.owner} is not null`),
   ],
 );

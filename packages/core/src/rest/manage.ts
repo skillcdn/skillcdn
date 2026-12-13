@@ -15,13 +15,14 @@ export const MANAGE_PAGE_PATH = "/manage";
 export const MANAGE_API_PREFIX = "/api/v1/manage";
 
 /**
- * What an account may read, as the operations show it: every pack of the directory (`/local`),
- * the packs of one owner (`/local/<owner>`) or one pack (`/local/<owner>/<name>`).
+ * What an account may read, or publish, as the operations show it: every pack of the directory
+ * (`/local`), the packs of one owner (`/local/<owner>`) or one pack (`/local/<owner>/<name>`).
  */
 export const restAccountGrantSchema = z.object({
   id: z.string(),
   address: z.string(),
-  may: z.enum(["read"]),
+  /** Reading, or publishing, which reads too (ADR-0178). */
+  may: z.enum(["read", "publish"]),
   createdAt: z.string(),
 });
 
@@ -59,7 +60,7 @@ export const restLocalAccountPasswordSchema = z.object({
 export interface RestAccountGrantRequest {
   readonly address: string;
   /** `read` when left out. */
-  readonly may?: "read" | undefined;
+  readonly may?: "read" | "publish" | undefined;
 }
 
 /** What `POST <prefix>/accounts` is sent. */

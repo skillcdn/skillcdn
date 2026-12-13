@@ -717,7 +717,7 @@ describe("the last enabled administrator", () => {
 });
 
 describe("where the installation keeps accounts of its own", () => {
-  it("offers no authorization server and no connecting with a code", async () => {
+  it("offers no authorization server, and no connecting with a code where it holds no packs", async () => {
     const h = harness();
     const without = createHarness(testDatabase, {});
     for (const path of [

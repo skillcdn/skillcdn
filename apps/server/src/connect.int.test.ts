@@ -172,6 +172,11 @@ describe("beginning a connection", () => {
       expect(response.status).toBe(400);
       expect(await response.json()).toMatchObject({ error: { code: "token.not_a_repository" } });
     }
+    // A repository is read and changed by a push: a command asks to read it, and nothing else.
+    const publishing = await begin(h, { ...good, may: "publish" });
+    expect(publishing.status).toBe(400);
+    expect(await publishing.json()).toMatchObject({ error: { code: "connect.not_published" } });
+    expect((await begin(h, { ...good, may: "read" })).status).toBe(201);
   });
 
   it("does not exist on a deployment where nobody signs in", async () => {

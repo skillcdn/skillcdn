@@ -83,7 +83,12 @@ const tree = (id: string, commit: string, files: number, bytes: number) => ({
   id,
   commit,
   publishedAt: "2026-05-01T10:15:00.123Z",
-  publishedBy: { kind: "token", id: "55555555-5555-4555-8555-555555555555", label: "the author" },
+  publishedBy: {
+    kind: "token",
+    id: "55555555-5555-4555-8555-555555555555",
+    label: "the author",
+    account: null,
+  },
   files,
   bytes,
 });
@@ -291,6 +296,7 @@ async function deployment(): Promise<Deployment> {
         address: "/local/harbour",
         may: "publish",
         madeBy: null,
+        maker: null,
         label: "the author",
         createdAt: "2026-05-01T10:00:00.000Z",
         expiresAt: "2026-05-31T10:00:00.000Z",
@@ -299,7 +305,20 @@ async function deployment(): Promise<Deployment> {
       if (path === "/admin/v1/pack-tokens") {
         return method === "POST"
           ? json({ token: PUBLISH_TOKEN, item: token }, 201)
-          : json({ items: [token] });
+          : json({
+              items: [
+                token,
+                {
+                  ...token,
+                  id: "66666666-6666-4666-8666-666666666666",
+                  address: "/local/harbour/handbook",
+                  may: "read",
+                  madeBy: "77777777-7777-4777-8777-777777777777",
+                  maker: { email: "mina@example.test", name: "Mina" },
+                  label: "rivers agent",
+                },
+              ],
+            });
       }
       if (path.startsWith("/admin/v1/pack-tokens/")) {
         return path.endsWith(token.id)
@@ -340,7 +359,12 @@ async function deployment(): Promise<Deployment> {
               action: "publish",
               outcome: "published",
               reason: null,
-              by: { kind: "token", id: token.id, label: "the author" },
+              by: {
+                kind: "token",
+                id: token.id,
+                label: "the author",
+                account: { email: "mina@example.test", name: "Mina" },
+              },
               clientAddress: "192.0.2.7",
               commitBefore: COMMIT_ONE,
               commitAfter: COMMIT_TWO,
@@ -569,7 +593,7 @@ describe("skillcdn publish", () => {
     });
     expect(without.code).toBe(EXIT_MISSING);
     expect(without.err).toBe(
-      `auth.required: No token is kept for ${ORIGIN}. Publishing takes a token its operator made to publish at the address: keep it with skillcdn login --url ${ORIGIN} --token-stdin, or set SKILLCDN_URL and SKILLCDN_TOKEN.\n`,
+      `auth.required: No token is kept for ${ORIGIN}. Publishing takes a token that may publish at the address: skillcdn login --url ${ORIGIN} local/harbour/handbook --publish connects with a code a person approves where a grant lets them publish; or keep one made by hand with skillcdn login --url ${ORIGIN} --token-stdin, or set SKILLCDN_URL and SKILLCDN_TOKEN.\n`,
     );
     expect(at.requests).toEqual([]);
 
@@ -606,6 +630,102 @@ describe("skillcdn publish", () => {
     expect(nowhere.code).toBe(EXIT_USAGE);
     expect(nowhere.err).toContain("--token-stdin goes with --url");
     expect(at.requests.length).toBe(sent);
+  });
+
+  it("connects with --publish for the packs of the directory, and publishes with the token it keeps", async () => {
+    const at = await deployment();
+    const root = await directory(PACK);
+    const asked: unknown[] = [];
+    const READ_TOKEN = `scdn_pack_${"r".repeat(32)}`;
+    /** The deployment, connecting commands as well: each claim is answered with a token at once. */
+    const connecting: Deployment = {
+      ...at,
+      fetch: async (url, init) => {
+        const { pathname } = new URL(url);
+        if (pathname === "/api/v1/connect") {
+          const body = JSON.parse(String(init.body)) as { may?: string };
+          asked.push(body);
+          return json(
+            {
+              code: "ABCD-EFGH",
+              url: `${ORIGIN}/connect/ABCD-EFGH`,
+              secret: `scdn_cx_${"c".repeat(32)}`,
+              expiresAt: "2026-05-01T10:15:00.000Z",
+              intervalSeconds: 5,
+            },
+            201,
+          );
+        }
+        if (pathname === "/api/v1/connect/claim") {
+          const publishes = (asked.at(-1) as { may?: string }).may === "publish";
+          return json({
+            status: "connected",
+            token: publishes ? PUBLISH_TOKEN : READ_TOKEN,
+            item: {
+              id: "77777777-7777-4777-8777-777777777777",
+              address: "/local/harbour",
+              label: "the harbour's agent",
+              createdAt: "2026-05-01T10:00:00.000Z",
+              expiresAt: "2026-07-30T10:00:00.000Z",
+              lastUsedAt: null,
+            },
+          });
+        }
+        return at.fetch(url, init);
+      },
+    };
+    const store = createMemoryStore();
+    const reading = await run(
+      ["login", "--url", ORIGIN, "local/harbour", "--agent", "the harbour's agent"],
+      connecting,
+      { store },
+    );
+    expect(reading.code).toBe(0);
+    const connected = await run(
+      ["login", "--url", ORIGIN, "local/harbour/handbook", "--publish", "--agent", "the agent"],
+      connecting,
+      { store },
+    );
+    expect(connected.code).toBe(0);
+    expect(asked).toEqual([
+      { address: "/local/harbour", agent: "the harbour's agent" },
+      { address: "/local/harbour/handbook", agent: "the agent", may: "publish" },
+    ]);
+    expect(connected.out).toContain(
+      `Connected: a token for /local/harbour/handbook at ${ORIGIN} is kept`,
+    );
+    expect(connected.out).toContain("Publishing and reads of /local/harbour/handbook there");
+    expect(connected.out + connected.err).not.toContain(PUBLISH_TOKEN);
+    expect((await run(["logins"], at, { store })).out).toBe(
+      [
+        `${ORIGIN}  /local/harbour  since ${(await store.load())?.logins[0]?.since}`,
+        `${ORIGIN}  /local/harbour/handbook  to publish  since ${(await store.load())?.logins[1]?.since}`,
+        "",
+      ].join("\n"),
+    );
+
+    // Publishing presents the token kept to publish, with no flag; a read of another pack of the
+    // owner presents the one kept for the owner's packs.
+    const published = await run(["publish", root, "local/harbour/handbook", "--url", ORIGIN], at, {
+      store,
+    });
+    expect(published.code).toBe(0);
+    expect(at.requests.find((request) => request.method === "PUT")?.authorization).toBe(
+      `Bearer ${PUBLISH_TOKEN}`,
+    );
+    at.requests.length = 0;
+    await run(["skills", "local/harbour/charts", "--url", ORIGIN], at, { store });
+    expect(at.requests[0]?.authorization).toBe(`Bearer ${READ_TOKEN}`);
+
+    // Publishing is asked of the packs of a directory alone, and of a person, not of a token by hand.
+    for (const args of [
+      ["login", "--url", ORIGIN, "gh/acme/skills", "--publish"],
+      ["login", "--url", ORIGIN, "local/harbour", "--publish", "--token-stdin"],
+      ["login", "--url", ORIGIN, "local/harbour/handbook/docs", "--publish"],
+    ]) {
+      const refused = await run(args, connecting, { store: createMemoryStore() });
+      expect([args.join(" "), refused.code]).toEqual([args.join(" "), EXIT_USAGE]);
+    }
   });
 
   it("says what the deployment refused, entry by entry, and what an answer that is none means", async () => {
@@ -896,7 +1016,8 @@ describe("skillcdn admin", () => {
       authorization: `Bearer ${ADMIN_TOKEN}`,
     });
     expect(listed.out).toBe(
-      '55555555-5555-4555-8555-555555555555  publish  local/harbour  "the author"  made 2026-05-01  ends 2026-05-31  never used\n',
+      '55555555-5555-4555-8555-555555555555  publish  local/harbour  "the author"  made 2026-05-01  ends 2026-05-31  never used\n' +
+        '66666666-6666-4666-8666-666666666666  read     local/harbour/handbook  "rivers agent"  made 2026-05-01 by Mina  ends 2026-05-31  never used\n',
     );
     const piped = await admin(
       ["tokens", "--token-stdin"],
@@ -1012,7 +1133,7 @@ describe("skillcdn admin", () => {
     });
     expect(record.out).toBe(
       [
-        `2026-05-02 10:15  local/harbour/handbook  published  by the token "the author" from 192.0.2.7  commit ${COMMIT_TWO}  rule files 1, skills 1, scripts 1, other files 1`,
+        `2026-05-02 10:15  local/harbour/handbook  published  by the token "the author" of Mina from 192.0.2.7  commit ${COMMIT_TWO}  rule files 1, skills 1, scripts 1, other files 1`,
         '2026-05-01 12:00  local/harbour/handbook  withdrawn  by the administrator "ada@example.test" from 192.0.2.9',
         "2026-05-01 09:00  local/harbour/handbook  refused (publish.check_failed, 2)  by the operator",
         `The rows before these: skillcdn admin publications local/harbour/handbook --limit 2 --before '2026-05-01T09:00:00.000Z~7777' --url ${ADMIN_ORIGIN}`,

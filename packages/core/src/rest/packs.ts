@@ -61,14 +61,43 @@ export function packArchivePath(pack: PackName): string {
 
 const count = z.int().check(z.nonnegative());
 
+/** How long the label of a pack token may be. */
+export const PACK_TOKEN_MAX_LABEL_LENGTH = 100;
+/** The longest a pack token may be good for, in days; a token may also have no end. */
+export const PACK_TOKEN_MAX_DAYS = 366;
 /**
- * Who published: the operator; a token by its id and the label it had then; or an administrator
- * of the installation by their account's id and the email it had then, for a version put back or
- * a pack withdrawn on the administrators' pages.
+ * The lifetimes the pages offer a token an account makes for its own agents (ADR-0178), and what
+ * one is given unless it says: a token made for a command that connected with a code too
+ * (ADR-0179).
+ */
+export const PACK_TOKEN_LIFETIMES_DAYS = [7, 30, 90, 365] as const;
+export const PACK_TOKEN_DEFAULT_DAYS = 90;
+
+/** What a pack token may do within its reach: read, or publish, which reads too. */
+export const PACK_TOKEN_ABILITIES = ["read", "publish"] as const;
+export type PackTokenAbility = (typeof PACK_TOKEN_ABILITIES)[number];
+
+/** An account of the installation as a token it made names it: its email and its name. */
+export const restTokenAuthorSchema = z.object({
+  email: z.string(),
+  /** Null for an account given no name. */
+  name: z.nullable(z.string()),
+});
+
+/**
+ * Who published: the operator; a token by its id and the label it had then, with the account
+ * that made the token where one did and the token is still there (ADR-0178), its label alone once
+ * the token is gone; or an administrator of the installation by their account's id and the email
+ * it had then, for a version put back or a pack withdrawn on the administrators' pages.
  */
 export const restPublisherSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("operator") }),
-  z.object({ kind: z.literal("token"), id: z.nullable(z.string()), label: z.string() }),
+  z.object({
+    kind: z.literal("token"),
+    id: z.nullable(z.string()),
+    label: z.string(),
+    account: z.nullable(restTokenAuthorSchema),
+  }),
   z.object({ kind: z.literal("account"), id: z.nullable(z.string()), label: z.string() }),
 ]);
 
@@ -185,9 +214,11 @@ export const restPackTokenSchema = z.object({
   id: z.string(),
   /** What it reaches: `/local/<owner>/<name>`, `/local/<owner>` or `/local`. */
   address: z.string(),
-  may: z.enum(["read", "publish"]),
-  /** The account that made it; null for one the operator made. */
+  may: z.enum(PACK_TOKEN_ABILITIES),
+  /** The account that made it, by its id; null for one the operator made. */
   madeBy: z.nullable(z.string()),
+  /** The account that made it, as people know it; null for one the operator made. */
+  maker: z.nullable(restTokenAuthorSchema),
   label: z.string(),
   createdAt: z.string(),
   expiresAt: z.nullable(z.string()),
@@ -196,6 +227,59 @@ export const restPackTokenSchema = z.object({
 export const restPackTokensSchema = z.object({ items: z.array(restPackTokenSchema) });
 /** A token just made: the secret, this once, and the token as the list shows it. */
 export const restNewPackTokenSchema = z.object({ token: z.string(), item: restPackTokenSchema });
+
+/**
+ * A token an account of the installation made for its own agents (ADR-0178), as its list shows
+ * it: never its secret. It holds only while the account still may do what it asks.
+ */
+export const restAccountTokenSchema = z.object({
+  id: z.string(),
+  /** What it reaches: `/local/<owner>/<name>`, `/local/<owner>` or `/local`. */
+  address: z.string(),
+  may: z.enum(PACK_TOKEN_ABILITIES),
+  label: z.string(),
+  createdAt: z.string(),
+  /** `null` for a token without an end. */
+  expiresAt: z.nullable(z.string()),
+  lastUsedAt: z.nullable(z.string()),
+});
+
+/**
+ * `GET /api/v1/me/pack-tokens`: the tokens the account made for its agents, newest first, how
+ * many it may hold at once, what it may hand out, and whether the deployment takes packs
+ * published to it.
+ */
+export const restAccountTokensSchema = z.object({
+  items: z.array(restAccountTokenSchema),
+  limit: count,
+  /**
+   * What a token of the account may reach and do: its grants, each as an address with what it
+   * allows; `/local` with `publish` for an administrator.
+   */
+  grants: z.array(z.object({ address: z.string(), may: z.enum(PACK_TOKEN_ABILITIES) })),
+  /** Whether packs are published to this deployment: a token that publishes does nothing otherwise. */
+  publishing: z.boolean(),
+});
+
+/** What `POST /api/v1/me/pack-tokens` is sent. */
+export const restAccountTokenRequestSchema = z.object({
+  /** `/local/<owner>/<name>`, `/local/<owner>` or `/local`, within a grant of the account. */
+  address: z.string(),
+  /** Read when left out; publish only where a grant of the account allows it. */
+  may: z.optional(z.enum(PACK_TOKEN_ABILITIES)),
+  label: z.string(),
+  /**
+   * From a day to {@link PACK_TOKEN_MAX_DAYS}; {@link PACK_TOKEN_DEFAULT_DAYS} when left out. A
+   * token an account makes always ends.
+   */
+  expiresInDays: z.optional(z.int()),
+});
+
+/** The answer to `POST /api/v1/me/pack-tokens`: the secret, this once, and what is stored about it. */
+export const restNewAccountTokenSchema = z.object({
+  token: z.string(),
+  item: restAccountTokenSchema,
+});
 
 /** One row of the record of publications. */
 export const restPublicationSchema = z.object({
@@ -260,6 +344,11 @@ export type RestPackVersion = z.infer<typeof restPackVersionSchema>;
 export type RestPack = z.infer<typeof restPackSchema>;
 export type RestWithdrawn = z.infer<typeof restWithdrawnSchema>;
 export type RestPublishRefused = z.infer<typeof restPublishRefusedSchema>;
+export type RestTokenAuthor = z.infer<typeof restTokenAuthorSchema>;
+export type RestAccountToken = z.infer<typeof restAccountTokenSchema>;
+export type RestAccountTokens = z.infer<typeof restAccountTokensSchema>;
+export type RestAccountTokenRequest = z.infer<typeof restAccountTokenRequestSchema>;
+export type RestNewAccountToken = z.infer<typeof restNewAccountTokenSchema>;
 export type RestPackToken = z.infer<typeof restPackTokenSchema>;
 export type RestPackTokens = z.infer<typeof restPackTokensSchema>;
 export type RestNewPackToken = z.infer<typeof restNewPackTokenSchema>;

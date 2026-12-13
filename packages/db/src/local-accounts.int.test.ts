@@ -3,16 +3,22 @@ import {
   addAccountGrant,
   changeLocalAccount,
   createLocalAccount,
+  createPackToken,
   createSession,
   type Database,
+  deletePackToken,
   findListedLocalAccount,
   findLocalAccess,
   findLocalCredential,
   findLocalCredentialOf,
+  findPackToken,
+  findPackTokenAuthors,
   findSession,
   findUser,
   type GrantScope,
   listLocalAccounts,
+  listPackTokens,
+  listPackTokensMadeBy,
   listSessions,
   rehashLocalPassword,
   removeAccountGrant,
@@ -502,5 +508,139 @@ describe("grants", () => {
       grants: [],
     });
     expect(await findLocalAccess(database, "0198a1b2-0000-7000-8000-000000000001")).toBeUndefined();
+  });
+});
+
+describe("a grant of the same packs", () => {
+  it("is changed to allow what is asked now, and says what it allowed", async () => {
+    const account = await make("grant-changed@example.test");
+    const input = { userId: account.user.id, createdBy: undefined, now };
+    const made = await addAccountGrant(
+      database,
+      { ...input, owner: "acme", pack: null, may: "read" },
+      LIMIT,
+    );
+    const changed = await addAccountGrant(
+      database,
+      { ...input, owner: "acme", pack: null, may: "publish" },
+      LIMIT,
+    );
+    expect(changed).toMatchObject({ status: "changed", was: "read", grant: { may: "publish" } });
+    if (made.status !== "made" || changed.status !== "changed") {
+      throw new Error("the grant was not changed");
+    }
+    expect(changed.grant.id).toBe(made.grant.id);
+    expect(
+      await addAccountGrant(database, { ...input, owner: "acme", pack: null, may: "publish" }, 1),
+    ).toMatchObject({ status: "exists" });
+    expect((await findLocalAccess(database, account.user.id))?.grants).toEqual([
+      { owner: "acme", pack: null, may: "publish" },
+    ]);
+  });
+});
+
+describe("the tokens an account makes (ADR-0178)", () => {
+  const token = (madeBy: string | null, tokenHash: string) => ({
+    pack: "acme/handbook",
+    may: "read" as const,
+    label: "an agent",
+    tokenHash,
+    madeBy,
+    expiresAt: undefined,
+    now,
+  });
+
+  it("are found with what their maker may do now, in the same answer", async () => {
+    const account = await make("token-maker@example.test", {
+      grants: [{ owner: "acme", pack: null, may: "publish" }],
+    });
+    const made = await createPackToken(database, token(account.user.id, "a".repeat(64)), {
+      all: LIMIT,
+    });
+    expect(made).toMatchObject({ madeBy: account.user.id, pack: "acme/handbook" });
+    expect(await findPackToken(database, "a".repeat(64), now)).toMatchObject({
+      madeBy: account.user.id,
+      maker: {
+        role: "member",
+        disabled: false,
+        grants: [{ owner: "acme", pack: null, may: "publish" }],
+      },
+    });
+
+    await setLocalAccountDisabled(database, account.user.id, {
+      disabled: true,
+      now: later,
+      keepSessions: false,
+    });
+    expect((await findPackToken(database, "a".repeat(64), later))?.maker).toMatchObject({
+      disabled: true,
+    });
+    const listed = await findListedLocalAccount(database, account.user.id);
+    await removeAccountGrant(database, {
+      userId: account.user.id,
+      grantId: listed?.grants[0]?.id ?? "",
+    });
+    expect((await findPackToken(database, "a".repeat(64), later))?.maker?.grants).toEqual([]);
+
+    // The operator's has no maker; neither has one whose maker is no account.
+    await createPackToken(database, token(null, "b".repeat(64)), { all: LIMIT });
+    expect((await findPackToken(database, "b".repeat(64), now))?.maker).toBeUndefined();
+    await createPackToken(database, token("0198a1b2-0000-7000-8000-000000000001", "c".repeat(64)), {
+      all: LIMIT,
+    });
+    const orphan = await findPackToken(database, "c".repeat(64), now);
+    expect(orphan?.madeBy).toBe("0198a1b2-0000-7000-8000-000000000001");
+    expect(orphan?.maker).toBeUndefined();
+  });
+
+  it("are counted for their maker, listed, named and ended by their maker alone", async () => {
+    const account = await make("token-counted@example.test");
+    const other = await make("token-other@example.test");
+    const first = await createPackToken(database, token(account.user.id, "d".repeat(64)), {
+      all: LIMIT,
+      perMaker: 2,
+    });
+    await createPackToken(database, token(account.user.id, "e".repeat(64)), {
+      all: LIMIT,
+      perMaker: 2,
+    });
+    expect(
+      await createPackToken(database, token(account.user.id, "f".repeat(64)), {
+        all: LIMIT,
+        perMaker: 2,
+      }),
+    ).toBe("maker_limit");
+    // Another account's count is its own; the deployment's bound is everyone's.
+    expect(
+      await createPackToken(database, token(other.user.id, "f".repeat(64)), {
+        all: LIMIT,
+        perMaker: 2,
+      }),
+    ).toMatchObject({ madeBy: other.user.id });
+    expect(
+      await createPackToken(database, token(other.user.id, "g".repeat(64)), {
+        all: 1,
+        perMaker: 2,
+      }),
+    ).toBe("limit");
+    if (typeof first === "string") {
+      throw new Error("the token was not made");
+    }
+
+    expect((await listPackTokensMadeBy(database, account.user.id, now)).length).toBe(2);
+    const authors = await findPackTokenAuthors(database, [first.id, first.id]);
+    expect(authors.get(first.id)).toEqual({
+      id: account.user.id,
+      email: "token-counted@example.test",
+      name: null,
+    });
+    const everyone = await listPackTokens(database, now);
+    expect(everyone.find((one) => one.id === first.id)?.author?.email).toBe(
+      "token-counted@example.test",
+    );
+
+    expect(await deletePackToken(database, first.id, other.user.id)).toBe(false);
+    expect(await deletePackToken(database, first.id, account.user.id)).toBe(true);
+    expect(await findPackTokenAuthors(database, [first.id])).toEqual(new Map());
   });
 });

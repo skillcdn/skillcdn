@@ -33,6 +33,12 @@ export const api = {
   /** Makes a token and answers with its secret, which the server shows this once. */
   makeToken: (request: Parameters<typeof client.makeToken>[0]) => client.makeToken(request),
   removeToken: (id: string) => client.removeToken(id),
+  /** The tokens an account of the installation made for its agents, and what it may make them for (ADR-0178). */
+  myPackTokens: (signal: AbortSignal) => client.myPackTokens(signal),
+  /** Makes a token for the account's agents and answers with its secret, which the server shows this once. */
+  makeMyPackToken: (request: Parameters<typeof client.makeMyPackToken>[0]) =>
+    client.makeMyPackToken(request),
+  endMyPackToken: (id: string) => client.endMyPackToken(id),
   // Auto-connect (ADR-0153): each change answers with the grant as it is now.
   myAutoConnect: (signal: AbortSignal) => client.myAutoConnect(signal),
   makeAutoConnect: (address: string) => client.makeAutoConnect({ address }),

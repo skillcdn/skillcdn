@@ -13,9 +13,10 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { Clock, PackName, RestPublisher } from "@skillcdn/core";
+import type { Clock, PackName } from "@skillcdn/core";
 import { listPackedFiles } from "@skillcdn/indexer";
 import * as z from "zod";
+import type { StoredPublisher } from "./publishers.js";
 
 // The server's own corner of the directory of packs (ADR-0173): `PACKS_DIR/.skillcdn/`, a name
 // no owner can have. An upload is unpacked under `staging/`; the tree in place has its manifest
@@ -45,7 +46,7 @@ export interface PackManifest {
   readonly commit: string | null;
   /** Null for a tree that came into the directory by other means. */
   readonly publishedAt: string | null;
-  readonly publishedBy: RestPublisher | null;
+  readonly publishedBy: StoredPublisher | null;
   readonly files: readonly ManifestFile[];
   readonly bytes: number;
 }

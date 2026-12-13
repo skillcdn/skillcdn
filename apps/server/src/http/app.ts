@@ -107,6 +107,7 @@ import {
 import { type PictureFetcher, rasterImageType } from "../social/pictures.js";
 import { UsageReads } from "../stats/usage-reads.js";
 import { SERVER_NAME } from "../version.js";
+import { registerAccountTokens } from "./account-tokens.js";
 import { purgeByAddress, registerAdmin } from "./admin.js";
 import { registerAuth } from "./auth.js";
 import { answeredUnder, corsOf } from "./browser-guard.js";
@@ -115,6 +116,7 @@ import type { ClientAddressResolver } from "./client-address.js";
 import { isCrawler } from "./crawlers.js";
 import { limitedResponse } from "./limited.js";
 import { registerLocalAuth } from "./local-auth.js";
+import { registerLocalConnect } from "./local-connect.js";
 import { registerManage } from "./manage.js";
 import { createPackListing, type PacksQuery } from "./pack-listing.js";
 import { registerPacks } from "./packs.js";
@@ -170,6 +172,8 @@ export interface AppAccounts {
   readonly accounts: LocalAccounts;
   /** What an administrator asks of the index: that a pack of the directory be read now (ADR-0172). */
   readonly embeddings: EmbeddingReads;
+  /** Commands connecting with a code an account approves, which end in a pack token (ADR-0179). */
+  readonly connections: Connections;
 }
 
 export interface AppDependencies {
@@ -1081,6 +1085,20 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       audit: dependencies.audit,
       logger,
     });
+    // What an account hands its agents (ADR-0178, ADR-0179): tokens within its grants, made on
+    // its pages or by a command it approves, where the deployment checks pack tokens at all.
+    const accountTokens = dependencies.packTokens ?? dependencies.publishing?.tokens;
+    if (accountTokens !== undefined) {
+      const shared = {
+        ...dependencies.accounts,
+        tokens: accountTokens,
+        publishing: dependencies.publishing !== undefined,
+        audit: dependencies.audit,
+        logger,
+      };
+      registerAccountTokens(app, shared);
+      registerLocalConnect(app, { ...shared, rateLimits });
+    }
     // What an administrator does (ADR-0172): a part of the admin API, by a session and on this
     // listener, whether or not the operator has a token and wherever the admin API answers.
     registerManage(app, {
@@ -2009,15 +2027,21 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
         app.on(["GET", "HEAD"], path, async (c) => bundle.view(await pageRequestOf(c)));
       }
     } else if (dependencies.accounts !== undefined) {
-      // An account of the installation has its own pages too. No client asks it for anything,
-      // and no command connects with a code: those pages are nothing here (ADR-0171). Its
-      // administrators have the pages that manage it, which the browser shows to them alone
-      // (ADR-0175); without accounts they are not registered, and are nothing.
+      // An account of the installation has its own pages too. No client asks it for anything
+      // (ADR-0171); a command connects with a code where the server makes tokens for the packs
+      // of its directory (ADR-0179). Its administrators have the pages that manage it, which the
+      // browser shows to them alone (ADR-0175); without accounts they are not registered, and
+      // are nothing.
+      const connecting =
+        (dependencies.packTokens ?? dependencies.publishing?.tokens) !== undefined
+          ? [CONNECT_PAGE_PATH, `${CONNECT_PAGE_PATH}/*`]
+          : [];
       for (const path of [
         ACCOUNT_PAGE_PATH,
         `${ACCOUNT_PAGE_PATH}/*`,
         MANAGE_PAGE_PATH,
         `${MANAGE_PAGE_PATH}/*`,
+        ...connecting,
       ]) {
         app.on(["GET", "HEAD"], path, async (c) => bundle.view(await pageRequestOf(c)));
       }

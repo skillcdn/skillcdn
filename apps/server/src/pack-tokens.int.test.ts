@@ -302,6 +302,7 @@ describe("a deployment that reads the packs of its directory with a token only",
       database: testDatabase.database,
       clock: { now: () => new Date() },
       logger: pino({ level: "silent" }),
+      accounts: false,
     });
     const charts = { owner: "harbour", repo: "charts" };
     expect(await tokens.granted(reading.token, charts, "read")).toMatchObject({ may: "read" });

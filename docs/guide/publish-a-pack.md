@@ -6,7 +6,7 @@ An installation without a git host, on one machine or in a closed network, serve
 
 - **The origin of the installation**, as you reach it: `https://skills.example.com` on this page.
 - **The address of the pack**, `local/<owner>/<name>`: two names of letters, digits, `.`, `_` and `-`. The operator says which you may publish at.
-- **A token made to publish there**, which the operator, or an administrator on the installation's pages where it keeps accounts, gives you once. It begins `scdn_pub_` and reaches one pack, every pack of one owner, or the whole directory. Keep it as you keep a password: in the environment your agent runs in, or in the command's own store. Never in a pack, a script or an argument.
+- **A token made to publish there.** Where the installation keeps accounts of its own and you were granted publishing at the address, the command gets one with your account, below. Otherwise the operator, or an administrator on the installation's pages, gives you one, once. It begins `scdn_pub_` and reaches one pack, every pack of one owner, or the whole directory. Keep it as you keep a password: in the environment your agent runs in, or in the command's own store. Never in a pack, a script or an argument.
 - **The `skillcdn` command**: `npm install -g @skillcdn/cli`, or `npx @skillcdn/cli@latest` in place of `skillcdn` in the lines below. A machine without the command publishes with [one line of `tar` and `curl`](#in-one-line-without-the-command).
 
 ## Make the pack, and check it
@@ -19,9 +19,21 @@ skillcdn check ./handbook
 
 It prints what an agent would get, a diagnostic for everything that would not be served as you meant it, why each file it does not serve is not, and a note for a document an agent will find badly, one without a heading or a title. A pack with a diagnostic is not published, by the command or by the installation, and neither is a directory that holds no pack, no `SKILLCDN.md` at its root, no skill and no document: `check` fails on both, so mend what it names first. A note fails nothing.
 
+## Connect with your account
+
+Where you sign in to the installation with an email and a password, and an administrator granted you publishing at the address, the command connects with a code you approve, and no token passes through your hands ([ADR-0179](../adr/0179-a-command-connects-to-packs-of-the-directory-with-a-code-an-account-approves.md)):
+
+```sh
+skillcdn login --url https://skills.example.com local/acme/handbook --publish
+```
+
+It prints the address of a page and a code. Open the page, sign in, check that it shows the same code, and approve: the page names the packs and says that the command will publish there. The command keeps the token, named after it and your machine, for 90 days, and `publish`, `pull` and `versions` take it from then on, with `--url` or `SKILLCDN_URL`. `local/acme` asks for every pack of that owner. Where your grants do not cover what the command asks for, the page says so and offers nothing to approve: an administrator decides what you are granted.
+
+The token is your account's: your account page lists it under "Tokens for agents", where you end it, and it stops when your grant does. The same section makes a token by hand, for an agent that runs where the command cannot open a page, within what you are granted.
+
 ## Publish it
 
-Say where and with what, once, in the environment:
+Say where and with what, once, in the environment, or [connect with your account](#connect-with-your-account) and leave the token out:
 
 ```sh
 export SKILLCDN_URL=https://skills.example.com
@@ -49,7 +61,7 @@ Two other ways to hand the token over, where the environment is not the place:
 | `Not published:` with diagnostics | Mend what `skillcdn check` names in the directory. Nothing was sent. |
 | `Not published:` *holds no pack* | The directory has no `SKILLCDN.md` at its root, no skill and no document: `skillcdn check` says why each file is not served, and `skillcdn help pack` what a pack is made of. Nothing was sent. |
 | `publish.archive_refused`, `publish.check_failed` or `publish.no_pack` | The installation refused what arrived, entry by entry: a file over its sizes, a link, a name not every file system holds. Nothing changed there. |
-| `auth.invalid_token` | The token does not reach this address, only reads, or has ended; or it is the installation's admin token, which publishes nothing. Ask the operator; the answer is the same whether or not a pack is there. |
+| `auth.invalid_token` | The token does not reach this address, only reads, or has ended; or its account may no longer publish there; or it is the installation's admin token, which publishes nothing. Ask the operator or an administrator; the answer is the same whether or not a pack is there. |
 | `takes no published packs` | Publishing is not turned on at that origin, or the installation runs a version without it. Ask the operator. |
 | `publish.in_progress` | Someone else is publishing this pack right now. Run it again. |
 | `request.limited`, *Too many requests. Try again in N seconds.* | The installation takes only so many requests to publish, read back and pull from one address in a time, whatever token they carry. Wait as long as it says; where several agents publish from one address, ask the operator to raise the count. |
@@ -61,7 +73,7 @@ skillcdn skills local/acme/handbook
 skillcdn find local/acme/handbook when the east quay closes
 ```
 
-An agent connects to it as to any pack: `https://skills.example.com/local/acme/handbook` is its MCP server ([using a pack](use-skills.md)). Where the installation serves its packs with a token only, the token that publishes also reads; an agent that only reads gets a token of its own from the operator.
+An agent connects to it as to any pack: `https://skills.example.com/local/acme/handbook` is its MCP server ([using a pack](use-skills.md)). Where the installation serves its packs with a token only, the token that publishes also reads; an agent that only reads gets a token of its own from the operator, or from your account page, or with `skillcdn login --url https://skills.example.com local/acme/handbook` without `--publish`.
 
 ## Change it later
 
@@ -98,7 +110,16 @@ The answer is JSON: `outcome`, the `commit`, and `changes`, what changed for age
     --url http://127.0.0.1:11187
   ```
 
-  The token is printed once. `local/acme` reaches every pack of that owner, those not there yet included, and `local` the whole directory. `skillcdn admin tokens` lists them without the tokens themselves, and `skillcdn admin tokens end <id>` ends one at once.
+  The token is printed once. `local/acme` reaches every pack of that owner, those not there yet included, and `local` the whole directory. `skillcdn admin tokens` lists them without the tokens themselves, each with the account that made it, and `skillcdn admin tokens end <id>` ends one at once.
+- **Or grant an author's account publishing**, where the installation keeps accounts of its own, and let them connect with a code ([ADR-0178](../adr/0178-an-account-makes-tokens-for-its-agents-within-its-grants-and-a-token-is-never-more-than-its-maker-is-now.md)):
+
+  ```sh
+  curl -X POST -H "Authorization: Bearer $SKILLCDN_ADMIN_TOKEN" -H 'content-type: application/json' \
+    -d '{"address":"/local/acme/handbook","may":"publish"}' \
+    http://127.0.0.1:11187/admin/v1/accounts/<id>/grants
+  ```
+
+  Every token the account makes, or a command is handed for it, is never more than the account is now: take the grant away, or give it again with `"may":"read"`, and those tokens stop publishing at the next request. An administrator does the same signed in, at `/api/v1/manage`.
 - **Every `skillcdn admin` line takes the address of the admin API as `--url`**, as that one does, for everything it does. With the compose bundle that is `http://127.0.0.1:11187`, asked from a shell on the host: the bundle gives the admin API a port of its own (`ADMIN_PORT`) and publishes it to the host alone, where `SKILLCDN_ADMIN_PORT` moves it. An installation without `ADMIN_PORT` answers it at the server's own address. The admin token is taken there and nowhere else: it publishes nothing, so to publish a pack yourself, make a token that may, `local` for one that publishes anywhere, and publish with it as an author does.
 - **Read the record.** `skillcdn admin publications` lists who published what, from where, and which rule files, skills and scripts it changed, newest first, and for one pack when you name its address; `skillcdn admin packs` lists the packs of the directory with their commits and versions.
 - **Go back.** `skillcdn admin versions local/acme/handbook` lists the tree in place and the ones kept from before; `skillcdn admin restore local/acme/handbook <version>` puts one of them back in place; `skillcdn admin withdraw local/acme/handbook` takes the pack out, so that its address is nothing from then on. Putting back and withdrawing are yours, through the admin API, and an administrator's where the installation keeps accounts, on its pages ([people of the installation](../../deploy/README.md#people-of-the-installation)): a token that publishes does neither, and each is written to the installation's audit record ([the admin API](../../deploy/README.md#the-audit-record)).

@@ -75,6 +75,7 @@ import {
   type CredentialStore,
   createMemoryStore,
   EMPTY_CREDENTIALS,
+  localReachIn,
   loginAt,
   originOf,
   repositoryOf,
@@ -347,7 +348,7 @@ const TABLE = {
     group: "connect",
     takes: "--url <origin> [<address>]",
     summary: "Connect with a code a person approves.",
-    options: ["url", "agent", "token-stdin"],
+    options: ["url", "agent", "token-stdin", "publish"],
   },
   logout: {
     group: "connect",
@@ -644,33 +645,33 @@ when the variables cannot be read or name no server.
 
 ${MEANING_NOTE}
 `,
-  login: `usage: skillcdn login --url <origin> [<address>] [--agent <name>]
+  login: `usage: skillcdn login --url <origin> [<address>] [--agent <name>] [--publish]
        skillcdn login --url <origin> [<address>] --token-stdin
 
-Connects this command to a deployment for one repository, the address given or the pack this
-directory is bound to, with a code a person approves: the command prints the deployment's page
-for the code and the code; a person opens the page signed in, checks that it shows the same
-code, names the token and says how long it is good for, and approves; the command then receives
-a repository token of its own and keeps it, never showing it. An agent running the command
+Connects this command to a deployment with a code a person approves, for a repository or for
+packs of the deployment's own directory (local/<owner>/<name>, local/<owner> for an owner's,
+local for all): the address given, else the pack this directory is bound to. The command
+prints a page and a code; a person opens the page signed in, checks the code and approves;
+the command then keeps the token it receives, never showing it. An agent running the command
 relays the page and the code to its person and waits. The code is good for fifteen minutes.
 --agent says what the command calls itself on that page; left out, the agent it runs under
 where its environment says so (Claude Code, Codex, Gemini CLI), else An agent, and the
-machine's name.
+machine's name. --publish asks for a token that publishes to the directory too, which a
+person approves where a grant lets them publish.
 
 --token-stdin keeps a token made by hand instead, read from standard input and never from an
-argument: a repository token from an account page, for the repository given, or an access token
-an app received, for every repository there when none is given. At a terminal the token is
-asked for and not echoed; a job pipes it in. For one run, SKILLCDN_URL and SKILLCDN_TOKEN
-together do the same.
+argument: one from an account page, for the address given, or an access token an app
+received, for every repository there when none is given. At a terminal it is asked for and
+not echoed. For one run, SKILLCDN_URL and SKILLCDN_TOKEN together do the same.
 
 A token is kept in the person's configuration directory, readable by them alone where the
-system can say so, one per deployment and repository; a second login for the same replaces the
+system can say so, one per deployment and address; a second login for the same replaces the
 first. It goes to the deployment it was kept for and nowhere else.
 
 An origin is https://<host>[:<port>]; or http://<host>[:<port>] for a deployment on this
-machine or a private network, by an address of one or a name that resolves to one, or for a
-host the environment lists in SKILLCDN_PLAIN_HTTP (names and addresses between commas). Plain
-HTTP is spoken to no other, and no token is kept for one.
+machine or a private network, by an address of one or a name that resolves to one, or a host
+SKILLCDN_PLAIN_HTTP lists (between commas). Plain HTTP is spoken to no other, and no token
+is kept for one.
 `,
   logout: `usage: skillcdn logout --url <origin> [<address>]
 
@@ -740,10 +741,11 @@ before stay kept (skillcdn versions <address>), and the operator or an administr
 put one back.
 
 The deployment is --url, else SKILLCDN_URL, else the one this directory is bound to, else
-${DEFAULT_ORIGIN}. The token is one its operator made to publish at the address:
-SKILLCDN_TOKEN beside SKILLCDN_URL, or the one kept by
-skillcdn login --url <origin> --token-stdin, or, with --token-stdin and --url here, read
-from standard input. It is never an argument. --json prints the REST API's answer.
+${DEFAULT_ORIGIN}. The token is one that may publish at the address: SKILLCDN_TOKEN beside
+SKILLCDN_URL; or the one skillcdn login --url <origin> <address> --publish keeps once a
+person a grant lets publish there approves it; or one kept by login --token-stdin; or, with
+--token-stdin and --url here, one read from standard input. It is never an argument.
+--json prints the REST API's answer.
 
 Exit codes: 0 published, or unchanged; 1 the directory has diagnostics or holds no pack, or
 the deployment refuses it; 2 the directory or the deployment cannot be read, or --wait ran
@@ -920,6 +922,7 @@ const OPTIONS = {
   "allow-host": { type: "string", multiple: true },
   "token-stdin": { type: "boolean" },
   agent: { type: "string" },
+  publish: { type: "boolean" },
   heading: { type: "string" },
   format: { type: "string" },
   out: { type: "string" },
@@ -1303,6 +1306,7 @@ async function deploymentOf(
   specUrl: string | undefined,
   boundUrl: string | undefined,
   address: Address,
+  purpose: "read" | "publish" = "read",
 ): Promise<{ readonly url: string; readonly token: string | undefined }> {
   const envUrl = io.environment.SKILLCDN_URL;
   const envToken = io.environment.SKILLCDN_TOKEN;
@@ -1322,11 +1326,8 @@ async function deploymentOf(
     return { url, token: envToken.trim() };
   }
   const credentials = (await io.store?.load()) ?? EMPTY_CREDENTIALS;
-  return {
-    url,
-    token: loginAt(credentials, url, isGitHostAddress(address) ? repositoryOf(address) : undefined)
-      ?.token,
-  };
+  // The repository read, or the pack of the directory, whose own login goes before a wider one.
+  return { url, token: loginAt(credentials, url, repositoryOf(address), purpose)?.token };
 }
 
 /**
@@ -1717,15 +1718,21 @@ async function readCommand(
 const MAX_CLAIMS = 240;
 
 /**
- * The repository a `login` is about: the address given, else the pack this directory is bound
- * to at a deployment; nothing for a directory bound to a pack on this machine, or to none.
+ * The repository a `login` is about, or the packs of a deployment's own directory (ADR-0179):
+ * the address given, else the pack this directory is bound to at a deployment; nothing for a
+ * directory bound to a pack on this machine, or to none.
  */
 async function repositoryFor(given: string | undefined, io: CliIo): Promise<string | undefined> {
   if (given !== undefined) {
-    const address = parseAddress(given.startsWith("/") ? given : `/${given}`);
+    const written = given.startsWith("/") ? given : `/${given}`;
+    const reach = localReachIn(written);
+    if (reach !== undefined) {
+      return reach;
+    }
+    const address = parseAddress(written);
     if (!address.ok || !isGitHostAddress(address.value)) {
       throw new Misuse(
-        `Not the address of a repository at a deployment: ${given}. Say gh/<owner>/<repo>.`,
+        `Not the address of a repository or of packs at a deployment: ${given}. Say gh/<owner>/<repo>, or local/<owner>/<name>, local/<owner> or local.`,
       );
     }
     return repositoryOf(address.value);
@@ -1735,7 +1742,7 @@ async function repositoryFor(given: string | undefined, io: CliIo): Promise<stri
     return undefined;
   }
   const address = parseAddress(bound.pack);
-  return address.ok && isGitHostAddress(address.value) ? repositoryOf(address.value) : undefined;
+  return address.ok ? repositoryOf(address.value) : undefined;
 }
 
 /** What the deployment refused, in the words the command says such things in. */
@@ -1760,15 +1767,32 @@ async function loginCommand(args: readonly string[], io: CliIo): Promise<number>
   if (more.length > 0) {
     throw new Misuse("login takes one repository at most.");
   }
+  const publish = parsed.values.publish === true;
+  if (publish && parsed.values["token-stdin"] === true) {
+    throw new Misuse(
+      "--publish asks a person for a token that publishes; a token made by hand is kept as it is, with --token-stdin alone.",
+    );
+  }
   // A token is kept only for a deployment a read would send it to (ADR-0176).
   await beforeSending(io.fetch, url);
   const repository = await repositoryFor(given, io);
+  if (publish && (repository === undefined || localReachIn(repository) === undefined)) {
+    throw new Misuse(
+      "--publish is for the packs of a deployment's own directory: say local/<owner>/<name>, local/<owner> or local. A repository of a git host is changed by a push.",
+    );
+  }
   const store = io.store ?? createMemoryStore();
   const now = (): Date => io.now?.() ?? new Date();
   const keep = async (token: string): Promise<string> => {
     const credentials = (await store.load()) ?? EMPTY_CREDENTIALS;
     return store.save(
-      withLogin(credentials, { url, repository, token, since: now().toISOString() }),
+      withLogin(credentials, {
+        url,
+        repository,
+        ...(publish ? { may: "publish" as const } : {}),
+        token,
+        since: now().toISOString(),
+      }),
     );
   };
 
@@ -1789,7 +1813,7 @@ async function loginCommand(args: readonly string[], io: CliIo): Promise<number>
 
   if (repository === undefined) {
     throw new Misuse(
-      "Say which repository to connect to: skillcdn login --url <origin> gh/<owner>/<repo>, or bind this directory to one with skillcdn use first. A token made by hand is read with --token-stdin.",
+      "Say which repository or packs to connect to: skillcdn login --url <origin> gh/<owner>/<repo>, or local/<owner>/<name>, or bind this directory to a pack with skillcdn use first. A token made by hand is read with --token-stdin.",
     );
   }
   const client = createClient({
@@ -1802,6 +1826,7 @@ async function loginCommand(args: readonly string[], io: CliIo): Promise<number>
     started = await client.connect({
       address: repository,
       agent: parsed.values.agent ?? io.agentName ?? "An agent",
+      ...(publish ? { may: "publish" as const } : {}),
     });
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) {
@@ -1847,7 +1872,7 @@ async function loginCommand(args: readonly string[], io: CliIo): Promise<number>
     }
     const path = await keep(claimed.token);
     io.stdout(
-      `Connected: a token for ${repository} at ${url} is kept in ${path}, listed on the account page as ${JSON.stringify(claimed.item.label)} ${claimed.item.expiresAt === null ? "with no end" : `until ${claimed.item.expiresAt.slice(0, 10)}`}. Reads of ${repository} there present it; the person ends it on their account page.\n`,
+      `Connected: a token for ${repository} at ${url} is kept in ${path}, listed on the account page as ${JSON.stringify(claimed.item.label)} ${claimed.item.expiresAt === null ? "with no end" : `until ${claimed.item.expiresAt.slice(0, 10)}`}. ${publish ? "Publishing and reads" : "Reads"} of ${repository} there present it; the person ends it on their account page.\n`,
     );
     return 0;
   }
@@ -1899,7 +1924,7 @@ async function loginsCommand(args: readonly string[], io: CliIo): Promise<number
   }
   for (const login of credentials.logins) {
     io.stdout(
-      `${login.url}  ${login.repository ?? "every repository"}${login.since === undefined ? "" : `  since ${login.since}`}\n`,
+      `${login.url}  ${login.repository ?? "every repository"}${login.may === "publish" ? "  to publish" : ""}${login.since === undefined ? "" : `  since ${login.since}`}\n`,
     );
   }
   return 0;
@@ -1998,8 +2023,7 @@ async function statusCommand(args: readonly string[], io: CliIo): Promise<number
     const envUrl = io.environment.SKILLCDN_URL;
     const url = originOf(envUrl ?? bound.url ?? DEFAULT_ORIGIN) ?? DEFAULT_ORIGIN;
     const address = parseAddress(bound.pack);
-    const repository =
-      address.ok && isGitHostAddress(address.value) ? repositoryOf(address.value) : undefined;
+    const repository = address.ok ? repositoryOf(address.value) : undefined;
     const fromEnvironment =
       envUrl !== undefined &&
       originOf(envUrl) === url &&
@@ -2119,13 +2143,28 @@ async function publisherAt(
     token = await tokenFromStdin(io);
   } else {
     const bound = await io.directory?.load();
-    ({ url, token } = await deploymentOf(io, values.url, undefined, bound?.url, address));
+    ({ url, token } = await deploymentOf(
+      io,
+      values.url,
+      undefined,
+      bound?.url,
+      address,
+      "publish",
+    ));
   }
   if (token === undefined) {
+    const connecting = shellLine([
+      "skillcdn",
+      "login",
+      "--url",
+      url,
+      repositoryOf(address).slice(1),
+      "--publish",
+    ]);
     throw new PackError(
       401,
       "auth.required",
-      `No token is kept for ${url}. Publishing takes a token its operator made to publish at the address: keep it with ${shellLine(["skillcdn", "login", "--url", url, "--token-stdin"]) ?? "skillcdn login --token-stdin"}, or set SKILLCDN_URL and SKILLCDN_TOKEN.`,
+      `No token is kept for ${url}. Publishing takes a token that may publish at the address: ${connecting ?? lineWithout("skillcdn login --publish --url", "this deployment's origin and the address")} connects with a code a person approves where a grant lets them publish; or keep one made by hand with ${shellLine(["skillcdn", "login", "--url", url, "--token-stdin"]) ?? "skillcdn login --token-stdin"}, or set SKILLCDN_URL and SKILLCDN_TOKEN.`,
     );
   }
   return {

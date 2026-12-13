@@ -10,6 +10,7 @@ import {
 import {
   type AuditEventRecord,
   type KeptRepository,
+  type ListedPackToken,
   OPERATOR_LIST_KINDS,
   type OperatorListKind,
   type PackTokenRecord,
@@ -552,13 +553,15 @@ export function registerAdminOperations(
       expiresInDays: z.number().int().min(1).max(PACK_TOKEN_MAX_DAYS).nullable().optional(),
       may: z.enum(["read", "publish"]).optional(),
     });
-    const shown = (record: PackTokenRecord) => ({
+    const shown = (record: PackTokenRecord, author: ListedPackToken["author"]) => ({
       id: record.id,
       // What the token reaches: one pack, the packs of one owner, or the host alone for every
       // pack of the directory.
       address: record.pack === null ? `/${LOCAL_HOST_KEY}` : `/${LOCAL_HOST_KEY}/${record.pack}`,
       may: record.may,
       madeBy: record.madeBy,
+      // Who made it, as people know an account (ADR-0178): null for the operator's.
+      maker: author === null ? null : { email: author.email, name: author.name },
       label: record.label,
       createdAt: record.createdAt.toISOString(),
       expiresAt: record.expiresAt?.toISOString() ?? null,
@@ -566,7 +569,7 @@ export function registerAdminOperations(
     });
 
     app.get(`${prefix}/pack-tokens`, async (c) =>
-      c.json({ items: (await packTokens.list()).map(shown) }),
+      c.json({ items: (await packTokens.list()).map((token) => shown(token, token.author)) }),
     );
 
     app.post(`${prefix}/pack-tokens`, records("pack_token.made"), async (c) => {
@@ -611,10 +614,11 @@ export function registerAdminOperations(
         may: parsed.data.may ?? "read",
         label: parsed.data.label,
         expiresInDays: parsed.data.expiresInDays ?? null,
-        // An administrator's token is theirs (ADR-0172); the operator's is nobody's.
+        // An administrator's token is theirs, and holds only while they still may (ADR-0178);
+        // the operator's is nobody's.
         madeBy: actor?.kind === "account" ? actor.id : null,
       });
-      if (made === undefined) {
+      if (typeof made === "string") {
         return c.json(
           errorBody("token.limit", "The deployment holds as many tokens as it may. Remove one."),
           409,
@@ -634,7 +638,21 @@ export function registerAdminOperations(
         },
         "pack token made",
       );
-      return c.json({ token: made.token, item: shown(made.record) }, 201);
+      // An administrator's token names the administrator, as the list does.
+      const author =
+        actor?.kind === "account" ? await dependencies.accounts?.find(actor.id) : undefined;
+      return c.json(
+        {
+          token: made.token,
+          item: shown(
+            made.record,
+            author === undefined
+              ? null
+              : { id: author.user.id, email: author.email, name: author.user.name ?? null },
+          ),
+        },
+        201,
+      );
     });
 
     app.delete(`${prefix}/pack-tokens/:id`, records("pack_token.ended", idOf), async (c) => {

@@ -359,6 +359,7 @@ describe("a command connecting with a code", () => {
         code: "ABCD-EFGH",
         agent: "Claude Code on a laptop",
         address: "/gh/acme/skills",
+        may: "read",
         createdAt: "2026-10-18T00:00:00.000Z",
         expiresAt: "2026-10-18T00:15:00.000Z",
         from: { address: "203.0.113.7", country: "KR", region: null, city: "Seoul" },
@@ -541,6 +542,53 @@ describe("an account of the installation", () => {
     await expect(
       client.setPassword({ current: "a guess", password: "one of her own making" }),
     ).rejects.toMatchObject({ status: 401, code: "sign_in.refused" });
+  });
+
+  it("lists, makes and ends the tokens of its agents at the routes of the API", async () => {
+    const item = {
+      id: "77777777-7777-4777-8777-777777777777",
+      address: "/local/harbour/handbook",
+      may: "publish",
+      label: "the harbour's agent",
+      createdAt: "2026-12-13T00:00:00.000Z",
+      expiresAt: "2027-03-13T00:00:00.000Z",
+      lastUsedAt: null,
+    };
+    const { fetch, calls } = fakeFetch((_url, init) =>
+      init.method === "GET"
+        ? json({
+            items: [item],
+            limit: 50,
+            grants: [{ address: "/local/harbour", may: "publish" }],
+            publishing: true,
+          })
+        : init.method === "POST"
+          ? json({ token: `scdn_pub_${"p".repeat(32)}`, item }, 201)
+          : new Response(null, { status: 204 }),
+    );
+    const client = createClient({ baseUrl: base, fetch });
+    expect((await client.myPackTokens()).grants).toEqual([
+      { address: "/local/harbour", may: "publish" },
+    ]);
+    const made = await client.makeMyPackToken({
+      address: "/local/harbour/handbook",
+      may: "publish",
+      label: "the harbour's agent",
+      expiresInDays: 90,
+    });
+    expect(made.item).toEqual(item);
+    await client.endMyPackToken(item.id);
+    expect(calls.map((call) => [call.init.method, call.url.slice(base.length)])).toEqual([
+      ["GET", "/api/v1/me/pack-tokens"],
+      ["POST", "/api/v1/me/pack-tokens"],
+      ["DELETE", `/api/v1/me/pack-tokens/${item.id}`],
+    ]);
+    expect(JSON.parse(String(calls[1]?.init.body))).toEqual({
+      address: "/local/harbour/handbook",
+      may: "publish",
+      label: "the harbour's agent",
+      expiresInDays: 90,
+    });
   });
 });
 
@@ -869,6 +917,7 @@ describe("publishing to the deployment's directory (ADR-0173)", () => {
       address: "/local/acme/handbook",
       may: "publish",
       madeBy: null,
+      maker: null,
       label: "the author's agent",
       createdAt: "2026-05-01T10:00:00.000Z",
       expiresAt: null,

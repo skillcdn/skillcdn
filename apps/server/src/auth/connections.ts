@@ -17,13 +17,13 @@ import {
   findConnectRequestByCode,
   findConnectRequestBySecret,
   findUser,
+  type PackTokenMay,
   type RepoRecord,
   type RepoTokenRecord,
   takeApprovedConnectRequest,
   type UserRecord,
 } from "@skillcdn/db";
 import type { Logger } from "../logger.js";
-import { repositoryKey } from "../mounts/mount-service.js";
 import type { RepoTokens } from "./repo-tokens.js";
 import { hashToken, newToken } from "./secrets.js";
 
@@ -32,7 +32,9 @@ import { hashToken, newToken } from "./secrets.js";
 // the deployment's own pages, signed in; the command claims with its secret, and the repository
 // token is made then, as the person, and handed over once. The database holds the hash of the
 // secret and never a token. A request keeps where it came from, for the person who approves to
-// tell their own command from another's (ADR-0167).
+// tell their own command from another's (ADR-0167). Where the installation keeps accounts of its
+// own, a command asks the same for the packs of the deployment's directory, to read or to
+// publish, and the token made then is a pack token of the account that approved (ADR-0179).
 
 /** How long a person has to approve. */
 export const CONNECT_REQUEST_TTL_MS = 15 * 60_000;
@@ -115,6 +117,29 @@ export interface ConnectOrigin {
   readonly userAgent?: string | undefined;
 }
 
+/**
+ * Whether two addresses are the same one, as the server saw each: `null` when either is not
+ * known. Addresses are compared as written, without their case: two machines behind one router
+ * are the same address, and one machine at two addresses is not.
+ */
+export function sameAddress(one: string | undefined, other: string | undefined): boolean | null {
+  return one === undefined || other === undefined
+    ? null
+    : one.toLowerCase() === other.toLowerCase();
+}
+
+/**
+ * What a token made for a command is listed as, from what the command called itself and where
+ * it runs: one line, its runs of spaces made one, cut to `max` characters as people count them.
+ * Nothing in it is the deployment's word; the person reads it as the command's.
+ */
+export function connectLabelOf(agent: string, max: number): string {
+  const characters = Array.from(agent.replace(/\s+/gu, " ").trim());
+  return characters.length <= max
+    ? characters.join("")
+    : characters.slice(0, max).join("").trimEnd();
+}
+
 /** What the command is answered when it begins. */
 export interface ConnectionStart {
   readonly code: string;
@@ -139,7 +164,11 @@ export interface ConnectionsOptions {
   readonly database: Database;
   readonly clock: Clock;
   readonly logger: Logger;
-  readonly tokens: RepoTokens;
+  /**
+   * The repository tokens an approved request ends in, where people sign in at a git host;
+   * left out where the token is a pack token, which the routes make themselves.
+   */
+  readonly tokens?: RepoTokens | undefined;
   /** The origin people use: where the page of a code is. */
   readonly origin: string;
 }
@@ -152,11 +181,13 @@ export class Connections {
   }
 
   /**
-   * Begins a connection for a command that says which repository it wants and what it calls
-   * itself; `origin` is where its request came from.
+   * Begins a connection for a command that says what it wants and what it calls itself: a
+   * repository, as `repositoryKey` writes it, or the packs of the directory, as a grant's
+   * address writes them, and whether to read or to publish; `origin` is where its request came
+   * from.
    */
   async begin(
-    address: Address,
+    asked: { readonly address: string; readonly may: PackTokenMay },
     agent: string,
     origin: ConnectOrigin = {},
   ): Promise<ConnectionStart> {
@@ -174,7 +205,8 @@ export class Connections {
           {
             code,
             secretHash: hashToken(secret),
-            address: repositoryKey(address),
+            address: asked.address,
+            may: asked.may,
             agent,
             from: origin.from,
             userAgent: userAgent === "" ? undefined : userAgent,
@@ -270,7 +302,11 @@ export class Connections {
     if (approval === undefined) {
       throw new Error("an approved request has an approval");
     }
-    const made = await this.#options.tokens.create(user, repo, address, {
+    const { tokens } = this.#options;
+    if (tokens === undefined) {
+      throw new Error("a repository token is made where people sign in at a git host");
+    }
+    const made = await tokens.create(user, repo, address, {
       label: approval.label,
       expiresInDays: approval.expiresInDays,
     });

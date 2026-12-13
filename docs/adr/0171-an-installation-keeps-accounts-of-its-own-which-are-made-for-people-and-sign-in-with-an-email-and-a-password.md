@@ -1,6 +1,6 @@
 # ADR-0171: An installation keeps accounts of its own, which are made for people and sign in with an email and a password
 
-- Status: Accepted
+- Status: Accepted; point 15 is amended by ADR-0178, under which an account makes tokens for its agents, and by ADR-0179, under which a command connects to packs of the directory with a code an account approves
 - Date: 2026-12-13
 - Builds on [ADR-0168](0168-a-deployment-may-have-no-git-host-and-its-front-page-is-its-landing-or-its-browse-page.md) (a deployment without a git host), [ADR-0166](0166-a-person-sees-their-sessions-and-past-sign-ins-and-a-session-has-no-absolute-lifetime.md) (sessions), [ADR-0165](0165-the-server-limits-what-one-client-may-make-it-work-for-in-each-process-as-a-floor-under-whatever-is-in-front.md) (the bucket `sign-in`), [ADR-0169](0169-the-admin-api-answers-on-a-port-of-its-own-and-the-bundle-publishes-the-server-to-the-network-and-that-port-to-the-host-alone.md) (the operator's operations) and [ADR-0170](0170-what-is-done-through-the-admin-api-and-who-is-refused-at-it-is-kept-in-a-record-no-route-changes.md) (the audit record); amends point 2 of ADR-0168 (`AUTH_SECRET` is taken where the installation keeps accounts).
 

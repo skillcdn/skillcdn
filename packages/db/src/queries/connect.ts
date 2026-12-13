@@ -1,6 +1,7 @@
 import { and, count, eq, gt, isNotNull, isNull, lte } from "drizzle-orm";
 import { type Database, drizzleOf } from "../client.js";
 import { connectRequests } from "../schema.js";
+import type { PackTokenMay } from "./pack-tokens.js";
 import type { ClientPlace } from "./users.js";
 
 // A command connecting with a code a person approves (docs/specs/permissions.md, ADR-0059).
@@ -20,8 +21,13 @@ export interface ConnectApproval {
 export interface ConnectRequestRecord {
   readonly id: string;
   readonly code: string;
-  /** The repository the command asks to read: canonical, without a ref or a path. */
+  /**
+   * What the command asks for: a repository, canonical, without a ref or a path; or the packs
+   * of the deployment's directory, `/local`, `/local/<owner>` or `/local/<owner>/<name>`.
+   */
   readonly address: string;
+  /** What the token is to do there: read, or publish, which only a pack of the directory takes. */
+  readonly may: PackTokenMay;
   /** What the command calls itself. */
   readonly agent: string;
   /** Where the request came from: the client address, and the place a trusted proxy named. */
@@ -39,6 +45,8 @@ export interface ConnectRequestInput {
   /** The hash of the secret; the secret itself never reaches this package. */
   readonly secretHash: string;
   readonly address: string;
+  /** Read unless said. */
+  readonly may?: PackTokenMay | undefined;
   readonly agent: string;
   readonly from?: ClientPlace | undefined;
   readonly userAgent?: string | undefined;
@@ -50,6 +58,7 @@ const recordColumns = {
   id: connectRequests.id,
   code: connectRequests.code,
   address: connectRequests.address,
+  may: connectRequests.may,
   agent: connectRequests.agent,
   fromAddress: connectRequests.fromAddress,
   fromCountry: connectRequests.fromCountry,
@@ -68,6 +77,7 @@ type RecordRow = {
   readonly id: string;
   readonly code: string;
   readonly address: string;
+  readonly may: PackTokenMay;
   readonly agent: string;
   readonly fromAddress: string | null;
   readonly fromCountry: string | null;
@@ -86,6 +96,7 @@ const toRecord = (row: RecordRow): ConnectRequestRecord => ({
   id: row.id,
   code: row.code,
   address: row.address,
+  may: row.may,
   agent: row.agent,
   from: {
     address: row.fromAddress ?? undefined,
@@ -131,6 +142,7 @@ export async function createConnectRequest(
         code: input.code,
         secretHash: input.secretHash,
         address: input.address,
+        may: input.may ?? "read",
         agent: input.agent,
         fromAddress: input.from?.address ?? null,
         fromCountry: input.from?.country ?? null,

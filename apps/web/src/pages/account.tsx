@@ -1,9 +1,14 @@
 import {
   formatAddress,
+  PACK_TOKEN_DEFAULT_DAYS,
+  PACK_TOKEN_LIFETIMES_DAYS,
+  PACK_TOKEN_MAX_LABEL_LENGTH,
+  type PackTokenAbility,
   parseAddress,
   REPO_TOKEN_DEFAULT_DAYS,
   REPO_TOKEN_LIFETIMES_DAYS,
   REPO_TOKEN_MAX_LABEL_LENGTH,
+  type RestNewAccountToken,
   type RestNewRepoToken,
   type RestSessions,
   type RestUser,
@@ -40,8 +45,9 @@ import {
   Skeleton,
 } from "../components/ui.js";
 import ui from "../components/ui.module.css";
-import { useFeatures } from "../features.js";
+import { type SiteFeatures, useFeatures } from "../features.js";
 import { useI18n } from "../i18n/index.js";
+import type { Messages } from "../i18n/messages/en.js";
 import { Link, navigate, useLocation } from "../navigation.js";
 import {
   ACCOUNT_SECTIONS,
@@ -92,13 +98,21 @@ const isRefusal = (error: ApiError | undefined): boolean => error?.status === 40
 
 /**
  * The sections an account of the installation has (ADR-0171): what stands on a git host, its
- * private repositories, the apps and tokens of its people and auto-connect, is not there.
+ * private repositories, the apps and tokens of its people and auto-connect, is not there; the
+ * tokens of its agents are, where the server holds packs of its own (ADR-0178).
  */
-const LOCAL_SECTIONS: readonly AccountSection[] = ["overview", "sessions"];
+const localSectionsOf = (features: SiteFeatures): readonly AccountSection[] =>
+  features.packs === "none" ? ["overview", "sessions"] : ["overview", "sessions", "tokens"];
 
 /** The sections the person signed in has, in the order of the menu. */
-const sectionsOf = (user: RestUser): readonly AccountSection[] =>
-  user.host === "local" ? LOCAL_SECTIONS : ACCOUNT_SECTIONS;
+const sectionsOf = (user: RestUser, features: SiteFeatures): readonly AccountSection[] =>
+  user.host === "local" ? localSectionsOf(features) : ACCOUNT_SECTIONS;
+
+/** What a section is called, as the person signed in has it: an account's agents have tokens of their own. */
+const sectionTitle = (t: Messages, user: RestUser, section: AccountSection): string =>
+  user.host === "local" && section === "tokens"
+    ? t.account.localTokens.section
+    : t.account.sections[section];
 
 /**
  * A new password for the account signed in, set with its current one. The server ends every
@@ -190,7 +204,9 @@ function LocalOverview({ user }: SectionProps) {
   const role = user.role ?? "member";
   // What the role says of reading matters where the packs are read with a token only: where
   // everyone reads them, everyone does.
-  const reading = useFeatures().packs === "token";
+  const features = useFeatures();
+  const reading = features.packs === "token";
+  const tokens = localSectionsOf(features).includes("tokens");
   return (
     <>
       <p className={styles.lead}>{l.lead}</p>
@@ -224,6 +240,17 @@ function LocalOverview({ user }: SectionProps) {
             {o.sessionsAction}
           </Link>
         </li>
+        {tokens && (
+          <li className={styles.way}>
+            <div>
+              <h3>{t.account.localTokens.section}</h3>
+              <p>{t.account.localTokens.overviewBody}</p>
+            </div>
+            <Link className={cx(ui.button, ui.secondary, ui.small)} href={accountHref("tokens")}>
+              {t.account.localTokens.overviewAction}
+            </Link>
+          </li>
+        )}
       </ul>
       <div className={styles.leave}>
         <p>{l.signOutBody}</p>
@@ -774,11 +801,311 @@ function ConnectMessage({
 const failureOf = (error: unknown): ApiError =>
   error instanceof ApiError ? error : new ApiError(0, "unknown", "Unexpected failure.");
 
+/** The tokens of the person signed in: for a repository of a git host, or for the packs of the server. */
+function Tokens({ user, origin }: SectionProps) {
+  if (user.host === "local") {
+    return <LocalTokens user={user} origin={origin} />;
+  }
+  return <RepositoryTokens user={user} origin={origin} />;
+}
+
+/** How a reach of the directory is read: every pack, or the owner or the pack, without the host. */
+const reachText = (address: string, every: string): string =>
+  address === "/local" ? every : address.replace(/^\/local\//, "");
+
+/**
+ * The tokens an account of the installation made for its agents (ADR-0178), and those a command
+ * received when the account approved its code (ADR-0179): the way to make one within what the
+ * account is granted, read or publish where a grant allows, and an end; the secret on the page
+ * once, with the line that hands it to an agent; and the way to end one. The server decides what
+ * a token may reach; the page offers what the grants say and shows what the server answers.
+ */
+function LocalTokens({ user, origin }: SectionProps) {
+  const { t } = useI18n();
+  const k = t.account.localTokens;
+  const dates = t.account.tokens;
+  const tokens = useResource(resourceKeys.myPackTokens(user.login), (signal) =>
+    api.myPackTokens(signal),
+  );
+  const [typed, setTyped] = useState<string>();
+  const [may, setMay] = useState<PackTokenAbility>("read");
+  const [label, setLabel] = useState("");
+  const [days, setDays] = useState<number>(PACK_TOKEN_DEFAULT_DAYS);
+  const [making, setMaking] = useState(false);
+  const [made, setMade] = useState<RestNewAccountToken>();
+  const [ending, setEnding] = useState<string>();
+  const [ended, setEnded] = useState(false);
+  const [failure, setFailure] = useState<ApiError>();
+  useEndedSession((tokens.state === "error" && isRefusal(tokens.error)) || isRefusal(failure));
+
+  const listed = tokens.state === "ready" ? tokens.value : undefined;
+  const grants = listed?.grants ?? [];
+  const address = typed ?? grants[0]?.address ?? "";
+  // Publishing is offered where the server takes it and some grant allows it; the server
+  // decides whether this one does.
+  const publishable =
+    listed?.publishing === true && grants.some((grant) => grant.may === "publish");
+
+  const make = (event: FormEvent) => {
+    event.preventDefault();
+    if (address.trim() === "" || label.trim() === "" || making) {
+      return;
+    }
+    setMaking(true);
+    setFailure(undefined);
+    setEnded(false);
+    api
+      .makeMyPackToken({
+        address: address.trim(),
+        may: publishable ? may : "read",
+        label: label.trim(),
+        expiresInDays: days,
+      })
+      .then(
+        (token) => {
+          setMaking(false);
+          setMade(token);
+          setLabel("");
+          tokens.reload();
+        },
+        (error: unknown) => {
+          setMaking(false);
+          setFailure(failureOf(error));
+        },
+      );
+  };
+
+  const end = (id: string) => {
+    setEnding(id);
+    setFailure(undefined);
+    api.endMyPackToken(id).then(
+      () => {
+        setEnding(undefined);
+        setEnded(true);
+        // A secret that no longer opens anything is not worth showing.
+        setMade((current) => (current?.item.id === id ? undefined : current));
+        tokens.reload();
+      },
+      (error: unknown) => {
+        setEnding(undefined);
+        setFailure(failureOf(error));
+      },
+    );
+  };
+
+  // Where nothing is read with a token and nothing is published, the server makes none.
+  if (tokens.state === "error" && tokens.error.status === 404) {
+    return (
+      <EmptyState title={k.unavailable.title}>
+        <p>{k.unavailable.body}</p>
+      </EmptyState>
+    );
+  }
+  const connecting = (grants[0]?.address ?? "/local/<owner>/<name>").replace(/^\//, "");
+
+  return (
+    <>
+      <p className={styles.lead}>{k.lead}</p>
+      {/* Said to whoever cannot see the row go, too. */}
+      <p className="visually-hidden" role="status">
+        {ended ? k.ended : ""}
+      </p>
+      {failure !== undefined && <ErrorCallout error={failure} />}
+      {tokens.state === "loading" && <Skeleton lines={4} label={t.common.loading} />}
+      {tokens.state === "error" && <ErrorCallout error={tokens.error} onRetry={tokens.reload} />}
+
+      {made !== undefined && (
+        <div className={styles.made}>
+          <Callout tone="warning" title={k.made.title}>
+            {k.made.body}
+          </Callout>
+          <CodeBlock code={made.token} label={k.made.token} copy />
+          <h3 className={styles.subheading}>{k.made.give}</h3>
+          <p className={styles.rowText}>{k.made.giveBody}</p>
+          <CodeBlock
+            code={`skillcdn login --url ${origin} ${made.item.address.replace(/^\//, "")} --token-stdin`}
+            label={k.made.command}
+            copy
+          />
+          <div className={styles.formActions}>
+            <Button size="sm" onClick={() => setMade(undefined)}>
+              {k.made.done}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {listed !== undefined &&
+        (grants.length === 0 ? (
+          <EmptyState title={k.noGrants.title}>
+            <p>{k.noGrants.body}</p>
+          </EmptyState>
+        ) : (
+          <>
+            <div className={styles.tokenForm}>
+              <h3 className={styles.subheading}>{k.connect.title}</h3>
+              <p className={styles.rowText}>{k.connect.body}</p>
+              <CodeBlock code={`skillcdn login --url ${origin} ${connecting}`} copy />
+              {publishable && (
+                <>
+                  <p className={styles.rowText}>{k.connect.publish}</p>
+                  <CodeBlock code={`skillcdn login --url ${origin} ${connecting} --publish`} copy />
+                </>
+              )}
+            </div>
+            <form className={styles.tokenForm} onSubmit={make}>
+              <h3 className={styles.subheading}>{k.form.title}</h3>
+              <p className={styles.rowText}>{k.granted}</p>
+              <ul className={styles.grantList}>
+                {grants.map((grant) => (
+                  <li key={grant.address}>
+                    <code>{reachText(grant.address, k.every)}</code>{" "}
+                    <span>{grant.may === "publish" ? k.grantPublish : k.grantRead}</span>
+                  </li>
+                ))}
+              </ul>
+              <div className={styles.fields}>
+                <div className={styles.field}>
+                  <label htmlFor="pack-token-address">{k.form.address}</label>
+                  <input
+                    id="pack-token-address"
+                    className={styles.control}
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    list="pack-token-grants"
+                    aria-describedby="pack-token-address-hint"
+                    value={address}
+                    disabled={making}
+                    onChange={(event) => setTyped(event.target.value)}
+                  />
+                  <datalist id="pack-token-grants">
+                    {grants.map((grant) => (
+                      <option key={grant.address} value={grant.address} />
+                    ))}
+                  </datalist>
+                </div>
+                {publishable && (
+                  <div className={styles.field}>
+                    <label htmlFor="pack-token-may">{k.form.may}</label>
+                    <select
+                      id="pack-token-may"
+                      className={styles.control}
+                      value={may}
+                      disabled={making}
+                      onChange={(event) =>
+                        setMay(event.target.value === "publish" ? "publish" : "read")
+                      }
+                    >
+                      <option value="read">{k.form.read}</option>
+                      <option value="publish">{k.form.publish}</option>
+                    </select>
+                  </div>
+                )}
+                <div className={styles.field}>
+                  <label htmlFor="pack-token-name">{k.form.name}</label>
+                  <input
+                    id="pack-token-name"
+                    className={styles.control}
+                    type="text"
+                    autoComplete="off"
+                    maxLength={PACK_TOKEN_MAX_LABEL_LENGTH}
+                    placeholder={k.form.namePlaceholder}
+                    value={label}
+                    disabled={making}
+                    onChange={(event) => setLabel(event.target.value)}
+                  />
+                </div>
+                <div className={styles.field}>
+                  <label htmlFor="pack-token-expires">{k.form.expires}</label>
+                  <select
+                    id="pack-token-expires"
+                    className={styles.control}
+                    value={days}
+                    disabled={making}
+                    onChange={(event) => setDays(Number(event.target.value))}
+                  >
+                    {PACK_TOKEN_LIFETIMES_DAYS.map((lifetime) => (
+                      <option key={lifetime} value={lifetime}>
+                        {dates.form.lifetime(lifetime)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <p id="pack-token-address-hint" className={styles.hint}>
+                {k.form.addressHint} {k.form.nameHint}
+              </p>
+              <div className={styles.formActions}>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={making || label.trim() === "" || address.trim() === ""}
+                >
+                  {making ? k.form.making : k.form.make}
+                </Button>
+              </div>
+            </form>
+          </>
+        ))}
+
+      {listed !== undefined && (
+        <>
+          <h3 className={styles.subheading}>{k.list}</h3>
+          {listed.items.length === 0 ? (
+            <EmptyState title={k.none.title}>{k.none.body}</EmptyState>
+          ) : (
+            <ul className={styles.rows}>
+              {listed.items.map((token) => {
+                const reach = reachText(token.address, k.every);
+                return (
+                  <li key={token.id} className={cx(styles.row, styles.grant)}>
+                    <div>
+                      <div className={styles.rowHead}>
+                        <strong>{token.label}</strong>
+                        {token.may === "publish" && <Badge tone="point">{k.publishes}</Badge>}
+                      </div>
+                      <p className={styles.rowText}>
+                        <code>{reach}</code>
+                      </p>
+                      <p className={styles.rowMeta}>
+                        <span>{dates.madeAt(token.createdAt)}</span>
+                        <span>
+                          {token.expiresAt === null
+                            ? dates.noEnd
+                            : dates.expiresAt(token.expiresAt)}
+                        </span>
+                        <span>
+                          {token.lastUsedAt === null
+                            ? dates.neverUsed
+                            : dates.lastUsed(token.lastUsedAt)}
+                        </span>
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      disabled={ending !== undefined}
+                      aria-label={k.endLabel(token.label, reach)}
+                      onClick={() => end(token.id)}
+                    >
+                      {k.end}
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
 /**
  * The tokens the person made for agents that have nobody to sign in, the way to make one and
  * the way to take one back. A token's secret is on the page once, right after it was made.
  */
-function Tokens({ user, origin }: SectionProps) {
+function RepositoryTokens({ user, origin }: SectionProps) {
   const { t } = useI18n();
   const k = t.account.tokens;
   const location = useLocation();
@@ -1383,6 +1710,7 @@ export function AccountPage(props: AccountPageProps) {
   const { session } = useSession();
   const openSignIn = useSignInDialog();
   const { section, origin } = props;
+  const features = useFeatures();
 
   useEffect(() => {
     applyHead(buildHead({ name: "account", section }, language, origin));
@@ -1434,7 +1762,7 @@ export function AccountPage(props: AccountPageProps) {
     );
   }
 
-  const sections = sectionsOf(session.user);
+  const sections = sectionsOf(session.user, features);
   // A section of what the person does not have is a page that is not there.
   if (!sections.includes(section)) {
     return <NotFoundPage />;
@@ -1449,7 +1777,7 @@ export function AccountPage(props: AccountPageProps) {
             {sections.map((name) => (
               <li key={name}>
                 <Link href={accountHref(name)} aria-current={name === section ? "page" : undefined}>
-                  {t.account.sections[name]}
+                  {sectionTitle(t, session.user, name)}
                 </Link>
               </li>
             ))}
@@ -1457,7 +1785,7 @@ export function AccountPage(props: AccountPageProps) {
         </nav>
         <section className={styles.panel} aria-labelledby="account-section">
           <h2 id="account-section" className={styles.heading}>
-            {t.account.sections[section]}
+            {sectionTitle(t, session.user, section)}
           </h2>
           <Section key={`${section} ${session.user.login}`} user={session.user} origin={origin} />
         </section>

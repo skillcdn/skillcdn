@@ -347,6 +347,63 @@ export const accountEn = {
       removeLabel: (label: string, address: string) => `Remove the token ${label} for ${address}`,
       removed: "Removed. The token stopped working.",
     },
+    /** The tokens an account of the installation makes for its agents (ADR-0178, ADR-0179). */
+    localTokens: {
+      section: "Tokens for agents",
+      overviewBody: "Tokens your agents read the packs with, and publish with where you may.",
+      overviewAction: "Manage tokens",
+      lead: "A token lets an agent read the packs of this server, and publish to them where you may. It reaches no further than what an administrator granted you and does no more than that allows, and it stops at once when your grants no longer cover it. Whoever holds a token can use it, so keep it where you keep passwords.",
+      unavailable: {
+        title: "No tokens here",
+        body: "Everyone reads the packs of this server, and nothing is published to it, so an agent needs no token.",
+      },
+      noGrants: {
+        title: "Nothing granted yet",
+        body: "A token reaches no further than what you are granted, and you are granted no packs yet. An administrator of this server decides that.",
+      },
+      granted: "You are granted:",
+      every: "Every pack",
+      grantRead: "to read",
+      grantPublish: "to read and publish",
+      connect: {
+        title: "Let the skillcdn command connect by itself",
+        body: "The skillcdn command needs no token from this page. Run this line, open the page it shows, check that it shows the same code, and approve:",
+        publish: "To publish as well, add --publish:",
+      },
+      form: {
+        title: "Make a token",
+        address: "Packs",
+        addressHint: "One of your grants, or a pack under it, written as /local/<owner>/<name>.",
+        may: "It may",
+        read: "Read",
+        publish: "Read and publish",
+        name: "Name",
+        namePlaceholder: "My agent",
+        nameHint: "Call it after whatever will use the token.",
+        expires: "Expires",
+        make: "Make token",
+        making: "Making…",
+      },
+      made: {
+        title: "Copy your token now",
+        body: "It is shown this once. Nobody can show it to you again, this page included: if it is lost, end it and make another.",
+        token: "Token",
+        give: "Give it to the agent",
+        giveBody:
+          "The agent keeps it with this line. The command asks for the token and does not echo it; a job pipes it in.",
+        command: "skillcdn command",
+        done: "Done, I copied it",
+      },
+      list: "Your tokens",
+      none: {
+        title: "No tokens",
+        body: "The tokens you make, and those a command receives when you approve its code, are listed here without their secret.",
+      },
+      publishes: "Publishes",
+      end: "End",
+      endLabel: (label: string, address: string) => `End the token ${label} for ${address}`,
+      ended: "Ended. The token stopped working.",
+    },
     autoConnect: {
       lead: "Auto-connect lets the members of an organization read one of your private repositories through their AI app, as you, without each of them signing in. An issuer the organization uses, the app's own or its identity provider, vouches for who they are; whoever it vouches for reads what you can read of that repository, and nothing else. Only an administrator of the repository on GitHub can allow it, and its members read only while you stay one.",
       fromApp:
@@ -551,6 +608,29 @@ export const accountEn = {
       title: (agent: string) => `${agent} is connected as you`,
       body: "The command picks up its token on its own; there is nothing to copy. You can close this page. The token is listed with your others, where you can remove it.",
       tokens: "Your tokens",
+    },
+    /** A command that asks for packs of the server's own directory (ADR-0179). */
+    local: {
+      signIn:
+        "Sign in with your email and password to see what asks. Nothing is connected until you approve.",
+      may: "To",
+      read: "Read",
+      publish: "Read and publish",
+      packs: {
+        one: "This pack",
+        owner: "Every pack of this owner",
+        every: "Every pack of this server",
+      },
+      what: {
+        read: "It gets a token of yours that reads these packs. It cannot publish, and it reads nothing else.",
+        publish:
+          "It gets a token of yours that reads these packs and publishes to them. It reaches nothing else.",
+      },
+      kept: "The token is named after the command and ends in 90 days. You end it sooner under Tokens for agents on your account page.",
+      notCovered: {
+        title: "What it asks is not granted to you",
+        body: "You can approve only what you are granted, and this asks for more. An administrator of this server decides what you are granted. The command was given nothing.",
+      },
     },
     denied: {
       title: "Nothing was connected",

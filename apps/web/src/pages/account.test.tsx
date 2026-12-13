@@ -1,7 +1,7 @@
-import type { RestSessions, RestUser } from "@skillcdn/core";
+import type { RestAccountTokens, RestSessions, RestUser } from "@skillcdn/core";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { InitialDataContext } from "../api/initial-data.js";
+import { type InitialData, InitialDataContext } from "../api/initial-data.js";
 import { resourceKeys } from "../api/keys.js";
 import { SessionContext } from "../auth/session.js";
 import { countryName, placeText, samePlace } from "../components/client-place.js";
@@ -242,6 +242,7 @@ function localPage(
   user: RestUser = ACCOUNT,
   features: SiteFeatures = { ...DEFAULT_FEATURES, gitHost: false, packs: "token" },
   sessions?: RestSessions,
+  data: InitialData = {},
 ): string {
   return renderToStaticMarkup(
     <I18nContext value={{ language, t: messagesFor(language) }}>
@@ -257,8 +258,8 @@ function localPage(
             <InitialDataContext
               value={
                 sessions === undefined
-                  ? {}
-                  : { [resourceKeys.mySessions(user.login)]: { ready: sessions } }
+                  ? data
+                  : { ...data, [resourceKeys.mySessions(user.login)]: { ready: sessions } }
               }
             >
               <SignInDialogProvider>
@@ -298,9 +299,13 @@ describe("the account of an installation's own", () => {
       expect(fields[2]).toContain('autoComplete="new-password"');
       expect(fields[3]).toContain('autoComplete="new-password"');
       expect(html).toContain(t.account.password.submit);
-      // Only what such an account has: no profile at a git host, no repositories, apps or tokens.
+      // Only what such an account has: no profile at a git host, no repositories or apps, and
+      // the tokens of its agents rather than a person's.
       expect(html).toContain(`href="${PATHS.account}/sessions"`);
-      for (const section of ["repositories", "apps", "tokens", "auto-connect"]) {
+      expect(html).toContain(`href="${PATHS.account}/tokens"`);
+      expect(html).toContain(t.account.localTokens.section);
+      expect(html).not.toContain(t.account.overview.tokensBody);
+      for (const section of ["repositories", "apps", "auto-connect"]) {
         expect(html, section).not.toContain(`href="${PATHS.account}/${section}"`);
       }
       expect(html).not.toContain(t.account.overview.lead);
@@ -324,13 +329,101 @@ describe("the account of an installation's own", () => {
     expect(everyone).not.toContain(l.roleBody.member);
   });
 
-  it("has no section of what stands on a git host", () => {
+  it("has no section of what stands on a git host, and no tokens where the server holds no packs", () => {
     const t = messagesFor("en");
-    for (const section of ["repositories", "apps", "tokens", "auto-connect"] as const) {
+    for (const section of ["repositories", "apps", "auto-connect"] as const) {
       const html = localPage("en", section);
       expect(html, section).toContain(t.notFound.title);
       expect(html, section).not.toContain(t.account.sections[section]);
     }
+    const none = { ...DEFAULT_FEATURES, gitHost: false, packs: "none" as const };
+    expect(localPage("en", "tokens", ACCOUNT, none)).toContain(t.notFound.title);
+    expect(localPage("en", "overview", ACCOUNT, none)).not.toContain(
+      `href="${PATHS.account}/tokens"`,
+    );
+  });
+
+  /** The tokens section of an account of the installation, once the browser has the list. */
+  const tokensPage = (
+    language: Language,
+    tokens: RestAccountTokens | { readonly status: number },
+  ): string =>
+    localPage(
+      language,
+      "tokens",
+      ACCOUNT,
+      undefined,
+      undefined,
+      "items" in tokens
+        ? { [resourceKeys.myPackTokens(ACCOUNT.login)]: { ready: tokens } }
+        : {
+            [resourceKeys.myPackTokens(ACCOUNT.login)]: {
+              error: { status: tokens.status, code: "not_found", message: "Nothing here." },
+            },
+          },
+    );
+
+  const TOKEN = {
+    id: "b1111111-1111-4111-8111-111111111111",
+    address: "/local/atlas/rivers",
+    may: "publish" as const,
+    label: "rivers agent",
+    createdAt: "2026-12-10T01:00:00.000Z",
+    expiresAt: "2027-03-10T01:00:00.000Z",
+    lastUsedAt: null,
+  };
+
+  it.each(LANGUAGES)(
+    "offers the tokens of its agents within what it is granted, in %s",
+    (language) => {
+      const t = messagesFor(language);
+      const k = t.account.localTokens;
+      const empty = text(
+        tokensPage(language, {
+          items: [],
+          limit: 50,
+          grants: [{ address: "/local/atlas", may: "read" }],
+          publishing: true,
+        }),
+      );
+      expect(empty).toContain(k.section);
+      expect(empty).toContain(k.lead);
+      expect(empty).toContain("skillcdn login --url https://skills.example local/atlas");
+      // Publishing is offered only where a grant allows it.
+      expect(empty).not.toContain("--publish");
+      expect(empty).not.toContain(k.form.publish);
+      expect(empty).toContain(k.form.title);
+      expect(empty).toContain(k.none.title);
+      expect(empty).not.toContain(t.account.tokens.connect.title);
+
+      const held = tokensPage(language, {
+        items: [TOKEN],
+        limit: 50,
+        grants: [{ address: "/local/atlas", may: "publish" }],
+        publishing: true,
+      });
+      expect(text(held)).toContain(
+        "skillcdn login --url https://skills.example local/atlas --publish",
+      );
+      expect(held).toContain(k.form.publish);
+      expect(text(held)).toContain(TOKEN.label);
+      expect(text(held)).toContain(k.publishes);
+      expect(held).toContain(k.endLabel(TOKEN.label, "atlas/rivers"));
+      expect(held).not.toContain(k.none.title);
+    },
+  );
+
+  it.each(LANGUAGES)("says who decides where nothing is granted, in %s", (language) => {
+    const k = messagesFor(language).account.localTokens;
+    const html = text(
+      tokensPage(language, { items: [], limit: 50, grants: [], publishing: false }),
+    );
+    expect(html).toContain(k.noGrants.title);
+    expect(html).toContain(k.noGrants.body);
+    expect(html).not.toContain(k.form.title);
+    const unavailable = text(tokensPage(language, { status: 404 }));
+    expect(unavailable).toContain(k.unavailable.title);
+    expect(unavailable).not.toContain(k.form.title);
   });
 
   it.each(LANGUAGES)(

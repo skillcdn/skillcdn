@@ -416,7 +416,7 @@ describe("a pack at a deployment", () => {
       store,
     });
     expect(fromArgument.code).toBe(EXIT_USAGE);
-    expect(fromArgument.err).toContain("Say which repository to connect to");
+    expect(fromArgument.err).toContain("Say which repository or packs to connect to");
     // A token given for one repository is kept beside the one for every repository.
     const forOne = await run(
       ["login", "--url", "https://skillcdn.example", "gh/acme/skills", "--token-stdin"],

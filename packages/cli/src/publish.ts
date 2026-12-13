@@ -49,8 +49,11 @@ function by(publisher: RestPublisher | null): string {
       return "by the operator";
     case "account":
       return `by the administrator ${JSON.stringify(publisher.label)}`;
-    default:
-      return `by the token ${JSON.stringify(publisher.label)}`;
+    default: {
+      // The account that made the token, while the token is there (ADR-0178).
+      const { account } = publisher;
+      return `by the token ${JSON.stringify(publisher.label)}${account === null ? "" : ` of ${account.name ?? account.email}`}`;
+    }
   }
 }
 
@@ -204,7 +207,7 @@ export function tokensText(tokens: RestPackTokens): string {
   return tokens.items
     .map(
       (token) =>
-        `${token.id}  ${token.may.padEnd(7)}  ${bare(token.address)}  ${JSON.stringify(token.label)}  made ${token.createdAt.slice(0, 10)}  ${token.expiresAt === null ? "no end" : `ends ${token.expiresAt.slice(0, 10)}`}  ${token.lastUsedAt === null ? "never used" : `used ${token.lastUsedAt.slice(0, 10)}`}`,
+        `${token.id}  ${token.may.padEnd(7)}  ${bare(token.address)}  ${JSON.stringify(token.label)}  made ${token.createdAt.slice(0, 10)}${token.maker === null ? "" : ` by ${token.maker.name ?? token.maker.email}`}  ${token.expiresAt === null ? "no end" : `ends ${token.expiresAt.slice(0, 10)}`}  ${token.lastUsedAt === null ? "never used" : `used ${token.lastUsedAt.slice(0, 10)}`}`,
     )
     .join("\n");
 }

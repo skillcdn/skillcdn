@@ -34,10 +34,13 @@ const nameSchema = z
   .pipe(z.string().min(1).max(ACCOUNT_NAME_MAX_LENGTH))
   .refine((value) => !hasForbiddenCodePoint(value));
 const roleSchema = z.enum(ACCOUNT_ROLES);
-/** The packs a grant covers, as an address, and what it allows there: reading, unless said. */
+/**
+ * The packs a grant covers, as an address, and what it allows there: reading unless said, or
+ * publishing, which reads too (ADR-0178).
+ */
 const grantSchema = z.object({
   address: z.string().max(1024),
-  may: z.enum(["read"]).default("read"),
+  may: z.enum(["read", "publish"]).default("read"),
 });
 const newAccountSchema = z.object({
   email: z.string().max(ACCOUNT_EMAIL_MAX_LENGTH * 2),
@@ -49,7 +52,7 @@ const changeSchema = z
   .object({ name: nameSchema.nullable().optional(), role: roleSchema.optional() })
   .refine((change) => change.name !== undefined || change.role !== undefined);
 
-const GRANT_SHAPE = `A grant takes an address, /${LOCAL_HOST_KEY} for every pack of the directory, /${LOCAL_HOST_KEY}/<owner> for the packs of an owner or /${LOCAL_HOST_KEY}/<owner>/<name> for one`;
+const GRANT_SHAPE = `A grant takes an address, /${LOCAL_HOST_KEY} for every pack of the directory, /${LOCAL_HOST_KEY}/<owner> for the packs of an owner or /${LOCAL_HOST_KEY}/<owner>/<name> for one, and optionally may, read or publish, read when left out`;
 
 function shownGrant(grant: AccountGrantRecord) {
   return {
@@ -272,8 +275,15 @@ export function registerAccountOperations(
             409,
           );
     }
-    // Asking for what the account has already changes nothing, and says so.
-    noted(c, { details: { grant: outcome.grant.id, changed: outcome.status === "made" } });
+    // Asking for what the account has already changes nothing, and says so; a grant of the
+    // same packs that allowed another thing allows this now, and the event says what it was.
+    noted(c, {
+      details: {
+        grant: outcome.grant.id,
+        changed: outcome.status !== "exists",
+        ...(outcome.status === "changed" ? { was: outcome.was } : {}),
+      },
+    });
     logger.info(
       { account: account.user.id, grant: outcome.grant.id, requestId: c.get("requestId") },
       "grant made",

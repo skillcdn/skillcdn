@@ -395,7 +395,7 @@ describe("giving and taking a grant", () => {
     const other = await h.request(`${ACCOUNTS}/${member.id}/grants`, {
       method: "POST",
       headers: operator,
-      body: JSON.stringify({ address: RIVERS, may: "publish" }),
+      body: JSON.stringify({ address: RIVERS, may: "write" }),
     });
     expect(other.status).toBe(400);
 

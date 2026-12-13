@@ -13,8 +13,8 @@ import { endUserSessions, type SessionEnd, type UserRecord } from "./users.js";
 /** What an account is to the installation: an administrator, or a member who reads what grants say. */
 export type AccountRole = "admin" | "member";
 
-/** What a grant allows on the packs it covers. */
-export type GrantAbility = "read";
+/** What a grant allows on the packs it covers: reading, or publishing, which reads too (ADR-0178). */
+export type GrantAbility = "read" | "publish";
 
 /** The packs a grant covers: every pack (no owner), one owner's (no pack), or one pack. */
 export interface GrantScope {
@@ -523,8 +523,10 @@ export async function findLocalAccess(
 }
 
 /**
- * Gives an account a grant. `exists` with the grant it has already for the same scope;
- * `not_found` when the id names no account; `limit` when the account holds as many as `limit`.
+ * Gives an account a grant. An account holds one grant a scope: `exists` with the grant it has
+ * already for the same packs and the same ability, `changed` with that grant allowing what is
+ * asked now and `was` what it allowed; `not_found` when the id names no account; `limit` when
+ * the account holds as many as `limit`.
  */
 export async function addAccountGrant(
   database: Database,
@@ -537,6 +539,7 @@ export async function addAccountGrant(
   limit: number,
 ): Promise<
   | { readonly status: "made" | "exists"; readonly grant: AccountGrantRecord }
+  | { readonly status: "changed"; readonly grant: AccountGrantRecord; readonly was: GrantAbility }
   | { readonly status: "not_found" | "limit" }
 > {
   return drizzleOf(database).transaction(async (tx) => {
@@ -553,12 +556,20 @@ export async function addAccountGrant(
       .select(grantColumns)
       .from(accountGrants)
       .where(eq(accountGrants.userId, input.userId));
-    const same = held.find(
-      (grant) =>
-        grant.owner === input.owner && grant.pack === input.pack && grant.may === input.may,
-    );
-    if (same !== undefined) {
+    const same = held.find((grant) => grant.owner === input.owner && grant.pack === input.pack);
+    if (same !== undefined && same.may === input.may) {
       return { status: "exists" as const, grant: toGrant(same) };
+    }
+    if (same !== undefined) {
+      const [row] = await tx
+        .update(accountGrants)
+        .set({ may: input.may })
+        .where(eq(accountGrants.id, same.id))
+        .returning(grantColumns);
+      if (row === undefined) {
+        throw new Error("grant update returned no row");
+      }
+      return { status: "changed" as const, grant: toGrant(row), was: same.may };
     }
     if (held.length >= limit) {
       return { status: "limit" as const };
