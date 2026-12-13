@@ -10,7 +10,7 @@ import {
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { PACK_TOKEN_PREFIX } from "./auth/pack-tokens.js";
+import { PACK_TOKEN_PREFIX, PackTokens, PUBLISH_TOKEN_PREFIX } from "./auth/pack-tokens.js";
 import { listDirectoryPacks } from "./directory/directory-host.js";
 import { loadWebBundle, type WebBundle } from "./http/web.js";
 import { createIndexAhead } from "./jobs/index-ahead.js";
@@ -23,10 +23,12 @@ import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
 // A deployment that reads the packs of its own directory with a token only (ADR-0088): to a
 // request that presents nothing, a pack and a name that is nothing are one answer, over REST,
-// over MCP and on the pages; the operator makes a token for one pack or for every pack through
-// the admin API, and it reads exactly that, as what is not public is read; a token ends when it
-// is removed and at its time; nothing that lists what everyone is served names such a pack; and
-// the worker indexes the directory all the same.
+// over MCP and on the pages; the operator makes a token for one pack, for the packs of one
+// owner or for every pack through the admin API, and it reads exactly that, as what is not
+// public is read; a token that may publish begins with another prefix and reads its reach too,
+// and one that reads never publishes (ADR-0173); a token ends when it is removed and at its
+// time; nothing that lists what everyone is served names such a pack; and the worker indexes
+// the directory all the same.
 
 const ADMIN = "an-admin-token-of-at-least-thirty-two-characters";
 const CHARTS = "/local/harbour/charts";
@@ -102,7 +104,7 @@ async function codeOf(response: Response): Promise<string | undefined> {
 /** Makes a token through the admin API, as the operator does, and answers with its secret. */
 async function makeToken(
   h: Harness,
-  body: { address: string; label: string; expiresInDays?: number | null },
+  body: { address: string; label: string; expiresInDays?: number | null; may?: "read" | "publish" },
 ): Promise<{ token: string; id: string }> {
   const response = await h.request("/admin/v1/pack-tokens", {
     method: "POST",
@@ -112,7 +114,9 @@ async function makeToken(
   expect(response.status).toBe(201);
   expect(response.headers.get("cache-control")).toBe("no-store");
   const made = (await response.json()) as { token: string; item: { id: string } };
-  expect(made.token.startsWith(PACK_TOKEN_PREFIX)).toBe(true);
+  expect(
+    made.token.startsWith(body.may === "publish" ? PUBLISH_TOKEN_PREFIX : PACK_TOKEN_PREFIX),
+  ).toBe(true);
   return { token: made.token, id: made.item.id };
 }
 
@@ -250,6 +254,80 @@ describe("a deployment that reads the packs of its directory with a token only",
     expect(await codeOf(nothing)).toBe("mount.repo_not_found");
   });
 
+  it("reads every pack of one owner with a token made for the owner, and nothing of another's", async () => {
+    const h = guarded();
+    const { token } = await makeToken(h, {
+      address: "/local/harbour",
+      label: "the harbour's agent",
+    });
+    expect((await ready(h, CHARTS, bearer(token))).status).toBe(200);
+    expect((await ready(h, NOTICES, bearer(token))).status).toBe(200);
+    // A name under its owner that is nothing is not found, as for a token of the directory.
+    const nothing = await h.request(`/api/v1/mounts${NOTHING}`, { headers: bearer(token) });
+    expect(nothing.status).toBe(404);
+    // Another owner's pack and a name that is nothing there are one answer.
+    for (const address of ["/local/quay/ledger", "/local/quay/nothing", "/local/harbours/charts"]) {
+      const other = await h.request(`/api/v1/mounts${address}`, { headers: bearer(token) });
+      expect(other.status, address).toBe(401);
+      expect(await codeOf(other)).toBe("auth.invalid_token");
+    }
+  });
+
+  it("makes a token that may publish under another prefix, which reads its reach too", async () => {
+    const h = guarded();
+    const made = await makeToken(h, { address: CHARTS, label: "the cartographer", may: "publish" });
+    expect((await ready(h, CHARTS, bearer(made.token))).status).toBe(200);
+    expect(
+      (await h.request(`/api/v1/mounts${NOTICES}`, { headers: bearer(made.token) })).status,
+    ).toBe(401);
+    const list = await h.request("/admin/v1/pack-tokens", { headers: bearer(ADMIN) });
+    const { items } = (await list.json()) as { items: Record<string, unknown>[] };
+    expect(items.find((item) => item.id === made.id)).toMatchObject({
+      address: CHARTS,
+      may: "publish",
+      madeBy: null,
+    });
+    const reading = await makeToken(h, { address: "/local/harbour", label: "a reader" });
+    expect(items.every((item) => item.may === "read" || item.may === "publish")).toBe(true);
+    const listed = await h.request("/admin/v1/pack-tokens", { headers: bearer(ADMIN) });
+    expect(
+      ((await listed.json()) as { items: Record<string, unknown>[] }).items.find(
+        (item) => item.id === reading.id,
+      ),
+    ).toMatchObject({ address: "/local/harbour", may: "read" });
+
+    // What a token may do, asked of the tokens themselves: one that reads never publishes,
+    // one that publishes does so within its reach alone, whether or not a pack is there.
+    const tokens = new PackTokens({
+      database: testDatabase.database,
+      clock: { now: () => new Date() },
+      logger: pino({ level: "silent" }),
+    });
+    const charts = { owner: "harbour", repo: "charts" };
+    expect(await tokens.granted(reading.token, charts, "read")).toMatchObject({ may: "read" });
+    expect(await tokens.granted(reading.token, charts, "publish")).toBeUndefined();
+    expect(await tokens.granted(made.token, charts, "publish")).toMatchObject({
+      id: made.id,
+      label: "the cartographer",
+    });
+    expect(await tokens.granted(made.token, { owner: "harbour", repo: "notices" }, "publish")).toBe(
+      undefined,
+    );
+    const owner = await makeToken(h, { address: "/local/harbour", label: "o", may: "publish" });
+    for (const repo of ["charts", "not-there-yet"]) {
+      expect(
+        await tokens.granted(owner.token, { owner: "harbour", repo }, "publish"),
+      ).toBeDefined();
+    }
+    expect(await tokens.granted(owner.token, { owner: "quay", repo: "ledger" }, "publish")).toBe(
+      undefined,
+    );
+    // A secret under the other prefix is no token: the prefix and the row agree or nothing does.
+    const forged = made.token.replace(PUBLISH_TOKEN_PREFIX, PACK_TOKEN_PREFIX);
+    expect(await tokens.granted(forged, charts, "read")).toBeUndefined();
+    expect(await tokens.granted("anything-else", charts, "publish")).toBeUndefined();
+  });
+
   it("ends a token when the operator removes it, and at the time it was given", async () => {
     let now = Date.parse("2026-06-01T00:00:00Z");
     const h = guarded({ clock: { now: () => new Date(now) } });
@@ -302,12 +380,24 @@ describe("a deployment that reads the packs of its directory with a token only",
         body: JSON.stringify(body),
       });
     expect((await post({ address: CHARTS, label: "x" }, {})).status).toBe(401);
-    for (const address of ["/gh/acme/single-skill", `${CHARTS}/docs`, "/local/harbour", "nope"]) {
+    for (const address of [
+      "/gh/acme/single-skill",
+      `${CHARTS}/docs`,
+      `${CHARTS}@v1`,
+      "/local/.hidden",
+      "/local/harbour/",
+      "/gh/acme",
+      "nope",
+    ]) {
       const refused = await post({ address, label: "x" });
       expect(refused.status).toBe(400);
       expect(await codeOf(refused)).toBe("token.not_a_pack");
     }
-    for (const body of [{ address: CHARTS }, { address: CHARTS, label: "x", expiresInDays: 0 }]) {
+    for (const body of [
+      { address: CHARTS },
+      { address: CHARTS, label: "x", expiresInDays: 0 },
+      { address: CHARTS, label: "x", may: "write" },
+    ]) {
       const refused = await post(body);
       expect(refused.status).toBe(400);
       expect(await codeOf(refused)).toBe("token.invalid");

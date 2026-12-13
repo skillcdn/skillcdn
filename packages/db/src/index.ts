@@ -190,6 +190,7 @@ export {
   deletePackToken,
   findPackToken,
   listPackTokens,
+  type PackTokenMay,
   type PackTokenRecord,
   touchPackToken,
 } from "./queries/pack-tokens.js";

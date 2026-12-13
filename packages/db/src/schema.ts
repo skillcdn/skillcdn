@@ -1409,16 +1409,24 @@ export const connectRequests = pgTable(
 );
 
 /**
- * A token the operator made for the packs of the deployment's own directory (ADR-0088): the
- * hash of the secret, and the one pack it reads, as `owner/name` in the spelling of an address,
- * or none for every pack of the directory. Not tenant data: a pack of the directory belongs to
- * the deployment, and only the admin API writes here.
+ * A token the operator made for the packs of the deployment's own directory (ADR-0088,
+ * ADR-0173): the hash of the secret, what it reaches and what it may do there. `pack` is its
+ * reach in the spelling of an address: `owner/name` for one pack, `owner` alone for every pack
+ * under that owner, those that are not there yet included, or none for every pack of the
+ * directory. Not tenant data: a pack of the directory belongs to the deployment, and only the
+ * admin API writes here.
  */
 export const packTokens = pgTable(
   "pack_tokens",
   {
     id: id(),
     pack: text(),
+    /** What it may do within its reach: read, or publish, which reads too. */
+    may: text({ enum: ["read", "publish"] })
+      .notNull()
+      .default("read"),
+    /** The account that made it; none for one the operator made. */
+    madeBy: uuid(),
     /** What the operator calls it: whose agent holds it. */
     label: text().notNull(),
     tokenHash: text().notNull(),
@@ -1430,5 +1438,71 @@ export const packTokens = pgTable(
   (table) => [
     uniqueIndex("pack_tokens_token_hash_key").on(table.tokenHash),
     index("pack_tokens_expires_idx").on(table.expiresAt),
+    check("pack_tokens_may_check", sql`${table.may} in ('read', 'publish')`),
+  ],
+);
+
+/** What a publication changes for the agents that read the pack, as the answer to it says it. */
+export interface PublicationChanges {
+  readonly rules: PublicationChangeList;
+  readonly skills: PublicationChangeList;
+  /** Files under a skill's folder that a skill could have an agent run, added or changed. */
+  readonly scripts: { readonly items: string[]; readonly total: number };
+  /** How many other files were added, changed or removed. */
+  readonly otherFiles: number;
+}
+
+/** Paths added, changed and removed: the first of each by name, and how many in all. */
+export interface PublicationChangeList {
+  readonly added: string[];
+  readonly changed: string[];
+  readonly removed: string[];
+  readonly total: number;
+}
+
+/**
+ * The record of what was published to the deployment's directory of packs (ADR-0173): one row
+ * for every publish, restore and withdrawal, and for every upload that was refused for what it
+ * held. Rows are added and, past their time, deleted by the janitor; nothing changes one. Not
+ * tenant data: a pack of the directory belongs to the deployment, the routes that publish write
+ * here, and only the admin API reads it.
+ */
+export const publications = pgTable(
+  "publications",
+  {
+    id: id(),
+    /** The pack, as `owner/name` in the spelling of an address. */
+    pack: text().notNull(),
+    action: text({ enum: ["publish", "restore", "withdraw"] }).notNull(),
+    outcome: text({
+      enum: ["published", "unchanged", "restored", "withdrawn", "refused"],
+    }).notNull(),
+    /** Why it was refused: the code of the answer. */
+    reason: text(),
+    actor: text({ enum: ["operator", "token"] }).notNull(),
+    /** The token that did it, by its id and by the label it had then: the row outlives the token. */
+    tokenId: uuid(),
+    tokenLabel: text(),
+    clientAddress: text(),
+    commitBefore: text(),
+    commitAfter: text(),
+    /** The tree it put in place or took away, by the name it is kept under. */
+    version: text(),
+    files: integer(),
+    bytes: bigint({ mode: "number" }),
+    /** How many diagnostics the reading rules gave of an upload that was refused for them. */
+    diagnostics: integer().notNull().default(0),
+    changes: jsonb().$type<PublicationChanges>(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("publications_created_idx").on(table.createdAt),
+    index("publications_pack_created_idx").on(table.pack, table.createdAt),
+    check("publications_action_check", sql`${table.action} in ('publish', 'restore', 'withdraw')`),
+    check(
+      "publications_outcome_check",
+      sql`${table.outcome} in ('published', 'unchanged', 'restored', 'withdrawn', 'refused')`,
+    ),
+    check("publications_actor_check", sql`${table.actor} in ('operator', 'token')`),
   ],
 );

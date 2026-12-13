@@ -2,14 +2,24 @@ import { and, desc, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { type Database, drizzleOf } from "../client.js";
 import { packTokens } from "../schema.js";
 
-// Tokens the operator makes for the packs of the deployment's own directory (ADR-0088). The
-// table holds the hash of each secret and never the secret; a row names one pack, as
-// `owner/name` in the spelling of an address, or no pack, which is every pack of the directory.
+// Tokens the operator makes for the packs of the deployment's own directory (ADR-0088,
+// ADR-0173). The table holds the hash of each secret and never the secret; a row names what the
+// token reaches, in the spelling of an address: one pack as `owner/name`, every pack of an owner
+// as `owner`, or nothing, which is every pack of the directory; and what it may do there.
+
+/** What a pack token may do within its reach: read, or publish, which reads too. */
+export type PackTokenMay = "read" | "publish";
 
 export interface PackTokenRecord {
   readonly id: string;
-  /** `owner/name` of the one pack the token reads, or null for every pack of the directory. */
+  /**
+   * What the token reaches: `owner/name` for one pack, `owner` for every pack under that owner,
+   * or null for every pack of the directory.
+   */
   readonly pack: string | null;
+  readonly may: PackTokenMay;
+  /** The account that made it; null for one the operator made. */
+  readonly madeBy: string | null;
   readonly label: string;
   readonly createdAt: Date;
   /** Null for a token made without an end. */
@@ -20,6 +30,8 @@ export interface PackTokenRecord {
 const columns = {
   id: packTokens.id,
   pack: packTokens.pack,
+  may: packTokens.may,
+  madeBy: packTokens.madeBy,
   label: packTokens.label,
   createdAt: packTokens.createdAt,
   expiresAt: packTokens.expiresAt,
@@ -37,6 +49,7 @@ export async function createPackToken(
   database: Database,
   input: {
     readonly pack: string | null;
+    readonly may: PackTokenMay;
     readonly label: string;
     readonly tokenHash: string;
     readonly expiresAt: Date | undefined;
@@ -56,6 +69,7 @@ export async function createPackToken(
       .insert(packTokens)
       .values({
         pack: input.pack,
+        may: input.may,
         label: input.label,
         tokenHash: input.tokenHash,
         expiresAt: input.expiresAt ?? null,

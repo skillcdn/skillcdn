@@ -23,7 +23,7 @@ Six credentials are involved, and none of them is in two places:
 | An access token of this deployment | The person's AI app | One address, over MCP and the REST API. |
 | A repository token of this deployment | An agent with nobody to sign in, given it by the person who made it | One repository, over MCP and the REST API, as that person. |
 
-A deployment that serves packs from a directory of its own may hold a seventh, which needs no signing in: a [pack token](#packs-of-the-deployments-own-directory), made by its operator for the agents that read those packs.
+A deployment that serves packs from a directory of its own may hold a seventh, which needs no signing in: a [pack token](#packs-of-the-deployments-own-directory), made by its operator for the agents that read those packs, or that publish them.
 
 ## What is served to whom
 
@@ -263,15 +263,15 @@ The requests behind the account pages are in the [REST API](rest.md#people).
 A pack of the directory a deployment serves at `local` addresses is public to everyone the deployment serves, unless the deployment reads its directory with a token only (`PACKS_ACCESS=token`, [ADR-0088](../adr/0088-the-packs-of-a-directory-may-be-read-with-a-token-only-and-a-password-is-used-once.md)). There is no git host to ask who may see such a pack: the operator says it, with tokens, and the git host people sign in at is never asked about a `local` address, whoever asks. This needs no signing in and exists without it.
 
 - **Every pack of the directory is then one that is not public**, and what follows from that [above](#what-is-served-to-whom) follows: responses are `private, no-store`, the featured list and the search across packs never name it, and the pages show it to nobody, since a browser presents no token. The listing of the directory ([`GET /api/v1/packs`](rest.md#get-apiv1packsownercursorlimit), [ADR-0168](../adr/0168-a-deployment-may-have-no-git-host-and-its-front-page-is-its-landing-or-its-browse-page.md)) names a pack to a request that presents a token which reads it and to no other: a request without a token, or with one that is no good, is answered an empty list, and so learns nothing of what is there; the browse page and the page of an owner (`/local/<owner>`) are made from it, and the page of an owner answers `404` alike for a name that owns nothing and for one whose packs the request may not read.
-- **A pack token** is made by the operator through the admin API ([deploy](../../deploy/README.md#the-admin-api)), for one pack or for every pack of the directory, under a label that says whose agent holds it, with an end of up to 366 days or none. It is a random string that begins `scdn_pack_`, shown once and stored as its SHA-256. The operator's list says when each was last used; removing one ends it at once.
+- **A pack token** is made by the operator through the admin API ([deploy](../../deploy/README.md#the-admin-api)), under a label that says whose agent holds it, with an end of up to 366 days or none. It reaches one pack (`/local/<owner>/<name>`), every pack of one owner (`/local/<owner>`), those that are not there yet included, or every pack of the directory (`/local`), and within that it may `read`, or `publish`, which reads too ([ADR-0173](../adr/0173-a-pack-of-the-directory-is-published-to-the-deployment.md)). It is a random string, shown once and stored as its SHA-256, that begins `scdn_pack_` when it reads and `scdn_pub_` when it may publish: the two are told apart at a glance, and a token that reads never publishes. The operator's list says when each was last used; removing one ends it at once.
 - **An agent presents it** as `Authorization: Bearer <token>`, over MCP and over the REST API, the route that sends a pack's originals included.
 - **The token decides before anything is looked up**, so that a pack and a name that is nothing are one answer:
 
 | Request to a `local` address | Answer |
 |---|---|
-| A token made for that pack, or for every pack | Served, with `visibility: "private"`; `404 mount.repo_not_found` when the directory holds no such pack. |
+| A token whose reach holds that pack: made for it, for its owner or for every pack, to read or to publish | Served, with `visibility: "private"`; `404 mount.repo_not_found` when the directory holds no such pack. |
 | No `authorization` header | Over MCP, `401` with `WWW-Authenticate: Bearer realm="packs"` and `auth.required`; over REST, `404 mount.repo_not_found`. |
-| Anything else: a token that is unknown, ended, removed or another pack's, or another kind of credential | `401` with `error="invalid_token"` and `auth.invalid_token`, over both. |
+| Anything else: a token that is unknown, ended, removed or of another reach, or another kind of credential | `401` with `error="invalid_token"` and `auth.invalid_token`, over both. |
 
 The challenge names no authorization server: a deployment where nobody signs in has none, and the token is given to the agent by a person. So no `local` address has [protected resource metadata](#discovery), and a route that takes no token, a page, the social preview, the badge or the icon of an address, answers it as a name that is nothing before anything is looked up: nothing of the directory is read for it, nothing is written down, and the git host people sign in at is not asked. The deployment's own worker reads the directory whatever its packs are to everyone, so they are indexed ahead of requests as before.
 

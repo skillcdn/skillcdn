@@ -22,6 +22,7 @@ import { type Audit, NOBODY, OPERATOR, parseAuditCursor } from "../audit/audit.j
 import {
   PACK_TOKEN_MAX_DAYS,
   PACK_TOKEN_MAX_LABEL_LENGTH,
+  type PackTokenReach,
   type PackTokens,
 } from "../auth/pack-tokens.js";
 import { DEFAULT_REPOSITORIES, type EmbeddingReads, MAX_REPOSITORIES } from "../jobs/reads.js";
@@ -68,7 +69,10 @@ export interface AdminDependencies {
   readonly embeddings: EmbeddingReads;
   /** The repositories the deployment keeps indexes of, the most index entries first (ADR-0086). */
   readonly indexes: (limit: number) => Promise<KeptRepository[]>;
-  /** The tokens of the directory's packs, where the deployment reads them with a token only. */
+  /**
+   * The tokens of the directory's packs, where the deployment reads them with a token only or
+   * takes packs published to it (ADR-0088, ADR-0173).
+   */
   readonly packTokens?: PackTokens | undefined;
   readonly logger: Logger;
 }
@@ -128,6 +132,36 @@ function shownEvent(event: AuditEventRecord) {
 function sameToken(presented: string, expected: string): boolean {
   const digest = (value: string): Buffer => createHash("sha256").update(value).digest();
   return timingSafeEqual(digest(presented), digest(expected));
+}
+
+/**
+ * What a token is to reach, from the address the operator wrote: `/local` for every pack of
+ * the directory, `/local/<owner>` for every pack of an owner, `/local/<owner>/<name>` for one.
+ * `"invalid"` for anything else.
+ */
+function reachOf(written: string): PackTokenReach | "invalid" {
+  if (written === `/${LOCAL_HOST_KEY}`) {
+    return undefined;
+  }
+  const local = (address: ReturnType<typeof parseAddress>) =>
+    address.ok &&
+    address.value.host === LOCAL_HOST_KEY &&
+    address.value.ref === undefined &&
+    address.value.path === ROOT_PATH
+      ? address.value
+      : undefined;
+  const pack = local(parseAddress(written));
+  if (pack !== undefined) {
+    return { owner: pack.owner, name: pack.repo };
+  }
+  // An owner alone is the address of a pack of it, less the pack: the grammar's rule for the
+  // name of an owner is asked of the grammar.
+  const owner = local(parseAddress(`${written}/x`));
+  return owner !== undefined &&
+    owner.repo === "x" &&
+    written === `/${LOCAL_HOST_KEY}/${owner.owner}`
+    ? { owner: owner.owner }
+    : "invalid";
 }
 
 function kindOf(value: string): OperatorListKind | undefined {
@@ -490,20 +524,24 @@ export function registerAdminOperations(
   });
 
   // The deployment's own pages: its terms of service and its privacy policy (ADR-0029).
-  // The tokens that read the packs of the deployment's own directory (ADR-0088): made here,
+  // The tokens of the packs of the deployment's own directory (ADR-0088, ADR-0173): made here,
   // shown once, listed without their secret, and ended at once by being removed. The routes are
-  // there only where the deployment reads its packs with a token.
+  // there only where the deployment reads its packs with a token or takes packs published to it.
   const { packTokens } = dependencies;
   if (packTokens !== undefined) {
     const input = z.object({
       address: z.string().min(1).max(300),
       label: z.string().trim().min(1).max(PACK_TOKEN_MAX_LABEL_LENGTH),
       expiresInDays: z.number().int().min(1).max(PACK_TOKEN_MAX_DAYS).nullable().optional(),
+      may: z.enum(["read", "publish"]).optional(),
     });
     const shown = (record: PackTokenRecord) => ({
       id: record.id,
-      // The one pack the token reads, or the host alone for every pack of the directory.
+      // What the token reaches: one pack, the packs of one owner, or the host alone for every
+      // pack of the directory.
       address: record.pack === null ? `/${LOCAL_HOST_KEY}` : `/${LOCAL_HOST_KEY}/${record.pack}`,
+      may: record.may,
+      madeBy: record.madeBy,
       label: record.label,
       createdAt: record.createdAt.toISOString(),
       expiresAt: record.expiresAt?.toISOString() ?? null,
@@ -526,32 +564,26 @@ export function registerAdminOperations(
         return c.json(
           errorBody(
             "token.invalid",
-            `A token takes an address, a label of up to ${PACK_TOKEN_MAX_LABEL_LENGTH} characters, and optionally expiresInDays, 1 to ${PACK_TOKEN_MAX_DAYS} or null for no end.`,
+            `A token takes an address, a label of up to ${PACK_TOKEN_MAX_LABEL_LENGTH} characters, and optionally may, read or publish, and expiresInDays, 1 to ${PACK_TOKEN_MAX_DAYS} or null for no end.`,
           ),
           400,
         );
       }
       // The address and the label are the operator's words for the token; its secret is none.
       noted(c, { details: { address: parsed.data.address, label: parsed.data.label } });
-      const every = parsed.data.address === `/${LOCAL_HOST_KEY}`;
-      const address = every ? undefined : parseAddress(parsed.data.address);
-      if (
-        address !== undefined &&
-        (!address.ok ||
-          address.value.host !== LOCAL_HOST_KEY ||
-          address.value.ref !== undefined ||
-          address.value.path !== ROOT_PATH)
-      ) {
+      const reach = reachOf(parsed.data.address);
+      if (reach === "invalid") {
         return c.json(
           errorBody(
             "token.not_a_pack",
-            `A token reads one pack of the directory, /${LOCAL_HOST_KEY}/<owner>/<name>, or every pack, /${LOCAL_HOST_KEY}.`,
+            `A token reaches one pack of the directory, /${LOCAL_HOST_KEY}/<owner>/<name>, every pack of an owner, /${LOCAL_HOST_KEY}/<owner>, or every pack, /${LOCAL_HOST_KEY}.`,
           ),
           400,
         );
       }
       const made = await packTokens.create({
-        address: address?.ok === true ? address.value : undefined,
+        reach,
+        may: parsed.data.may ?? "read",
         label: parsed.data.label,
         expiresInDays: parsed.data.expiresInDays ?? null,
       });
@@ -567,7 +599,12 @@ export function registerAdminOperations(
         details: { expiresAt: made.record.expiresAt?.toISOString() ?? null },
       });
       logger.info(
-        { token: made.record.id, pack: made.record.pack, requestId: c.get("requestId") },
+        {
+          token: made.record.id,
+          pack: made.record.pack,
+          may: made.record.may,
+          requestId: c.get("requestId"),
+        },
         "pack token made",
       );
       return c.json({ token: made.token, item: shown(made.record) }, 201);
