@@ -1,18 +1,8 @@
-import type { ManageMessages } from "./manage-en.js";
+import type { ManageMessages, RecordEvent, RecordWho } from "./manage-en.js";
 
 // 서버 관리 페이지(ADR-0175)의 한국어 문구. 이 페이지를 담은 번들 조각만 가져온다.
-
-const dayTime = (iso: string): string =>
-  new Date(iso).toLocaleString("ko", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-
-const day = (iso: string): string =>
-  new Date(iso).toLocaleDateString("ko", { year: "numeric", month: "short", day: "numeric" });
+// 이름표나 이메일처럼 바뀌는 말 뒤에는 조사를 바로 붙이지 않고 "님", "팩", "토큰" 같은 말을
+// 사이에 둔다. 받침에 따라 달라지는 조사가 틀리지 않게 하기 위해서다.
 
 const size = (bytes: number): string => {
   if (bytes < 1024) {
@@ -28,17 +18,117 @@ const size = (bytes: number): string => {
   return `${value.toLocaleString("ko", { maximumFractionDigits: 1 })}${units[unit]}`;
 };
 
+const count = (value: number): string => value.toLocaleString("ko");
+
+/** 문장 앞의 한 사람: 주어로 쓰는 꼴. */
+const subject = (who: RecordWho): string => {
+  switch (who.kind) {
+    case "operator":
+      return "운영자가";
+    case "nobody":
+      return "알 수 없는 사용자가";
+    case "account":
+      return `${who.name} 님이`;
+    case "token":
+      return `‘${who.name}’ 토큰이`;
+  }
+};
+
+/** 한 사람을 이름처럼 쓰는 꼴: 문장을 만들지 못한 일 앞에 붙는다. */
+const noun = (who: RecordWho): string => {
+  switch (who.kind) {
+    case "operator":
+      return "운영자";
+    case "nobody":
+      return "알 수 없는 사용자";
+    case "account":
+      return who.name;
+    case "token":
+      return `‘${who.name}’ 토큰`;
+  }
+};
+
+const sentence = (event: RecordEvent): string => {
+  const who = subject(event.who);
+  const on = event.on;
+  const either = (did: string, tried: string): string => `${who} ${event.done ? did : tried}`;
+  const person = on === null ? "사람을" : `${on} 님을`;
+  const personOf = on === null ? "어떤 사람의" : `${on} 님의`;
+  const pack = on === null ? "팩" : `${on} 팩`;
+  const reach = event.reach ?? "팩";
+  switch (event.action) {
+    case "account.signed_in":
+      return either("로그인했어요", "로그인하려 했어요");
+    case "account.sign_in_refused":
+      return on === null ? "로그인을 거부했어요" : `${on} 계정의 로그인을 거부했어요`;
+    case "account.password_changed":
+      return either("새 비밀번호를 정했어요", "비밀번호를 바꾸려 했어요");
+    case "account.made":
+      return either(`${person} 추가했어요`, `${person} 추가하려 했어요`);
+    case "account.changed":
+      return either(`${personOf} 정보를 바꿨어요`, `${personOf} 정보를 바꾸려 했어요`);
+    case "account.password_reset":
+      return either(
+        `${personOf} 비밀번호를 재설정했어요`,
+        `${personOf} 비밀번호를 재설정하려 했어요`,
+      );
+    case "account.disabled":
+      return either(
+        `${personOf} 계정 사용을 중지했어요`,
+        `${personOf} 계정 사용을 중지하려 했어요`,
+      );
+    case "account.enabled":
+      return either(
+        `${personOf} 계정을 다시 사용하게 했어요`,
+        `${personOf} 계정을 다시 사용하게 하려 했어요`,
+      );
+    case "grant.made": {
+      const what = `${on === null ? "" : `${on} 님에게 `}${reach} ${event.may === "publish" ? "게시를" : "읽기를"}`;
+      return either(`${what} 허용했어요`, `${what} 허용하려 했어요`);
+    }
+    case "grant.removed":
+      return either(
+        `${personOf} ${reach} 권한을 거뒀어요`,
+        `${personOf} ${reach} 권한을 거두려 했어요`,
+      );
+    case "pack_token.made":
+      return on === null
+        ? either("토큰 하나를 만들었어요", "토큰을 만들려 했어요")
+        : either(`‘${on}’ 토큰을 만들었어요`, `‘${on}’ 토큰을 만들려 했어요`);
+    case "pack_token.ended":
+      return on === null
+        ? either("토큰 하나의 연결을 끊었어요", "토큰의 연결을 끊으려 했어요")
+        : either(`토큰 ‘${on}’의 연결을 끊었어요`, `토큰 ‘${on}’의 연결을 끊으려 했어요`);
+    case "pack.restored":
+      return either(`${pack}의 이전 버전을 되돌렸어요`, `${pack}의 이전 버전을 되돌리려 했어요`);
+    case "pack.withdrawn":
+      return either(`${pack}을 내렸어요`, `${pack}을 내리려 했어요`);
+    case "index.requested":
+      return either(`${pack}의 색인을 요청했어요`, `${pack}의 색인을 요청하려 했어요`);
+    case "operator.refused":
+      return "관리 API로 온 요청을 거부했어요";
+    default:
+      return `${noun(event.who)}: ${event.named}`;
+  }
+};
+
 export const manageKo: ManageMessages = {
   metaTitle: "서버 관리 | SkillCDN",
   title: "서버 관리",
   navigation: "서버 관리 메뉴",
-  sections: { people: "사람", tokens: "토큰", packs: "팩", record: "기록" },
-  dayTime,
-  day,
+  sections: {
+    overview: "한눈에 보기",
+    people: "사람",
+    tokens: "토큰",
+    packs: "팩",
+    record: "기록",
+  },
   size,
   failed: "처리하지 못했어요",
   cancel: "취소",
   done: "완료",
+  close: "닫기",
+  andMore: (more: number) => `외 ${count(more)}개`,
   reach: {
     all: "모든 팩",
     owner: (owner: string) => `${owner}의 모든 팩`,
@@ -53,7 +143,7 @@ export const manageKo: ManageMessages = {
       "이 계정에 줄 수 있는 권한을 모두 채웠어요. 하나를 삭제하거나, 한 소유자의 팩을 한 번에 허용해 주세요.",
     "grant.invalid":
       "팩을 가리키는 주소가 아니에요. /local, /local/<소유자>, /local/<소유자>/<이름> 중 하나로 적어 주세요.",
-    "token.limit": "이 서버가 둘 수 있는 토큰 수를 모두 채웠어요. 먼저 하나를 종료해 주세요.",
+    "token.limit": "이 서버가 둘 수 있는 토큰 수를 모두 채웠어요. 먼저 하나의 연결을 끊어 주세요.",
     "token.not_a_pack": "토큰은 /local, /local/<소유자>, /local/<소유자>/<이름>에만 쓸 수 있어요.",
     "publish.in_progress": "지금 이 팩에 다른 작업이 진행 중이에요. 끝난 뒤에 다시 해 주세요.",
     "publish.not_found": "그런 팩이나 그런 버전이 없어요.",
@@ -61,11 +151,69 @@ export const manageKo: ManageMessages = {
     "embeddings.unavailable": "지금은 서버가 색인을 요청할 수 없어요. 나중에 다시 해 주세요.",
   },
 
+  overview: {
+    lead: "이 서버의 지금 모습이에요. 로그인하는 사람, 에이전트가 쓰는 토큰, 제공 중인 팩과 함께 살펴볼 것과 최근에 한 일을 보여 줘요.",
+    tiles: "이 서버 한눈에 보기",
+    people: {
+      count: (value: number) => `${count(value)}명`,
+      admins: (value: number) => `관리자 ${count(value)}명`,
+      disabled: (value: number) => `사용 중지 ${count(value)}명`,
+    },
+    tokens: {
+      count: (value: number) => `${count(value)}개`,
+      publish: (value: number) => `게시 ${count(value)}개`,
+      ending: (value: number) => `곧 만료 ${count(value)}개`,
+      ended: (value: number) => `만료됨 ${count(value)}개`,
+      none: "곧 만료되는 토큰 없음",
+    },
+    packs: {
+      count: (value: number) => `${count(value)}개`,
+      ready: (value: number) => `색인됨 ${count(value)}개`,
+      indexing: (value: number) => `색인 중 ${count(value)}개`,
+      failed: (value: number) => `실패 ${count(value)}개`,
+    },
+    attention: {
+      title: "살펴볼 것",
+      label: "살펴볼 것 목록",
+      none: "지금 살펴볼 것이 없어요",
+      noneBody:
+        "비밀번호를 아직 정하지 않은 사람, 곧 만료되는 토큰, 색인하지 못한 팩이 생기면 여기에 보여 드려요.",
+      waiting: (who: string) => `${who} 님이 아직 비밀번호를 정하지 않았어요`,
+      added: (when: string) => `${when} 추가`,
+      ending: (label: string) => `‘${label}’ 토큰이 곧 만료돼요`,
+      ended: (label: string) => `‘${label}’ 토큰이 만료됐어요`,
+      failed: (pack: string) => `${pack} 팩을 색인하지 못했어요`,
+      code: (code: string) => `이유: ${code}`,
+      view: "보기",
+      viewLabel: (what: string) => `보기: ${what}`,
+    },
+    latest: {
+      title: "최근 기록",
+      all: "기록 전체 보기",
+    },
+  },
+
   people: {
-    lead: "이 서버에 로그인하는 사람들이에요. 관리자는 이 페이지의 모든 것을 관리하고 모든 팩을 읽어요. 구성원은 허용받은 팩만 읽어요.",
+    lead: "이 서버에 로그인하는 사람들이에요. 관리자는 여기의 모든 것을 관리하고 모든 팩을 다뤄요. 구성원은 허용받은 팩만 읽거나 게시해요.",
     add: "사람 추가",
+    list: "이 서버의 사람",
+    search: "이름이나 이메일로 찾기",
+    filters: {
+      label: "보기",
+      all: "전체",
+      admin: "관리자",
+      member: "구성원",
+      disabled: "사용 중지",
+    },
+    shown: (value: number) => `${count(value)}명을 보여 주고 있어요`,
+    noMatch: {
+      title: "맞는 사람이 없어요",
+      body: "다른 이름이나 이메일로 찾거나, 전체를 보세요.",
+      action: "전체 보기",
+    },
     form: {
       title: "사람 추가",
+      lead: "이메일과 내가 전달하는 일회용 비밀번호로 로그인한 뒤, 본인이 쓸 비밀번호를 정해요.",
       email: "이메일",
       emailHint: "로그인할 때 쓰는 이메일이에요. 나중에 바꿀 수 없어요.",
       name: "이름",
@@ -73,14 +221,21 @@ export const manageKo: ManageMessages = {
       role: "역할",
       roles: { admin: "관리자", member: "구성원" },
       roleHints: {
-        admin: "이 페이지에서 사람, 토큰, 팩을 관리하고 모든 팩을 읽어요.",
-        member: "아래에서 허용한 팩만 읽어요.",
+        admin: "이 페이지에서 사람, 토큰, 팩을 관리하고 모든 팩을 다뤄요.",
+        member: "아래에서 허용한 팩만 다뤄요.",
       },
-      reads: "읽을 수 있는 팩",
+      reads: "다룰 수 있는 팩",
       readsHint:
         "이 서버의 팩에서 고르거나 주소를 직접 적으세요. 모든 팩은 /local, 한 소유자의 팩은 /local/<소유자>, 팩 하나는 /local/<소유자>/<이름>이에요.",
       typed: "또는 주소 직접 입력",
-      adminReadsAll: "관리자는 모든 팩을 읽어요. 따로 고를 것이 없어요.",
+      may: "그 팩에서 할 수 있는 일",
+      mays: { read: "읽기", publish: "읽기와 게시" },
+      mayHints: {
+        read: "이 팩들을 읽고, 이 사람이 에이전트에게 만들어 주는 토큰도 읽을 수 있어요.",
+        publish:
+          "이 팩들을 게시할 수도 있어요. 팩을 게시하는 사람이 그 팩을 읽는 에이전트가 받을 지시를 정해요.",
+      },
+      adminReadsAll: "관리자는 모든 팩을 다뤄요. 따로 고를 것이 없어요.",
       submit: "사람 추가하기",
       submitting: "추가하는 중…",
     },
@@ -89,7 +244,6 @@ export const manageKo: ManageMessages = {
       body: "이 일회용 비밀번호를 전달해 주세요. 지금 한 번만 보이고 다시는 볼 수 없어요. 처음 로그인할 때 본인이 쓸 비밀번호를 정해요.",
       password: "일회용 비밀번호",
     },
-    table: { person: "사람", role: "역할", state: "상태", reads: "읽는 팩", actions: "작업" },
     you: "나",
     noName: "이름 없음",
     state: {
@@ -99,27 +253,37 @@ export const manageKo: ManageMessages = {
     },
     reads: {
       admin: "관리자라서 모든 팩",
-      none: "아직 없음",
+      none: "아직 읽을 팩 없음",
     },
-    self: "내 비밀번호는 내 계정 페이지에서 바꿔요.",
-    lastAdmin:
-      "사용 중인 마지막 관리자는 사용을 중지하거나 구성원으로 바꿀 수 없어요. 다른 관리자를 먼저 만들어 주세요.",
-    change: {
-      action: "변경",
-      label: (who: string) => `${who} 변경`,
-      title: (who: string) => `${who} 변경`,
-      close: "닫기",
+    publishes: "게시",
+    manage: "관리",
+    manageLabel: (who: string) => `${who} 관리`,
+    panel: {
+      added: (when: string) => `${when} 추가`,
       name: "이름",
       nameHint: "비워 두면 이름이 없어요.",
       saveName: "이름 저장",
       role: "역할",
       saveRole: "역할 바꾸기",
-      reads: "읽을 수 있는 팩",
-      readsAdmin: "관리자는 모든 팩을 읽어요. 여기서 허용한 팩은 구성원이 되면 다시 적용돼요.",
+      lastAdmin:
+        "사용 중인 마지막 관리자는 사용을 중지하거나 구성원으로 바꿀 수 없어요. 다른 관리자를 먼저 만들어 주세요.",
+      grants: "다룰 수 있는 팩",
+      grantsAdmin: "관리자는 모든 팩을 다뤄요. 여기서 허용한 팩은 구성원이 되면 다시 적용돼요.",
+      noGrants: "아직 허용한 팩이 없어요.",
       remove: "삭제",
-      removeLabel: (reach: string) => `${reach} 읽기 권한 삭제`,
+      removeLabel: (reach: string) => `${reach} 권한 삭제`,
+      letPublish: "게시도 허용",
+      letPublishLabel: (reach: string) => `${reach} 게시도 허용`,
+      readOnly: "읽기만 허용",
+      readOnlyLabel: (reach: string) => `${reach} 읽기만 허용`,
+      giveMore: "팩 더 허용하기",
       give: "허용",
-      choose: "팩 고르기",
+      access: "비밀번호와 사용",
+      self: "내 비밀번호는 내 계정 페이지에서 바꿔요.",
+      resetLead:
+        "새 일회용 비밀번호가 지금 비밀번호를 대신하고, 모든 브라우저에서 로그아웃돼요. 새 비밀번호는 직접 전달해요.",
+      disableLead: "모든 브라우저에서 로그아웃되고, 다시 사용하게 할 때까지 로그인할 수 없어요.",
+      enableLead: "지금 가진 비밀번호로 다시 로그인할 수 있어요.",
     },
     reset: {
       action: "비밀번호 재설정",
@@ -150,14 +314,17 @@ export const manageKo: ManageMessages = {
     },
     none: {
       title: "아직 계정이 없어요",
-      body: "위에서 첫 번째 사람을 추가하세요.",
+      body: "이 서버에 로그인할 첫 번째 사람을 추가하세요.",
     },
   },
 
   tokens: {
     lead: "토큰이 있으면 아무도 로그인하지 않아도 에이전트가 이 서버의 팩을 읽거나 게시할 수 있어요. 토큰을 가진 사람은 누구나 토큰이 허용하는 일을 할 수 있으니 비밀번호처럼 전달하세요.",
+    make: "토큰 만들기",
+    list: "이 서버의 토큰",
     form: {
       title: "토큰 만들기",
+      lead: "토큰은 한 번만 보여 드리고, 에이전트에게 전달할 줄도 함께 보여 드려요.",
       label: "이름표",
       labelHint: "어느 에이전트가 쓰는 토큰인지 적어 두면 이 목록과 기록에서 알아볼 수 있어요.",
       labelPlaceholder: "예: 핸드북 작성자",
@@ -182,7 +349,7 @@ export const manageKo: ManageMessages = {
     },
     made: {
       title: "지금 토큰을 복사하세요",
-      body: "지금 한 번만 보이고 다시는 볼 수 없어요. 토큰을 가진 사람은 토큰이 만료되거나 종료될 때까지 토큰이 허용하는 일을 할 수 있어요.",
+      body: "지금 한 번만 보이고 다시는 볼 수 없어요. 토큰을 가진 사람은 토큰이 만료되거나 연결이 끊길 때까지 토큰이 허용하는 일을 할 수 있어요.",
       token: "토큰",
       give: "에이전트에게 전달할 것",
       publish: "게시하려면, 에이전트의 환경에서",
@@ -190,34 +357,30 @@ export const manageKo: ManageMessages = {
       read: "읽으려면, MCP 클라이언트가 보내는 헤더",
       server: "팩의 MCP 서버",
     },
-    list: "이 서버의 토큰",
-    table: {
-      label: "이름표",
-      reach: "범위",
-      may: "할 수 있는 일",
-      madeBy: "만든 사람",
-      made: "만든 날",
-      lastUsed: "마지막 사용",
-      ends: "만료",
-      actions: "작업",
-    },
-    madeBy: { operator: "운영자", unknown: "알 수 없는 계정" },
+    mays: { read: "읽기", publish: "게시" },
+    madeBy: (who: string) => `만든 사람 ${who}`,
+    operator: "운영자",
+    unknown: "지금은 없는 계정",
+    madeAt: (when: string) => `${when} 만듦`,
+    lastUsed: (when: string) => `${when} 마지막 사용`,
     neverUsed: "사용한 적 없음",
+    ends: (when: string) => `${when} 만료`,
+    endedAt: (when: string) => `${when} 만료됨`,
     noEnd: "만료 없음",
     end: {
-      action: "종료",
-      label: (label: string) => `${label} 토큰 종료`,
-      title: (label: string) => `"${label}" 토큰을 종료할까요?`,
+      action: "연결 끊기",
+      label: (label: string) => `${label} 토큰 연결 끊기`,
+      title: (label: string) => `"${label}" 토큰의 연결을 끊을까요?`,
       body: "이 토큰을 가진 에이전트는 다음 요청부터 거절돼요. 되돌릴 수 없으니, 다시 필요하면 새 토큰을 만드세요.",
-      confirm: "토큰 종료",
+      confirm: "연결 끊기",
     },
     said: {
       made: "토큰을 만들었어요.",
-      ended: (label: string) => `${label} 토큰을 종료했어요.`,
+      ended: (label: string) => `${label} 토큰의 연결을 끊었어요.`,
     },
     none: {
       title: "토큰이 없어요",
-      body: "로그인할 사람이 없는 에이전트를 위해 위에서 토큰을 만드세요.",
+      body: "로그인할 사람이 없는 에이전트를 위해 토큰을 만드세요.",
     },
     unavailable: {
       title: "이 서버는 토큰을 만들지 않아요",
@@ -227,24 +390,23 @@ export const manageKo: ManageMessages = {
 
   packs: {
     lead: "이 서버의 팩이에요. 제공 중인 커밋, 언제 누가 게시했는지, 색인이 어디까지 되었는지 볼 수 있어요.",
-    table: {
-      pack: "팩",
-      commit: "커밋",
-      files: "파일",
-      published: "마지막 게시",
-      index: "색인",
-    },
-    files: (files: number, bytes: string) => `파일 ${files}개, ${bytes}`,
+    list: "이 서버의 팩",
+    files: (files: number, bytes: string) => `파일 ${count(files)}개 · ${bytes}`,
+    sizeTitle: "크기",
+    commit: "커밋",
     noCommit: "아직 읽지 않음",
     unknown: "알 수 없음",
-    publishedBy: (when: string, who: string) => `${when}, ${who}`,
     notPublished: "여기서 게시하지 않음",
     by: {
-      operator: "운영자",
-      token: (label: string) => `${label} 토큰`,
-      account: (email: string) => email,
+      operator: "운영자가 게시",
+      token: (label: string) => `‘${label}’ 토큰으로 게시`,
+      tokenOf: (label: string, who: string) => `${who} 님의 ‘${label}’ 토큰으로 게시`,
+      account: (email: string) => `${email} 님이 게시`,
+      unknown: "게시한 사람 알 수 없음",
     },
+    published: (when: string) => `${when} 게시`,
     index: {
+      title: "색인",
       pending: "대기 중",
       indexing: "색인 중",
       ready: "색인됨",
@@ -252,6 +414,7 @@ export const manageKo: ManageMessages = {
       none: "색인 없음",
     },
     truncated: "앞부분의 팩만 표시했어요.",
+    manage: "관리",
     manageLabel: (address: string) => `${address} 관리`,
     none: {
       title: "아직 팩이 없어요",
@@ -264,24 +427,25 @@ export const manageKo: ManageMessages = {
     publications: {
       title: "게시 기록",
       lead: "게시, 되돌리기, 내리기를 모두 최신순으로 보여 줘요.",
-      table: {
-        when: "시각",
-        pack: "팩",
-        what: "작업",
-        by: "한 사람",
-        from: "보낸 곳",
-        result: "결과",
+      did: {
+        publish: (pack: string) => `${pack} 팩을 게시했어요`,
+        restore: (pack: string) => `${pack} 팩의 이전 버전을 되돌렸어요`,
+        withdraw: (pack: string) => `${pack} 팩을 내렸어요`,
       },
-      actions: { publish: "게시", restore: "되돌리기", withdraw: "내리기" },
-      outcomes: {
-        published: "게시됨",
-        unchanged: "변경 없음",
-        restored: "되돌림",
-        withdrawn: "내림",
-        refused: "거절됨",
+      tried: {
+        publish: (pack: string) => `${pack} 팩을 게시하려 했어요`,
+        restore: (pack: string) => `${pack} 팩의 이전 버전을 되돌리려 했어요`,
+        withdraw: (pack: string) => `${pack} 팩을 내리려 했어요`,
       },
-      refusedBecause: (code: string) => `거절됨: ${code}`,
-      nowhere: "알 수 없음",
+      who: {
+        operator: "운영자가",
+        token: (label: string) => `‘${label}’ 토큰이`,
+        account: (email: string) => `${email} 님이`,
+      },
+      unchanged: "바뀐 것 없음",
+      refused: "거부됨",
+      because: (code: string) => `이유: ${code}`,
+      commits: (before: string, after: string) => `${before} → ${after}`,
       more: "이전 기록 더 보기",
       none: {
         title: "아직 게시한 팩이 없어요",
@@ -295,11 +459,12 @@ export const manageKo: ManageMessages = {
       indexing: "요청하는 중…",
       queued: "요청했어요. 곧 워커가 읽어요.",
       alreadyQueued: "이미 읽기를 기다리고 있어요.",
+      facts: "이 팩의 정보",
+      lastPublished: "마지막 게시",
       versions: {
         title: "버전",
         lead: "지금 제공 중인 트리와 이전에 보관된 트리를 최신순으로 보여 줘요. 버전을 되돌리면 그 트리가 제공되고, 지금 트리는 대신 보관돼요.",
         current: "제공 중",
-        published: (when: string) => `${when} 게시`,
         restore: "되돌리기",
         restoreLabel: (when: string) => `${when}에 게시한 버전으로 되돌리기`,
         confirmTitle: (address: string) => `${address} 팩을 이 버전으로 되돌릴까요?`,
@@ -309,8 +474,8 @@ export const manageKo: ManageMessages = {
         none: "보관된 이전 버전이 없어요.",
       },
       withdraw: {
-        title: "내리기",
-        lead: "이 서버에서 팩을 내려요. 읽는 사람은 이 주소에서 아무것도 찾을 수 없고, 팩은 둘러보기 페이지에서 빠져요.",
+        title: "팩 내리기",
+        lead: "이 서버에서 팩을 내려요. 읽는 사람은 이 주소에서 아무것도 찾을 수 없고, 팩은 둘러보기 페이지에서 빠져요. 이전에 보관된 버전은 남아요.",
         action: "팩 내리기",
         confirmTitle: (address: string) => `${address} 팩을 내릴까요?`,
         confirmBody:
@@ -331,41 +496,33 @@ export const manageKo: ManageMessages = {
   },
 
   record: {
-    lead: "이 서버에서 운영자, 관리자, 토큰이 한 일과 로그인, 거절된 요청을 최신순으로 보여 줘요.",
+    lead: "이 서버에서 운영자, 관리자, 토큰이 한 일과 로그인, 거부된 요청을 최신순으로 보여 줘요.",
     filters: {
-      what: "종류",
+      label: "기록 걸러 보기",
+      kind: "종류",
       kinds: {
         all: "전체",
         account: "사람과 로그인",
-        grant: "읽을 팩 권한",
+        grant: "팩 권한",
         pack_token: "토큰",
         pack: "팩",
         index: "색인",
-        operator: "관리 API에서 거절된 요청",
+        operator: "관리 API에서 거부된 요청",
       },
-      from: "시작일",
-      to: "종료일",
-      show: "보기",
-      clear: "초기화",
-      hint: "날짜는 UTC 기준이에요.",
-    },
-    table: {
-      when: "시각",
       who: "한 사람",
-      what: "작업",
-      on: "대상",
-      from: "보낸 곳",
-      outcome: "결과",
-    },
-    actors: {
+      everyone: "모두",
       operator: "운영자",
-      nobody: "알 수 없음",
-      token: (label: string) => `${label} 토큰`,
-      account: (label: string) => label,
+      nobody: "알 수 없는 사용자",
+      people: "사람",
+      tokens: "토큰",
+      from: "시작 날짜",
+      to: "끝 날짜",
+      clear: "조건 지우기",
+      hint: "날짜 조건은 UTC 기준이고, 목록의 시각은 내 시간대로 보여 드려요.",
     },
-    outcomes: { done: "완료", refused: "거절됨", failed: "실패" },
+    outcomes: { refused: "거부됨", failed: "실패" },
     actions: {
-      "operator.refused": "관리 API에서 거절됨",
+      "operator.refused": "관리 API에서 거부됨",
       "list_entry.added": "목록에 추가",
       "list_entry.removed": "목록에서 삭제",
       "purge.done": "저장소 데이터 삭제",
@@ -380,24 +537,25 @@ export const manageKo: ManageMessages = {
       "legal_document.written": "약관이나 정책 문서 저장",
       "legal_document.removed": "약관이나 정책 문서 삭제",
       "pack_token.made": "토큰 생성",
-      "pack_token.ended": "토큰 종료",
+      "pack_token.ended": "토큰 연결 끊기",
       "pack.restored": "팩 되돌리기",
       "pack.withdrawn": "팩 내리기",
       "account.signed_in": "로그인",
-      "account.sign_in_refused": "로그인 거절",
+      "account.sign_in_refused": "로그인 거부",
       "account.password_changed": "비밀번호 설정",
       "account.made": "사람 추가",
       "account.changed": "계정 변경",
       "account.password_reset": "비밀번호 재설정",
       "account.disabled": "계정 사용 중지",
       "account.enabled": "계정 다시 사용",
-      "grant.made": "읽을 팩 허용",
-      "grant.removed": "읽을 팩 회수",
+      "grant.made": "팩 권한 허용",
+      "grant.removed": "팩 권한 회수",
       "index.requested": "색인 요청",
       "vectors.imported": "벡터 가져오기",
       "operation.unnamed": "이름 없는 작업",
     },
-    nowhere: "알 수 없음",
+    sentence,
+    goneToken: (id: string) => `지금은 없는 토큰 · ${id}`,
     more: "이전 기록 더 보기",
     none: {
       title: "기록이 없어요",

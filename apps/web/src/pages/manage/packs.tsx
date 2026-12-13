@@ -7,80 +7,122 @@ import {
   type RestPublication,
   type RestPublisher,
 } from "@skillcdn/core";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { type ApiError, manageApi } from "../../api/client.js";
 import { resourceKeys } from "../../api/keys.js";
 import { useMorePages } from "../../api/use-more-pages.js";
 import { useResource } from "../../api/use-resource.js";
-import { Badge, Button, EmptyState, Skeleton } from "../../components/ui.js";
+import { ArrowIcon, Badge, Button, EmptyState, Skeleton } from "../../components/ui.js";
+import { useNow, When, whenText } from "../../components/when.js";
 import { useI18n } from "../../i18n/index.js";
 import type { ManageMessages } from "../../i18n/messages/manage-en.js";
 import { Link } from "../../navigation.js";
 import { manageHref } from "../../router.js";
+import account from "../account.module.css";
+import { AlertIcon, ChevronIcon, IndexIcon, PackIcon, VersionsIcon } from "./icons.js";
 import styles from "./manage.module.css";
 import {
   Confirm,
+  DayGroups,
   Failure,
   failureOf,
   isAbsent,
+  Lead,
+  packName,
+  Row,
+  Rows,
+  SECTION_HEADING,
   shortCommit,
-  Table,
   useDirectoryPacks,
   useManage,
   useManageWords,
 } from "./shared.js";
 
-// Packs (ADR-0175): the directory's packs with what is served and what was published, the
-// record of publications below them, and one pack's page with its versions, a version put
-// back, the pack withdrawn and indexed now.
+// Packs (ADR-0175): the directory's packs as rows, each with what is served, when it was
+// published and by whom, and how far it is indexed, with the record of publications under them
+// by day; and one pack's page: its facts in small tiles, its versions with the one in place
+// marked and a way to put another back, its own publications, and, apart at the end in the
+// colour of danger, the way to withdraw it.
 
 /** How many rows of the record of publications a page holds. */
 const PUBLICATIONS_PAGE = 25;
 
-/** Who published, in words. */
+/** Who published, as the phrase after the moment: "by the operator", "with the token …". */
 export function publisherText(w: ManageMessages, by: RestPublisher | null): string {
   if (by === null) {
-    return w.packs.unknown;
+    return w.packs.by.unknown;
   }
   switch (by.kind) {
     case "operator":
       return w.packs.by.operator;
     case "token":
-      return w.packs.by.token(by.label);
+      return by.account === null
+        ? w.packs.by.token(by.label)
+        : w.packs.by.tokenOf(by.label, by.account.name ?? by.account.email);
     case "account":
       return w.packs.by.account(by.label);
   }
 }
 
-/** When and by whom the tree in place was published, or that it was not published here. */
-function publishedText(w: ManageMessages, version: RestPackVersion | null): string {
-  if (version === null) {
-    return w.packs.notPublished;
+/** Who did something to a pack, at the head of a sentence. */
+function publisherSubject(w: ManageMessages, by: RestPublisher): string {
+  const who = w.packs.publications.who;
+  switch (by.kind) {
+    case "operator":
+      return who.operator;
+    case "token":
+      return who.token(by.label);
+    case "account":
+      return who.account(by.label);
   }
-  return version.publishedAt === null
-    ? publisherText(w, version.publishedBy)
-    : w.packs.publishedBy(w.dayTime(version.publishedAt), publisherText(w, version.publishedBy));
 }
+
+/** A publication as a sentence: who did what to which pack, or tried to. */
+export function publicationSentence(w: ManageMessages, row: RestPublication): string {
+  const k = w.packs.publications;
+  const forms = row.outcome === "refused" ? k.tried : k.did;
+  return `${publisherSubject(w, row.by)} ${forms[row.action](packName(row.address))}`;
+}
+
+/** The tone of an index's state: indexed, under way, failed, or none. */
+const indexTone = (pack: RestDirectoryPack) => {
+  const status = pack.index?.status;
+  return status === "ready"
+    ? "success"
+    : status === "failed"
+      ? "danger"
+      : status === undefined
+        ? "neutral"
+        : "warning";
+};
 
 function IndexBadge(props: { readonly pack: RestDirectoryPack }) {
   const w = useManageWords();
   const status = props.pack.index?.status;
-  if (status === undefined) {
-    return <Badge>{w.packs.index.none}</Badge>;
-  }
-  const tone = status === "ready" ? "success" : status === "failed" ? "danger" : "warning";
   return (
-    <Badge tone={tone}>
-      {w.packs.index[status]}
-      {status === "failed" && props.pack.index?.errorCode !== null
-        ? ` (${props.pack.index?.errorCode})`
-        : ""}
+    <Badge tone={indexTone(props.pack)}>
+      {status === undefined ? w.packs.index.none : w.packs.index[status]}
     </Badge>
   );
 }
 
-function filesText(w: ManageMessages, version: RestPackVersion | null): string {
-  return version === null ? w.packs.unknown : w.packs.files(version.files, w.size(version.bytes));
+function filesText(w: ManageMessages, version: RestPackVersion): string {
+  return w.packs.files(version.files, w.size(version.bytes));
+}
+
+/** When the tree in place was published and by whom, or that it was not published here. */
+function Published(props: { readonly version: RestPackVersion | null }) {
+  const w = useManageWords();
+  const { version } = props;
+  if (version === null) {
+    return <span>{w.packs.notPublished}</span>;
+  }
+  return (
+    <>
+      {version.publishedAt !== null && <When iso={version.publishedAt} say={w.packs.published} />}
+      <span className={styles.clip}>{publisherText(w, version.publishedBy)}</span>
+    </>
+  );
 }
 
 export function Packs() {
@@ -92,14 +134,14 @@ export function Packs() {
   if (packs.state === "error" && isAbsent(packs.error)) {
     return (
       <>
-        <p className={styles.lead}>{k.lead}</p>
+        <Lead>{k.lead}</Lead>
         <EmptyState title={k.unavailable.title}>{k.unavailable.body}</EmptyState>
       </>
     );
   }
   return (
     <>
-      <p className={styles.lead}>{k.lead}</p>
+      <Lead>{k.lead}</Lead>
       {packs.state === "loading" && <Skeleton lines={4} label={t.common.loading} />}
       {packs.state === "error" && <Failure error={packs.error} onRetry={packs.reload} />}
       {packs.state === "ready" &&
@@ -107,39 +149,12 @@ export function Packs() {
           <EmptyState title={k.none.title}>{k.none.body}</EmptyState>
         ) : (
           <>
-            <Table
-              head={[k.table.pack, k.table.commit, k.table.files, k.table.published, k.table.index]}
-            >
-              {packs.value.items.map((pack) => {
-                const parsed = parseAddress(pack.address);
-                return (
-                  <tr key={pack.address}>
-                    <td data-label={k.table.pack}>
-                      <Link
-                        className={styles.mono}
-                        href={manageHref("packs", parsed.ok ? parsed.value : undefined)}
-                        aria-label={k.manageLabel(pack.address.replace(/^\//, ""))}
-                      >
-                        {pack.address.replace(/^\/local\//, "")}
-                      </Link>
-                    </td>
-                    <td data-label={k.table.commit}>
-                      {pack.commit === null ? (
-                        <span className={styles.muted}>{k.noCommit}</span>
-                      ) : (
-                        <span className={styles.mono}>{shortCommit(pack.commit)}</span>
-                      )}
-                    </td>
-                    <td data-label={k.table.files}>{filesText(w, pack.published)}</td>
-                    <td data-label={k.table.published}>{publishedText(w, pack.published)}</td>
-                    <td data-label={k.table.index}>
-                      <IndexBadge pack={pack} />
-                    </td>
-                  </tr>
-                );
-              })}
-            </Table>
-            {packs.value.truncated && <p className={styles.hint}>{k.truncated}</p>}
+            <Rows label={k.list}>
+              {packs.value.items.map((pack) => (
+                <PackRow key={pack.address} pack={pack} />
+              ))}
+            </Rows>
+            {packs.value.truncated && <p className={account.hint}>{k.truncated}</p>}
           </>
         ))}
       <Publications />
@@ -147,9 +162,109 @@ export function Packs() {
   );
 }
 
+/** One pack as a row: its name, its index, what is served, and when it was published. */
+function PackRow(props: { readonly pack: RestDirectoryPack }) {
+  const w = useManageWords();
+  const k = w.packs;
+  const { pack } = props;
+  const parsed = parseAddress(pack.address);
+  const href = manageHref("packs", parsed.ok ? parsed.value : undefined);
+  const name = packName(pack.address);
+  const failed = pack.index?.status === "failed";
+  return (
+    <Row
+      icon={<PackIcon />}
+      tone={failed ? "danger" : undefined}
+      title={
+        <>
+          <Link className={styles.rowLink} href={href}>
+            {name}
+          </Link>
+          <IndexBadge pack={pack} />
+        </>
+      }
+      lines={[
+        <>
+          {pack.published !== null && <span>{filesText(w, pack.published)}</span>}
+          {pack.commit === null ? (
+            <span>{k.noCommit}</span>
+          ) : (
+            <span className={styles.mono} title={pack.commit}>
+              {shortCommit(pack.commit)}
+            </span>
+          )}
+          {failed && pack.index?.errorCode != null && (
+            <span className={styles.textDanger}>{pack.index.errorCode}</span>
+          )}
+        </>,
+        <Published key="published" version={pack.published} />,
+      ]}
+      action={
+        <Link
+          className={styles.ghostLink}
+          href={href}
+          aria-label={k.manageLabel(pack.address.replace(/^\//, ""))}
+        >
+          {k.manage}
+          <ChevronIcon />
+        </Link>
+      }
+    />
+  );
+}
+
+/** The drawing of what was done to a pack. */
+function PublicationIcon(props: { readonly row: RestPublication }) {
+  if (props.row.outcome === "refused") {
+    return <AlertIcon />;
+  }
+  return props.row.action === "restore" ? <VersionsIcon /> : <PackIcon />;
+}
+
+/** One publication as a row: the sentence, and, quieter, when, from where and what changed. */
+function PublicationRow(props: { readonly row: RestPublication }) {
+  const w = useManageWords();
+  const k = w.packs.publications;
+  const { row } = props;
+  const refused = row.outcome === "refused";
+  return (
+    <Row
+      icon={<PublicationIcon row={row} />}
+      tone={refused ? "danger" : undefined}
+      title={
+        <>
+          <span className={styles.sentence}>{publicationSentence(w, row)}</span>
+          {refused && <Badge tone="danger">{k.refused}</Badge>}
+          {row.outcome === "unchanged" && <Badge>{k.unchanged}</Badge>}
+        </>
+      }
+      lines={[
+        <>
+          <When iso={row.createdAt} show="time" />
+          {row.clientAddress !== null && <span className={styles.mono}>{row.clientAddress}</span>}
+          {row.commitAfter !== null && row.commitBefore !== row.commitAfter && (
+            <span className={styles.mono}>
+              {row.commitBefore === null
+                ? shortCommit(row.commitAfter)
+                : k.commits(shortCommit(row.commitBefore), shortCommit(row.commitAfter))}
+            </span>
+          )}
+          {row.files !== null && row.bytes !== null && (
+            <span>{w.packs.files(row.files, w.size(row.bytes))}</span>
+          )}
+          {refused && row.reason !== null && (
+            <span className={styles.textDanger}>{k.because(row.reason)}</span>
+          )}
+        </>,
+      ]}
+    />
+  );
+}
+
 /**
- * The record of publications, newest first, a page at a time: of every pack, or of one. Not
- * shown where the deployment takes no published packs, whose route is then nothing.
+ * The record of publications, newest first under a heading for each day, a page at a time: of
+ * every pack, or of one. Not shown where the deployment takes no published packs, whose route
+ * is then nothing.
  */
 function Publications(props: { readonly address?: string }) {
   const { t } = useI18n();
@@ -171,13 +286,16 @@ function Publications(props: { readonly address?: string }) {
   const pages = first.state === "ready" ? [first.value, ...more.pages] : [];
   const rows: RestPublication[] = pages.flatMap((page) => page.items);
   const cursor = pages.at(-1)?.nextCursor ?? null;
+  const heading = `publications-${props.address ?? "all"}`;
 
   return (
-    <section className={styles.part} aria-labelledby={`publications-${props.address ?? "all"}`}>
-      <h3 id={`publications-${props.address ?? "all"}`} className={styles.subheading}>
-        {props.address === undefined ? k.title : w.packs.pack.record}
-      </h3>
-      {props.address === undefined && <p className={styles.hint}>{k.lead}</p>}
+    <section className={styles.section} aria-labelledby={heading}>
+      <div className={styles.sectionHead}>
+        <h3 id={heading} className={account.subheading}>
+          {props.address === undefined ? k.title : w.packs.pack.record}
+        </h3>
+        {props.address === undefined && <p className={account.hint}>{k.lead}</p>}
+      </div>
       {first.state === "loading" && <Skeleton lines={3} label={t.common.loading} />}
       {first.state === "error" && <Failure error={first.error} onRetry={first.reload} />}
       {first.state === "ready" &&
@@ -185,55 +303,11 @@ function Publications(props: { readonly address?: string }) {
           <EmptyState title={k.none.title}>{k.none.body}</EmptyState>
         ) : (
           <>
-            <Table
-              head={[
-                k.table.when,
-                ...(props.address === undefined ? [k.table.pack] : []),
-                k.table.what,
-                k.table.by,
-                k.table.from,
-                k.table.result,
-              ]}
-            >
-              {rows.map((row) => (
-                <tr key={row.id}>
-                  <td data-label={k.table.when}>{w.dayTime(row.createdAt)}</td>
-                  {props.address === undefined && (
-                    <td data-label={k.table.pack}>
-                      <span className={styles.mono}>{row.address.replace(/^\/local\//, "")}</span>
-                    </td>
-                  )}
-                  <td data-label={k.table.what}>{k.actions[row.action]}</td>
-                  <td data-label={k.table.by}>{publisherText(w, row.by)}</td>
-                  <td data-label={k.table.from}>
-                    {row.clientAddress === null ? (
-                      <span className={styles.muted}>{k.nowhere}</span>
-                    ) : (
-                      <span className={styles.mono}>{row.clientAddress}</span>
-                    )}
-                  </td>
-                  <td data-label={k.table.result}>
-                    <Badge
-                      tone={
-                        row.outcome === "refused"
-                          ? "danger"
-                          : row.outcome === "withdrawn"
-                            ? "warning"
-                            : "neutral"
-                      }
-                    >
-                      {row.outcome === "refused" && row.reason !== null
-                        ? k.refusedBecause(row.reason)
-                        : k.outcomes[row.outcome]}
-                    </Badge>
-                  </td>
-                </tr>
-              ))}
-            </Table>
+            <DayGroups items={rows} row={(row) => <PublicationRow key={row.id} row={row} />} />
             {more.error !== undefined && <Failure error={more.error} />}
             {cursor !== null && (
               <div className={styles.more}>
-                <Button size="sm" disabled={more.loading} onClick={() => more.loadMore(cursor)}>
+                <Button disabled={more.loading} onClick={() => more.loadMore(cursor)}>
                   {more.loading ? t.common.loading : k.more}
                 </Button>
               </div>
@@ -249,13 +323,28 @@ type Asked =
   | { readonly kind: "restore"; readonly version: RestPackVersion }
   | { readonly kind: "withdraw" };
 
-/** One pack of the directory: what is served, its versions, and what can be done to it. */
+/** One fact of a pack in a small tile: what it is, and its value. */
+function Fact(props: { readonly label: string; readonly children: ReactNode }) {
+  return (
+    <div className={styles.factTile}>
+      <dt>{props.label}</dt>
+      <dd>{props.children}</dd>
+    </div>
+  );
+}
+
+/**
+ * One pack of the directory: its address with the way to its page and to index it now, its
+ * facts, its versions, its own publications, and the way to withdraw it, apart at the end.
+ */
 export function PackPage(props: { readonly pack: Address }) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const w = useManageWords();
   const k = w.packs.pack;
   const packs = useDirectoryPacks();
+  const now = useNow();
   const address = formatAddress(props.pack);
+  const name = address.replace(/^\//, "");
   const [asked, setAsked] = useState<Asked>();
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState<ApiError>();
@@ -264,19 +353,48 @@ export function PackPage(props: { readonly pack: Address }) {
   const [indexSaid, setIndexSaid] = useState("");
   const [changes, setChanges] = useState(0);
 
+  const head = (actions?: ReactNode) => (
+    <>
+      <Link className={styles.back} href={manageHref("packs")}>
+        {k.back}
+      </Link>
+      <div className={styles.pageHead}>
+        <h2 id={SECTION_HEADING} className={styles.pageTitle} tabIndex={-1}>
+          {name}
+        </h2>
+        {actions}
+      </div>
+    </>
+  );
+
   if (packs.state === "loading") {
-    return <Skeleton lines={5} label={t.common.loading} />;
+    return (
+      <>
+        {head()}
+        <Skeleton lines={5} label={t.common.loading} />
+      </>
+    );
   }
   if (packs.state === "error") {
-    return isAbsent(packs.error) ? (
-      <EmptyState title={k.notFound.title}>{k.notFound.body}</EmptyState>
-    ) : (
-      <Failure error={packs.error} onRetry={packs.reload} />
+    return (
+      <>
+        {head()}
+        {isAbsent(packs.error) ? (
+          <EmptyState title={k.notFound.title}>{k.notFound.body}</EmptyState>
+        ) : (
+          <Failure error={packs.error} onRetry={packs.reload} />
+        )}
+      </>
     );
   }
   const pack = packs.value.items.find((item) => item.address === address);
   if (pack === undefined) {
-    return <EmptyState title={k.notFound.title}>{k.notFound.body}</EmptyState>;
+    return (
+      <>
+        {head()}
+        <EmptyState title={k.notFound.title}>{k.notFound.body}</EmptyState>
+      </>
+    );
   }
 
   /** Runs what is done to the pack; once it is done, says so and reads the pack again. */
@@ -318,133 +436,137 @@ export function PackPage(props: { readonly pack: Address }) {
     );
   };
 
+  /** A version as people know it: when it was published, else its name. */
+  const whenOf = (version: RestPackVersion): string =>
+    version.publishedAt === null ? version.id : whenText(t, language, version.publishedAt, now);
   const published = pack.published;
   return (
     <>
+      {head(
+        <div className={styles.pageActions}>
+          <Link className={styles.openLink} href={address}>
+            {k.openPage}
+            <ArrowIcon />
+          </Link>
+          <Button disabled={indexing} onClick={indexNow}>
+            <IndexIcon />
+            {indexing ? k.indexing : k.indexNow}
+          </Button>
+        </div>,
+      )}
       <p className="visually-hidden" role="status">
         {said}
       </p>
-      {said !== "" && <p className={styles.muted}>{said}</p>}
+      {said !== "" && <p className={styles.said}>{said}</p>}
+      {indexSaid !== "" && (
+        <p className={styles.said} role="status">
+          {indexSaid}
+        </p>
+      )}
       {failure !== undefined && asked === undefined && <Failure error={failure} />}
 
-      <dl className={styles.facts}>
-        <div className={styles.fact}>
-          <dt>{w.packs.table.commit}</dt>
-          <dd>
-            {pack.commit === null ? (
-              <span className={styles.muted}>{w.packs.noCommit}</span>
-            ) : (
-              <span className={styles.mono}>{shortCommit(pack.commit)}</span>
-            )}
-          </dd>
-        </div>
-        <div className={styles.fact}>
-          <dt>{w.packs.table.files}</dt>
-          <dd>{filesText(w, published)}</dd>
-        </div>
-        <div className={styles.fact}>
-          <dt>{w.packs.table.published}</dt>
-          <dd>{publishedText(w, published)}</dd>
-        </div>
-        <div className={styles.fact}>
-          <dt>{w.packs.table.index}</dt>
-          <dd>
-            <IndexBadge pack={pack} />
-          </dd>
-        </div>
+      <dl className={styles.factTiles} aria-label={k.facts}>
+        <Fact label={w.packs.commit}>
+          {pack.commit === null ? (
+            <span className={styles.quiet}>{w.packs.noCommit}</span>
+          ) : (
+            <span className={styles.mono} title={pack.commit}>
+              {shortCommit(pack.commit)}
+            </span>
+          )}
+        </Fact>
+        <Fact label={w.packs.sizeTitle}>
+          {published === null ? (
+            <span className={styles.quiet}>{w.packs.unknown}</span>
+          ) : (
+            filesText(w, published)
+          )}
+        </Fact>
+        <Fact label={k.lastPublished}>
+          {published === null || published.publishedAt === null ? (
+            <span className={styles.quiet}>{w.packs.notPublished}</span>
+          ) : (
+            <When iso={published.publishedAt} />
+          )}
+        </Fact>
+        <Fact label={w.packs.index.title}>
+          <IndexBadge pack={pack} />
+        </Fact>
       </dl>
-      <div className={styles.actions}>
-        <Link className={styles.back} href={address}>
-          {k.openPage}
-        </Link>
-        <Button size="sm" disabled={indexing} onClick={indexNow}>
-          {indexing ? k.indexing : k.indexNow}
-        </Button>
-        <span className={styles.muted} role="status">
-          {indexSaid}
-        </span>
-      </div>
 
       {published === null ? (
-        <p className={styles.hint}>{k.notPublished}</p>
+        <p className={account.hint}>{k.notPublished}</p>
       ) : (
-        <>
-          <section className={styles.part} aria-labelledby="pack-versions">
-            <h3 id="pack-versions" className={styles.subheading}>
+        <section className={styles.section} aria-labelledby="pack-versions">
+          <div className={styles.sectionHead}>
+            <h3 id="pack-versions" className={account.subheading}>
               {k.versions.title}
             </h3>
-            <p className={styles.hint}>{k.versions.lead}</p>
-            <ul className={styles.versions}>
-              <li className={styles.version}>
-                <span>
-                  {publishedText(w, published)} <Badge tone="success">{k.versions.current}</Badge>
-                </span>
-              </li>
-              {pack.versions.map((version) => {
-                const when =
-                  version.publishedAt === null ? version.id : w.dayTime(version.publishedAt);
-                return (
-                  <li key={version.id} className={styles.version}>
-                    <span>{publishedText(w, version)}</span>
-                    <Button
-                      size="sm"
-                      aria-label={k.versions.restoreLabel(when)}
-                      disabled={working}
-                      onClick={() => {
-                        setFailure(undefined);
-                        setAsked({ kind: "restore", version });
-                      }}
-                    >
-                      {k.versions.restore}
-                    </Button>
-                  </li>
-                );
-              })}
-            </ul>
-            {pack.versions.length === 0 && <p className={styles.hint}>{k.versions.none}</p>}
-          </section>
-          <section className={styles.part} aria-labelledby="pack-withdraw">
-            <h3 id="pack-withdraw" className={styles.subheading}>
-              {k.withdraw.title}
-            </h3>
-            <p className={styles.hint}>{k.withdraw.lead}</p>
-            <div className={styles.actions}>
-              <Button
-                size="sm"
-                className={styles.danger}
-                disabled={working}
-                onClick={() => {
-                  setFailure(undefined);
-                  setAsked({ kind: "withdraw" });
-                }}
-              >
-                {k.withdraw.action}
-              </Button>
-            </div>
-          </section>
-        </>
+            <p className={account.hint}>{k.versions.lead}</p>
+          </div>
+          <Rows>
+            <VersionRow version={published} current />
+            {pack.versions.map((version) => (
+              <VersionRow
+                key={version.id}
+                version={version}
+                action={
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={k.versions.restoreLabel(whenOf(version))}
+                    disabled={working}
+                    onClick={() => {
+                      setFailure(undefined);
+                      setAsked({ kind: "restore", version });
+                    }}
+                  >
+                    {k.versions.restore}
+                  </Button>
+                }
+              />
+            ))}
+          </Rows>
+          {pack.versions.length === 0 && <p className={account.hint}>{k.versions.none}</p>}
+        </section>
       )}
 
       {/* Read again from its first page after each change, as a list of its own. */}
       <Publications key={changes} address={address} />
 
+      {published !== null && (
+        <section className={styles.dangerZone} aria-labelledby="pack-withdraw">
+          <div className={styles.dangerText}>
+            <h3 id="pack-withdraw" className={account.subheading}>
+              {k.withdraw.title}
+            </h3>
+            <p>{k.withdraw.lead}</p>
+          </div>
+          <Button
+            className={styles.danger}
+            disabled={working}
+            onClick={() => {
+              setFailure(undefined);
+              setAsked({ kind: "withdraw" });
+            }}
+          >
+            {k.withdraw.action}
+          </Button>
+        </section>
+      )}
+
       {asked !== undefined && (
         <Confirm
           title={
-            asked.kind === "restore"
-              ? k.versions.confirmTitle(address.replace(/^\//, ""))
-              : k.withdraw.confirmTitle(address.replace(/^\//, ""))
+            asked.kind === "restore" ? k.versions.confirmTitle(name) : k.withdraw.confirmTitle(name)
           }
           body={
             asked.kind === "restore"
-              ? k.versions.confirmBody(
-                  asked.version.publishedAt === null
-                    ? asked.version.id
-                    : w.dayTime(asked.version.publishedAt),
-                )
+              ? k.versions.confirmBody(whenOf(asked.version))
               : k.withdraw.confirmBody
           }
           confirm={asked.kind === "restore" ? k.versions.confirm : k.withdraw.confirm}
+          tone={asked.kind === "restore" ? "change" : "danger"}
           working={working}
           failure={failure}
           onClose={() => {
@@ -459,5 +581,44 @@ export function PackPage(props: { readonly pack: Address }) {
         />
       )}
     </>
+  );
+}
+
+/** One version of a pack as a row: when and by whom it was published, and what it holds. */
+function VersionRow(props: {
+  readonly version: RestPackVersion;
+  readonly current?: boolean;
+  readonly action?: ReactNode;
+}) {
+  const w = useManageWords();
+  const k = w.packs.pack.versions;
+  const { version } = props;
+  return (
+    <Row
+      icon={<VersionsIcon />}
+      tone={props.current === true ? "current" : undefined}
+      title={
+        <>
+          {version.publishedAt === null ? (
+            <span className={styles.mono}>{version.id}</span>
+          ) : (
+            <When iso={version.publishedAt} say={w.packs.published} className={styles.strong} />
+          )}
+          {props.current === true && <Badge tone="success">{k.current}</Badge>}
+        </>
+      }
+      lines={[
+        <>
+          <span className={styles.clip}>{publisherText(w, version.publishedBy)}</span>
+          {version.commit !== null && (
+            <span className={styles.mono} title={version.commit}>
+              {shortCommit(version.commit)}
+            </span>
+          )}
+          <span>{filesText(w, version)}</span>
+        </>,
+      ]}
+      action={props.action}
+    />
   );
 }

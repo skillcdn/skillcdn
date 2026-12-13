@@ -60,9 +60,9 @@ export type AccountSection = (typeof ACCOUNT_SECTIONS)[number];
 
 /**
  * The sections of the pages of an installation's administrators (ADR-0175), in the order their
- * menu lists them; `/manage` alone leads to the first.
+ * menu lists them; the first, the overview, is `/manage` itself.
  */
-export const MANAGE_SECTIONS = ["people", "tokens", "packs", "record"] as const;
+export const MANAGE_SECTIONS = ["overview", "people", "tokens", "packs", "record"] as const;
 export type ManageSection = (typeof MANAGE_SECTIONS)[number];
 
 /** A section of the administrators' pages, or the page of one pack of the directory under Packs. */
@@ -138,11 +138,15 @@ export function accountHref(section: AccountSection = "overview"): string {
   return section === "overview" ? PATHS.account : `${PATHS.account}/${section}`;
 }
 
-/** The path of a section of the administrators' pages, or of one pack's page under Packs. */
-export function manageHref(section: ManageSection = "people", pack?: Address): string {
-  return pack === undefined
-    ? `${PATHS.manage}/${section}`
-    : `${PATHS.manage}/packs/${pack.owner}/${pack.repo}`;
+/**
+ * The path of a section of the administrators' pages, or of one pack's page under Packs; the
+ * first section is the area itself.
+ */
+export function manageHref(section: ManageSection = "overview", pack?: Address): string {
+  if (pack !== undefined) {
+    return `${PATHS.manage}/packs/${pack.owner}/${pack.repo}`;
+  }
+  return section === "overview" ? PATHS.manage : `${PATHS.manage}/${section}`;
 }
 
 /** The pack of the directory two segments name, as the directory spells it; nothing else. */
@@ -279,9 +283,11 @@ export function matchRoute(
   if (pathname === PATHS.manage || pathname.startsWith(`${PATHS.manage}/`)) {
     const [section, owner, name, ...rest] = pathname.slice(PATHS.manage.length + 1).split("/");
     if (pathname === PATHS.manage) {
-      return { name: "manage", view: { section: "people" } };
+      return { name: "manage", view: { section: "overview" } };
     }
-    const known = MANAGE_SECTIONS.find((candidate) => candidate === section);
+    const known = MANAGE_SECTIONS.find(
+      (candidate) => candidate === section && candidate !== "overview",
+    );
     if (known !== undefined && owner === undefined) {
       return { name: "manage", view: { section: known } };
     }

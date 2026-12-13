@@ -1,21 +1,39 @@
-import type { Address, RestDirectoryPacks, RestUser } from "@skillcdn/core";
-import { createContext, type ReactNode, useContext, useEffect, useId, useRef } from "react";
+import type {
+  Address,
+  RestDirectoryPacks,
+  RestLocalAccounts,
+  RestPackTokens,
+  RestUser,
+} from "@skillcdn/core";
+import {
+  createContext,
+  type MouseEvent,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+} from "react";
 import { ApiError, manageApi } from "../../api/client.js";
 import { resourceKeys } from "../../api/keys.js";
 import { useResource } from "../../api/use-resource.js";
 import { CodeBlock } from "../../components/code-block.js";
-import { Button, Callout } from "../../components/ui.js";
+import { ErrorCallout } from "../../components/error-callout.js";
+import { Button, Callout, cx } from "../../components/ui.js";
+import { dayHeading, dayKey, useNow } from "../../components/when.js";
 import { useI18n } from "../../i18n/index.js";
 import type { Language } from "../../i18n/languages.js";
 import type { Messages } from "../../i18n/messages/en.js";
 import { type ManageMessages, manageEn } from "../../i18n/messages/manage-en.js";
 import { manageKo } from "../../i18n/messages/manage-ko.js";
+import account from "../account.module.css";
+import { CloseIcon } from "./icons.js";
 import styles from "./manage.module.css";
 
 // What the sections of the administrators' pages share (ADR-0175): their words, who is signed
 // in, how an answer that says the area is not theirs turns it into nothing, how the server's
-// refusals are said, the box a secret is shown in once, and the question before what cannot be
-// taken back.
+// refusals are said, the box a secret is shown in once, the dialogs, and the rows every list is
+// made of, which are the rows of the account pages' sessions.
 
 const WORDS: Record<Language, ManageMessages> = { en: manageEn, ko: manageKo };
 
@@ -69,8 +87,10 @@ export function sentenceOf(w: ManageMessages, t: Messages, error: ApiError): str
 }
 
 /**
- * What the server refused or could not do, in its sentence. An answer that says the area is not
- * the person's says nothing here: the area becomes the page of nothing instead.
+ * What the server refused or could not do. A refusal these pages know is said in their words;
+ * one every page knows, too many requests or no server at all, in the callout every page says it
+ * in; anything else in the server's sentence. An answer that says the area is not the person's
+ * says nothing here: the area becomes the page of nothing instead.
  */
 export function Failure(props: { readonly error: ApiError; readonly onRetry?: () => void }) {
   const { t } = useI18n();
@@ -84,6 +104,13 @@ export function Failure(props: { readonly error: ApiError; readonly onRetry?: ()
   }, [notYours, props.error, refuse]);
   if (notYours) {
     return null;
+  }
+  const known =
+    props.error.code in t.errors.codes ||
+    props.error.code === "network" ||
+    props.error.status === 0;
+  if (w.errors[props.error.code] === undefined && known) {
+    return <ErrorCallout error={props.error} onRetry={props.onRetry} />;
   }
   const retryable =
     props.error.status === 0 || props.error.status >= 500 || props.error.status === 429;
@@ -113,7 +140,7 @@ export interface ShownSecret {
 }
 
 /**
- * What a section keeps of a secret: the one in the box, or none. Closing the box forgets it, and
+ * What a dialog keeps of a secret: the one in the box, or none. Closing the box forgets it, and
  * a new one takes its place; nothing else of the page holds it, so it is gone with the box.
  */
 export type SecretAction =
@@ -129,12 +156,12 @@ export function secretReducer(
 
 /**
  * The box a one-time password or a token is shown in: the warning that it is shown only now,
- * the secret with a way to copy it, what to do with it, and the way to close the box. The focus
+ * the secret with a way to copy it, what to do with it, and the way to close it. The focus
  * moves to it, so that whoever cannot see it is told it is there.
  */
 export function SecretBox(props: {
   readonly shown: ShownSecret;
-  readonly onDone: () => void;
+  readonly onDone: (event: MouseEvent<HTMLButtonElement>) => void;
   readonly children?: ReactNode;
 }) {
   const w = useManageWords();
@@ -145,14 +172,14 @@ export function SecretBox(props: {
   }, []);
   return (
     <section ref={box} className={styles.secret} aria-labelledby={heading} tabIndex={-1}>
-      <h3 id={heading} className={styles.subheading}>
+      <h3 id={heading} className={account.subheading}>
         {props.shown.title}
       </h3>
       <Callout tone="warning">{props.shown.body}</Callout>
       <CodeBlock code={props.shown.secret} label={props.shown.label} copy />
       {props.children}
-      <div className={styles.actions}>
-        <Button size="sm" variant="primary" onClick={props.onDone}>
+      <div className={styles.dialogActions}>
+        <Button variant="primary" onClick={props.onDone}>
           {w.done}
         </Button>
       </div>
@@ -160,31 +187,43 @@ export function SecretBox(props: {
   );
 }
 
+/** The mark of the control a dialog's focus starts on, spread onto it as `{...first}`. */
+const FIRST = "data-dialog-first";
+export const first = { [FIRST]: "" } as const;
+
 /**
- * The question before something that cannot be taken back, or that readers notice: a modal
- * dialog that says what follows, with the way back first. Escape closes it, as the button does,
- * and the focus goes back to what opened it.
+ * A modal dialog over the page: its title with the way to close it beside, what it says, and
+ * what is done in it. The browser keeps the focus inside while it is open; Escape closes it,
+ * unless it `holds` something that would be lost, and the focus goes back to what opened it,
+ * or, where that is gone, to the section's heading.
  */
-export function Confirm(props: {
+export function Dialog(props: {
   readonly title: string;
-  readonly body: string;
-  readonly confirm: string;
-  readonly working: boolean;
-  readonly failure?: ApiError | undefined;
-  readonly onConfirm: () => void;
+  /** What stands before the title: a person's letter, say. */
+  readonly before?: ReactNode;
+  /** A line under the title: whose it is, or what it is about. */
+  readonly subtitle?: ReactNode;
+  /** What it says, which describes the dialog to a screen reader. */
+  readonly lead?: ReactNode;
+  readonly size?: "narrow" | "wide";
+  /** While true, Escape does not close it: what is on it would not be shown again. */
+  readonly holds?: boolean;
   readonly onClose: () => void;
+  readonly children?: ReactNode;
 }) {
   const w = useManageWords();
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
-  const body = useId();
+  const lead = useId();
   useEffect(() => {
     const opener = document.activeElement;
     if (dialog.current !== null && !dialog.current.open) {
       dialog.current.showModal();
+      // The browser puts the focus on the first control, the close button; a dialog that marks
+      // where its work starts (a form's first field, a question's way back) takes it there.
+      dialog.current.querySelector<HTMLElement>(`[${FIRST}]`)?.focus();
     }
     return () => {
-      // Back to what opened it; where that is gone, a row that was removed say, to the section.
       if (opener instanceof HTMLElement && opener.isConnected) {
         opener.focus();
       } else {
@@ -195,34 +234,90 @@ export function Confirm(props: {
   return (
     <dialog
       ref={dialog}
-      className={styles.dialog}
+      className={cx(styles.dialog, props.size === "wide" && styles.dialogWide)}
       aria-labelledby={title}
-      aria-describedby={body}
-      onClose={props.onClose}
+      aria-describedby={props.lead === undefined ? undefined : lead}
+      // A dialog opened over this one says its own cancel and close, which React passes up the
+      // tree of components: only this dialog's own close this one.
+      onCancel={(event) => {
+        if (event.target === event.currentTarget && props.holds === true) {
+          event.preventDefault();
+        }
+      }}
+      onClose={(event) => {
+        if (event.target === event.currentTarget) {
+          props.onClose();
+        }
+      }}
     >
       <div className={styles.dialogCard}>
-        <h2 id={title} className={styles.dialogTitle}>
-          {props.title}
-        </h2>
-        <p id={body} className={styles.dialogBody}>
-          {props.body}
-        </p>
-        {props.failure !== undefined && <Failure error={props.failure} />}
-        <div className={styles.dialogActions}>
-          <Button size="sm" disabled={props.working} onClick={() => dialog.current?.close()}>
-            {w.cancel}
-          </Button>
-          <Button
-            size="sm"
-            className={styles.danger}
-            disabled={props.working}
-            onClick={props.onConfirm}
+        <div className={styles.dialogHead}>
+          {props.before}
+          <div className={styles.dialogTitles}>
+            <h2 id={title} className={styles.dialogTitle}>
+              {props.title}
+            </h2>
+            {props.subtitle !== undefined && (
+              <p className={styles.dialogSubtitle}>{props.subtitle}</p>
+            )}
+          </div>
+          <button
+            type="button"
+            className={styles.dialogClose}
+            aria-label={w.close}
+            onClick={() => dialog.current?.close()}
           >
-            {props.confirm}
-          </Button>
+            <CloseIcon />
+          </button>
         </div>
+        {props.lead !== undefined && (
+          <p id={lead} className={styles.dialogBody}>
+            {props.lead}
+          </p>
+        )}
+        {props.children}
       </div>
     </dialog>
+  );
+}
+
+/**
+ * The question before something that cannot be taken back, or that readers notice: what
+ * follows, with the way back first and the way on in the colour of what cannot be undone.
+ */
+export function Confirm(props: {
+  readonly title: string;
+  readonly body: string;
+  readonly confirm: string;
+  readonly working: boolean;
+  readonly failure?: ApiError | undefined;
+  /** Whether the way on is a danger to someone, or only a change they will notice. */
+  readonly tone?: "danger" | "change";
+  readonly onConfirm: () => void;
+  readonly onClose: () => void;
+}) {
+  const w = useManageWords();
+  return (
+    <Dialog title={props.title} lead={props.body} size="narrow" onClose={props.onClose}>
+      {props.failure !== undefined && <Failure error={props.failure} />}
+      <div className={styles.dialogActions}>
+        <Button
+          {...first}
+          disabled={props.working}
+          onClick={(event) => event.currentTarget.closest("dialog")?.close()}
+        >
+          {w.cancel}
+        </Button>
+        <Button
+          variant={props.tone === "change" ? "primary" : "secondary"}
+          className={props.tone === "change" ? undefined : styles.danger}
+          disabled={props.working}
+          onClick={props.onConfirm}
+        >
+          {props.confirm}
+        </Button>
+      </div>
+    </Dialog>
   );
 }
 
@@ -237,6 +332,22 @@ export function useDirectoryPacks() {
   const { user } = useManage();
   return useResource<RestDirectoryPacks>(resourceKeys.manage(user.login, "packs"), (signal) =>
     manageApi.directoryPacks(PACKS_LISTED, signal),
+  );
+}
+
+/** The accounts of the installation, read once for every section that names them. */
+export function useAccounts() {
+  const { user } = useManage();
+  return useResource<RestLocalAccounts>(resourceKeys.manage(user.login, "accounts"), (signal) =>
+    manageApi.accounts(signal),
+  );
+}
+
+/** The tokens of the directory's packs, where the server makes them. */
+export function usePackTokens() {
+  const { user } = useManage();
+  return useResource<RestPackTokens>(resourceKeys.manage(user.login, "pack-tokens"), (signal) =>
+    manageApi.packTokens(signal),
   );
 }
 
@@ -287,31 +398,142 @@ export const commandAddress = (address: Address | string): string =>
     : `/${address.host}/${address.owner}/${address.repo}`
   ).replace(/^\//, "");
 
-/** A table that becomes a card per row on a narrow screen, each cell under its label. */
-export function Table(props: {
-  readonly head: readonly string[];
-  /** Columns whose heading only a screen reader needs, the actions say. */
-  readonly quietHeads?: readonly number[];
+/** A pack of the directory as these pages name it: its owner and name, without the host. */
+export const packName = (address: string): string => address.replace(/^\/local\//, "");
+
+/** The first letter of a name, which stands for a person who has no picture. */
+export const initialOf = (name: string): string => Array.from(name)[0]?.toUpperCase() ?? "?";
+
+/**
+ * One row of a list, as the account pages draw a session: a drawing in a tile, a title line
+ * with what marks it, a line of text and a quiet line or two under it, and what is done to it at
+ * the end. The tile is lit where the row is the person's own, in the colour of what needs a
+ * look, or quieter where the row is of something set aside.
+ */
+export function Row(props: {
+  readonly icon: ReactNode;
+  readonly tone?: "current" | "warning" | "danger" | "success" | "quiet" | undefined;
+  /** What the drawing stands for, where the words of the row do not say it. */
+  readonly iconLabel?: string;
+  readonly title: ReactNode;
+  /** A line in the text's own colour under the title: an email, what a token reaches. */
+  readonly text?: ReactNode;
+  readonly lines?: readonly ReactNode[];
+  readonly action?: ReactNode;
+}) {
+  return (
+    <li className={account.session}>
+      <span
+        className={cx(
+          account.sessionIcon,
+          props.tone === "current" && account.sessionIconCurrent,
+          props.tone === "warning" && styles.tileWarning,
+          props.tone === "danger" && styles.tileDanger,
+          props.tone === "success" && styles.tileSuccess,
+          props.tone === "quiet" && styles.tileQuiet,
+        )}
+        title={props.iconLabel}
+      >
+        {props.icon}
+        {props.iconLabel !== undefined && (
+          <span className="visually-hidden">{props.iconLabel}</span>
+        )}
+      </span>
+      <div className={account.sessionFacts}>
+        <div className={account.rowHead}>{props.title}</div>
+        {props.text !== undefined && <div className={styles.rowText}>{props.text}</div>}
+        {props.lines
+          ?.filter((line) => line !== null && line !== undefined)
+          .map((line, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the lines of a row stand in a fixed order
+            <div key={index} className={cx(account.rowMeta, styles.metaLine)}>
+              {line}
+            </div>
+          ))}
+      </div>
+      {props.action !== undefined && <div className={account.sessionEnd}>{props.action}</div>}
+    </li>
+  );
+}
+
+/** The rows of a list, between hairlines. */
+export function Rows(props: { readonly label?: string; readonly children: ReactNode }) {
+  return (
+    <ul className={account.sessions} aria-label={props.label}>
+      {props.children}
+    </ul>
+  );
+}
+
+/** What happened on one day of a list newest first: the day, and its items in their order. */
+export interface Day<T> {
+  readonly key: string;
+  readonly date: Date;
+  readonly items: readonly T[];
+}
+
+/** Items newest first, gathered under the day each happened on, in the reader's time zone. */
+export function groupByDay<T extends { readonly createdAt: string }>(
+  items: readonly T[],
+): readonly Day<T>[] {
+  const days: { key: string; date: Date; items: T[] }[] = [];
+  for (const item of items) {
+    const date = new Date(item.createdAt);
+    const key = dayKey(date);
+    const last = days.at(-1);
+    if (last?.key === key) {
+      last.items.push(item);
+    } else {
+      days.push({ key, date, items: [item] });
+    }
+  }
+  return days;
+}
+
+/** A list newest first under a heading for each day: today, yesterday, and the dates before. */
+export function DayGroups<T extends { readonly id: string; readonly createdAt: string }>(props: {
+  readonly items: readonly T[];
+  readonly row: (item: T) => ReactNode;
+}) {
+  const { t, language } = useI18n();
+  const now = useNow();
+  const id = useId();
+  return (
+    <div className={styles.days}>
+      {groupByDay(props.items).map((day) => (
+        <section key={day.key} className={styles.day} aria-labelledby={`${id}-${day.key}`}>
+          <h3 id={`${id}-${day.key}`} className={styles.dayHeading}>
+            {dayHeading(t, language, day.date, now)}
+          </h3>
+          <Rows>{day.items.map((item) => props.row(item))}</Rows>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+/** A state as a dot in its colour and a word: enabled, disabled, waiting. */
+export function Status(props: {
+  readonly tone: "success" | "danger" | "warning" | "quiet";
   readonly children: ReactNode;
 }) {
   return (
-    <div className={styles.tableWrap}>
-      <table className={styles.table}>
-        <thead>
-          <tr>
-            {props.head.map((label, index) => (
-              <th key={label} scope="col">
-                {props.quietHeads?.includes(index) === true ? (
-                  <span className="visually-hidden">{label}</span>
-                ) : (
-                  label
-                )}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>{props.children}</tbody>
-      </table>
+    <span className={styles.status}>
+      <span className={cx(styles.dot, styles[`dot-${props.tone}`])} aria-hidden="true" />
+      {props.children}
+    </span>
+  );
+}
+
+/** A section's lead, with the one thing the section is for beside it, as the sessions have it. */
+export function Lead(props: { readonly children: ReactNode; readonly action?: ReactNode }) {
+  if (props.action === undefined) {
+    return <p className={account.lead}>{props.children}</p>;
+  }
+  return (
+    <div className={account.sessionsHead}>
+      <p className={account.lead}>{props.children}</p>
+      {props.action}
     </div>
   );
 }

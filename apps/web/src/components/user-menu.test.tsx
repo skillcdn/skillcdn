@@ -60,7 +60,7 @@ describe("the account menu", () => {
         language,
       );
       expect(html).toContain(`href="${PATHS.account}"`);
-      expect(html).toContain(`href="${PATHS.manage}/people"`);
+      expect(html).toContain(`href="${PATHS.manage}"`);
       expect(html).toContain(`>${messagesFor(language).auth.manage}<`);
     }
   });

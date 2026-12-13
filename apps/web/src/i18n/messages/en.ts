@@ -93,6 +93,17 @@ export const en = {
     back: "Back",
   },
 
+  /**
+   * A moment as people read it at a glance (components/when.tsx): today and yesterday by name,
+   * with the time the reader's locale writes.
+   */
+  when: {
+    today: (time: string) => `Today, ${time}`,
+    yesterday: (time: string) => `Yesterday, ${time}`,
+    todayDay: "Today",
+    yesterdayDay: "Yesterday",
+  },
+
   address: {
     label: "Repository address",
     prefixHint: "GitHub",

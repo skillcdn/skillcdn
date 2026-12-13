@@ -4,18 +4,12 @@ import type { ApiError } from "../../api/client.js";
 import { useSession } from "../../auth/session.js";
 import { Container } from "../../components/ui.js";
 import { useI18n } from "../../i18n/index.js";
-import { Link, navigate, useLocation } from "../../navigation.js";
-import {
-  MANAGE_SECTIONS,
-  type ManageSection,
-  type ManageView,
-  manageHref,
-  PATHS,
-} from "../../router.js";
+import { Link } from "../../navigation.js";
+import { MANAGE_SECTIONS, type ManageSection, type ManageView, manageHref } from "../../router.js";
 import { applyHead, buildHead } from "../../seo/head.js";
 import account from "../account.module.css";
 import { NotFoundPage } from "../simple.js";
-import styles from "./manage.module.css";
+import { Overview } from "./overview.js";
 import { PackPage, Packs } from "./packs.js";
 import { People } from "./people.js";
 import { AuditRecord } from "./record.js";
@@ -23,7 +17,7 @@ import { isNotYours, ManageContext, SECTION_HEADING, useManageWords } from "./sh
 import { Tokens } from "./tokens.js";
 
 // The pages of an installation's administrators (ADR-0175), in the frame of the account pages:
-// a menu of four sections down the side and one section beside it. They ask `/api/v1/manage`
+// a menu of its sections down the side, the overview first, and one section beside it. They ask `/api/v1/manage`
 // and nothing else; the server decides what each request may do, and an answer that says the
 // area is not this person's turns it into the page of a path that is nothing.
 
@@ -35,6 +29,7 @@ export interface ManagePageProps {
 }
 
 const SECTIONS: Record<ManageSection, ComponentType> = {
+  overview: Overview,
   people: People,
   tokens: Tokens,
   packs: Packs,
@@ -45,7 +40,6 @@ export function ManagePage(props: ManagePageProps) {
   const { language } = useI18n();
   const w = useManageWords();
   const { refresh } = useSession();
-  const location = useLocation();
   const { view, origin, user } = props;
   const [refused, setRefused] = useState(false);
 
@@ -62,13 +56,6 @@ export function ManagePage(props: ManagePageProps) {
       refresh();
     }
   }, [refused, refresh]);
-
-  // `/manage` alone leads to the first section, without a step in the history.
-  useEffect(() => {
-    if (location.pathname === PATHS.manage) {
-      navigate(`${manageHref("people")}${location.search}`, { replace: true });
-    }
-  }, [location.pathname, location.search]);
 
   useEffect(() => {
     const nothing = buildHead({ name: "not-found" }, language, origin);
@@ -101,14 +88,12 @@ export function ManagePage(props: ManagePageProps) {
           </ul>
         </nav>
         <section className={account.panel} aria-labelledby={SECTION_HEADING}>
-          {pack !== undefined && (
-            <Link className={styles.back} href={manageHref("packs")}>
-              {w.packs.pack.back}
-            </Link>
+          {/* The page of a pack says its own heading, with what is done to the pack beside it. */}
+          {pack === undefined && (
+            <h2 id={SECTION_HEADING} className={account.heading} tabIndex={-1}>
+              {w.sections[view.section]}
+            </h2>
           )}
-          <h2 id={SECTION_HEADING} className={account.heading} tabIndex={-1}>
-            {pack === undefined ? w.sections[view.section] : formatAddress(pack).slice(1)}
-          </h2>
           <ManageContext.Provider value={context}>
             {pack === undefined ? (
               <Section key={view.section} />

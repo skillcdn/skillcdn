@@ -1,41 +1,66 @@
 import {
   REPO_TOKEN_DEFAULT_DAYS,
   REPO_TOKEN_LIFETIMES_DAYS,
-  type RestNewPackToken,
   type RestPackToken,
 } from "@skillcdn/core";
 import { type FormEvent, useId, useReducer, useState } from "react";
 import { type ApiError, manageApi } from "../../api/client.js";
-import { resourceKeys } from "../../api/keys.js";
-import { useResource } from "../../api/use-resource.js";
 import { CodeBlock } from "../../components/code-block.js";
 import { tokenSetup } from "../../components/connect-clients.js";
 import { Badge, Button, EmptyState, Skeleton } from "../../components/ui.js";
+import { useNow, When } from "../../components/when.js";
 import { useI18n } from "../../i18n/index.js";
 import type { ManageMessages } from "../../i18n/messages/manage-en.js";
+import { KeyIcon } from "./icons.js";
 import styles from "./manage.module.css";
 import {
   Confirm,
   commandAddress,
+  Dialog,
   Failure,
   failureOf,
+  first,
   isAbsent,
+  Lead,
+  type Reach,
+  Row,
+  Rows,
   reachesOf,
   reachText,
   SecretBox,
   secretReducer,
-  Table,
   useDirectoryPacks,
   useManage,
   useManageWords,
+  usePackTokens,
 } from "./shared.js";
 
 // Tokens (ADR-0175): the tokens of the directory's packs, which let an agent read or publish
-// without anyone signing in. A token is shown once, with the lines an agent is given; ended
-// after a question that names it.
+// without anyone signing in, as rows: what each may do, what it reaches, who made it, when it
+// was last used and when it ends, the end in the colour of what needs a look once it is near. A
+// token is made in a dialog that shows it once, with the lines an agent is given; it is
+// disconnected after a question that says what stops.
 
 /** The value of the reach list that asks for an address typed by hand. */
 const TYPED = "typed";
+
+/** How near an end is soon: a week. */
+const SOON_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Whether a token has ended, ends within a week, or neither, at a moment. */
+export function endingOf(
+  token: Pick<RestPackToken, "expiresAt">,
+  now: Date,
+): "ended" | "soon" | undefined {
+  if (token.expiresAt === null) {
+    return undefined;
+  }
+  const left = new Date(token.expiresAt).getTime() - now.getTime();
+  if (left <= 0) {
+    return "ended";
+  }
+  return left <= SOON_MS ? "soon" : undefined;
+}
 
 /**
  * The lines an agent is given with a token: the command that publishes, for a token that may,
@@ -66,186 +91,147 @@ export function agentLines(
   };
 }
 
-/** Who made a token, in words: the operator, or an administrator by their email. */
-function madeByOf(
-  w: ManageMessages,
-  token: RestPackToken,
-  emails: ReadonlyMap<string, string>,
-): string {
+/** Who made a token, in words: the operator, or an account by its name and email. */
+export function makerOf(w: ManageMessages, token: RestPackToken): string {
   if (token.madeBy === null) {
-    return w.tokens.madeBy.operator;
+    return w.tokens.operator;
   }
-  return emails.get(token.madeBy) ?? w.tokens.madeBy.unknown;
+  if (token.maker === null) {
+    return w.tokens.unknown;
+  }
+  return token.maker.name === null
+    ? token.maker.email
+    : `${token.maker.name} (${token.maker.email})`;
 }
 
 export function Tokens() {
   const { t } = useI18n();
   const w = useManageWords();
   const k = w.tokens;
-  const { user, origin } = useManage();
-  const tokens = useResource(resourceKeys.manage(user.login, "pack-tokens"), (signal) =>
-    manageApi.packTokens(signal),
-  );
-  const accounts = useResource(resourceKeys.manage(user.login, "accounts"), (signal) =>
-    manageApi.accounts(signal),
-  );
+  const tokens = usePackTokens();
   const packs = useDirectoryPacks();
-  const [secret, show] = useReducer(secretReducer, undefined);
-  const [made, setMade] = useState<Pick<RestPackToken, "address" | "may">>();
+  const now = useNow();
+  const [making, setMaking] = useState(false);
   const [ending, setEnding] = useState<RestPackToken>();
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState<ApiError>();
   const [said, setSaid] = useState("");
 
-  const emails = new Map(
-    accounts.state === "ready"
-      ? accounts.value.items.map((account) => [account.id, account.email] as const)
-      : [],
-  );
   const reaches = reachesOf(
     w,
     packs.state === "ready" ? packs.value.items.map((pack) => pack.address) : [],
   );
 
-  const onMade = (answer: RestNewPackToken) => {
-    setSaid(k.said.made);
-    setMade({ address: answer.item.address, may: answer.item.may });
-    show({
-      type: "shown",
-      shown: { title: k.made.title, body: k.made.body, label: k.made.token, secret: answer.token },
-    });
-    tokens.reload();
-  };
-
   if (tokens.state === "error" && isAbsent(tokens.error)) {
     return (
       <>
-        <p className={styles.lead}>{k.lead}</p>
+        <Lead>{k.lead}</Lead>
         <EmptyState title={k.unavailable.title}>{k.unavailable.body}</EmptyState>
       </>
     );
   }
 
-  const lines =
-    secret !== undefined && made !== undefined
-      ? agentLines(origin, secret.secret, made)
-      : undefined;
+  const make = (
+    <Button variant="primary" onClick={() => setMaking(true)}>
+      {k.make}
+    </Button>
+  );
 
   return (
     <>
-      <p className={styles.lead}>{k.lead}</p>
+      <Lead action={make}>{k.lead}</Lead>
       <p className="visually-hidden" role="status">
         {said}
       </p>
-      {failure !== undefined && ending === undefined && <Failure error={failure} />}
 
-      {secret !== undefined && (
-        <SecretBox
-          shown={secret}
-          onDone={() => {
-            show({ type: "closed" });
-            setMade(undefined);
-          }}
-        >
-          {lines !== undefined && (
-            <>
-              <h4 className={styles.legend}>{k.made.give}</h4>
-              {lines.publish !== undefined && (
-                <>
-                  <CodeBlock code={lines.publish} label={k.made.publish} copy />
-                  {lines.server === undefined && (
-                    <p className={styles.hint}>{k.made.publishHint}</p>
-                  )}
-                </>
-              )}
-              {lines.server !== undefined && (
-                <CodeBlock code={lines.server} label={k.made.server} copy />
-              )}
-              <CodeBlock code={lines.read} label={k.made.read} copy />
-            </>
-          )}
-        </SecretBox>
-      )}
-
-      <MakeToken
-        reaches={reaches}
-        working={working}
-        onMake={(request) => {
-          if (working) {
-            return;
-          }
-          setWorking(true);
-          setFailure(undefined);
-          setSaid("");
-          manageApi.makePackToken(request).then(
-            (answer) => {
-              setWorking(false);
-              onMade(answer);
-            },
-            (error: unknown) => {
-              setWorking(false);
-              setFailure(failureOf(error));
-            },
-          );
-        }}
-      />
-
-      <h3 className={styles.subheading}>{k.list}</h3>
       {tokens.state === "loading" && <Skeleton lines={3} label={t.common.loading} />}
       {tokens.state === "error" && <Failure error={tokens.error} onRetry={tokens.reload} />}
       {tokens.state === "ready" &&
         (tokens.value.items.length === 0 ? (
-          <EmptyState title={k.none.title}>{k.none.body}</EmptyState>
+          <EmptyState title={k.none.title} action={make}>
+            {k.none.body}
+          </EmptyState>
         ) : (
-          <Table
-            head={[
-              k.table.label,
-              k.table.reach,
-              k.table.may,
-              k.table.madeBy,
-              k.table.made,
-              k.table.lastUsed,
-              k.table.ends,
-              k.table.actions,
-            ]}
-            quietHeads={[7]}
-          >
-            {tokens.value.items.map((token) => (
-              <tr key={token.id}>
-                <td data-label={k.table.label}>
-                  <strong>{token.label}</strong>
-                </td>
-                <td data-label={k.table.reach}>{reachText(w, token.address)}</td>
-                <td data-label={k.table.may}>
-                  <Badge tone={token.may === "publish" ? "warning" : "neutral"}>
-                    {k.form.mays[token.may]}
-                  </Badge>
-                </td>
-                <td data-label={k.table.madeBy}>{madeByOf(w, token, emails)}</td>
-                <td data-label={k.table.made}>{w.day(token.createdAt)}</td>
-                <td data-label={k.table.lastUsed}>
-                  {token.lastUsedAt === null ? k.neverUsed : w.dayTime(token.lastUsedAt)}
-                </td>
-                <td data-label={k.table.ends}>
-                  {token.expiresAt === null ? k.noEnd : w.day(token.expiresAt)}
-                </td>
-                <td data-label={k.table.actions}>
-                  <Button
-                    size="sm"
-                    aria-label={k.end.label(token.label)}
-                    disabled={working}
-                    onClick={() => {
-                      setFailure(undefined);
-                      setEnding(token);
-                    }}
-                  >
-                    {k.end.action}
-                  </Button>
-                </td>
-              </tr>
-            ))}
-          </Table>
+          <Rows label={k.list}>
+            {tokens.value.items.map((token) => {
+              const end = endingOf(token, now);
+              return (
+                <Row
+                  key={token.id}
+                  icon={<KeyIcon />}
+                  tone={end === "ended" ? "danger" : end === "soon" ? "warning" : undefined}
+                  title={
+                    <>
+                      <strong className={styles.clip}>{token.label}</strong>
+                      <Badge tone={token.may === "publish" ? "warning" : "neutral"}>
+                        {k.mays[token.may]}
+                      </Badge>
+                    </>
+                  }
+                  text={
+                    <span className={token.address.split("/").length === 4 ? styles.mono : ""}>
+                      {reachText(w, token.address)}
+                    </span>
+                  }
+                  lines={[
+                    <>
+                      <span className={styles.clip}>{k.madeBy(makerOf(w, token))}</span>
+                      <When iso={token.createdAt} show="day" say={k.madeAt} />
+                    </>,
+                    <>
+                      {token.lastUsedAt === null ? (
+                        <span>{k.neverUsed}</span>
+                      ) : (
+                        <When iso={token.lastUsedAt} say={k.lastUsed} />
+                      )}
+                      {token.expiresAt === null ? (
+                        <span>{k.noEnd}</span>
+                      ) : (
+                        <When
+                          iso={token.expiresAt}
+                          show="day"
+                          say={end === "ended" ? k.endedAt : k.ends}
+                          className={
+                            end === "ended"
+                              ? styles.textDanger
+                              : end === "soon"
+                                ? styles.textWarning
+                                : undefined
+                          }
+                        />
+                      )}
+                    </>,
+                  ]}
+                  action={
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={k.end.label(token.label)}
+                      disabled={working}
+                      onClick={() => {
+                        setFailure(undefined);
+                        setEnding(token);
+                      }}
+                    >
+                      {k.end.action}
+                    </Button>
+                  }
+                />
+              );
+            })}
+          </Rows>
         ))}
+
+      {making && (
+        <MakeToken
+          reaches={reaches}
+          onMade={() => {
+            setSaid(k.said.made);
+            tokens.reload();
+          }}
+          onClose={() => setMaking(false)}
+        />
+      )}
 
       {ending !== undefined && (
         <Confirm
@@ -280,18 +266,20 @@ export function Tokens() {
   );
 }
 
+/**
+ * Making a token, in a dialog: its label, what it reaches, what it may do and when it ends.
+ * Once made, the dialog shows the token and the lines its agent is given instead, and holds on
+ * to them until it is closed: nothing else of the page keeps them.
+ */
 function MakeToken(props: {
-  readonly reaches: readonly { readonly address: string; readonly label: string }[];
-  readonly working: boolean;
-  readonly onMake: (request: {
-    readonly address: string;
-    readonly label: string;
-    readonly may: "read" | "publish";
-    readonly expiresInDays: number | null;
-  }) => void;
+  readonly reaches: readonly Reach[];
+  readonly onMade: () => void;
+  readonly onClose: () => void;
 }) {
   const w = useManageWords();
-  const f = w.tokens.form;
+  const k = w.tokens;
+  const f = k.form;
+  const { origin } = useManage();
   const id = useId();
   const [label, setLabel] = useState("");
   const [chosen, setReach] = useState<string>();
@@ -304,125 +292,196 @@ function MakeToken(props: {
   const [typed, setTyped] = useState("");
   const [may, setMay] = useState<"read" | "publish">("read");
   const [days, setDays] = useState<number | null>(REPO_TOKEN_DEFAULT_DAYS);
+  const [working, setWorking] = useState(false);
+  const [failure, setFailure] = useState<ApiError>();
+  const [secret, show] = useReducer(secretReducer, undefined);
+  const [made, setMade] = useState<Pick<RestPackToken, "address" | "may">>();
   const address = reach === TYPED ? typed.trim() : reach;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (label.trim() === "" || address === "" || props.working) {
+    if (label.trim() === "" || address === "" || working) {
       return;
     }
-    props.onMake({ address, label: label.trim(), may, expiresInDays: days });
-    setLabel("");
+    setWorking(true);
+    setFailure(undefined);
+    manageApi.makePackToken({ address, label: label.trim(), may, expiresInDays: days }).then(
+      (answer) => {
+        setWorking(false);
+        setMade({ address: answer.item.address, may: answer.item.may });
+        show({
+          type: "shown",
+          shown: {
+            title: k.made.title,
+            body: k.made.body,
+            label: k.made.token,
+            secret: answer.token,
+          },
+        });
+        props.onMade();
+      },
+      (error: unknown) => {
+        setWorking(false);
+        setFailure(failureOf(error));
+      },
+    );
   };
 
+  const lines =
+    secret !== undefined && made !== undefined
+      ? agentLines(origin, secret.secret, made)
+      : undefined;
+
   return (
-    <form className={styles.form} onSubmit={submit} aria-labelledby={`${id}-title`}>
-      <h3 id={`${id}-title`} className={styles.subheading}>
-        {f.title}
-      </h3>
-      <div className={styles.fields}>
-        <div className={styles.field}>
-          <label htmlFor={`${id}-label`}>{f.label}</label>
-          <input
-            id={`${id}-label`}
-            className={styles.control}
-            type="text"
-            autoComplete="off"
-            placeholder={f.labelPlaceholder}
-            aria-describedby={`${id}-label-hint`}
-            value={label}
-            disabled={props.working}
-            onChange={(event) => setLabel(event.target.value)}
-          />
-          <p id={`${id}-label-hint`} className={styles.hint}>
-            {f.labelHint}
-          </p>
-        </div>
-        <div className={styles.field}>
-          <label htmlFor={`${id}-reach`}>{f.reach}</label>
-          <select
-            id={`${id}-reach`}
-            className={styles.control}
-            value={reach}
-            aria-describedby={`${id}-reach-hint`}
-            disabled={props.working}
-            onChange={(event) => setReach(event.target.value)}
-          >
-            {props.reaches.map((choice) => (
-              <option key={choice.address} value={choice.address}>
-                {choice.label}
-              </option>
-            ))}
-            <option value={TYPED}>{f.typed}</option>
-          </select>
-          <p id={`${id}-reach-hint`} className={styles.hint}>
-            {f.reachHint}
-          </p>
-        </div>
-        {reach === TYPED && (
+    <Dialog
+      title={f.title}
+      lead={secret === undefined ? f.lead : undefined}
+      size="wide"
+      holds={secret !== undefined}
+      onClose={props.onClose}
+    >
+      {secret !== undefined ? (
+        <SecretBox
+          shown={secret}
+          onDone={(event) => {
+            show({ type: "closed" });
+            setMade(undefined);
+            event.currentTarget.closest("dialog")?.close();
+          }}
+        >
+          {lines !== undefined && (
+            <>
+              <h4 className={styles.legend}>{k.made.give}</h4>
+              {lines.publish !== undefined && (
+                <>
+                  <CodeBlock code={lines.publish} label={k.made.publish} copy />
+                  {lines.server === undefined && (
+                    <p className={styles.hint}>{k.made.publishHint}</p>
+                  )}
+                </>
+              )}
+              {lines.server !== undefined && (
+                <CodeBlock code={lines.server} label={k.made.server} copy />
+              )}
+              <CodeBlock code={lines.read} label={k.made.read} copy />
+            </>
+          )}
+        </SecretBox>
+      ) : (
+        <form className={styles.form} onSubmit={submit}>
           <div className={styles.field}>
-            <label htmlFor={`${id}-typed`}>{f.typedLabel}</label>
+            <label htmlFor={`${id}-label`}>{f.label}</label>
             <input
-              id={`${id}-typed`}
+              {...first}
+              id={`${id}-label`}
               className={styles.control}
               type="text"
               autoComplete="off"
-              spellCheck={false}
-              placeholder={f.typedPlaceholder}
-              value={typed}
-              disabled={props.working}
-              onChange={(event) => setTyped(event.target.value)}
+              placeholder={f.labelPlaceholder}
+              aria-describedby={`${id}-label-hint`}
+              value={label}
+              disabled={working}
+              onChange={(event) => setLabel(event.target.value)}
             />
+            <p id={`${id}-label-hint`} className={styles.hint}>
+              {f.labelHint}
+            </p>
           </div>
-        )}
-        <div className={styles.field}>
-          <label htmlFor={`${id}-ends`}>{f.ends}</label>
-          <select
-            id={`${id}-ends`}
-            className={styles.control}
-            value={days ?? "never"}
-            disabled={props.working}
-            onChange={(event) =>
-              setDays(event.target.value === "never" ? null : Number(event.target.value))
-            }
-          >
-            {REPO_TOKEN_LIFETIMES_DAYS.map((lifetime) => (
-              <option key={lifetime} value={lifetime}>
-                {f.lifetime(lifetime)}
-              </option>
-            ))}
-            <option value="never">{f.never}</option>
-          </select>
-        </div>
-      </div>
-      <fieldset className={styles.fieldset}>
-        <legend className={styles.legend}>{f.may}</legend>
-        <div className={styles.options}>
-          {(["read", "publish"] as const).map((option) => (
-            <label key={option} className={styles.option}>
+          <div className={styles.fields}>
+            <div className={styles.field}>
+              <label htmlFor={`${id}-reach`}>{f.reach}</label>
+              <select
+                id={`${id}-reach`}
+                className={styles.control}
+                value={reach}
+                aria-describedby={`${id}-reach-hint`}
+                disabled={working}
+                onChange={(event) => setReach(event.target.value)}
+              >
+                {props.reaches.map((choice) => (
+                  <option key={choice.address} value={choice.address}>
+                    {choice.label}
+                  </option>
+                ))}
+                <option value={TYPED}>{f.typed}</option>
+              </select>
+            </div>
+            <div className={styles.field}>
+              <label htmlFor={`${id}-ends`}>{f.ends}</label>
+              <select
+                id={`${id}-ends`}
+                className={styles.control}
+                value={days ?? "never"}
+                disabled={working}
+                onChange={(event) =>
+                  setDays(event.target.value === "never" ? null : Number(event.target.value))
+                }
+              >
+                {REPO_TOKEN_LIFETIMES_DAYS.map((lifetime) => (
+                  <option key={lifetime} value={lifetime}>
+                    {f.lifetime(lifetime)}
+                  </option>
+                ))}
+                <option value="never">{f.never}</option>
+              </select>
+            </div>
+          </div>
+          <p id={`${id}-reach-hint`} className={styles.hint}>
+            {f.reachHint}
+          </p>
+          {reach === TYPED && (
+            <div className={styles.field}>
+              <label htmlFor={`${id}-typed`}>{f.typedLabel}</label>
               <input
-                type="radio"
-                name={`${id}-may`}
-                value={option}
-                checked={may === option}
-                disabled={props.working}
-                onChange={() => setMay(option)}
+                id={`${id}-typed`}
+                className={styles.control}
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder={f.typedPlaceholder}
+                value={typed}
+                disabled={working}
+                onChange={(event) => setTyped(event.target.value)}
               />
-              <span>{f.mays[option]}</span>
-              <small>{f.mayHints[option]}</small>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      <div className={styles.actions}>
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={props.working || label.trim() === "" || address === ""}
-        >
-          {props.working ? f.submitting : f.submit}
-        </Button>
-      </div>
-    </form>
+            </div>
+          )}
+          <fieldset className={styles.fieldset}>
+            <legend className={styles.legend}>{f.may}</legend>
+            <div className={styles.options}>
+              {(["read", "publish"] as const).map((option) => (
+                <label key={option} className={styles.option}>
+                  <input
+                    type="radio"
+                    name={`${id}-may`}
+                    value={option}
+                    checked={may === option}
+                    disabled={working}
+                    onChange={() => setMay(option)}
+                  />
+                  <span>{f.mays[option]}</span>
+                  <small>{f.mayHints[option]}</small>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          {failure !== undefined && <Failure error={failure} />}
+          <div className={styles.dialogActions}>
+            <Button
+              disabled={working}
+              onClick={(event) => event.currentTarget.closest("dialog")?.close()}
+            >
+              {w.cancel}
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={working || label.trim() === "" || address === ""}
+            >
+              {working ? f.submitting : f.submit}
+            </Button>
+          </div>
+        </form>
+      )}
+    </Dialog>
   );
 }

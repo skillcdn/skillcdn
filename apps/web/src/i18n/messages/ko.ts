@@ -81,6 +81,13 @@ export const ko: Messages = {
     back: "뒤로",
   },
 
+  when: {
+    today: (time: string) => `오늘 ${time}`,
+    yesterday: (time: string) => `어제 ${time}`,
+    todayDay: "오늘",
+    yesterdayDay: "어제",
+  },
+
   address: {
     label: "저장소 주소",
     prefixHint: "GitHub",

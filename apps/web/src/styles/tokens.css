@@ -484,11 +484,21 @@
   --session-icon-box: 2.5rem;
   --session-icon-size: 1.375rem;
   --session-lead-width: 18rem;
-  /* The administrators' pages (ADR-0175): the column of labels a row of a table has once it is
-     a card on a narrow screen, and how tall the list of packs to choose from gets before it
-     scrolls. */
-  --manage-label-width: 7rem;
+  /* The administrators' pages (ADR-0175): how tall the list of packs to choose from gets before
+     it scrolls; the dialog a person or a token is managed in, wider than a question; the dot of
+     a state; the widest a chip of what a person reaches gets; the box of a tile's drawing; how
+     narrow the search, a filter of the record, a day of it and a fact of a pack get before they
+     wrap; and the quiet controls at the end of a row, the height of a small button. */
   --manage-choices-height: 14rem;
+  --manage-dialog-wide: 40rem;
+  --manage-dot: 0.5rem;
+  --manage-chip-width: 14rem;
+  --manage-tile-icon: 1.75rem;
+  --manage-search-width: 16rem;
+  --manage-filter-width: 11rem;
+  --manage-date-width: 9.5rem;
+  --manage-fact-width: 9rem;
+  --manage-small-control: 2rem;
   --width-dialog: 32rem;
   /* The dialog a person signs in from: narrower than a question, since it holds one button. Its
      mark stands in a badge on a stage of its own, with a light behind it and rings that leave

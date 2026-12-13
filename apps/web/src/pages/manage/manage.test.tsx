@@ -1,13 +1,16 @@
 import type {
+  RestAuditEvent,
   RestAuditEvents,
   RestDirectoryPacks,
   RestLocalAccount,
   RestLocalAccounts,
+  RestPackToken,
   RestPackTokens,
   RestPackVersion,
   RestPublications,
   RestUser,
 } from "@skillcdn/core";
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../../api/client.js";
@@ -22,17 +25,35 @@ import { LocationProvider } from "../../navigation.js";
 import { type ManageView, matchRoute } from "../../router.js";
 import { ManageGate } from "../manage-gate.js";
 import { ManagePage } from "./manage.js";
-import { lastAdministratorOf, readsOf } from "./people.js";
-import { actionText, actorText, queryOf } from "./record.js";
-import { isAbsent, isNotYours, reachesOf, reachText, secretReducer, sentenceOf } from "./shared.js";
-import { agentLines } from "./tokens.js";
+import { attentionOf } from "./overview.js";
+import { publicationSentence, publisherText } from "./packs.js";
+import {
+  lastAdministratorOf,
+  matchesPerson,
+  PEOPLE_FILTERED_FROM,
+  PersonPanel,
+  readsOf,
+} from "./people.js";
+import { actionText, actorOf, eventSentence, queryOf, targetOf } from "./record.js";
+import {
+  groupByDay,
+  isAbsent,
+  isNotYours,
+  ManageContext,
+  reachesOf,
+  reachText,
+  secretReducer,
+  sentenceOf,
+} from "./shared.js";
+import { agentLines, endingOf, makerOf } from "./tokens.js";
 
 // The pages of an installation's administrators (ADR-0175), as the browser draws them once it
-// has the server's answers: each section empty, with a few rows, and refused; and the page of a
-// path that is nothing for everyone else.
+// has the server's answers: each section empty, with a few rows, and refused; a person's panel;
+// and the page of a path that is nothing for everyone else.
 
 const ORIGIN = "https://skills.example.test";
 const WORDS = { en: manageEn, ko: manageKo } as const;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const ADA: RestUser = {
   host: "local",
@@ -69,7 +90,7 @@ const BEN: RestLocalAccount = {
     {
       id: "c4444444-4444-4444-8444-444444444444",
       address: "/local/atlas/rivers",
-      may: "read",
+      may: "publish",
       createdAt: "2026-12-02T09:00:00.000Z",
     },
   ],
@@ -88,6 +109,15 @@ const DEV: RestLocalAccount = {
   id: "e6666666-6666-4666-8666-666666666666",
   email: "dev@example.test",
   name: "Dev",
+};
+/** An enabled member who has not chosen a password yet. */
+const EVE: RestLocalAccount = {
+  ...BEN,
+  id: "e7777777-7777-4777-8777-777777777777",
+  email: "eve@example.test",
+  name: "Eve",
+  passwordMustChange: true,
+  grants: [],
 };
 
 const KEPT: RestPackVersion = {
@@ -151,11 +181,12 @@ const TOKENS: RestPackTokens = {
       maker: null,
       label: "the night reader",
       createdAt: "2026-12-04T09:00:00.000Z",
-      expiresAt: "2027-03-04T09:00:00.000Z",
+      expiresAt: new Date(Date.now() + 90 * DAY_MS).toISOString(),
       lastUsedAt: "2026-12-12T21:30:00.000Z",
     },
   ],
 };
+const LABELS = new Map(TOKENS.items.map((token) => [token.id, token.label]));
 
 const EVENTS: RestAuditEvents = {
   items: [
@@ -199,6 +230,7 @@ function answers(more: InitialData = {}): InitialData {
     [key("publications ")]: { ready: PUBLICATIONS },
     [key("publications /local/harbour/tides")]: { ready: PUBLICATIONS },
     [key("audit {}")]: { ready: EVENTS },
+    [key("audit latest")]: { ready: EVENTS },
     ...more,
   };
 }
@@ -215,6 +247,21 @@ function page(
       <LocationProvider initial={{ pathname: "/manage/people", search: "" }}>
         <InitialDataContext value={options.data ?? answers()}>
           <ManagePage origin={ORIGIN} view={view} user={ADA} />
+        </InitialDataContext>
+      </LocationProvider>
+    </I18nContext>,
+  );
+}
+
+/** A part of the area by itself, as the browser draws it inside the area. */
+function inArea(node: ReactNode, language: Language = "en"): string {
+  return renderToStaticMarkup(
+    <I18nContext value={{ language, t: messagesFor(language) }}>
+      <LocationProvider initial={{ pathname: "/manage/people", search: "" }}>
+        <InitialDataContext value={answers()}>
+          <ManageContext value={{ user: ADA, origin: ORIGIN, refuse: () => false }}>
+            {node}
+          </ManageContext>
         </InitialDataContext>
       </LocationProvider>
     </I18nContext>,
@@ -243,6 +290,8 @@ const textOf = (html: string): string =>
     .replace(/&quot;/g, '"')
     .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ");
+
+const noop = () => undefined;
 
 describe("the way into the administrators' pages", () => {
   it.each(LANGUAGES)(
@@ -281,8 +330,8 @@ describe("the way into the administrators' pages", () => {
     expect(html).not.toContain(messagesFor("en").notFound.title);
   });
 
-  it("has an address for each section and for a pack, and none for anything else", () => {
-    expect(matchRoute("/manage", "")).toEqual({ name: "manage", view: { section: "people" } });
+  it("opens on the overview, has an address for each section and for a pack, and none for anything else", () => {
+    expect(matchRoute("/manage", "")).toEqual({ name: "manage", view: { section: "overview" } });
     for (const section of ["people", "tokens", "packs", "record"] as const) {
       expect(matchRoute(`/manage/${section}`, "?lang=ko")).toEqual({
         name: "manage",
@@ -295,6 +344,7 @@ describe("the way into the administrators' pages", () => {
     });
     for (const path of [
       "/manage/",
+      "/manage/overview",
       "/manage/settings",
       "/manage/people/ada",
       "/manage/packs/harbour",
@@ -308,9 +358,110 @@ describe("the way into the administrators' pages", () => {
   });
 });
 
+describe("Overview", () => {
+  it.each(LANGUAGES)(
+    "counts people, tokens and packs, says nothing needs a look, and shows the latest events, in %s",
+    (language) => {
+      const w = WORDS[language];
+      const html = page({ section: "overview" }, { language });
+      const text = textOf(html);
+      expect(text).toContain(w.overview.lead);
+      expect(text).toContain(w.overview.people.count(3));
+      expect(text).toContain(w.overview.people.admins(1));
+      expect(text).toContain(w.overview.people.disabled(1));
+      expect(text).toContain(w.overview.tokens.count(2));
+      expect(text).toContain(w.overview.tokens.publish(1));
+      expect(text).toContain(w.overview.packs.count(2));
+      expect(text).toContain(w.overview.packs.ready(1));
+      // A disabled person who has not chosen a password needs no look: they cannot sign in.
+      expect(text).toContain(w.overview.attention.none);
+      expect(text).toContain(w.overview.latest.title);
+      expect(text).toContain(eventSentence(w, EVENTS.items[0] as RestAuditEvent, LABELS));
+      // Each tile is the way to its section, and the latest events lead to the whole record.
+      for (const section of ["people", "tokens", "packs", "record"]) {
+        expect(html).toContain(`href="/manage/${section}"`);
+      }
+      expect(html).toContain(`aria-current="page" href="/manage"`);
+    },
+  );
+
+  it("lists what needs a look: a person without a password, tokens near their end, a failed index", () => {
+    const now = new Date("2026-12-13T12:00:00.000Z");
+    const soon: RestPackToken = {
+      ...(TOKENS.items[0] as RestPackToken),
+      id: "f9999999-9999-4999-8999-999999999991",
+      label: "soon",
+      expiresAt: new Date(now.getTime() + 2 * DAY_MS).toISOString(),
+    };
+    const gone: RestPackToken = {
+      ...soon,
+      id: "f9999999-9999-4999-8999-999999999992",
+      label: "gone",
+      expiresAt: new Date(now.getTime() - DAY_MS).toISOString(),
+    };
+    const later: RestPackToken = {
+      ...soon,
+      id: "f9999999-9999-4999-8999-999999999993",
+      label: "later",
+      expiresAt: new Date(now.getTime() + 30 * DAY_MS).toISOString(),
+    };
+    const failed = {
+      ...(PACKS.items[1] as RestDirectoryPacks["items"][number]),
+      index: { status: "failed" as const, errorCode: "index.too_large" },
+    };
+    const items = attentionOf([ADA_ACCOUNT, CORA, EVE], [later, soon, gone], [failed], now);
+    expect(items.map((item) => item.kind)).toEqual(["waiting", "ended", "ending", "failed"]);
+    expect(attentionOf([ADA_ACCOUNT, BEN], [later], PACKS.items, now)).toEqual([]);
+
+    const text = textOf(
+      page(
+        { section: "overview" },
+        {
+          data: answers({
+            [keyOf("accounts")]: { ready: { items: [ADA_ACCOUNT, EVE] } },
+            [keyOf("pack-tokens")]: {
+              ready: {
+                items: [
+                  {
+                    ...soon,
+                    expiresAt: new Date(Date.now() + 2 * DAY_MS).toISOString(),
+                  },
+                ],
+              },
+            },
+            [keyOf("packs")]: { ready: { items: [failed], truncated: false } },
+          }),
+        },
+      ),
+    );
+    expect(text).toContain(manageEn.overview.attention.waiting("Eve"));
+    expect(text).toContain(manageEn.overview.attention.ending("soon"));
+    expect(text).toContain(manageEn.overview.attention.failed("atlas/rivers"));
+    expect(text).toContain(manageEn.overview.attention.code("index.too_large"));
+    expect(text).not.toContain(manageEn.overview.attention.none);
+  });
+
+  it("leaves out what the server does not have, and the record where it keeps none", () => {
+    const text = textOf(
+      page(
+        { section: "overview" },
+        {
+          data: answers({
+            [keyOf("pack-tokens")]: refusal(404, "not_found", "There is nothing at this path."),
+            [keyOf("audit latest")]: refusal(404, "not_found", "There is nothing at this path."),
+          }),
+        },
+      ),
+    );
+    expect(text).toContain(manageEn.overview.people.count(3));
+    expect(text).not.toContain(manageEn.overview.tokens.count(2));
+    expect(text).not.toContain(manageEn.overview.latest.title);
+  });
+});
+
 describe("People", () => {
   it.each(LANGUAGES)(
-    "lists the accounts with their role, state and what they read, in %s",
+    "lists the people as rows with their role, state and what they reach, in %s",
     (language) => {
       const w = WORDS[language];
       const html = page({ section: "people" }, { language });
@@ -323,64 +474,132 @@ describe("People", () => {
       }
       expect(text).toContain(w.people.form.roles.admin);
       expect(text).toContain(w.people.state.disabled);
-      expect(text).toContain(w.people.state.waiting);
       expect(text).toContain(w.people.noName);
-      expect(text).toContain(`${w.reach.owner("harbour")}, atlas/rivers`);
+      // What a member reaches, as chips; the one that publishes says so.
+      expect(text).toContain(w.reach.owner("harbour"));
+      expect(text).toContain(`atlas/rivers ${w.people.publishes}`);
       expect(text).toContain(w.people.reads.admin);
       expect(text).toContain(w.people.you);
+      expect(text).toContain(w.people.add);
+      expect(html).toContain(`aria-label="${w.people.manageLabel("Ben")}"`);
       expect(html).toContain(`aria-current="page"`);
-      // The menu of the area, with an address for each section.
+      // A short list is neither searched nor narrowed.
+      expect(html).not.toContain(`aria-label="${w.people.search}"`);
+      // The menu of the area, with an address for each section and the overview first.
+      expect(html).toContain('href="/manage"');
       for (const section of ["people", "tokens", "packs", "record"]) {
         expect(html).toContain(`href="/manage/${section}"`);
       }
     },
   );
 
-  it("disables the controls that would leave no enabled administrator, and says why", () => {
-    // Two administrators, one of them signed in: the other may be disabled.
-    const two = page(
-      { section: "people" },
-      { data: answers({ [keyOf("accounts")]: { ready: { items: [ADA_ACCOUNT, DEV, BEN] } } }) },
+  it("is searched and narrowed once the list is long, by name, email, role and state", () => {
+    const many = Array.from({ length: PEOPLE_FILTERED_FROM }, (_, index) => ({
+      ...BEN,
+      id: `b0000000-0000-4000-8000-00000000000${index}`,
+      email: `person${index}@example.test`,
+      name: `Person ${index}`,
+    }));
+    const text = textOf(
+      page(
+        { section: "people" },
+        { data: answers({ [keyOf("accounts")]: { ready: { items: [ADA_ACCOUNT, ...many] } } }) },
+      ),
     );
-    expect(two).not.toContain(manageEn.people.lastAdmin);
-    expect(two).toMatch(/aria-label="Disable Dev"(?![^>]*disabled)/);
+    expect(text).toContain(manageEn.people.filters.all);
+    expect(text).toContain(manageEn.people.filters.admin);
 
+    expect(matchesPerson(BEN, "", "all")).toBe(true);
+    expect(matchesPerson(BEN, "BEN@", "all")).toBe(true);
+    expect(matchesPerson(BEN, "be", "member")).toBe(true);
+    expect(matchesPerson(BEN, "", "admin")).toBe(false);
+    expect(matchesPerson(CORA, "", "member")).toBe(false);
+    expect(matchesPerson(CORA, "cora", "disabled")).toBe(true);
+    expect(matchesPerson(ADA_ACCOUNT, "nobody", "all")).toBe(false);
+  });
+
+  it("disables in a person's panel what would leave no enabled administrator, and says why beside it", () => {
     // The signed-in administrator is the last one: nothing of theirs leaves the installation
     // without one, and the controls are there, disabled, with the reason beside them.
-    const one = page({ section: "people" });
-    expect(textOf(one)).toContain(manageEn.people.lastAdmin);
+    const one = inArea(
+      <PersonPanel
+        person={ADA_ACCOUNT}
+        yours
+        isLast
+        reaches={[]}
+        onChanged={noop}
+        onClose={noop}
+      />,
+    );
+    expect(textOf(one)).toContain(manageEn.people.panel.lastAdmin);
     expect(one).toMatch(
       /aria-label="Disable Ada"[^>]*aria-describedby="last-admin-[^"]+"[^>]*disabled/,
     );
+    expect(one).toMatch(/<fieldset[^>]*aria-describedby="last-admin-[^"]+"[^>]*disabled/);
     // A person's own password is changed on their account page, not given here.
     expect(one).not.toContain('aria-label="Reset the password of Ada"');
-    expect(one).toContain('aria-label="Reset the password of Ben"');
+    expect(textOf(one)).toContain(manageEn.people.panel.self);
     expect(lastAdministratorOf({ items: [ADA_ACCOUNT, BEN, CORA] })).toBe(ADA_ACCOUNT.id);
 
-    const other = page(
-      { section: "people" },
-      {
-        data: answers({
-          [keyOf("accounts")]: {
-            ready: { items: [ADA_ACCOUNT, { ...DEV, disabledAt: null }, BEN] },
-          },
-        }),
-      },
-    );
-    expect(other).toContain('aria-label="Disable Dev"');
     // Where the other administrator is the last enabled one, theirs is the disabled control.
     const lastIsDev: RestLocalAccounts = {
       items: [{ ...ADA_ACCOUNT, disabledAt: "2026-12-11T09:00:00.000Z" }, DEV, BEN],
     };
     expect(lastAdministratorOf(lastIsDev)).toBe(DEV.id);
-    const devLast = page(
-      { section: "people" },
-      { data: answers({ [keyOf("accounts")]: { ready: lastIsDev } }) },
+    expect(lastAdministratorOf({ items: [ADA_ACCOUNT, DEV, BEN] })).toBeUndefined();
+    const dev = inArea(
+      <PersonPanel
+        person={DEV}
+        yours={false}
+        isLast={false}
+        reaches={[]}
+        onChanged={noop}
+        onClose={noop}
+      />,
     );
-    expect(devLast).toMatch(
-      /aria-label="Disable Dev"[^>]*aria-describedby="last-admin-[^"]+"[^>]*disabled/,
+    expect(dev).toMatch(/aria-label="Disable Dev"(?![^>]*disabled)/);
+    expect(dev).toContain('aria-label="Reset the password of Dev"');
+    expect(textOf(dev)).not.toContain(manageEn.people.panel.lastAdmin);
+  });
+
+  it("gives packs to read or to publish in a person's panel, and changes one from the other", () => {
+    const html = inArea(
+      <PersonPanel
+        person={BEN}
+        yours={false}
+        isLast={false}
+        reaches={reachesOf(manageEn, ["/local/harbour/tides", "/local/atlas/rivers"])}
+        onChanged={noop}
+        onClose={noop}
+      />,
     );
-    expect(textOf(devLast)).toContain(manageEn.people.lastAdmin);
+    const text = textOf(html);
+    expect(text).toContain(manageEn.people.panel.grants);
+    expect(html).toContain(
+      `aria-label="${manageEn.people.panel.letPublishLabel("Every pack of harbour")}"`,
+    );
+    expect(html).toContain(`aria-label="${manageEn.people.panel.readOnlyLabel("atlas/rivers")}"`);
+    expect(html).toContain(`aria-label="${manageEn.people.panel.removeLabel("atlas/rivers")}"`);
+    expect(text).toContain(manageEn.people.form.mays.publish);
+    expect(text).toContain(manageEn.people.panel.giveMore);
+    // What the member holds already is not offered again.
+    expect(text).toContain(manageEn.reach.pack("harbour", "tides"));
+    expect(text).toContain(manageEn.people.panel.access);
+    expect(
+      textOf(
+        inArea(
+          <PersonPanel
+            person={CORA}
+            yours={false}
+            isLast={false}
+            reaches={[]}
+            onChanged={noop}
+            onClose={noop}
+          />,
+          "ko",
+        ),
+      ),
+    ).toContain(manageKo.people.enable.action);
   });
 
   it("says that there is nobody yet, and what the server refused, in its sentence", () => {
@@ -404,9 +623,18 @@ describe("People", () => {
     );
     expect(failed).toContain(manageEn.failed);
     expect(failed).toContain("Something broke on the server.");
+
+    // Too many requests is said as every page says it.
+    const limited = textOf(
+      page(
+        { section: "people" },
+        { data: answers({ [keyOf("accounts")]: refusal(429, "request.limited", "Slow down.") }) },
+      ),
+    );
+    expect(limited).toContain(messagesFor("en").errors.codes["request.limited"]?.title ?? "?");
   });
 
-  it("says what each member reads in words, and every pack for an administrator", () => {
+  it("says what each member reaches in words, and every pack for an administrator", () => {
     expect(readsOf(manageEn, BEN)).toBe("Every pack of harbour, atlas/rivers");
     expect(readsOf(manageEn, CORA)).toBe(manageEn.people.reads.none);
     expect(readsOf(manageKo, ADA_ACCOUNT)).toBe(manageKo.people.reads.admin);
@@ -443,21 +671,42 @@ describe("a secret on the administrators' pages", () => {
 
 describe("Tokens", () => {
   it.each(LANGUAGES)(
-    "lists the tokens with their reach, who made them and when they end, in %s",
+    "lists the tokens as rows with what they may do, their reach, who made them and when they end, in %s",
     (language) => {
       const w = WORDS[language];
-      const text = textOf(page({ section: "tokens" }, { language }));
+      const html = page({ section: "tokens" }, { language });
+      const text = textOf(html);
       expect(text).toContain(w.tokens.lead);
-      expect(text).toContain(w.tokens.form.title);
+      expect(text).toContain(w.tokens.make);
       expect(text).toContain("the handbook's author");
       expect(text).toContain("the night reader");
       expect(text).toContain(w.reach.all);
-      expect(text).toContain("ada@example.test");
-      expect(text).toContain(w.tokens.madeBy.operator);
-      expect(text).toContain(w.tokens.form.mays.publish);
+      expect(text).toContain(w.tokens.madeBy("Ada (ada@example.test)"));
+      expect(text).toContain(w.tokens.madeBy(w.tokens.operator));
+      expect(text).toContain(w.tokens.mays.publish);
+      expect(text).toContain(w.tokens.mays.read);
       expect(text).toContain(w.tokens.neverUsed);
+      expect(text).toContain(w.tokens.noEnd);
+      expect(html).toContain(`aria-label="${w.tokens.end.label("the night reader")}"`);
+      expect(text).toContain(w.tokens.end.action);
     },
   );
+
+  it("says who made a token, and whether it ended or ends within a week", () => {
+    const made = TOKENS.items[0] as RestPackToken;
+    expect(makerOf(manageEn, made)).toBe("Ada (ada@example.test)");
+    expect(makerOf(manageEn, { ...made, maker: { email: "ada@example.test", name: null } })).toBe(
+      "ada@example.test",
+    );
+    expect(makerOf(manageEn, { ...made, maker: null })).toBe(manageEn.tokens.unknown);
+    expect(makerOf(manageKo, TOKENS.items[1] as RestPackToken)).toBe(manageKo.tokens.operator);
+
+    const now = new Date("2026-12-13T12:00:00.000Z");
+    expect(endingOf({ expiresAt: null }, now)).toBeUndefined();
+    expect(endingOf({ expiresAt: "2026-12-13T11:00:00.000Z" }, now)).toBe("ended");
+    expect(endingOf({ expiresAt: "2026-12-19T12:00:00.000Z" }, now)).toBe("soon");
+    expect(endingOf({ expiresAt: "2026-12-21T12:00:00.000Z" }, now)).toBeUndefined();
+  });
 
   it("says that there are none, and that the server makes none where its route is nothing", () => {
     const empty = textOf(
@@ -479,7 +728,7 @@ describe("Tokens", () => {
       ),
     );
     expect(absent).toContain(manageEn.tokens.unavailable.title);
-    expect(absent).not.toContain(manageEn.tokens.form.title);
+    expect(absent).not.toContain(manageEn.tokens.make);
   });
 
   it("gives an agent the line that publishes, the server it reads and the header it sends", () => {
@@ -503,7 +752,7 @@ describe("Tokens", () => {
 
 describe("Packs", () => {
   it.each(LANGUAGES)(
-    "lists the packs with the commit served, files, publisher and index, in %s",
+    "lists the packs as rows with the commit served, files, publisher and index, in %s",
     (language) => {
       const w = WORDS[language];
       const html = page({ section: "packs" }, { language });
@@ -512,13 +761,48 @@ describe("Packs", () => {
       expect(text).toContain("harbour/tides");
       expect(text).toContain("bbbbbbb");
       expect(text).toContain(w.packs.index.ready);
+      expect(text).toContain(w.packs.index.none);
       expect(text).toContain(w.packs.noCommit);
       expect(text).toContain(w.packs.notPublished);
       expect(text).toContain(w.packs.by.token("the handbook's author"));
+      expect(text).toContain(w.packs.files(4, w.size(2048)));
       expect(html).toContain('href="/manage/packs/harbour/tides"');
+      expect(html).toContain(`aria-label="${w.packs.manageLabel("local/harbour/tides")}"`);
       expect(text).toContain(w.packs.publications.title);
     },
   );
+
+  it("says who published and what was done to a pack as a sentence", () => {
+    expect(publisherText(manageEn, null)).toBe(manageEn.packs.by.unknown);
+    expect(
+      publisherText(manageEn, {
+        kind: "token",
+        id: null,
+        label: "night",
+        account: { email: "ada@example.test", name: "Ada" },
+      }),
+    ).toBe(manageEn.packs.by.tokenOf("night", "Ada"));
+    const row: RestPublications["items"][number] = {
+      id: "p1",
+      address: "/local/harbour/tides",
+      action: "publish",
+      outcome: "refused",
+      reason: "publish.invalid",
+      by: { kind: "operator" },
+      clientAddress: null,
+      commitBefore: null,
+      commitAfter: null,
+      version: null,
+      files: null,
+      bytes: null,
+      diagnostics: 1,
+      createdAt: "2026-12-12T09:00:00.000Z",
+    } as RestPublications["items"][number];
+    expect(publicationSentence(manageEn, row)).toBe("The operator tried to publish harbour/tides");
+    expect(publicationSentence(manageKo, { ...row, outcome: "published" })).toBe(
+      "운영자가 harbour/tides 팩을 게시했어요",
+    );
+  });
 
   it("says that there are none, and leaves the record of publications out where nothing is published", () => {
     const empty = textOf(
@@ -536,7 +820,7 @@ describe("Packs", () => {
     expect(empty).not.toContain(manageEn.packs.publications.title);
   });
 
-  it("shows one pack with its versions, what putting one back does and the way to withdraw it", () => {
+  it("shows one pack with its facts, versions, the way to put one back and, apart, to withdraw it", () => {
     const pack = matchRoute("/manage/packs/harbour/tides", "");
     if (pack.name !== "manage") {
       throw new Error("not the page of a pack");
@@ -545,12 +829,17 @@ describe("Packs", () => {
     const text = textOf(html);
     expect(text).toContain("local/harbour/tides");
     expect(text).toContain(manageEn.packs.pack.back);
+    expect(text).toContain(manageEn.packs.commit);
+    expect(text).toContain(manageEn.packs.pack.lastPublished);
     expect(text).toContain(manageEn.packs.pack.versions.current);
     expect(html).toContain('aria-label="Put back the version published');
+    expect(text).toContain(manageEn.packs.pack.withdraw.title);
     expect(text).toContain(manageEn.packs.pack.withdraw.action);
     expect(text).toContain(manageEn.packs.pack.indexNow);
     expect(html).toContain('href="/local/harbour/tides"');
     expect(text).toContain(manageEn.packs.pack.record);
+    // The pack's heading is the section's, where the focus goes back to.
+    expect(html).toMatch(/<h2 id="manage-section"[^>]*>local\/harbour\/tides<\/h2>/);
 
     // A pack that was copied in, not published, has nothing to put back or withdraw.
     const rivers = matchRoute("/manage/packs/atlas/rivers", "");
@@ -575,25 +864,38 @@ describe("Packs", () => {
 
 describe("Record", () => {
   it.each(LANGUAGES)(
-    "lists the events in words, the name of an action it has no words for as it is, in %s",
+    "lists the events as sentences under their day, the refused marked, with a way to older ones, in %s",
     (language) => {
       const w = WORDS[language];
-      const text = textOf(page({ section: "record" }, { language }));
+      const html = page({ section: "record" }, { language });
+      const text = textOf(html);
       expect(text).toContain(w.record.lead);
-      expect(text).toContain(w.record.actions["pack.restored"]);
+      expect(text).toContain(
+        w.record.sentence({
+          action: "pack.restored",
+          who: { kind: "account", name: "ada@example.test" },
+          on: "harbour/tides",
+          reach: null,
+          may: null,
+          done: true,
+          named: actionText(w, "pack.restored"),
+        }),
+      );
+      // An action without words is named as it is.
       expect(text).toContain("widget.polished");
-      expect(text).toContain("ada@example.test");
-      expect(text).toContain(w.record.actors.nobody);
       expect(text).toContain("192.0.2.10");
       expect(text).toContain(w.record.outcomes.refused);
+      expect(html).toMatch(/<h3 id="[^"]+"[^>]*>[^<]+<\/h3>/);
       expect(text).toContain(w.record.more);
-      // The filters the route offers, and no other.
+      // The filters the route offers, and no other; the days are said to be UTC days.
       expect(text).toContain(w.record.filters.kinds.pack_token);
+      expect(text).toContain(w.record.filters.who);
       expect(text).toContain(w.record.filters.from);
+      expect(text).toContain(w.record.filters.hint);
     },
   );
 
-  it("says that nothing is recorded, and what the server refused", () => {
+  it("says that nothing is recorded, what the server refused, and offers no more at the end", () => {
     const empty = textOf(
       page(
         { section: "record" },
@@ -601,6 +903,13 @@ describe("Record", () => {
       ),
     );
     expect(empty).toContain(manageEn.record.none.body);
+    const last = textOf(
+      page(
+        { section: "record" },
+        { data: answers({ [keyOf("audit {}")]: { ready: { ...EVENTS, nextCursor: null } } }) },
+      ),
+    );
+    expect(last).not.toContain(manageEn.record.more);
     const failed = textOf(
       page(
         { section: "record" },
@@ -614,19 +923,97 @@ describe("Record", () => {
     expect(failed).toContain("from and to are days.");
   });
 
-  it("asks only for the filters chosen, and says who acted", () => {
+  it("gathers events under the day they happened on, keeping their order", () => {
+    const at = (id: string, createdAt: string) => ({ id, createdAt });
+    const days = groupByDay([
+      at("a", "2026-12-12T10:30:00.000Z"),
+      at("b", "2026-12-12T10:00:00.000Z"),
+      at("c", "2026-12-09T10:00:00.000Z"),
+    ]);
+    expect(days.map((day) => day.items.map((item) => item.id))).toEqual([["a", "b"], ["c"]]);
+    expect(groupByDay([])).toEqual([]);
+  });
+
+  it("names a token by the label the event kept, else by the list, else as one no longer here", () => {
+    const made: RestAuditEvent = {
+      id: "3",
+      createdAt: "2026-12-12T10:00:00.000Z",
+      actor: { kind: "account", id: ADA_ACCOUNT.id, label: "ada@example.test" },
+      client: { address: null, country: null },
+      action: "pack_token.made",
+      target: "f9999999-9999-4999-8999-999999999999",
+      outcome: "done",
+      details: { address: "/local/harbour", label: "the manual's helper", may: "read" },
+    };
+    expect(eventSentence(manageEn, made, LABELS)).toBe(
+      'ada@example.test made the token "the manual\'s helper"',
+    );
+    expect(eventSentence(manageKo, made, LABELS)).toBe(
+      "ada@example.test 님이 ‘the manual's helper’ 토큰을 만들었어요",
+    );
+    const listed = {
+      ...made,
+      action: "pack_token.ended",
+      target: TOKENS.items[0]?.id ?? null,
+      details: {},
+    };
+    expect(eventSentence(manageEn, listed, LABELS)).toBe(
+      'ada@example.test disconnected the token "the handbook\'s author"',
+    );
+    expect(eventSentence(manageKo, listed, LABELS)).toBe(
+      "ada@example.test 님이 토큰 ‘the handbook's author’의 연결을 끊었어요",
+    );
+    const gone = { ...listed, target: "f0000000-0000-4000-8000-000000000000" };
+    expect(targetOf(manageEn, gone, LABELS).gone).toBe("f0000000");
+    expect(eventSentence(manageEn, gone, LABELS)).toBe("ada@example.test disconnected a token");
+    // An event a token did names it by its label, or by the list where it kept none.
+    expect(
+      actorOf({ actor: { kind: "token", id: TOKENS.items[1]?.id ?? null, label: null } }, LABELS),
+    ).toEqual({ kind: "token", name: "the night reader" });
+  });
+
+  it("says grants and refusals as sentences", () => {
+    const grant: RestAuditEvent = {
+      id: "4",
+      createdAt: "2026-12-12T10:00:00.000Z",
+      actor: { kind: "operator", id: null, label: null },
+      client: { address: null, country: null },
+      action: "grant.made",
+      target: "ben@example.test",
+      outcome: "done",
+      details: { address: "/local/harbour", may: "publish" },
+    };
+    expect(eventSentence(manageEn, grant, LABELS)).toBe(
+      "The operator let ben@example.test publish Every pack of harbour",
+    );
+    expect(eventSentence(manageKo, grant, LABELS)).toBe(
+      "운영자가 ben@example.test 님에게 harbour의 모든 팩 게시를 허용했어요",
+    );
+    const refused = {
+      ...grant,
+      action: "account.disabled",
+      actor: { kind: "account" as const, id: ADA_ACCOUNT.id, label: "ada@example.test" },
+      outcome: "refused" as const,
+      details: {},
+    };
+    expect(eventSentence(manageEn, refused, LABELS)).toBe(
+      "ada@example.test tried to disable ben@example.test",
+    );
+    expect(eventSentence(manageKo, refused, LABELS)).toBe(
+      "ada@example.test 님이 ben@example.test 님의 계정 사용을 중지하려 했어요",
+    );
+  });
+
+  it("asks only for the filters chosen", () => {
     expect(queryOf("all", "", "")).toEqual({});
     expect(queryOf("pack_token", "2026-12-01", "")).toEqual({
       action: "pack_token.",
       from: "2026-12-01",
     });
     expect(queryOf("pack", "", "2026-12-12")).toEqual({ action: "pack.", to: "2026-12-12" });
+    expect(queryOf("all", "", "", ADA_ACCOUNT.id)).toEqual({ actor: ADA_ACCOUNT.id });
     expect(actionText(manageKo, "account.made")).toBe(manageKo.record.actions["account.made"]);
     expect(actionText(manageKo, "widget.polished")).toBe("widget.polished");
-    expect(actorText(manageEn, { kind: "operator", id: null, label: null })).toBe(
-      manageEn.record.actors.operator,
-    );
-    expect(actorText(manageEn, { kind: "token", id: "x", label: "night" })).toBe("Token night");
   });
 });
 

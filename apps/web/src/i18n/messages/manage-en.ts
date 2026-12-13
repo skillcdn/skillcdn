@@ -2,20 +2,6 @@
 // packs every page loads: only the part of the bundle that holds those pages imports them, so
 // that a visitor who never opens the pages loads none of this.
 
-/** A day and a time of it, in the reader's own time zone: the pages are drawn in the browser alone. */
-const dayTime = (iso: string): string =>
-  new Date(iso).toLocaleString("en", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-
-/** A day as people write one. */
-const day = (iso: string): string =>
-  new Date(iso).toLocaleDateString("en", { year: "numeric", month: "short", day: "numeric" });
-
 /** A size in the unit that keeps it short. */
 const size = (bytes: number): string => {
   if (bytes < 1024) {
@@ -31,18 +17,120 @@ const size = (bytes: number): string => {
   return `${value.toLocaleString("en", { maximumFractionDigits: 1 })} ${units[unit]}`;
 };
 
+/** A count with its noun, one or many. */
+const many = (count: number, one: string, more: string): string =>
+  `${count.toLocaleString("en")} ${count === 1 ? one : more}`;
+
+/** Who did something in the record: the operator, nobody known, an account or a token. */
+export type RecordWho =
+  | { readonly kind: "operator" }
+  | { readonly kind: "nobody" }
+  | { readonly kind: "account"; readonly name: string }
+  | { readonly kind: "token"; readonly name: string };
+
+/** An event of the record, as much as its sentence needs. */
+export interface RecordEvent {
+  /** The action, in the server's vocabulary: `pack_token.made`. */
+  readonly action: string;
+  readonly who: RecordWho;
+  /**
+   * What it was done to, in words: a person by their email, a pack by its name, a token by its
+   * label; null where nothing is known.
+   */
+  readonly on: string | null;
+  /** For a grant, what it reaches, in words. */
+  readonly reach: string | null;
+  /** For a grant, what it allows. */
+  readonly may: "read" | "publish" | null;
+  /** Whether it was done; else it was tried and refused, or failed. */
+  readonly done: boolean;
+  /** The action in a word or two, for one the sentences do not know. */
+  readonly named: string;
+}
+
+/** Who acted, at the head of a sentence. */
+const subject = (who: RecordWho): string => {
+  switch (who.kind) {
+    case "operator":
+      return "The operator";
+    case "nobody":
+      return "Someone unknown";
+    case "account":
+      return who.name;
+    case "token":
+      return `The token "${who.name}"`;
+  }
+};
+
+/** What happened, as a sentence: who did what to what, or tried to. */
+const sentence = (event: RecordEvent): string => {
+  const who = subject(event.who);
+  const on = event.on;
+  const either = (did: string, tried: string): string =>
+    `${who} ${event.done ? did : `tried to ${tried}`}`;
+  const person = on ?? "a person";
+  const pack = on ?? "a pack";
+  const token = on === null ? "a token" : `the token "${on}"`;
+  const reach = event.reach ?? "packs";
+  switch (event.action) {
+    case "account.signed_in":
+      return either("signed in", "sign in");
+    case "account.sign_in_refused":
+      return on === null ? "A sign-in was refused" : `A sign-in as ${on} was refused`;
+    case "account.password_changed":
+      return either("chose a new password", "change their password");
+    case "account.made":
+      return either(`added ${person}`, `add ${person}`);
+    case "account.changed":
+      return either(`changed ${person}`, `change ${person}`);
+    case "account.password_reset":
+      return either(`reset the password of ${person}`, `reset the password of ${person}`);
+    case "account.disabled":
+      return either(`disabled ${person}`, `disable ${person}`);
+    case "account.enabled":
+      return either(`enabled ${person}`, `enable ${person}`);
+    case "grant.made":
+      return event.may === "publish"
+        ? either(`let ${person} publish ${reach}`, `let ${person} publish ${reach}`)
+        : either(`let ${person} read ${reach}`, `let ${person} read ${reach}`);
+    case "grant.removed":
+      return either(`stopped ${person} reaching ${reach}`, `stop ${person} reaching ${reach}`);
+    case "pack_token.made":
+      return either(`made ${token}`, `make ${token}`);
+    case "pack_token.ended":
+      return either(`disconnected ${token}`, `disconnect ${token}`);
+    case "pack.restored":
+      return either(`put back a version of ${pack}`, `put back a version of ${pack}`);
+    case "pack.withdrawn":
+      return either(`withdrew ${pack}`, `withdraw ${pack}`);
+    case "index.requested":
+      return either(`asked to index ${pack}`, `ask to index ${pack}`);
+    case "operator.refused":
+      return "A request to the admin API was refused";
+    default:
+      return `${who}: ${event.named}`;
+  }
+};
+
 export const manageEn = {
   metaTitle: "Manage this server | SkillCDN",
   title: "Manage this server",
   navigation: "Sections of managing this server",
-  sections: { people: "People", tokens: "Tokens", packs: "Packs", record: "Record" },
-  dayTime,
-  day,
+  sections: {
+    overview: "Overview",
+    people: "People",
+    tokens: "Tokens",
+    packs: "Packs",
+    record: "Record",
+  },
   size,
   /** Above what the server refused: its sentence, or ours where we know the code. */
   failed: "That didn't go through",
   cancel: "Cancel",
   done: "Done",
+  close: "Close",
+  /** How the rest of a list is said once its first few are shown. */
+  andMore: (count: number) => `+${count} more`,
   /** What a token or a grant reaches, in words. */
   reach: {
     all: "Every pack",
@@ -60,7 +148,7 @@ export const manageEn = {
       "The account holds as many grants as it may. Remove one, or give the packs of an owner at once.",
     "grant.invalid":
       "That address names no packs. Use /local, /local/<owner> or /local/<owner>/<name>.",
-    "token.limit": "The server holds as many tokens as it may. End one first.",
+    "token.limit": "The server holds as many tokens as it may. Disconnect one first.",
     "token.not_a_pack":
       "A token reaches /local, /local/<owner> or /local/<owner>/<name>, and nothing else.",
     "publish.in_progress":
@@ -70,11 +158,69 @@ export const manageEn = {
     "embeddings.unavailable": "The server can't ask for indexing right now. Try again later.",
   } as Record<string, string>,
 
+  overview: {
+    lead: "How this server stands: who signs in, the tokens agents hold and the packs it serves, what needs a look, and what was done last.",
+    tiles: "This server at a glance",
+    people: {
+      count: (count: number) => many(count, "person", "people"),
+      admins: (count: number) => many(count, "administrator", "administrators"),
+      disabled: (count: number) => `${count.toLocaleString("en")} disabled`,
+    },
+    tokens: {
+      count: (count: number) => many(count, "token", "tokens"),
+      publish: (count: number) => `${count.toLocaleString("en")} publish`,
+      ending: (count: number) => `${count.toLocaleString("en")} ending soon`,
+      ended: (count: number) => `${count.toLocaleString("en")} ended`,
+      none: "None ending soon",
+    },
+    packs: {
+      count: (count: number) => many(count, "pack", "packs"),
+      ready: (count: number) => `${count.toLocaleString("en")} indexed`,
+      indexing: (count: number) => `${count.toLocaleString("en")} indexing`,
+      failed: (count: number) => `${count.toLocaleString("en")} failed`,
+    },
+    attention: {
+      title: "What needs a look",
+      label: "Things that need a look",
+      none: "Nothing needs a look right now",
+      noneBody:
+        "People who haven't chosen a password, tokens about to end and packs that couldn't be indexed show up here.",
+      waiting: (who: string) => `${who} hasn't chosen a password yet`,
+      added: (when: string) => `Added ${when}`,
+      ending: (label: string) => `The token "${label}" ends soon`,
+      ended: (label: string) => `The token "${label}" has ended`,
+      failed: (pack: string) => `${pack} couldn't be indexed`,
+      code: (code: string) => `Reason: ${code}`,
+      view: "View",
+      viewLabel: (what: string) => `View: ${what}`,
+    },
+    latest: {
+      title: "Latest in the record",
+      all: "See the whole record",
+    },
+  },
+
   people: {
-    lead: "Everyone who signs in to this server. An administrator manages everything on these pages and reads every pack; a member reads only the packs given to them.",
+    lead: "Everyone who signs in to this server. An administrator manages everything here and reaches every pack; a member reads, or publishes, only the packs given to them.",
     add: "Add a person",
+    list: "People of this server",
+    search: "Search by name or email",
+    filters: {
+      label: "Show",
+      all: "All",
+      admin: "Administrators",
+      member: "Members",
+      disabled: "Disabled",
+    },
+    shown: (count: number) => `${many(count, "person", "people")} shown`,
+    noMatch: {
+      title: "Nobody matches",
+      body: "Try another name or email, or show everyone.",
+      action: "Show everyone",
+    },
     form: {
       title: "Add a person",
+      lead: "They sign in with their email and a one-time password you hand them, then choose their own.",
       email: "Email",
       emailHint: "What they sign in with. It can't be changed later.",
       name: "Name",
@@ -82,14 +228,21 @@ export const manageEn = {
       role: "Role",
       roles: { admin: "Administrator", member: "Member" },
       roleHints: {
-        admin: "Manages people, tokens and packs here, and reads every pack.",
-        member: "Reads only the packs given below.",
+        admin: "Manages people, tokens and packs here, and reaches every pack.",
+        member: "Reaches only the packs given below.",
       },
-      reads: "Packs they read",
+      reads: "Packs they reach",
       readsHint:
         "Choose from the packs of this server, or type an address: /local for every pack, /local/<owner> for the packs of an owner, /local/<owner>/<name> for one.",
       typed: "Or type an address",
-      adminReadsAll: "An administrator reads every pack: there is nothing to choose.",
+      may: "What they may do there",
+      mays: { read: "Read", publish: "Read and publish" },
+      mayHints: {
+        read: "They read these packs, and so do the tokens they make for their agents.",
+        publish:
+          "They publish these packs too. Whoever publishes a pack decides what the agents that read it are told.",
+      },
+      adminReadsAll: "An administrator reaches every pack: there is nothing to choose.",
       submit: "Add the person",
       submitting: "Adding…",
     },
@@ -98,7 +251,6 @@ export const manageEn = {
       body: "Hand them this one-time password. It is shown only now and never again; at their first sign-in they choose their own.",
       password: "One-time password",
     },
-    table: { person: "Person", role: "Role", state: "State", reads: "Reads", actions: "Actions" },
     you: "You",
     noName: "No name",
     state: {
@@ -108,28 +260,38 @@ export const manageEn = {
     },
     reads: {
       admin: "Every pack, as an administrator",
-      none: "Nothing yet",
+      none: "Nothing to read yet",
     },
-    self: "Your own password is changed on your account page:",
-    lastAdmin:
-      "The last enabled administrator can't be disabled or made a member. Make another administrator first.",
-    change: {
-      action: "Change",
-      label: (who: string) => `Change ${who}`,
-      title: (who: string) => `Change ${who}`,
-      close: "Close",
+    publishes: "Publishes",
+    manage: "Manage",
+    manageLabel: (who: string) => `Manage ${who}`,
+    panel: {
+      added: (when: string) => `Added ${when}`,
       name: "Name",
       nameHint: "Leave it empty for no name.",
       saveName: "Save the name",
       role: "Role",
       saveRole: "Change the role",
-      reads: "Packs they read",
-      readsAdmin:
-        "An administrator reads every pack. What is given here counts again once they are a member.",
+      lastAdmin:
+        "The last enabled administrator can't be disabled or made a member. Make another administrator first.",
+      grants: "Packs they reach",
+      grantsAdmin:
+        "An administrator reaches every pack. What is given here counts again once they are a member.",
+      noGrants: "Nothing given yet.",
       remove: "Remove",
-      removeLabel: (reach: string) => `Stop them reading ${reach}`,
+      removeLabel: (reach: string) => `Stop them reaching ${reach}`,
+      letPublish: "Let them publish",
+      letPublishLabel: (reach: string) => `Let them publish ${reach} too`,
+      readOnly: "Read only",
+      readOnlyLabel: (reach: string) => `Let them only read ${reach}`,
+      giveMore: "Give more packs",
       give: "Give",
-      choose: "Choose packs",
+      access: "Password and access",
+      self: "Your own password is changed on your account page:",
+      resetLead:
+        "A new one-time password replaces theirs and signs them out everywhere; you hand it over.",
+      disableLead: "They're signed out everywhere and can't sign in until enabled again.",
+      enableLead: "They can sign in again with the password they have.",
     },
     reset: {
       action: "Reset password",
@@ -160,14 +322,17 @@ export const manageEn = {
     },
     none: {
       title: "No accounts yet",
-      body: "Add the first person above.",
+      body: "Add the first person who signs in to this server.",
     },
   },
 
   tokens: {
     lead: "A token lets an agent read or publish packs of this server without anyone signing in. Whoever holds one can do what it allows, so hand it over as you would a password.",
+    make: "Make a token",
+    list: "Tokens of this server",
     form: {
       title: "Make a token",
+      lead: "The token is shown once, with the lines its agent is given.",
       label: "Label",
       labelHint: "Whose agent holds it, so that you know it in this list and in the record.",
       labelPlaceholder: "e.g. the handbook's author",
@@ -192,7 +357,7 @@ export const manageEn = {
     },
     made: {
       title: "Copy the token now",
-      body: "It is shown only now and never again. Whoever holds it can do what it allows until it ends or you end it.",
+      body: "It is shown only now and never again. Whoever holds it can do what it allows until it ends or is disconnected.",
       token: "Token",
       give: "What the agent is given",
       publish: "To publish, in the agent's environment",
@@ -200,34 +365,30 @@ export const manageEn = {
       read: "To read, the header its MCP client sends",
       server: "The pack's MCP server",
     },
-    list: "Tokens of this server",
-    table: {
-      label: "Label",
-      reach: "Reaches",
-      may: "May",
-      madeBy: "Made by",
-      made: "Made",
-      lastUsed: "Last used",
-      ends: "Ends",
-      actions: "Actions",
-    },
-    madeBy: { operator: "The operator", unknown: "An account" },
-    neverUsed: "Never",
-    noEnd: "Never",
+    mays: { read: "Reads", publish: "Publishes" },
+    madeBy: (who: string) => `Made by ${who}`,
+    operator: "the operator",
+    unknown: "an account no longer here",
+    madeAt: (when: string) => `Made ${when}`,
+    lastUsed: (when: string) => `Last used ${when}`,
+    neverUsed: "Never used",
+    ends: (when: string) => `Ends ${when}`,
+    endedAt: (when: string) => `Ended ${when}`,
+    noEnd: "Never ends",
     end: {
-      action: "End",
-      label: (label: string) => `End the token ${label}`,
-      title: (label: string) => `End the token "${label}"?`,
+      action: "Disconnect",
+      label: (label: string) => `Disconnect the token ${label}`,
+      title: (label: string) => `Disconnect the token "${label}"?`,
       body: "An agent that holds it is refused from its next request on. This can't be undone: make a new token if one is needed again.",
-      confirm: "End the token",
+      confirm: "Disconnect",
     },
     said: {
       made: "Made the token.",
-      ended: (label: string) => `Ended the token ${label}.`,
+      ended: (label: string) => `Disconnected the token ${label}.`,
     },
     none: {
       title: "No tokens",
-      body: "Make one above for an agent that has no one to sign in.",
+      body: "Make one for an agent that has no one to sign in.",
     },
     unavailable: {
       title: "This server makes no tokens",
@@ -237,25 +398,24 @@ export const manageEn = {
 
   packs: {
     lead: "The packs of this server: the commit served, when it was published and by whom, and how far it is indexed.",
-    table: {
-      pack: "Pack",
-      commit: "Commit",
-      files: "Files",
-      published: "Last published",
-      index: "Index",
-    },
-    files: (files: number, bytes: string) =>
-      `${files === 1 ? "1 file" : `${files} files`}, ${bytes}`,
+    list: "Packs of this server",
+    files: (files: number, bytes: string) => `${many(files, "file", "files")} · ${bytes}`,
+    sizeTitle: "Size",
+    commit: "Commit",
     noCommit: "Not read yet",
     unknown: "Not known",
-    publishedBy: (when: string, who: string) => `${when}, by ${who}`,
     notPublished: "Not published here",
+    /** Who published, after the moment it was. */
     by: {
-      operator: "the operator",
-      token: (label: string) => `the token ${label}`,
-      account: (email: string) => email,
+      operator: "by the operator",
+      token: (label: string) => `with the token "${label}"`,
+      tokenOf: (label: string, who: string) => `with the token "${label}" of ${who}`,
+      account: (email: string) => `by ${email}`,
+      unknown: "by someone not known",
     },
+    published: (when: string) => `Published ${when}`,
     index: {
+      title: "Index",
       pending: "Waiting",
       indexing: "Indexing",
       ready: "Indexed",
@@ -263,6 +423,7 @@ export const manageEn = {
       none: "Not indexed",
     },
     truncated: "Only the first packs are listed.",
+    manage: "Manage",
     manageLabel: (address: string) => `Manage ${address}`,
     none: {
       title: "No packs yet",
@@ -275,24 +436,26 @@ export const manageEn = {
     publications: {
       title: "Publications",
       lead: "Every publish, put-back and withdrawal, newest first.",
-      table: {
-        when: "When",
-        pack: "Pack",
-        what: "What",
-        by: "By",
-        from: "From",
-        result: "Result",
+      /** What was done, as a sentence after who did it. */
+      did: {
+        publish: (pack: string) => `published ${pack}`,
+        restore: (pack: string) => `put back a version of ${pack}`,
+        withdraw: (pack: string) => `withdrew ${pack}`,
       },
-      actions: { publish: "Publish", restore: "Put back", withdraw: "Withdraw" },
-      outcomes: {
-        published: "Published",
-        unchanged: "Unchanged",
-        restored: "Put back",
-        withdrawn: "Withdrawn",
-        refused: "Refused",
+      tried: {
+        publish: (pack: string) => `tried to publish ${pack}`,
+        restore: (pack: string) => `tried to put back a version of ${pack}`,
+        withdraw: (pack: string) => `tried to withdraw ${pack}`,
       },
-      refusedBecause: (code: string) => `Refused: ${code}`,
-      nowhere: "Not known",
+      who: {
+        operator: "The operator",
+        token: (label: string) => `The token "${label}"`,
+        account: (email: string) => email,
+      },
+      unchanged: "Nothing changed",
+      refused: "Refused",
+      because: (code: string) => `Reason: ${code}`,
+      commits: (before: string, after: string) => `${before} → ${after}`,
       more: "Show older",
       none: {
         title: "Nothing published yet",
@@ -306,11 +469,12 @@ export const manageEn = {
       indexing: "Asking…",
       queued: "Asked: the worker reads it shortly.",
       alreadyQueued: "It is already waiting to be read.",
+      facts: "About this pack",
+      lastPublished: "Last published",
       versions: {
         title: "Versions",
         lead: "The tree in place and the ones kept from before, newest first. Putting one back makes it the tree in place; the one it replaces is kept in its turn.",
         current: "In place",
-        published: (when: string) => `Published ${when}`,
         restore: "Put back",
         restoreLabel: (when: string) => `Put back the version published ${when}`,
         confirmTitle: (address: string) => `Put this version of ${address} back?`,
@@ -320,8 +484,8 @@ export const manageEn = {
         none: "No versions are kept from before.",
       },
       withdraw: {
-        title: "Withdraw",
-        lead: "Takes the pack off this server: readers find nothing at its address, and it leaves the browse page.",
+        title: "Withdraw the pack",
+        lead: "Takes the pack off this server: readers find nothing at its address, and it leaves the browse page. The versions kept from before stay.",
         action: "Withdraw the pack",
         confirmTitle: (address: string) => `Withdraw ${address}?`,
         confirmBody:
@@ -345,37 +509,29 @@ export const manageEn = {
   record: {
     lead: "What was done through the doors of this server, newest first: by the operator, by administrators and by tokens, sign-ins included, and who was refused.",
     filters: {
-      what: "What",
+      label: "Filter the record",
+      kind: "What",
       kinds: {
         all: "Everything",
         account: "People and sign-ins",
-        grant: "Packs people read",
+        grant: "Packs people reach",
         pack_token: "Tokens",
         pack: "Packs",
         index: "Indexing",
         operator: "Refused at the admin API",
       },
+      who: "Who",
+      everyone: "Everyone",
+      operator: "The operator",
+      nobody: "Someone unknown",
+      people: "People",
+      tokens: "Tokens",
       from: "From",
       to: "To",
-      show: "Show",
-      clear: "Clear",
-      hint: "Days are counted in UTC.",
+      clear: "Clear filters",
+      hint: "The days of the filters are UTC days; the times in the list are in your own time zone.",
     },
-    table: {
-      when: "When",
-      who: "Who",
-      what: "What",
-      on: "On",
-      from: "From",
-      outcome: "Outcome",
-    },
-    actors: {
-      operator: "The operator",
-      nobody: "Not known",
-      token: (label: string) => `Token ${label}`,
-      account: (label: string) => label,
-    },
-    outcomes: { done: "Done", refused: "Refused", failed: "Failed" },
+    outcomes: { refused: "Refused", failed: "Failed" },
     actions: {
       "operator.refused": "Refused at the admin API",
       "list_entry.added": "Added to a list",
@@ -392,7 +548,7 @@ export const manageEn = {
       "legal_document.written": "Wrote a legal page",
       "legal_document.removed": "Removed a legal page",
       "pack_token.made": "Made a token",
-      "pack_token.ended": "Ended a token",
+      "pack_token.ended": "Disconnected a token",
       "pack.restored": "Put a version back",
       "pack.withdrawn": "Withdrew a pack",
       "account.signed_in": "Signed in",
@@ -403,13 +559,14 @@ export const manageEn = {
       "account.password_reset": "Reset a password",
       "account.disabled": "Disabled an account",
       "account.enabled": "Enabled an account",
-      "grant.made": "Gave packs to read",
-      "grant.removed": "Took back packs to read",
+      "grant.made": "Gave packs to reach",
+      "grant.removed": "Took back packs to reach",
       "index.requested": "Asked for indexing",
       "vectors.imported": "Imported vectors",
       "operation.unnamed": "An operation without a name",
     } as Record<string, string>,
-    nowhere: "Not known",
+    sentence,
+    goneToken: (id: string) => `A token no longer here · ${id}`,
     more: "Show older",
     none: {
       title: "Nothing recorded",
