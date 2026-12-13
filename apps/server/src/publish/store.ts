@@ -229,6 +229,17 @@ export async function setFileTime(path: string, mtimeMs: number): Promise<void> 
   await utimes(path, seconds, seconds);
 }
 
+/**
+ * Whether a file's time on disk is the one a manifest wrote down. A file system that keeps whole
+ * seconds (a bind mount of some container runtimes, SMB, some NFS) reads back the second of the
+ * time that was set: where the time read has no milliseconds, the seconds are compared, and
+ * elsewhere the milliseconds.
+ */
+function sameFileTime(written: number, read: number): boolean {
+  const ms = Math.floor(read);
+  return ms % 1000 === 0 ? Math.floor(written / 1000) === ms / 1000 : Math.floor(written) === ms;
+}
+
 /** The time of every file of a tree, as a reader of the directory reads them. */
 export async function fileTimesOf(directory: string): Promise<Map<string, number>> {
   const { files } = await listPackedFiles(directory);
@@ -365,7 +376,8 @@ export class PackStore {
   /**
    * The tree in place, or nothing where the directory holds no such pack. Its manifest is
    * believed only while the paths, sizes and times it names are what is on disk: a tree that
-   * came by other means, or was changed by them since, has none.
+   * came by other means, or was changed by them since, has none. A time read back without
+   * milliseconds is compared in whole seconds ({@link sameFileTime}).
    */
   async inPlace(pack: PackName): Promise<InPlace | undefined> {
     const directory = this.directoryOf(pack);
@@ -388,7 +400,7 @@ export class PackStore {
           named !== undefined &&
           named.path === file.path &&
           named.size === file.size &&
-          named.mtimeMs === Math.floor(file.mtimeMs)
+          sameFileTime(named.mtimeMs, file.mtimeMs)
         );
       });
     return { directory, manifest: believed ? manifest : undefined };

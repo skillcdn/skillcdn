@@ -160,6 +160,37 @@ describe("the server's corner of the directory of packs", () => {
     expect((await store.inPlace(PACK))?.manifest).toEqual(described);
   });
 
+  it("believes a manifest in whole seconds where the file system keeps no milliseconds", async () => {
+    const { store, root } = await storeOf();
+    const upload = await staged(store, { "SKILLCDN.md": "one", "docs/a.md": "a" });
+    // The times written down, to the millisecond, as a publish does.
+    const manifest: PackManifest = {
+      ...upload.manifest,
+      files: upload.manifest.files.map((file, at) => ({
+        ...file,
+        mtimeMs: 1_797_166_509_412 + at * 1000,
+      })),
+    };
+    await store.swap(PACK, upload.tree, manifest, undefined);
+    const tree = join(root, "acme", "handbook");
+    const timeAll = async (times: readonly number[]): Promise<void> => {
+      for (const [at, file] of manifest.files.entries()) {
+        await setFileTime(join(tree, ...file.path.split("/")), times[at] ?? 0);
+      }
+    };
+    // A mount that reads them back in whole seconds (a bind mount, SMB, some NFS): the same tree.
+    await timeAll([1_797_166_509_000, 1_797_166_510_000]);
+    expect((await store.inPlace(PACK))?.manifest).toEqual(manifest);
+    // Another second is another time, whole or not.
+    await timeAll([1_797_166_509_000, 1_797_166_511_000]);
+    expect((await store.inPlace(PACK))?.manifest).toBeUndefined();
+    // A time read with milliseconds is compared to the millisecond, as before.
+    await timeAll([1_797_166_509_413, 1_797_166_510_412]);
+    expect((await store.inPlace(PACK))?.manifest).toBeUndefined();
+    await timeAll([1_797_166_509_412, 1_797_166_510_412]);
+    expect((await store.inPlace(PACK))?.manifest).toEqual(manifest);
+  });
+
   it("writes down the commit a tree was read as, on the manifest of that tree alone", async () => {
     const { store } = await storeOf();
     const upload = await staged(store, { "SKILLCDN.md": "one" });
