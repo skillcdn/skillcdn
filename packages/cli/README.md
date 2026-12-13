@@ -142,7 +142,7 @@ The deployment is `--url`, else `SKILLCDN_URL`, else the one the directory is bo
 | Verb | What it does |
 |---|---|
 | `tokens` | The tokens of the directory's packs: id, what each may, its reach, label and dates. Never a token. |
-| `tokens new <reach> --label <label> [--may read\|publish] [--days <n>]` | Makes a token and prints it once. The reach is `local/<owner>/<name>` for one pack, `local/<owner>` for every pack of an owner, `local` for all. To publish, the operator makes one as well: the admin token publishes nothing. |
+| `tokens new <reach> --label <label> [--may read\|publish] [--days <n>\|never]` | Makes a token and prints it once. The reach is `local/<owner>/<name>` for one pack, `local/<owner>` for every pack of an owner, `local` for all. It lasts `--days`, 90 unless said, or `never`. To publish, the operator makes one as well: the admin token publishes nothing. |
 | `tokens end <id>` | Ends a token, at once. |
 | `packs [--limit <n>]` | The packs of the directory: who reads each, public or private and whether that is the pack's own setting, its owner's or the default; commit, index, when and by whom each was published, the versions kept. |
 | `visibility <address> public\|private\|inherit` | Who reads the packs of an owner (`local/<owner>`) or one pack (`local/<owner>/<name>`): everyone, or only an administrator, a member a grant covers and a token that reaches it. `inherit` takes the setting away, so that the level above decides: the owner's for a pack, the deployment's `PACKS_ACCESS` for an owner. Holds from the next request. |

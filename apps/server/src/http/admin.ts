@@ -3,6 +3,7 @@ import {
   formatAddress,
   LOCAL_HOST_KEY,
   MAX_MEDIA_BYTES,
+  PACK_TOKEN_DEFAULT_DAYS,
   packAddress,
   parseAddress,
   type RestPackVisibilitySet,
@@ -590,7 +591,7 @@ export function registerAdminOperations(
         return c.json(
           errorBody(
             "token.invalid",
-            `A token takes an address, a label of up to ${PACK_TOKEN_MAX_LABEL_LENGTH} characters, and optionally may, read or publish, and expiresInDays, 1 to ${PACK_TOKEN_MAX_DAYS} or null for no end.`,
+            `A token takes an address, a label of up to ${PACK_TOKEN_MAX_LABEL_LENGTH} characters, and optionally may, read or publish, and expiresInDays, 1 to ${PACK_TOKEN_MAX_DAYS} or null for no end, ${PACK_TOKEN_DEFAULT_DAYS} when left out.`,
           ),
           400,
         );
@@ -619,7 +620,12 @@ export function registerAdminOperations(
         reach,
         may: parsed.data.may ?? "read",
         label: parsed.data.label,
-        expiresInDays: parsed.data.expiresInDays ?? null,
+        // As a token an account makes for itself (ADR-0181): a lifetime unless one is said, and
+        // none where null says so.
+        expiresInDays:
+          parsed.data.expiresInDays === undefined
+            ? PACK_TOKEN_DEFAULT_DAYS
+            : parsed.data.expiresInDays,
         // An administrator's token is theirs, and holds only while they still may (ADR-0178);
         // the operator's is nobody's.
         madeBy: actor?.kind === "account" ? actor.id : null,

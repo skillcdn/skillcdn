@@ -1093,6 +1093,14 @@ describe("skillcdn admin", () => {
     expect(sent).toEqual([
       { address: "/local/harbour", label: "the author", may: "publish", expiresInDays: 30 },
     ]);
+    // never asks for a token without an end; nothing said leaves the lifetime to the server.
+    await admin(["tokens", "new", "local/harbour", "--label", "a", "--days", "never"], recording);
+    await admin(["tokens", "new", "local/harbour", "--label", "b"], recording);
+    expect(sent.slice(1)).toEqual([
+      { address: "/local/harbour", label: "a", expiresInDays: null },
+      { address: "/local/harbour", label: "b" },
+    ]);
+    sent.length = 1;
     expect(made.out).toBe(
       [
         'A token that may publish and read at local/harbour, labeled "the author", until 2026-05-31 (id 55555555-5555-4555-8555-555555555555). It is shown this once:',

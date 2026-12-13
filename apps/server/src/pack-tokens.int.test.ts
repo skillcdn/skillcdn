@@ -337,6 +337,9 @@ describe("a deployment that reads the packs of its directory with a token only",
     const h = guarded({ clock: { now: () => new Date(now) } });
     const removed = await makeToken(h, { address: CHARTS, label: "to be removed" });
     const timed = await makeToken(h, { address: CHARTS, label: "a week", expiresInDays: 7 });
+    // As a token an account makes (ADR-0181): ninety days unless said, none where null says so.
+    const usual = await makeToken(h, { address: CHARTS, label: "usual" });
+    const endless = await makeToken(h, { address: CHARTS, label: "endless", expiresInDays: null });
     for (const { token } of [removed, timed]) {
       expect((await h.request(`/api/v1/mounts${CHARTS}`, { headers: bearer(token) })).status).toBe(
         200,
@@ -350,6 +353,10 @@ describe("a deployment that reads the packs of its directory with a token only",
       label: "a week",
       expiresAt: "2026-06-08T00:00:00.000Z",
     });
+    expect(items.find((item) => item.id === usual.id)).toMatchObject({
+      expiresAt: "2026-08-30T00:00:00.000Z",
+    });
+    expect(items.find((item) => item.id === endless.id)).toMatchObject({ expiresAt: null });
     expect(JSON.stringify(items)).not.toContain(PACK_TOKEN_PREFIX);
 
     const gone = await h.request(`/admin/v1/pack-tokens/${removed.id}`, {

@@ -787,7 +787,7 @@ The deployment and the token are found as skillcdn publish finds them. --json pr
 REST API's answer.
 `,
   admin: `usage: skillcdn admin tokens
-       skillcdn admin tokens new <reach> --label <label> [--may read|publish] [--days <n>]
+       skillcdn admin tokens new <reach> --label <label> [--may read|publish] [--days <n>|never]
        skillcdn admin tokens end <id>
        skillcdn admin packs [--limit <n>]
        skillcdn admin visibility <address> public|private|inherit
@@ -799,15 +799,15 @@ REST API's answer.
        Each with --url <origin>, and --json or --token-stdin where wanted.
 
 For the operator. --url is where the admin API answers, always given: with the bundle
-http://127.0.0.1:11187 on the host (the port of SKILLCDN_ADMIN_PORT); the server's own
-address where no ADMIN_PORT is set. The operator's token is taken there alone:
+http://127.0.0.1:11187 (SKILLCDN_ADMIN_PORT); the server's own address where no ADMIN_PORT
+is set. The operator's token is taken there alone:
 SKILLCDN_ADMIN_TOKEN, or --token-stdin reads it; never an argument, never kept.
 
 tokens lists the pack tokens, never a token itself. tokens new makes one and prints it
 once: <reach> is local/<owner>/<name> for one pack, local/<owner> for an owner's packs,
-local for all; --may publish lets it publish too; --days ends it after n days. Give each
-agent its own, of the narrowest reach; to publish, the operator makes one too. tokens end
-removes one.
+local for all; --may publish lets it publish too; it lasts --days n, 90 unless said, or
+never. Give each agent its own, of the narrowest reach; to publish, the operator makes one
+too. tokens end removes one.
 
 packs lists the directory's packs: who reads each, commit, index, who published each and
 when, the versions kept. visibility makes a pack or an owner's packs public or private;
@@ -2585,7 +2585,8 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
         if (may !== undefined && may !== "read" && may !== "publish") {
           throw new Misuse("--may takes read or publish.");
         }
-        const days = count(values.days, "days", 366);
+        // As the pages offer it: a lifetime unless one is said, and none where never says so.
+        const days = values.days === "never" ? null : count(values.days, "days", 366);
         work = async (client) => {
           const made = await client.makePackToken({
             address: reach,

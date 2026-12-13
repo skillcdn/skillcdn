@@ -123,7 +123,9 @@ const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 const publishers = new WeakMap<Harness, Promise<{ token: string; id: string }>>();
 function publisher(h: Harness): Promise<{ token: string; id: string }> {
   const made =
-    publishers.get(h) ?? makeToken(h, { address: "/local", label: PUBLISHER, may: "publish" });
+    publishers.get(h) ??
+    // Without an end, as a publisher held for every test of a harness is.
+    makeToken(h, { address: "/local", label: PUBLISHER, may: "publish", expiresInDays: null });
   publishers.set(h, made);
   return made;
 }
@@ -202,7 +204,7 @@ async function audited(): Promise<AuditEventRecord[]> {
 
 async function makeToken(
   h: Harness,
-  body: { address: string; label: string; may: "read" | "publish" },
+  body: { address: string; label: string; may: "read" | "publish"; expiresInDays?: null },
 ): Promise<{ token: string; id: string }> {
   const response = await operator(h, "/pack-tokens", {
     method: "POST",
