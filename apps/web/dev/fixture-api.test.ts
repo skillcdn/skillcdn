@@ -602,6 +602,12 @@ describe("the fixture API", () => {
       address: "/gh/acme/private-skills",
       approved: false,
       visible: true,
+      // A request begun here says when it was made, and nothing of where it came from.
+      createdAt: new Date(0).toISOString(),
+      expiresAt: new Date(15 * 60_000).toISOString(),
+      from: { address: null, country: null, region: null, city: null },
+      command: null,
+      sameAddress: null,
     });
     expect(
       send("POST", `/api/v1/connect/${started.code}/decision`, 0, {
@@ -621,6 +627,15 @@ describe("the fixture API", () => {
     // The codes the states page opens: a repository the person cannot open, the host not
     // answering, one approved already, a public repository, and one that is nothing.
     expect(restConnectViewSchema.parse(ask("/api/v1/connect/WXYZ-2345").body).visible).toBe(false);
+    // One came from the address the browser is at, and one from another.
+    expect(restConnectViewSchema.parse(ask("/api/v1/connect/ABCD-EFGH").body)).toMatchObject({
+      sameAddress: true,
+      command: { version: "0.7.0", platform: "Windows" },
+    });
+    expect(restConnectViewSchema.parse(ask("/api/v1/connect/EFGH-2345").body)).toMatchObject({
+      sameAddress: false,
+      from: { address: "198.51.100.20", country: "US" },
+    });
     expect(restConnectViewSchema.parse(ask("/api/v1/connect/hjkl6789").body).visible).toBeNull();
     expect(restConnectViewSchema.parse(ask("/api/v1/connect/RSTU-6789").body).approved).toBe(true);
     expect(send("POST", "/api/v1/connect/MNPQ-2345/decision", 0, { approve: true }).status).toBe(

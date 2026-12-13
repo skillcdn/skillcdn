@@ -578,7 +578,7 @@ directory is bound to, with a code a person approves: the command prints the dep
 for the code and the code; a person opens the page signed in, checks that it shows the same
 code, names the token and says how long it is good for, and approves; the command then receives
 a repository token of its own and keeps it, never showing it. An agent running the command
-relays the page and the code to its person and waits. The code is good for ten minutes.
+relays the page and the code to its person and waits. The code is good for fifteen minutes.
 --agent says what the command calls itself on that page; left out, the agent it runs under
 where its environment says so (Claude Code, Codex, Gemini CLI), else An agent, and the
 machine's name.

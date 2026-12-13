@@ -14,6 +14,11 @@
   letter-spacing: 0.12em;
 }
 
+/* A place or an address goes to the next line whole: its label is not left behind. */
+.part {
+  display: inline-block;
+}
+
 /* What the token is called and how long it lasts: the token form's fields, in the card. */
 .fields {
   display: grid;

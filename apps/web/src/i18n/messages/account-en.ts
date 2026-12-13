@@ -23,6 +23,10 @@ const dayTime = (iso: string): string =>
     minute: "2-digit",
   });
 
+/** A time of today, in the reader's own time zone. */
+const time = (iso: string): string =>
+  new Date(iso).toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" });
+
 export const accountEn = {
   auth: {
     signIn: "Sign in",
@@ -424,9 +428,26 @@ export const accountEn = {
       body: "Sign in with GitHub to see what asks. Nothing is connected until you approve.",
     },
     title: (agent: string) => `Connect ${agent}?`,
-    labels: { agent: "Command", address: "Reads", code: "Code", account: "As" },
+    labels: {
+      agent: "Command",
+      address: "Reads",
+      code: "Code",
+      account: "As",
+      asked: "Asked",
+      from: "From",
+      program: "Sent with",
+    },
+    /** When the command asked, and until when the person may approve. */
+    asked: (createdIso: string, expiresIso: string) =>
+      `${time(createdIso)}, can be approved until ${time(expiresIso)}`,
     compare:
       "Approve only if this is the code your command showed. Anyone can ask to connect; the code is what ties this page to your command.",
+    /** Whether the request came from where this browser is; nothing is said when that is not known. */
+    sameAddress: "This request came from the same address as this browser.",
+    otherAddress: {
+      title: "This request came from another address than this browser's",
+      body: "Approve only if you ran the command yourself on another machine, such as a remote server or a container.",
+    },
     what: "It gets a token that reads the skills and documents of this repository as you, at any branch, tag and folder. It cannot change anything, and it cannot read your other repositories.",
     selfNamed: "The name is what the command calls itself.",
     form: {
@@ -471,7 +492,7 @@ export const accountEn = {
     },
     notFound: {
       title: "This code is not known",
-      body: "It was declined, used already, more than ten minutes old, or mistyped. Tell your command to connect again for a new code, or enter the code again.",
+      body: "It was declined, used already, more than fifteen minutes old, or mistyped. Tell your command to connect again for a new code, or enter the code again.",
       again: "Enter a code",
     },
     notYou: "Not you? Sign out",

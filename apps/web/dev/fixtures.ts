@@ -4,6 +4,7 @@ import {
   type RestAuthorization,
   type RestAutoConnects,
   type RestClientPlace,
+  type RestConnectView,
   type RestDiagnostic,
   type RestDocumentSummary,
   type RestGrants,
@@ -1153,6 +1154,8 @@ export function summaryOf(detail: SkillDetail): RestSkillSummary {
  * Commands that asked to connect, under codes the connect page can be opened with (ADR-0059):
  * one for a private repository the fixture person can open, one for a repository they cannot,
  * one while the git host cannot be asked, one for a public repository, and one approved already.
+ * Where a request came from is said for two of them (ADR-0167): one from the address the
+ * browser is at, and one from another, which is how a command on a remote machine arrives.
  */
 export const FIXTURE_CONNECTIONS: Readonly<
   Record<
@@ -1164,10 +1167,25 @@ export const FIXTURE_CONNECTIONS: Readonly<
       readonly approved?: true;
       /** The git host could not be asked whether the person can open the repository. */
       readonly unknown?: true;
+      /** Where the request came from and what sent it; left out, neither is known. */
+      readonly origin?: Pick<RestConnectView, "from" | "command" | "sameAddress">;
     }
   >
 > = {
-  "ABCD-EFGH": { agent: "Claude Code on a laptop", address: "/gh/acme/private-skills" },
+  "ABCD-EFGH": {
+    agent: "Claude Code on a laptop",
+    address: "/gh/acme/private-skills",
+    origin: { from: SEOUL, command: { version: "0.7.0", platform: "Windows" }, sameAddress: true },
+  },
+  "EFGH-2345": {
+    agent: "Claude Code on build-server",
+    address: "/gh/acme/private-skills",
+    origin: {
+      from: { address: "198.51.100.20", country: "US", region: "Virginia", city: "Ashburn" },
+      command: { version: "0.7.0", platform: "Linux" },
+      sameAddress: false,
+    },
+  },
   "WXYZ-2345": { agent: "Codex on ci-7", address: "/gh/acme/no-such-repository" },
   "HJKL-6789": { agent: "An agent on a server", address: "/gh/acme/private-skills", unknown: true },
   "MNPQ-2345": { agent: "Gemini CLI on a desk", address: "/gh/acme/skills" },

@@ -73,7 +73,7 @@ src/
                  lost), permissions.ts (whether a person can see a repository, as the host says),
                  repo-tokens.ts (the tokens people make for agents with nobody to sign in,
                  ADR-0040), connections.ts (a command connecting with a code a person approves,
-                 ADR-0059), pack-tokens.ts (the tokens an operator makes for the packs of the
+                 and where its request came from, ADR-0059, ADR-0167), pack-tokens.ts (the tokens an operator makes for the packs of the
                  deployment's own directory, ADR-0088), auto-connect.ts (what a person lets an
                  organization's members read through apps, as them, ADR-0153), and oauth/: the
                  authorization server, its clients (registered, or a metadata document fetched from

@@ -126,6 +126,7 @@ const startedConnections = new Map<
     readonly secret: string;
     readonly address: string;
     readonly agent: string;
+    readonly createdAt: number;
     readonly expiresAt: number;
   }
 >();
@@ -1091,7 +1092,15 @@ function autoConnectAnswer(
 }
 
 /** How long a fixture connection waits for the person, as the server's does. */
-const CONNECT_TTL_MS = 10 * 60_000;
+const CONNECT_TTL_MS = 15 * 60_000;
+/** How long ago a command of the fixtures asked, so that its page reads as one still waiting. */
+const CONNECT_ASKED_AGO_MS = 2 * 60_000;
+/** A request of which nothing is known but that it was made. */
+const UNKNOWN_ORIGIN: Pick<RestConnectView, "from" | "command" | "sameAddress"> = {
+  from: { address: null, country: null, region: null, city: null },
+  command: null,
+  sameAddress: null,
+};
 /** The letters a fixture code is spelled from, as the server spells one. */
 const CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -1103,7 +1112,12 @@ function connectionOf(code: string, now: number) {
   const started = startedConnections.get(code);
   if (started !== undefined) {
     return started.expiresAt > now
-      ? { ...started, unknown: false, approved: decidedConnections.get(code) === "approved" }
+      ? {
+          ...started,
+          origin: UNKNOWN_ORIGIN,
+          unknown: false,
+          approved: decidedConnections.get(code) === "approved",
+        }
       : undefined;
   }
   const fixture = FIXTURE_CONNECTIONS[code];
@@ -1112,7 +1126,9 @@ function connectionOf(code: string, now: number) {
     : {
         agent: fixture.agent,
         address: fixture.address,
-        expiresAt: now + CONNECT_TTL_MS,
+        createdAt: now - CONNECT_ASKED_AGO_MS,
+        expiresAt: now - CONNECT_ASKED_AGO_MS + CONNECT_TTL_MS,
+        origin: fixture.origin ?? UNKNOWN_ORIGIN,
         unknown: fixture.unknown === true,
         approved: fixture.approved === true || decidedConnections.get(code) === "approved",
       };
@@ -1153,6 +1169,7 @@ function connectAnswer(
       secret,
       address: formatAddress(address.value),
       agent,
+      createdAt: now,
       expiresAt,
     });
     const started: RestConnectStarted = {
@@ -1223,7 +1240,9 @@ function connectAnswer(
       code,
       agent: asked.agent,
       address: asked.address,
+      createdAt: new Date(asked.createdAt).toISOString(),
       expiresAt: new Date(asked.expiresAt).toISOString(),
+      ...asked.origin,
       approved: asked.approved,
       user: FIXTURE_USER,
       visible: asked.unknown ? null : FIXTURE_REPOSITORIES[key] !== undefined,

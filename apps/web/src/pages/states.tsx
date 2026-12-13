@@ -133,6 +133,10 @@ const PAGES: readonly (readonly [string, string])[] = [
     "/connect/ABCD-EFGH",
     "A command asks to connect for a private repository; signed out, the page offers to sign in first",
   ],
+  [
+    "/connect/EFGH-2345",
+    "A command asks from another address than the browser's, as one on a remote machine does",
+  ],
   ["/connect/WXYZ-2345", "A command asks for a repository you cannot open"],
   ["/connect/HJKL-6789", "A command asks while the git host cannot be asked"],
   ["/connect/MNPQ-2345", "A command asks for a public repository, which needs no connection"],

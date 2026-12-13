@@ -19,6 +19,10 @@ const dayTime = (iso: string): string =>
     minute: "2-digit",
   });
 
+/** A time of today, in the reader's own time zone. */
+const time = (iso: string): string =>
+  new Date(iso).toLocaleTimeString("ko", { hour: "numeric", minute: "2-digit" });
+
 export const accountKo: typeof accountEn = {
   auth: {
     signIn: "로그인",
@@ -392,9 +396,24 @@ export const accountKo: typeof accountEn = {
     },
     // The command names itself in its own words, usually English, so the titles carry no particle.
     title: () => "이 명령을 내 이름으로 연결할까요?",
-    labels: { agent: "명령", address: "읽는 저장소", code: "코드", account: "내 계정" },
+    labels: {
+      agent: "명령",
+      address: "읽는 저장소",
+      code: "코드",
+      account: "내 계정",
+      asked: "요청 시각",
+      from: "요청한 곳",
+      program: "보낸 프로그램",
+    },
+    asked: (createdIso: string, expiresIso: string) =>
+      `${time(createdIso)}, ${time(expiresIso)}까지 승인할 수 있어요`,
     compare:
       "명령이 보여 준 코드와 같을 때만 승인하세요. 누구나 연결을 요청할 수 있고, 이 페이지와 내 명령을 이어 주는 것은 코드뿐이에요.",
+    sameAddress: "이 요청은 지금 이 브라우저와 같은 주소에서 왔어요.",
+    otherAddress: {
+      title: "이 요청은 이 브라우저와 다른 주소에서 왔어요",
+      body: "원격 서버나 컨테이너처럼 다른 컴퓨터에서 내가 직접 명령을 실행했을 때만 승인하세요.",
+    },
     what: "이 저장소의 스킬과 문서를 모든 브랜치, 태그, 폴더에서 내 이름으로 읽는 토큰을 받아요. 아무것도 바꿀 수 없고, 내 다른 저장소는 읽지 못해요.",
     selfNamed: "이름은 명령이 스스로 밝힌 것이에요.",
     form: {
@@ -438,7 +457,7 @@ export const accountKo: typeof accountEn = {
     },
     notFound: {
       title: "알 수 없는 코드예요",
-      body: "거절했거나, 이미 썼거나, 10분이 지났거나, 잘못 입력했을 수 있어요. 명령에 다시 연결을 요청하게 해서 새 코드를 받거나, 코드를 다시 입력하세요.",
+      body: "거절했거나, 이미 썼거나, 15분이 지났거나, 잘못 입력했을 수 있어요. 명령에 다시 연결을 요청하게 해서 새 코드를 받거나, 코드를 다시 입력하세요.",
       again: "코드 입력하기",
     },
     notYou: "내 계정이 아닌가요? 로그아웃",

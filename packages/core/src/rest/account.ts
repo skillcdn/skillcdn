@@ -508,7 +508,24 @@ export const restConnectViewSchema = z.object({
   agent: z.string(),
   /** The repository it asks to read: canonical, an address without a ref or a path. */
   address: z.string(),
+  /** ISO 8601 instants: when the command asked, and until when a person may approve. */
+  createdAt: z.string(),
   expiresAt: z.string(),
+  /** Where the request came from (ADR-0167), as the server saw it arrive. */
+  from: restClientPlaceSchema,
+  /**
+   * The `skillcdn` command as the request named itself: its version, and the system it runs on,
+   * each `null` when it named none. `null` for anything else that asked. It is the request's
+   * own word, vouched for by nobody.
+   */
+  command: z.nullable(
+    z.object({ version: z.nullable(z.string()), platform: z.nullable(z.string()) }),
+  ),
+  /**
+   * Whether the request came from the address this browser is at now: `null` when either is
+   * not known.
+   */
+  sameAddress: z.nullable(z.boolean()),
   /** True once a person approved and the command has not claimed its token yet. */
   approved: z.boolean(),
   /** Who is signed in and would be approving. */

@@ -5,12 +5,13 @@ import {
   REPO_TOKEN_MAX_LABEL_LENGTH,
   type RestConnectDecided,
 } from "@skillcdn/core";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, Fragment, useEffect, useState } from "react";
 import { track } from "../analytics.js";
 import { ApiError, api } from "../api/client.js";
 import { resourceKeys } from "../api/keys.js";
 import { useResource } from "../api/use-resource.js";
 import { useSession } from "../auth/session.js";
+import { placeText } from "../components/client-place.js";
 import { ErrorCallout } from "../components/error-callout.js";
 import { SignIn } from "../components/sign-in.js";
 import { Avatar, Button, Callout, Container, cx, Skeleton, Spinner } from "../components/ui.js";
@@ -116,9 +117,9 @@ function EnterCode() {
 /**
  * Where a person approves a command that asked to connect (ADR-0059). The command showed them
  * this page's address and a code; the page shows what asks, for which repository and as whom,
- * and the code to compare; they name the token, say how long it is good for, and approve, or
- * say that it is not theirs. The command is handed its token afterwards, by itself: nothing
- * here is copied anywhere.
+ * and the code to compare, when the request was made and where it came from (ADR-0167); they
+ * name the token, say how long it is good for, and approve, or say that it is not theirs. The
+ * command is handed its token afterwards, by itself: nothing here is copied anywhere.
  *
  * As on the consent page, there is a question only when the person can open the repository;
  * when they cannot, the page says so in one sentence for every reason, and offers to look again.
@@ -223,6 +224,21 @@ export function ConnectPage(props: ConnectPageProps) {
   // Only someone who can open the repository has something to approve. `null` is the git host
   // not answering: nothing is approved on no answer either.
   const openable = view.visible === true;
+  // Where the request came from, as far as the server knows; what it does not know is not said.
+  const from = [
+    placeText(view.from, language, t.clientPlace.where),
+    view.from.address === null ? undefined : t.clientPlace.address(view.from.address),
+  ].filter((part) => part !== undefined);
+  // What sent it, by its own word: the command's name as it is typed, in every language.
+  const program =
+    view.command === null
+      ? undefined
+      : [
+          view.command.version === null ? "skillcdn" : `skillcdn ${view.command.version}`,
+          view.command.platform,
+        ]
+          .filter((part) => part !== null)
+          .join(" · ");
 
   const answer = (approve: boolean) => {
     track("command_connect", { approved: approve });
@@ -284,7 +300,35 @@ export function ConnectPage(props: ConnectPageProps) {
             <Avatar src={view.user.avatar} size="sm" eager />
             <span>{view.user.login}</span>
           </dd>
+          <dt>{k.labels.asked}</dt>
+          <dd>{k.asked(view.createdAt, view.expiresAt)}</dd>
+          {from.length > 0 && (
+            <>
+              <dt>{k.labels.from}</dt>
+              <dd>
+                {from.map((part, index) => (
+                  <Fragment key={part}>
+                    {index > 0 && " · "}
+                    <span className={styles.part}>{part}</span>
+                  </Fragment>
+                ))}
+              </dd>
+            </>
+          )}
+          {program !== undefined && (
+            <>
+              <dt>{k.labels.program}</dt>
+              <dd>{program}</dd>
+            </>
+          )}
         </dl>
+        {/* A request from elsewhere is a person's own when they ran the command elsewhere. */}
+        {openable && view.sameAddress === true && <p className={shared.hint}>{k.sameAddress}</p>}
+        {openable && view.sameAddress === false && (
+          <Callout tone="warning" title={k.otherAddress.title}>
+            {k.otherAddress.body}
+          </Callout>
+        )}
         {openable ? (
           <>
             <p className={shared.text}>{k.what}</p>

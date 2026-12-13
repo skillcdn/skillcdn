@@ -63,7 +63,7 @@ import {
   MAX_ISSUERS_PER_AUTO_CONNECT_GRANT,
   type OpenRepository,
 } from "../auth/auto-connect.js";
-import { type Connections, ConnectLimitError } from "../auth/connections.js";
+import { type Connections, ConnectLimitError, connectCommandOf } from "../auth/connections.js";
 import { CredentialsLostError, type UserCredentials } from "../auth/credentials.js";
 import { type Login, type LoginStep, safeReturnTo } from "../auth/login.js";
 import {
@@ -259,6 +259,17 @@ const restSessionFacts = (session: SessionListing) => ({
   signedInFrom: restPlace(session.signedInFrom),
   lastSeenFrom: restPlace(session.lastSeenFrom),
 });
+
+/**
+ * Whether two addresses are the same one, as the server saw each: `null` when either is not
+ * known. Addresses are compared as written, without their case: two machines behind one router
+ * are the same address, and one machine at two addresses is not.
+ */
+function sameAddress(one: string | undefined, other: string | undefined): boolean | null {
+  return one === undefined || other === undefined
+    ? null
+    : one.toLowerCase() === other.toLowerCase();
+}
 
 export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies): void {
   const { origin, database, sessions, login, authorization, clients, credentials, hostLogin } =
@@ -1144,7 +1155,11 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
     try {
       // Nothing is asked about the repository here: a request is anyone's, and whether the
       // name is a private repository or nothing is for the person who approves to learn.
-      const started = await connections.begin(address.value, parsed.data.agent);
+      const started = await connections.begin(address.value, parsed.data.agent, {
+        // Where the request came from, for the person who approves (ADR-0167).
+        from: clientPlaceOf(c),
+        userAgent: c.req.header("user-agent"),
+      });
       const body: RestConnectStarted = {
         code: started.code,
         url: started.url,
@@ -1187,7 +1202,11 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
       code: request.code,
       agent: request.agent,
       address: request.address,
+      createdAt: request.createdAt.toISOString(),
       expiresAt: request.expiresAt.toISOString(),
+      from: restPlace(request.from),
+      command: connectCommandOf(request.userAgent),
+      sameAddress: sameAddress(request.from.address, c.get("clientAddress")),
       approved: request.approval !== undefined,
       user: restUser(user),
       visible: (await dependencies.canSee(storedAddress(request.address), user)) ?? null,

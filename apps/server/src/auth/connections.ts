@@ -9,6 +9,7 @@ import {
 } from "@skillcdn/core";
 import {
   approveConnectRequest,
+  type ClientPlace,
   type ConnectRequestRecord,
   createConnectRequest,
   type Database,
@@ -30,10 +31,13 @@ import { hashToken, newToken } from "./secrets.js";
 // as nobody and is given a code for a person and a secret for itself; the person approves on
 // the deployment's own pages, signed in; the command claims with its secret, and the repository
 // token is made then, as the person, and handed over once. The database holds the hash of the
-// secret and never a token.
+// secret and never a token. A request keeps where it came from, for the person who approves to
+// tell their own command from another's (ADR-0167).
 
 /** How long a person has to approve. */
-export const CONNECT_REQUEST_TTL_MS = 10 * 60_000;
+export const CONNECT_REQUEST_TTL_MS = 15 * 60_000;
+/** How much of the `user-agent` a request to connect carried is kept. */
+export const MAX_CONNECT_USER_AGENT_LENGTH = 200;
 /** How many seconds the command waits between claims. */
 export const CONNECT_CLAIM_INTERVAL_SECONDS = 5;
 /** How many requests a deployment holds at once: an unauthenticated route is bounded. */
@@ -61,6 +65,54 @@ export class ConnectLimitError extends Error {
     super("Too many commands are waiting to connect right now. Try again in a minute.");
     this.name = "ConnectLimitError";
   }
+}
+
+/**
+ * What the `skillcdn` command calls itself in its `user-agent`: its version, the runtime's and
+ * the system it runs on, as the runtime names it.
+ */
+const COMMAND_AGENT =
+  /^skillcdn-cli\/(\d{1,4}(?:\.\d{1,4}){0,3}(?:[-+][0-9A-Za-z.-]{1,32})?) \(node [^;()]{1,32}; ([a-z0-9]{1,16})\)$/;
+
+/** The systems the runtime names, as people call them. */
+const COMMAND_PLATFORMS: Readonly<Record<string, string>> = {
+  win32: "Windows",
+  darwin: "macOS",
+  linux: "Linux",
+  android: "Android",
+  freebsd: "FreeBSD",
+  openbsd: "OpenBSD",
+};
+
+/** The command a request to connect named itself as, where it named itself as one. */
+export interface ConnectCommand {
+  /** `null` for a build that knows no version of its own. */
+  readonly version: string | null;
+  /** `null` for a system nobody listed. */
+  readonly platform: string | null;
+}
+
+/**
+ * What a request's `user-agent` says of the command that sent it, or `null` when it is not the
+ * command's. It is the request's own word: shown to the person who approves, and proof of
+ * nothing.
+ */
+export function connectCommandOf(userAgent: string | undefined): ConnectCommand | null {
+  const match = userAgent === undefined ? null : COMMAND_AGENT.exec(userAgent);
+  if (match === null) {
+    return null;
+  }
+  const [, version, platform] = match;
+  return {
+    version: version === undefined || version === "0" ? null : version,
+    platform: COMMAND_PLATFORMS[platform ?? ""] ?? null,
+  };
+}
+
+/** Where a request to connect came from, as the route that received it saw. */
+export interface ConnectOrigin {
+  readonly from?: ClientPlace | undefined;
+  readonly userAgent?: string | undefined;
 }
 
 /** What the command is answered when it begins. */
@@ -99,9 +151,17 @@ export class Connections {
     this.#options = options;
   }
 
-  /** Begins a connection for a command that says which repository it wants and what it calls itself. */
-  async begin(address: Address, agent: string): Promise<ConnectionStart> {
-    const { database, clock, origin } = this.#options;
+  /**
+   * Begins a connection for a command that says which repository it wants and what it calls
+   * itself; `origin` is where its request came from.
+   */
+  async begin(
+    address: Address,
+    agent: string,
+    origin: ConnectOrigin = {},
+  ): Promise<ConnectionStart> {
+    const userAgent = origin.userAgent?.slice(0, MAX_CONNECT_USER_AGENT_LENGTH);
+    const { database, clock, origin: site } = this.#options;
     const now = clock.now();
     const expiresAt = new Date(now.getTime() + CONNECT_REQUEST_TTL_MS);
     const secret = newToken(CONNECT_SECRET_PREFIX);
@@ -116,6 +176,8 @@ export class Connections {
             secretHash: hashToken(secret),
             address: repositoryKey(address),
             agent,
+            from: origin.from,
+            userAgent: userAgent === "" ? undefined : userAgent,
             expiresAt,
             now,
           },
@@ -126,7 +188,7 @@ export class Connections {
         }
         return {
           code: made.code,
-          url: `${origin}${connectPagePath(made.code)}`,
+          url: `${site}${connectPagePath(made.code)}`,
           secret,
           expiresAt: made.expiresAt,
           intervalSeconds: CONNECT_CLAIM_INTERVAL_SECONDS,

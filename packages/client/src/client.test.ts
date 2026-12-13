@@ -321,7 +321,7 @@ describe("a command connecting with a code", () => {
             code: "ABCD-EFGH",
             url: "https://skillcdn.example/connect/ABCD-EFGH",
             secret: "scdn_cx_secret",
-            expiresAt: "2026-10-18T00:10:00.000Z",
+            expiresAt: "2026-10-18T00:15:00.000Z",
             intervalSeconds: 5,
           },
           201,
@@ -332,7 +332,7 @@ describe("a command connecting with a code", () => {
         return json(
           body.secret === "scdn_cx_secret"
             ? { status: "connected", token: "scdn_repo_token", item }
-            : { status: "pending", expiresAt: "2026-10-18T00:10:00.000Z" },
+            : { status: "pending", expiresAt: "2026-10-18T00:15:00.000Z" },
         );
       }
       if (url.endsWith("/decision")) {
@@ -342,7 +342,11 @@ describe("a command connecting with a code", () => {
         code: "ABCD-EFGH",
         agent: "Claude Code on a laptop",
         address: "/gh/acme/skills",
-        expiresAt: "2026-10-18T00:10:00.000Z",
+        createdAt: "2026-10-18T00:00:00.000Z",
+        expiresAt: "2026-10-18T00:15:00.000Z",
+        from: { address: "203.0.113.7", country: "KR", region: null, city: "Seoul" },
+        command: { version: "0.7.0", platform: "Linux" },
+        sameAddress: false,
         approved: false,
         user: { host: "gh", login: "alice", name: null, avatar: "https://avatars.example/a" },
         visible: true,
@@ -357,7 +361,7 @@ describe("a command connecting with a code", () => {
     expect(begun.code).toBe("ABCD-EFGH");
     expect(await client.claimConnection("scdn_cx_other")).toEqual({
       status: "pending",
-      expiresAt: "2026-10-18T00:10:00.000Z",
+      expiresAt: "2026-10-18T00:15:00.000Z",
     });
     expect(await client.claimConnection(begun.secret)).toEqual({
       status: "connected",

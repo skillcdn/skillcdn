@@ -223,9 +223,116 @@ describe("looking at what asks to connect", () => {
       expect(response.status, wrong).toBe(404);
       expect(await response.json()).toMatchObject({ error: { code: "connect.not_found" } });
     }
-    clock.advance(CONNECT_REQUEST_TTL_MS + 1000);
+    // A person has fifteen minutes: one who comes back after fourteen still finds it.
+    clock.advance(14 * 60_000);
+    expect((await look(h, cookie, code)).status).toBe(200);
+    clock.advance(CONNECT_REQUEST_TTL_MS - 14 * 60_000 + 1000);
     expect((await look(h, cookie, code)).status).toBe(404);
     expect((await claim(h, secret)).status).toBe(404);
+  });
+
+  it("says when the request was made, where it came from and what sent it, and whether that is where the browser is", async () => {
+    const proxy = "10.1.2.3";
+    const h = harness({
+      trustedProxies: ["10.0.0.0/8"],
+      clientCountryHeader: "x-country",
+      clientRegionHeader: "x-region",
+      clientCityHeader: "x-city",
+    });
+    const cookie = await h.signIn(newcomer(h.login));
+    const begun = await h.request(
+      CONNECT,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "user-agent": "skillcdn-cli/0.7.0 (node 22.11.0; linux)",
+          "x-forwarded-for": "203.0.113.7",
+          "x-country": "kr",
+          "x-region": "Seoul",
+          "x-city": "Gangnam-gu",
+        },
+        body: JSON.stringify({ address: SECRET, agent: "An agent on a server" }),
+      },
+      { peer: proxy },
+    );
+    expect(begun.status).toBe(201);
+    const { code, expiresAt } = restConnectStartedSchema.parse(await begun.json());
+    /** What a browser at `address` is shown; one whose address nobody knows when it is left out. */
+    const viewFrom = async (address: string | undefined) =>
+      restConnectViewSchema.parse(
+        await (
+          await h.request(
+            `${CONNECT}/${code}`,
+            {
+              headers: { cookie, ...(address === undefined ? {} : { "x-forwarded-for": address }) },
+            },
+            address === undefined ? undefined : { peer: proxy },
+          )
+        ).json(),
+      );
+    const same = await viewFrom("203.0.113.7");
+    expect(same).toMatchObject({
+      expiresAt,
+      from: { address: "203.0.113.7", country: "KR", region: "Seoul", city: "Gangnam-gu" },
+      command: { version: "0.7.0", platform: "Linux" },
+      sameAddress: true,
+    });
+    expect(Date.parse(same.expiresAt) - Date.parse(same.createdAt)).toBe(CONNECT_REQUEST_TTL_MS);
+    // Approved from elsewhere, which a person does who ran the command on another machine.
+    expect((await viewFrom("198.51.100.20")).sameAddress).toBe(false);
+    // A browser whose address is not known is told neither.
+    expect((await viewFrom(undefined)).sameAddress).toBeNull();
+  });
+
+  it("says nothing of where a request came from when that is not known, and believes a place from the proxy alone", async () => {
+    const h = harness({
+      trustedProxies: ["10.0.0.0/8"],
+      clientCountryHeader: "x-country",
+      clientCityHeader: "x-city",
+    });
+    const cookie = await h.signIn(newcomer(h.login));
+    const nowhere = { address: null, country: null, region: null, city: null };
+    // No address on the socket, and nothing that calls itself the command.
+    const { code } = await started(h);
+    const unknown = restConnectViewSchema.parse(
+      await (
+        await h.request(`${CONNECT}/${code}`, { headers: { cookie } }, { peer: "203.0.113.7" })
+      ).json(),
+    );
+    expect(unknown).toMatchObject({ from: nowhere, command: null, sameAddress: null });
+
+    // Straight to the server, with the headers a proxy would have set and a user agent of its own.
+    const direct = await h.request(
+      CONNECT,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "user-agent": `<script>${"x".repeat(600)}`,
+          "x-forwarded-for": "203.0.113.7",
+          "x-country": "KR",
+          "x-city": "Seoul",
+        },
+        body: JSON.stringify({ address: SECRET, agent: "An agent" }),
+      },
+      { peer: "198.51.100.99" },
+    );
+    const view = restConnectViewSchema.parse(
+      await (
+        await h.request(
+          `${CONNECT}/${restConnectStartedSchema.parse(await direct.json()).code}`,
+          { headers: { cookie } },
+          { peer: "198.51.100.99" },
+        )
+      ).json(),
+    );
+    expect(view).toMatchObject({
+      from: { ...nowhere, address: "198.51.100.99" },
+      command: null,
+      sameAddress: true,
+    });
+    expect(JSON.stringify(view)).not.toContain("script");
   });
 });
 
