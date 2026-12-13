@@ -24,7 +24,7 @@ const count = (value: number): string => value.toLocaleString("ko");
 const subject = (who: RecordWho): string => {
   switch (who.kind) {
     case "operator":
-      return "운영자가";
+      return "서버 관리자가";
     case "nobody":
       return "알 수 없는 사용자가";
     case "account":
@@ -38,7 +38,7 @@ const subject = (who: RecordWho): string => {
 const noun = (who: RecordWho): string => {
   switch (who.kind) {
     case "operator":
-      return "운영자";
+      return "서버 관리자";
     case "nobody":
       return "알 수 없는 사용자";
     case "account":
@@ -375,7 +375,7 @@ export const manageKo: ManageMessages = {
     },
     mays: { read: "읽기", publish: "게시" },
     madeBy: (who: string) => `만든 사람 ${who}`,
-    operator: "운영자",
+    operator: "서버 관리자",
     unknown: "지금은 없는 계정",
     madeAt: (when: string) => `${when} 만듦`,
     lastUsed: (when: string) => `${when} 마지막 사용`,
@@ -414,7 +414,7 @@ export const manageKo: ManageMessages = {
     unknown: "알 수 없음",
     notPublished: "여기서 게시하지 않음",
     by: {
-      operator: "운영자가 게시",
+      operator: "서버 관리자가 게시",
       token: (label: string) => `‘${label}’ 토큰으로 게시`,
       tokenOf: (label: string, who: string) => `${who} 님의 ‘${label}’ 토큰으로 게시`,
       account: (email: string) => `${email} 님이 게시`,
@@ -454,7 +454,7 @@ export const manageKo: ManageMessages = {
         withdraw: (pack: string) => `${pack} 팩을 내리려 했어요`,
       },
       who: {
-        operator: "운영자가",
+        operator: "서버 관리자가",
         token: (label: string) => `‘${label}’ 토큰이`,
         account: (email: string) => `${email} 님이`,
       },
@@ -594,7 +594,7 @@ export const manageKo: ManageMessages = {
   },
 
   record: {
-    lead: "이 서버에서 운영자, 관리자, 토큰이 한 일과 로그인, 거부된 요청을 최신순으로 보여 줘요.",
+    lead: "이 서버에서 서버 관리자와 계정, 토큰이 한 일과 로그인, 거부된 요청을 최신순으로 보여 줘요.",
     filters: {
       label: "기록 걸러 보기",
       kind: "종류",
@@ -609,7 +609,7 @@ export const manageKo: ManageMessages = {
       },
       who: "한 사람",
       everyone: "모두",
-      operator: "운영자",
+      operator: "서버 관리자",
       nobody: "알 수 없는 사용자",
       people: "사람",
       tokens: "토큰",

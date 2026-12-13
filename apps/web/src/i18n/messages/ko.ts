@@ -281,7 +281,7 @@ export const ko: Messages = {
     path: "경로",
     license: "라이선스",
     verified: "인증됨",
-    verifiedHint: "저장소 소유자 또는 이 사이트 운영자가 보증한 저장소입니다.",
+    verifiedHint: "저장소 소유자 또는 이 사이트 관리자가 보증한 저장소입니다.",
     unverified: "미확인",
     unverifiedHint:
       "이 콘텐츠는 저장소에서 그대로 가져온 것이며, 저장소 소유자가 SkillCDN에서 확인 절차를 거치지 않았습니다. 신뢰하기 전에 직접 검토하세요.",

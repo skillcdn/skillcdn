@@ -819,7 +819,7 @@ describe("Packs", () => {
     } as RestPublications["items"][number];
     expect(publicationSentence(manageEn, row)).toBe("The operator tried to publish harbour/tides");
     expect(publicationSentence(manageKo, { ...row, outcome: "published" })).toBe(
-      "운영자가 harbour/tides 팩을 게시했어요",
+      "서버 관리자가 harbour/tides 팩을 게시했어요",
     );
   });
 
@@ -1134,7 +1134,7 @@ describe("Record", () => {
       "The operator let ben@example.test publish Every pack of harbour",
     );
     expect(eventSentence(manageKo, grant, LABELS)).toBe(
-      "운영자가 ben@example.test 님에게 harbour의 모든 팩 게시를 허용했어요",
+      "서버 관리자가 ben@example.test 님에게 harbour의 모든 팩 게시를 허용했어요",
     );
     const refused = {
       ...grant,
