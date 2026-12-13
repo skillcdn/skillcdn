@@ -58,7 +58,7 @@ import {
 } from "../config/config.js";
 import { createDirectoryHost, openPackFile, routeGitHosts } from "../directory/directory-host.js";
 import { HostEvents } from "../events/host-events.js";
-import { type AppAuth, createApp } from "../http/app.js";
+import { type AppAuth, createApp, createOperatorApp } from "../http/app.js";
 import { createClientAddressResolver } from "../http/client-address.js";
 import type { AppEnv } from "../http/request-context.js";
 import { loadWebBundle, type WebBundle, WebBundleError } from "../http/web.js";
@@ -190,6 +190,11 @@ export function createApi(
   ports: ApiPorts,
 ): {
   readonly app: Hono<AppEnv>;
+  /**
+   * The app of the operator's own listener, where the admin API has a port of its own
+   * (ADR-0169): the admin API is there, and `app` holds nothing of it.
+   */
+  readonly operator: Hono<AppEnv> | undefined;
   readonly snapshots: SnapshotService;
   readonly lists: OperatorLists;
   readonly showcase: Showcase;
@@ -499,6 +504,25 @@ export function createApi(
   // The bytes of a file of a pack of the deployment's own directory are sent from the directory
   // (ADR-0077); a repository of a git host has them at the host.
   const packs = config.packs;
+  const requests = {
+    addresses: createClientAddressResolver({
+      trustedProxies: config.http?.trustedProxies ?? [],
+      header: config.http?.clientIpHeader ?? "x-forwarded-for",
+    }),
+    requestIdHeader: config.http?.requestIdHeader ?? "x-request-id",
+    clientCountryHeader: config.http?.clientCountryHeader,
+    clientRegionHeader: config.http?.clientRegionHeader,
+    clientCityHeader: config.http?.clientCityHeader,
+    accessLog: config.http?.accessLog ?? true,
+    newRequestId: randomUUID,
+    now: () => performance.now(),
+  };
+  // Where the admin API has a port of its own it has an app of its own, and the app everyone
+  // reaches is given none of it (ADR-0169).
+  const operator =
+    config.admin?.token !== undefined && config.admin.port !== undefined
+      ? createOperatorApp({ logger, requests })
+      : undefined;
   const app = createApp({
     database,
     auth,
@@ -541,7 +565,9 @@ export function createApi(
       packs === undefined ? undefined : { root: packs.root, namesTtlMs: config.mounts.refTtlMs },
     landing: (config.web?.tags?.landingSections?.length ?? 1) > 0,
     admin:
-      config.admin?.token === undefined ? undefined : { token: config.admin.token, embeddings },
+      config.admin?.token === undefined
+        ? undefined
+        : { token: config.admin.token, embeddings, on: operator },
     openaiAppsChallenge: config.openaiAppsChallenge,
     // Where the packs of the directory are read with a token only (ADR-0088).
     packTokens:
@@ -551,19 +577,7 @@ export function createApi(
     pictures,
     logger,
     isShuttingDown: ports.isShuttingDown,
-    requests: {
-      addresses: createClientAddressResolver({
-        trustedProxies: config.http?.trustedProxies ?? [],
-        header: config.http?.clientIpHeader ?? "x-forwarded-for",
-      }),
-      requestIdHeader: config.http?.requestIdHeader ?? "x-request-id",
-      clientCountryHeader: config.http?.clientCountryHeader,
-      clientRegionHeader: config.http?.clientRegionHeader,
-      clientCityHeader: config.http?.clientCityHeader,
-      accessLog: config.http?.accessLog ?? true,
-      newRequestId: randomUUID,
-      now: () => performance.now(),
-    },
+    requests,
     tools: {
       reader,
       usage,
@@ -575,7 +589,44 @@ export function createApi(
       version: config.version ?? UNRELEASED_VERSION,
     },
   });
-  return { app, snapshots, lists, showcase, images, legal, auth };
+  return { app, operator, snapshots, lists, showcase, images, legal, auth };
+}
+
+/** The `api` role as it runs: where it listens, and how it is stopped. */
+export interface RunningApi {
+  /** The port everyone reaches, and the operator's own where the admin API has one (ADR-0169). */
+  readonly ports: { readonly main: number; readonly operator: number | undefined };
+  /**
+   * Stops accepting, lets requests in flight finish within the grace period, hands unfinished
+   * indexing back and closes what the role opened. Resolves when all of it is done; a second
+   * call waits for the first.
+   */
+  shutdown(signal: string): Promise<void>;
+}
+
+/** One listener of the role: an app on a port of the configured host, once it listens. */
+async function listen(
+  app: Hono<AppEnv>,
+  port: number,
+  http: Config["http"],
+): Promise<ReturnType<typeof serve>> {
+  const server = serve({
+    fetch: app.fetch,
+    hostname: http.host,
+    port,
+    serverOptions: {
+      // A proxy in front reuses idle connections. If this side closes them first, the proxy
+      // now and then sends a request into a connection that is already gone.
+      keepAliveTimeout: http.keepAliveMs,
+      requestTimeout: http.requestTimeoutMs,
+      headersTimeout: Math.min(http.requestTimeoutMs, 60_000),
+    },
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("listening", resolve);
+    server.once("error", reject);
+  });
+  return server;
 }
 
 /**
@@ -583,6 +634,20 @@ export function createApi(
  * shutdown. Resolves when the process has shut down cleanly.
  */
 export async function runApi(config: Config, logger: Logger): Promise<void> {
+  const api = await startApi(config, logger);
+  await new Promise<void>((resolve) => {
+    const stop = (signal: string) => void api.shutdown(signal).then(resolve);
+    process.once("SIGTERM", () => stop("SIGTERM"));
+    process.once("SIGINT", () => stop("SIGINT"));
+  });
+}
+
+/**
+ * Builds the dependency graph of the `api` role and opens its listeners: the one everyone
+ * reaches and, where the admin API has a port of its own, the operator's (ADR-0169). Resolves
+ * once they listen, with what stops the role.
+ */
+export async function startApi(config: Config, logger: Logger): Promise<RunningApi> {
   const database = createDatabase({
     connectionString: config.database.url,
     maxConnections: config.database.poolMax,
@@ -743,7 +808,7 @@ export async function runApi(config: Config, logger: Logger): Promise<void> {
   }
 
   let shuttingDown = false;
-  const { app, snapshots } = createApi(config, {
+  const { app, operator, snapshots } = createApi(config, {
     embedding,
     meaning,
     web,
@@ -762,57 +827,66 @@ export async function runApi(config: Config, logger: Logger): Promise<void> {
     isShuttingDown: () => shuttingDown,
   });
 
-  const server = serve({
-    fetch: app.fetch,
-    hostname: config.http.host,
-    port: config.http.port,
-    serverOptions: {
-      // A proxy in front reuses idle connections. If this side closes them first, the proxy
-      // now and then sends a request into a connection that is already gone.
-      keepAliveTimeout: config.http.keepAliveMs,
-      requestTimeout: config.http.requestTimeoutMs,
-      headersTimeout: Math.min(config.http.requestTimeoutMs, 60_000),
-    },
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.once("listening", resolve);
-    server.once("error", reject);
-  });
+  const servers = [await listen(app, config.http.port, config.http)];
   logger.info({ host: config.http.host, port: config.http.port }, "api listening");
+  if (operator !== undefined && config.admin.port !== undefined) {
+    try {
+      servers.push(await listen(operator, config.admin.port, config.http));
+    } catch (error) {
+      // Not half a role: without the operator's listener the other one does not stay up.
+      servers[0]?.close();
+      throw error;
+    }
+    logger.info(
+      { host: config.http.host, port: config.admin.port },
+      "the admin API listening on its own port",
+    );
+  } else if (config.admin.port !== undefined) {
+    logger.info("ADMIN_PORT is set without ADMIN_TOKEN: there is no admin API to answer there");
+  }
 
-  await new Promise<void>((resolve) => {
-    const shutdown = (signal: string) => {
-      if (shuttingDown) {
-        return;
+  /** Stops one listener: no new connections, the idle ones closed, the busy ones left to finish. */
+  const closed = (server: (typeof servers)[number]): Promise<void> =>
+    new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      if ("closeIdleConnections" in server) {
+        server.closeIdleConnections();
       }
+    });
+  let stopped: Promise<void> | undefined;
+  const shutdown = (signal: string): Promise<void> => {
+    stopped ??= (async () => {
       shuttingDown = true;
       logger.info({ signal }, "shutting down");
       // Whatever is still open when the grace period ends is cut off.
       const force = setTimeout(() => {
         logger.warn("grace period over; closing open connections");
-        if ("closeAllConnections" in server) {
-          server.closeAllConnections();
+        for (const server of servers) {
+          if ("closeAllConnections" in server) {
+            server.closeAllConnections();
+          }
         }
       }, config.http.shutdownGraceMs);
       force.unref();
 
       // Stop accepting, let requests in flight finish, hand unfinished indexing back, close.
-      server.close(() => {
-        clearTimeout(force);
-        resolve();
-      });
-      if ("closeIdleConnections" in server) {
-        server.closeIdleConnections();
-      }
-    };
-    process.once("SIGTERM", () => shutdown("SIGTERM"));
-    process.once("SIGINT", () => shutdown("SIGINT"));
-  });
-
-  await snapshots.close();
-  await jobs?.stop({ timeoutMs: 5000 });
-  await recorder?.close();
-  await janitor.close();
-  await database.close();
-  logger.info("shutdown complete");
+      await Promise.all(servers.map(closed));
+      clearTimeout(force);
+      await snapshots.close();
+      await jobs?.stop({ timeoutMs: 5000 });
+      await recorder?.close();
+      await janitor.close();
+      await database.close();
+      logger.info("shutdown complete");
+    })();
+    return stopped;
+  };
+  const portOf = (server: (typeof servers)[number] | undefined): number | undefined => {
+    const address = server?.address();
+    return typeof address === "object" && address !== null ? address.port : undefined;
+  };
+  return {
+    ports: { main: portOf(servers[0]) ?? config.http.port, operator: portOf(servers[1]) },
+    shutdown,
+  };
 }

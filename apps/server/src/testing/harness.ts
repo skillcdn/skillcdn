@@ -37,6 +37,8 @@ export const CURRENT_REVISION = "2026-07-28";
 
 export interface Harness {
   readonly app: Hono<AppEnv>;
+  /** The app of the operator's own listener; `undefined` where the admin API has no port of its own. */
+  readonly operator: Hono<AppEnv> | undefined;
   readonly host: FixtureHost;
   /** The origin requests are made to: {@link SIGN_IN_URL} where people can sign in. */
   readonly origin: string;
@@ -68,6 +70,12 @@ export interface Harness {
    * has no client address: nothing places it, and nothing limits it (ADR-0165).
    */
   request(
+    path: string,
+    init?: RequestInit,
+    options?: { readonly peer?: string },
+  ): Promise<Response>;
+  /** A request to the operator's app, as {@link request} is one to the app everyone reaches. */
+  operatorRequest(
     path: string,
     init?: RequestInit,
     options?: { readonly peer?: string },
@@ -123,6 +131,11 @@ export interface HarnessOptions {
   readonly sessionHistoryMs?: number;
   /** The admin API's bearer token. Left out, there is no admin API. */
   readonly adminToken?: string;
+  /**
+   * The port of the admin API's own listener (ADR-0169). Given, the admin API is on the
+   * operator's app and the app everyone reaches holds none of it; left out, on that one app.
+   */
+  readonly adminPort?: number;
   /** A loaded web build. Left out, the server has no UI. */
   readonly web?: WebBundle;
   /** Left out, nothing is counted. */
@@ -173,7 +186,7 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
   const logs: Record<string, unknown>[] = [];
   const origin = options.login === undefined ? BASE_URL : SIGN_IN_URL;
   const ttlMs = options.ttlMs ?? 60_000;
-  const { app, snapshots, lists, showcase, images, legal, auth } = createApi(
+  const { app, operator, snapshots, lists, showcase, images, legal, auth } = createApi(
     {
       version: options.version,
       openaiAppsChallenge: options.openaiAppsChallenge,
@@ -213,7 +226,7 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
         accessLog: true,
       },
       rateLimits: options.rateLimits,
-      admin: { token: options.adminToken },
+      admin: { token: options.adminToken, port: options.adminPort },
       indexing: {
         waitMs: options.indexWaitMs ?? 10_000,
         concurrency: options.indexConcurrency ?? 2,
@@ -271,6 +284,7 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
     app.fetch(new Request(`${origin}${path}`, init), socketOf(from.peer));
   return {
     app,
+    operator,
     host,
     origin,
     logs,
@@ -282,6 +296,12 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
     auth,
     usage,
     request,
+    async operatorRequest(path, init, from = {}) {
+      if (operator === undefined) {
+        throw new Error("the admin API has no listener of its own on this harness");
+      }
+      return operator.fetch(new Request(`${origin}${path}`, init), socketOf(from.peer));
+    },
     async connect(address, options = {}) {
       const client = new Client(
         { name: "skillcdn-test", version: "0.0.0" },

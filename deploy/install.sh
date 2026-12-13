@@ -14,7 +14,7 @@
 #                  workflow of the product's repository, with gh where it is signed in, else
 #                  with cosign; offline, take only a bundle that was made with --verify
 #   --url ORIGIN   the origin people and agents use, such as https://skills.example.com
-#   --port PORT    the port of this host the server listens on, on 127.0.0.1 (11188 unless said)
+#   --port PORT    the port of this host the server answers on (11188 unless said)
 #   --packs DIR    serve the packs of this directory at /local/<owner>/<name>
 #   --private      serve those packs only to a request that presents a token made for the pack
 #                  through the admin API (PACKS_ACCESS=token)
@@ -375,6 +375,18 @@ fi
 
 listening=$(setting SKILLCDN_PORT)
 listening=${listening:-11188}
+# Where the admin API answers (ADR-0169): a port of its own, published on this host alone.
+# Whatever this script asks of the admin API, it asks there.
+admin_port=$(setting SKILLCDN_ADMIN_PORT)
+admin_url=http://127.0.0.1:${admin_port:-11187}
+# Where the server is published: every address of this host unless the settings name one.
+bind=$(setting SKILLCDN_BIND)
+bind=${bind:-0.0.0.0}
+case "$bind" in
+  0.0.0.0 | :: | "[::]") at=127.0.0.1; others=${HOSTNAME:-$(hostname 2>/dev/null || echo this-host)} ;;
+  127.* | ::1 | "[::1]" | localhost) at=$bind; others="" ;;
+  *) at=$bind; others=$bind ;;
+esac
 echo "waiting for the server to be ready"
 ready=false
 for _ in $(seq 1 60); do
@@ -388,8 +400,15 @@ done
 $ready || fail "the server did not become ready; see: (cd $here && docker compose logs migrate api)"
 
 echo
-echo "SkillCDN ${release:+$release }is running at http://127.0.0.1:$listening (image $image)."
+echo "SkillCDN ${release:+$release }is running at http://$at:$listening (image $image)."
+if [ -n "$others" ]; then
+  echo "Other machines reach it at http://$others:$listening, wherever this host's firewall lets them in."
+  echo "To keep it to this host, set SKILLCDN_BIND=127.0.0.1 in $env_file and run this again."
+else
+  echo "Only this host reaches it (SKILLCDN_BIND=$bind)."
+fi
 [ -z "$served" ] || echo "Packs: a directory <owner>/<name> under $served is served at /local/<owner>/<name>."
-[ "$(setting PACKS_ACCESS)" != token ] || echo "They are read with a token only: make one per agent with POST /admin/v1/pack-tokens (deploy/README.md)."
-echo "Settings and secrets: $env_file. The admin API takes the ADMIN_TOKEN written there."
-echo "Put TLS in front before anything but this host reaches it (deploy/README.md, \"Behind a reverse proxy\")."
+[ "$(setting PACKS_ACCESS)" != token ] || echo "They are read with a token only: make one per agent with POST $admin_url/admin/v1/pack-tokens (deploy/README.md)."
+echo "Settings and secrets: $env_file."
+[ -z "$(setting ADMIN_TOKEN)" ] || echo "The admin API answers on this host alone, at $admin_url/admin/v1, to the ADMIN_TOKEN written there."
+[ -z "$others" ] || echo "Requests arrive in plain HTTP, tokens with them: put TLS in front where the network is not trusted (deploy/README.md, \"Behind a reverse proxy\")."

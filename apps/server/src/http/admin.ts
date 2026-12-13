@@ -15,6 +15,7 @@ import {
 } from "@skillcdn/db";
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { createMiddleware } from "hono/factory";
 import * as z from "zod";
 import {
   PACK_TOKEN_MAX_DAYS,
@@ -22,6 +23,7 @@ import {
   type PackTokens,
 } from "../auth/pack-tokens.js";
 import { DEFAULT_REPOSITORIES, type EmbeddingReads, MAX_REPOSITORIES } from "../jobs/reads.js";
+import { addressKey, type Limits } from "../limits/limits.js";
 import type { Logger } from "../logger.js";
 import { OperatorImageError, type OperatorImages } from "../operator/images.js";
 import { LegalDocumentError, LegalDocuments } from "../operator/legal.js";
@@ -36,6 +38,7 @@ import {
   type UsageRange,
   type UsageReads,
 } from "../stats/usage-reads.js";
+import { refusalOf } from "./limited.js";
 import type { AppEnv } from "./request-context.js";
 import { errorBody } from "./rest.js";
 
@@ -43,10 +46,13 @@ import { errorBody } from "./rest.js";
  * The admin API (ADR-0026, ADR-0028, ADR-0029, ADR-0031): the operator's lists, the landing
  * showcase with its uploads, the pictures of addresses, the deployment's own pages, the
  * takedown, and the usage statistics, behind one bearer token. It exists only when a token is
- * configured; otherwise the paths are nothing, like any other.
+ * configured; otherwise the paths are nothing, like any other. Where it has a port of its own it
+ * is on that listener alone, and the paths are nothing on the one everyone reaches (ADR-0169).
  */
 export interface AdminDependencies {
   readonly token: string;
+  /** What one client may ask in a time: a token that is not the operator's counts (ADR-0169). */
+  readonly rateLimits: Limits;
   readonly lists: OperatorLists;
   readonly showcase: Showcase;
   readonly images: OperatorImages;
@@ -91,23 +97,76 @@ function kindOf(value: string): OperatorListKind | undefined {
   return OPERATOR_LIST_KINDS.find((kind) => kind === value);
 }
 
-export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies): void {
-  const { token, lists, showcase, images, legal, usage, embeddings, logger } = dependencies;
+/** How much of a path a log line holds: what was asked for, not everything a request can write. */
+const MAX_LOGGED_PATH = 200;
 
-  app.use(`${ADMIN_PREFIX}/*`, async (c, next) => {
+/**
+ * The operator's door (ADR-0169): a request passes with the operator's token as its bearer
+ * token, and with nothing else. One that presents another, or none, is counted for its client
+ * address in the bucket `operator`; past the count every request of that address is refused
+ * before anything is compared, the right token with it, until the time is over, so that a token
+ * is guessed no faster than the bucket takes.
+ */
+function operatorOnly(dependencies: Pick<AdminDependencies, "token" | "rateLimits" | "logger">) {
+  const { token, rateLimits, logger } = dependencies;
+  return createMiddleware<AppEnv>(async (c, next) => {
+    const over = refusalOf(rateLimits, c, "operator", { count: false });
+    if (over !== undefined) {
+      return over;
+    }
     const header = c.req.header("authorization") ?? "";
     const presented = header.startsWith("Bearer ") ? header.slice("Bearer ".length).trim() : "";
     if (presented.length === 0 || !sameToken(presented, token)) {
+      rateLimits.take("operator", addressKey(c.get("clientAddress")));
+      // What was presented is in no line, nor any part of it: only whether there was one.
+      logger.warn(
+        {
+          requestId: c.get("requestId"),
+          clientAddress: c.get("clientAddress"),
+          method: c.req.method,
+          path: c.req.path.slice(0, MAX_LOGGED_PATH),
+          credential: presented.length === 0 ? "none" : "wrong",
+        },
+        "a request to the admin API without the operator's token",
+      );
       c.header("www-authenticate", 'Bearer realm="admin"');
       return c.json(errorBody("admin.unauthorized", "A valid admin token is required."), 401);
     }
+    await next();
+  });
+}
+
+/**
+ * The admin API where the operator reaches it: every operation under {@link ADMIN_PREFIX},
+ * behind the operator's door. On the listener this is registered on, and on no other
+ * (ADR-0169).
+ */
+export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies): void {
+  app.use(`${ADMIN_PREFIX}/*`, operatorOnly(dependencies));
+  registerAdminOperations(app, ADMIN_PREFIX, dependencies);
+}
+
+/**
+ * The operations of the admin API under a prefix, behind whatever authorization the caller
+ * registered there before: they check no credential themselves, so that a subset of them can be
+ * given to someone else than the operator under another prefix (ADR-0169).
+ */
+export function registerAdminOperations(
+  app: Hono<AppEnv>,
+  prefix: string,
+  dependencies: Omit<AdminDependencies, "token" | "rateLimits">,
+): void {
+  const { lists, showcase, images, legal, usage, embeddings, logger } = dependencies;
+
+  // Every answer is one person's and never cached.
+  app.use(`${prefix}/*`, async (c, next) => {
     c.header("cache-control", "no-store");
     await next();
   });
 
-  /** The address after `prefix` in the request path, as the operator wrote it. */
-  const addressAfter = (url: string, prefix: string): string =>
-    decodeURIComponent(new URL(url).pathname.slice(prefix.length));
+  /** The address after `start` in the request path, as the operator wrote it. */
+  const addressAfter = (url: string, start: string): string =>
+    decodeURIComponent(new URL(url).pathname.slice(start.length));
 
   /** What the operator did wrong, as a status and a body; anything else is ours to look at. */
   const refused = (c: Context<AppEnv>, error: unknown): Response => {
@@ -131,7 +190,7 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
     throw error;
   };
 
-  app.get(`${ADMIN_PREFIX}/repositories`, async (c) => {
+  app.get(`${prefix}/repositories`, async (c) => {
     const wanted = c.req.query("kind");
     const kind = wanted === undefined ? undefined : kindOf(wanted);
     if (wanted !== undefined && kind === undefined) {
@@ -149,7 +208,7 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
   });
 
   for (const method of ["put", "delete"] as const) {
-    app[method](`${ADMIN_PREFIX}/repositories/:kind/*`, async (c) => {
+    app[method](`${prefix}/repositories/:kind/*`, async (c) => {
       const kind = kindOf(c.req.param("kind"));
       if (kind === undefined) {
         return c.json(
@@ -157,7 +216,7 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
           404,
         );
       }
-      const written = addressAfter(c.req.url, `${ADMIN_PREFIX}/repositories/${kind}`);
+      const written = addressAfter(c.req.url, `${prefix}/repositories/${kind}`);
       try {
         if (method === "put") {
           const address = await lists.add(kind, written);
@@ -182,10 +241,10 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
   }
 
   // The landing showcase: entries by name, made of uploads by hash.
-  app.get(`${ADMIN_PREFIX}/showcase`, async (c) => c.json(await showcase.list()));
+  app.get(`${prefix}/showcase`, async (c) => c.json(await showcase.list()));
 
   app.put(
-    `${ADMIN_PREFIX}/showcase/:id`,
+    `${prefix}/showcase/:id`,
     bodyLimit({
       maxSize: MAX_ENTRY_BYTES,
       onError: (c) => c.json(errorBody("request.too_large", "The request body is too large."), 413),
@@ -207,7 +266,7 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
     },
   );
 
-  app.delete(`${ADMIN_PREFIX}/showcase/:id`, async (c) => {
+  app.delete(`${prefix}/showcase/:id`, async (c) => {
     const id = c.req.param("id");
     const removed = await showcase.remove(id);
     logger.info({ entry: id, removed, requestId: c.get("requestId") }, "showcase entry removed");
@@ -217,12 +276,12 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
   });
 
   // The organizations named beside the showcase: by name, each with an upload as its mark.
-  app.get(`${ADMIN_PREFIX}/organizations`, async (c) =>
+  app.get(`${prefix}/organizations`, async (c) =>
     c.json({ items: (await showcase.list()).organizations ?? [] }),
   );
 
   app.put(
-    `${ADMIN_PREFIX}/organizations/:id`,
+    `${prefix}/organizations/:id`,
     bodyLimit({
       maxSize: MAX_ENTRY_BYTES,
       onError: (c) => c.json(errorBody("request.too_large", "The request body is too large."), 413),
@@ -247,7 +306,7 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
     },
   );
 
-  app.delete(`${ADMIN_PREFIX}/organizations/:id`, async (c) => {
+  app.delete(`${prefix}/organizations/:id`, async (c) => {
     const id = c.req.param("id");
     const removed = await showcase.removeOrganization(id);
     logger.info(
@@ -259,7 +318,7 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
       : c.json(errorBody("admin.not_found", "No such organization."), 404);
   });
 
-  app.get(`${ADMIN_PREFIX}/media`, async (c) =>
+  app.get(`${prefix}/media`, async (c) =>
     c.json({
       items: (await showcase.listMedia()).map((upload) => ({
         ...upload,
@@ -269,7 +328,7 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
   );
 
   app.post(
-    `${ADMIN_PREFIX}/media`,
+    `${prefix}/media`,
     bodyLimit({
       maxSize: MAX_MEDIA_BYTES,
       onError: (c) =>
@@ -293,7 +352,7 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
     },
   );
 
-  app.delete(`${ADMIN_PREFIX}/media/:sha`, async (c) => {
+  app.delete(`${prefix}/media/:sha`, async (c) => {
     const sha = c.req.param("sha");
     const outcome = await showcase.removeMedia(sha);
     logger.info({ sha, outcome, requestId: c.get("requestId") }, "media removal");
@@ -314,16 +373,16 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
   });
 
   // The pictures of addresses (ADR-0031): shown in place of what a repository declares.
-  app.get(`${ADMIN_PREFIX}/images`, async (c) => c.json({ items: await images.all() }));
+  app.get(`${prefix}/images`, async (c) => c.json({ items: await images.all() }));
 
   app.put(
-    `${ADMIN_PREFIX}/images/*`,
+    `${prefix}/images/*`,
     bodyLimit({
       maxSize: MAX_ENTRY_BYTES,
       onError: (c) => c.json(errorBody("request.too_large", "The request body is too large."), 413),
     }),
     async (c) => {
-      const written = addressAfter(c.req.url, `${ADMIN_PREFIX}/images`);
+      const written = addressAfter(c.req.url, `${prefix}/images`);
       let body: unknown;
       try {
         body = await c.req.json();
@@ -343,8 +402,8 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
     },
   );
 
-  app.delete(`${ADMIN_PREFIX}/images/*`, async (c) => {
-    const written = addressAfter(c.req.url, `${ADMIN_PREFIX}/images`);
+  app.delete(`${prefix}/images/*`, async (c) => {
+    const written = addressAfter(c.req.url, `${prefix}/images`);
     try {
       const { address, removed } = await images.remove(written);
       logger.info({ address, removed, requestId: c.get("requestId") }, "operator image removed");
@@ -377,11 +436,11 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
       lastUsedAt: record.lastUsedAt?.toISOString() ?? null,
     });
 
-    app.get(`${ADMIN_PREFIX}/pack-tokens`, async (c) =>
+    app.get(`${prefix}/pack-tokens`, async (c) =>
       c.json({ items: (await packTokens.list()).map(shown) }),
     );
 
-    app.post(`${ADMIN_PREFIX}/pack-tokens`, async (c) => {
+    app.post(`${prefix}/pack-tokens`, async (c) => {
       let body: unknown;
       try {
         body = await c.req.json();
@@ -434,7 +493,7 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
       return c.json({ token: made.token, item: shown(made.record) }, 201);
     });
 
-    app.delete(`${ADMIN_PREFIX}/pack-tokens/:id`, async (c) => {
+    app.delete(`${prefix}/pack-tokens/:id`, async (c) => {
       const id = z.uuid().safeParse(c.req.param("id"));
       const removed = id.success && (await packTokens.remove(id.data));
       if (!removed) {
@@ -445,10 +504,10 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
     });
   }
 
-  app.get(`${ADMIN_PREFIX}/legal`, async (c) => c.json({ items: await legal.all() }));
+  app.get(`${prefix}/legal`, async (c) => c.json({ items: await legal.all() }));
 
   app.put(
-    `${ADMIN_PREFIX}/legal/:kind`,
+    `${prefix}/legal/:kind`,
     bodyLimit({
       maxSize: MAX_DOCUMENT_BYTES,
       onError: (c) => c.json(errorBody("request.too_large", "The request body is too large."), 413),
@@ -471,7 +530,7 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
     },
   );
 
-  app.delete(`${ADMIN_PREFIX}/legal/:kind`, async (c) => {
+  app.delete(`${prefix}/legal/:kind`, async (c) => {
     try {
       const kind = LegalDocuments.kindOf(c.req.param("kind"));
       const removed = await legal.remove(kind);
@@ -484,8 +543,8 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
     }
   });
 
-  app.post(`${ADMIN_PREFIX}/purge/*`, async (c) => {
-    const written = addressAfter(c.req.url, `${ADMIN_PREFIX}/purge`);
+  app.post(`${prefix}/purge/*`, async (c) => {
+    const written = addressAfter(c.req.url, `${prefix}/purge`);
     try {
       const address = OperatorLists.addressOf("blocked", written);
       const result = await dependencies.purge(`/${address.host}/${address.owner}/${address.repo}`);
@@ -534,7 +593,7 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
   const invalidLimit = (c: Context<AppEnv>): Response =>
     c.json(errorBody("usage.invalid_limit", `limit is a number from 1 to ${MAX_LIMIT}.`), 400);
 
-  app.get(`${ADMIN_PREFIX}/usage`, async (c) => {
+  app.get(`${prefix}/usage`, async (c) => {
     const range = rangeOf(c);
     if (range instanceof Response) {
       return range;
@@ -542,7 +601,7 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
     return c.json({ ...range, items: await usage.service(range) });
   });
 
-  app.get(`${ADMIN_PREFIX}/usage/repositories`, async (c) => {
+  app.get(`${prefix}/usage/repositories`, async (c) => {
     const metric = usageMetric.safeParse(c.req.query("metric"));
     if (!metric.success) {
       return invalidMetric(c, usageMetric.options);
@@ -559,7 +618,7 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
     return c.json({ ...range, metric: metric.data, items });
   });
 
-  app.get(`${ADMIN_PREFIX}/usage/subjects`, async (c) => {
+  app.get(`${prefix}/usage/subjects`, async (c) => {
     const metric = subjectMetric.safeParse(c.req.query("metric"));
     if (!metric.success) {
       return invalidMetric(c, subjectMetric.options);
@@ -576,8 +635,8 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
     return c.json({ ...range, metric: metric.data, items });
   });
 
-  app.get(`${ADMIN_PREFIX}/usage/*`, async (c) => {
-    const written = addressAfter(c.req.url, `${ADMIN_PREFIX}/usage`);
+  app.get(`${prefix}/usage/*`, async (c) => {
+    const written = addressAfter(c.req.url, `${prefix}/usage`);
     const range = rangeOf(c);
     if (range instanceof Response) {
       return range;
@@ -598,7 +657,7 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
 
   // The search by meaning (ADR-0064, point 5): how it stands, where the embedding went and what
   // it took, a repository indexed on request, and vectors computed elsewhere brought in.
-  app.get(`${ADMIN_PREFIX}/embeddings`, async (c) => {
+  app.get(`${prefix}/embeddings`, async (c) => {
     const state = await embeddings.state();
     return c.json({
       ...state,
@@ -614,7 +673,7 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
     });
   });
 
-  app.get(`${ADMIN_PREFIX}/embeddings/repositories`, async (c) => {
+  app.get(`${prefix}/embeddings/repositories`, async (c) => {
     const limit = repositoriesLimit.safeParse(c.req.query("limit"));
     if (!limit.success) {
       return c.json(
@@ -631,7 +690,7 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
 
   // Where the indexes went and what keeps them: the table that grows with what is read, said by
   // repository, so that an operator need not read it out of the database's own logs.
-  app.get(`${ADMIN_PREFIX}/indexes/repositories`, async (c) => {
+  app.get(`${prefix}/indexes/repositories`, async (c) => {
     const limit = repositoriesLimit.safeParse(c.req.query("limit"));
     if (!limit.success) {
       return c.json(
@@ -651,7 +710,7 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
     return c.json({ items });
   });
 
-  app.get(`${ADMIN_PREFIX}/embeddings/usage`, async (c) => {
+  app.get(`${prefix}/embeddings/usage`, async (c) => {
     const range = rangeOf(c);
     if (range instanceof Response) {
       return range;
@@ -659,8 +718,8 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
     return c.json({ ...range, items: await embeddings.usage(range.from, range.to) });
   });
 
-  app.post(`${ADMIN_PREFIX}/embeddings/index/*`, async (c) => {
-    const written = addressAfter(c.req.url, `${ADMIN_PREFIX}/embeddings/index`);
+  app.post(`${prefix}/embeddings/index/*`, async (c) => {
+    const written = addressAfter(c.req.url, `${prefix}/embeddings/index`);
     const outcome = await embeddings.designate(written);
     if (outcome === "invalid") {
       return c.json(
@@ -688,7 +747,7 @@ export function registerAdmin(app: Hono<AppEnv>, dependencies: AdminDependencies
   });
 
   app.post(
-    `${ADMIN_PREFIX}/embeddings/import`,
+    `${prefix}/embeddings/import`,
     bodyLimit({
       maxSize: MAX_IMPORT_BYTES,
       onError: (c) => c.json(errorBody("request.too_large", "The request body is too large."), 413),

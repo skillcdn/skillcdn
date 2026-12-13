@@ -198,6 +198,22 @@ describe("loadConfig", () => {
     ).toBe(token);
   });
 
+  it("reads the port of the admin API's own listener, which is another than the main one", () => {
+    expect(loadConfig({ DATABASE_URL }, noFiles).admin.port).toBeUndefined();
+    expect(loadConfig({ DATABASE_URL, ADMIN_PORT: "11187" }, noFiles).admin.port).toBe(11187);
+    // An empty value is not set, as everywhere: one listener.
+    expect(loadConfig({ DATABASE_URL, ADMIN_PORT: "" }, noFiles).admin.port).toBeUndefined();
+    expect(problemsOf({ DATABASE_URL, ADMIN_PORT: "11188" }).problems).toEqual([
+      "ADMIN_PORT: must be another port than PORT",
+    ]);
+    expect(problemsOf({ DATABASE_URL, PORT: "9090", ADMIN_PORT: "9090" }).problems).toEqual([
+      "ADMIN_PORT: must be another port than PORT",
+    ]);
+    for (const port of ["0", "65536", "eleven"]) {
+      expect(problemsOf({ DATABASE_URL, ADMIN_PORT: port }).problems[0]).toMatch(/^ADMIN_PORT: /);
+    }
+  });
+
   it("reads the indexing limits on their own, for the role that needs nothing else", () => {
     expect(loadIndexLimits({})).toEqual(loadConfig({ DATABASE_URL }, noFiles).indexing.limits);
     expect(loadIndexLimits({ INDEX_MAX_FILES: "5", DATABASE_URL: "" })).toMatchObject({

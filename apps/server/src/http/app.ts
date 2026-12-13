@@ -189,8 +189,18 @@ export interface AppDependencies {
   readonly images: OperatorImages;
   /** The deployment's own pages: its terms and its privacy policy (ADR-0029). */
   readonly legal: LegalDocuments;
-  /** The admin API, when a token is configured; without one it does not exist. */
-  readonly admin: { readonly token: string; readonly embeddings: EmbeddingReads } | undefined;
+  /**
+   * The admin API, when a token is configured; without one it does not exist. It is registered
+   * on `on`, the app of the operator's own listener, where there is one, and then this app holds
+   * nothing of it (ADR-0169); left out, on this app.
+   */
+  readonly admin:
+    | {
+        readonly token: string;
+        readonly embeddings: EmbeddingReads;
+        readonly on?: Hono<AppEnv> | undefined;
+      }
+    | undefined;
   /**
    * The token an app directory gave the operator to prove the hostname with, answered at
    * `/.well-known/openai-apps-challenge`. Left out, nothing is there.
@@ -302,6 +312,28 @@ const SITEMAP_CACHE_MS = 10 * 60_000;
 
 function errorBody(code: string, message: string) {
   return { error: { code, message } };
+}
+
+/**
+ * The app of the operator's own listener (ADR-0169): a request's id and address and the access
+ * log, as on the listener everyone reaches, and nothing else until the admin API is registered
+ * on it. Whatever is not the admin API is nothing here: no page, no address, no probe.
+ */
+export function createOperatorApp(
+  dependencies: Pick<AppDependencies, "logger" | "requests">,
+): Hono<AppEnv> {
+  const { logger } = dependencies;
+  const app = new Hono<AppEnv>();
+  app.use(requestContext({ logger, ...dependencies.requests }));
+  app.notFound((c) => c.json(errorBody("not_found", "There is nothing at this path."), 404));
+  app.onError((error, c) => {
+    if (error instanceof RequestLimitedError) {
+      return limitedResponse(c, error);
+    }
+    logger.error({ err: error, requestId: c.get("requestId") }, "unhandled request error");
+    return c.json(errorBody("internal", "The request could not be served."), 500);
+  });
+  return app;
 }
 
 export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
@@ -932,8 +964,9 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     registerWebhooks(app, { ...dependencies.webhooks, logger });
   }
   if (dependencies.admin !== undefined) {
-    registerAdmin(app, {
+    registerAdmin(dependencies.admin.on ?? app, {
       token: dependencies.admin.token,
+      rateLimits,
       lists: dependencies.lists,
       showcase: dependencies.showcase,
       images: dependencies.images,

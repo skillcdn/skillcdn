@@ -243,6 +243,7 @@ const environmentSchema = z.object({
     .string()
     .min(MIN_SECRET_LENGTH, `must be at least ${MIN_SECRET_LENGTH} characters`)
     .optional(),
+  ADMIN_PORT: z.coerce.number().int().min(1).max(65_535).optional(),
   WEB_ROOT: z.string().min(1).optional(),
   SOCIAL_CARD_CONCURRENCY: integer(SOCIAL_CARD_CONCURRENCY, 1, 64),
   PACKS_DIR: z.string().min(1).optional(),
@@ -533,6 +534,12 @@ export interface Config {
   readonly admin: {
     /** The bearer token of the admin API. Unset, the admin API does not exist. */
     readonly token: string | undefined;
+    /**
+     * The port of a listener of the admin API's own (ADR-0169), on the host of the other: set,
+     * the admin API answers there and the listener everyone reaches holds nothing of it. Unset,
+     * it answers on that one listener.
+     */
+    readonly port: number | undefined;
   };
   /**
    * The token an app directory gave the operator to prove the deployment's hostname with, which
@@ -914,6 +921,9 @@ export function loadConfig(
   }
   const auth = gitHosts.length === 0 ? undefined : authOf(env, problems);
   const meaning = meaningOf(env, problems);
+  if (env.ADMIN_PORT === env.PORT) {
+    problems.push("ADMIN_PORT: must be another port than PORT");
+  }
   if (problems.length > 0) {
     throw new ConfigError(problems);
   }
@@ -958,7 +968,7 @@ export function loadConfig(
       },
       socialConcurrency: env.SOCIAL_CARD_CONCURRENCY,
     },
-    admin: { token: env.ADMIN_TOKEN },
+    admin: { token: env.ADMIN_TOKEN, port: env.ADMIN_PORT },
     openaiAppsChallenge: env.OPENAI_APPS_CHALLENGE,
     stats: {
       enabled: env.USAGE_STATS,

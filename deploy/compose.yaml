@@ -1,5 +1,5 @@
 # The self-hosting bundle: the one image in its roles and PostgreSQL with the vector extension on
-# one host, behind a reverse proxy of your own (deploy/README.md, "Running with compose").
+# one host (deploy/README.md, "Running with compose").
 #
 #   docker build -f deploy/Dockerfile -t skillcdn:local .   # or name an image of yours in SKILLCDN_IMAGE
 #   cp .env.example deploy/.env                              # then set POSTGRES_PASSWORD and your settings
@@ -8,7 +8,11 @@
 # The search by meaning is added by the overlays beside this file: compose.meaning.yaml for the
 # embedding server, compose.rerank.yaml for the reranker, compose.gpu.yaml for an NVIDIA GPU.
 # Settings come from deploy/.env, which the containers read and this file reads for its own
-# variables; the file is ignored by git. Ports bind to 127.0.0.1.
+# variables; the file is ignored by git.
+#
+# The server is published to every machine the host's firewall lets in (ADR-0169):
+# SKILLCDN_BIND=127.0.0.1 in deploy/.env keeps it to the host. The admin API answers on a port of
+# its own, which is published on 127.0.0.1 of the host and nowhere else.
 name: skillcdn
 
 x-server: &server
@@ -17,6 +21,9 @@ x-server: &server
   environment:
     NODE_ENV: production
     DATABASE_URL: postgres://${POSTGRES_USER:-skillcdn}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/${POSTGRES_DB:-skillcdn}
+    # The admin API has a listener of its own, which `api` opens: the port everyone reaches
+    # answers nothing of it (ADR-0169).
+    ADMIN_PORT: ${ADMIN_PORT:-11187}
   restart: unless-stopped
   # Above SHUTDOWN_GRACE_SECONDS (20 by default): a stop lets requests and jobs in flight finish.
   stop_grace_period: 30s
@@ -52,7 +59,11 @@ services:
     <<: *server
     command: api
     ports:
-      - "127.0.0.1:${SKILLCDN_PORT:-11188}:${PORT:-11188}"
+      # The server: reachable from other machines wherever the host's firewall allows.
+      - "${SKILLCDN_BIND:-0.0.0.0}:${SKILLCDN_PORT:-11188}:${PORT:-11188}"
+      # The admin API: this host alone, whatever SKILLCDN_BIND says. Published to a network, the
+      # door would be moved there, not closed.
+      - "127.0.0.1:${SKILLCDN_ADMIN_PORT:-11187}:${ADMIN_PORT:-11187}"
     depends_on:
       migrate:
         condition: service_completed_successfully
