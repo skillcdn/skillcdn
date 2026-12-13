@@ -48,8 +48,15 @@ const GIVEN: readonly Given[] = [
     when: (c) => c.req.query("kind") === "featured",
   },
   { methods: ["PUT", "DELETE"], path: /^\/repositories\/featured\/.+$/ },
-  // The packs of the directory, listed; what is done to a published one stays the operator's.
+  // The packs of the directory, listed; and a published one with its kept versions, a version
+  // put back, the pack withdrawn, and the record of publications (ADR-0175).
   { methods: ["GET"], path: /^\/packs$/ },
+  { methods: ["GET", "DELETE"], path: new RegExp(`^/packs/${LOCAL_HOST_KEY}/${NAME}/${NAME}$`) },
+  {
+    methods: ["POST"],
+    path: new RegExp(`^/packs/${LOCAL_HOST_KEY}/${NAME}/${NAME}/versions/[^/]+/restore$`),
+  },
+  { methods: ["GET"], path: /^\/publications$/ },
   // A pack of the directory, read now and not at the worker's next look.
   {
     methods: ["POST"],

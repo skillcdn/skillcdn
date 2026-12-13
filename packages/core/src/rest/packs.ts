@@ -61,10 +61,15 @@ export function packArchivePath(pack: PackName): string {
 
 const count = z.int().check(z.nonnegative());
 
-/** Who published: the operator, or a token by its id and the label it had then. */
+/**
+ * Who published: the operator; a token by its id and the label it had then; or an administrator
+ * of the installation by their account's id and the email it had then, for a version put back or
+ * a pack withdrawn on the administrators' pages.
+ */
 export const restPublisherSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("operator") }),
   z.object({ kind: z.literal("token"), id: z.nullable(z.string()), label: z.string() }),
+  z.object({ kind: z.literal("account"), id: z.nullable(z.string()), label: z.string() }),
 ]);
 
 /** Paths added, changed and removed: up to {@link PUBLISH_CHANGES_NAMED} of each, and how many in all. */

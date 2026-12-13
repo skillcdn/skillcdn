@@ -16,8 +16,11 @@ export interface PublicationInput {
   readonly outcome: PublicationOutcome;
   /** Why it was refused: the code of the answer. */
   readonly reason?: string | undefined;
-  /** Who did it: the operator, or a token by its id and the label it has now. */
-  readonly token?: { readonly id: string; readonly label: string } | undefined;
+  /**
+   * Who did it: a token or an administrator's account, by its id and the label it has now (a
+   * token's label, an account's email); the operator when left out.
+   */
+  readonly by?: PublicationActor | undefined;
   readonly clientAddress?: string | undefined;
   readonly commitBefore?: string | undefined;
   readonly commitAfter?: string | undefined;
@@ -29,15 +32,24 @@ export interface PublicationInput {
   readonly now: Date;
 }
 
+/** A token or an administrator's account, as a row of the record names it. */
+export interface PublicationActor {
+  readonly kind: "token" | "account";
+  readonly id: string;
+  readonly label: string;
+}
+
 export interface PublicationRecord {
   readonly id: string;
   readonly pack: string;
   readonly action: PublicationAction;
   readonly outcome: PublicationOutcome;
   readonly reason: string | null;
-  readonly actor: "operator" | "token";
+  readonly actor: "operator" | "token" | "account";
   readonly tokenId: string | null;
   readonly tokenLabel: string | null;
+  readonly accountId: string | null;
+  readonly accountLabel: string | null;
   readonly clientAddress: string | null;
   readonly commitBefore: string | null;
   readonly commitAfter: string | null;
@@ -58,6 +70,8 @@ const columns = {
   actor: publications.actor,
   tokenId: publications.tokenId,
   tokenLabel: publications.tokenLabel,
+  accountId: publications.accountId,
+  accountLabel: publications.accountLabel,
   clientAddress: publications.clientAddress,
   commitBefore: publications.commitBefore,
   commitAfter: publications.commitAfter,
@@ -81,9 +95,11 @@ export async function recordPublication(
       action: input.action,
       outcome: input.outcome,
       reason: input.reason ?? null,
-      actor: input.token === undefined ? "operator" : "token",
-      tokenId: input.token?.id ?? null,
-      tokenLabel: input.token?.label ?? null,
+      actor: input.by?.kind ?? "operator",
+      tokenId: input.by?.kind === "token" ? input.by.id : null,
+      tokenLabel: input.by?.kind === "token" ? input.by.label : null,
+      accountId: input.by?.kind === "account" ? input.by.id : null,
+      accountLabel: input.by?.kind === "account" ? input.by.label : null,
       clientAddress: input.clientAddress ?? null,
       commitBefore: input.commitBefore ?? null,
       commitAfter: input.commitAfter ?? null,

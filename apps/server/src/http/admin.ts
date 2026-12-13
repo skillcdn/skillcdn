@@ -81,7 +81,7 @@ export interface AdminDependencies {
    */
   readonly packTokens?: PackTokens | undefined;
   /**
-   * The packs of the directory and what the operator does to a published one (ADR-0173): the
+   * The packs of the directory and what is done to a published one (ADR-0173): the
    * list of packs where the deployment has a directory; where it takes published packs, the
    * record of what was published, one pack with its kept versions, a version put back and a
    * pack withdrawn.
@@ -702,18 +702,23 @@ export function registerAdminOperations(
     });
 
     // One published pack, as the route that publishes shows it to its publisher, and what the
-    // operator alone does to it: a kept version put back, the pack withdrawn. The operator's
-    // token is taken here and at no route outside the admin API; a pack is published with a
-    // token made for that, the operator's own packs too.
+    // operator and an administrator do to it here and no publisher does: a kept version put
+    // back, the pack withdrawn (ADR-0175). The operator's token is taken here and at no route
+    // outside the admin API; a pack is published with a token made for that, the operator's own
+    // packs too.
     const pack = `${prefix}/packs/${LOCAL_HOST_KEY}/:owner/:name`;
     const addressOf = (c: Context<AppEnv>) => {
       const named = packNamed(c);
       return named === undefined ? undefined : packAddress(named);
     };
-    // The record of publications knows the operator and the tokens made to publish: what is
-    // done through these operations is the operator's there, and the audit record names who
-    // was let through to them.
-    const by: Publisher = { kind: "operator" };
+    // Who the door in front let through is who did it, in the record of publications as in the
+    // audit record: the operator, or an administrator by their account (ADR-0175).
+    const by = (c: Context<AppEnv>): Publisher => {
+      const actor = c.get("actor");
+      return actor?.kind === "account"
+        ? { kind: "account", id: actor.id, label: actor.label ?? "" }
+        : { kind: "operator" };
+    };
 
     app.get(pack, async (c) => {
       const named = packNamed(c);
@@ -734,7 +739,7 @@ export function registerAdminOperations(
         }
         const version = c.req.param("version");
         noted(c, { details: { version } });
-        const outcome = await publishing.restore(named, version, by, c.get("clientAddress"));
+        const outcome = await publishing.restore(named, version, by(c), c.get("clientAddress"));
         if (outcome.status === "done") {
           noted(c, { details: { commit: outcome.body.commit, keptAs: outcome.body.version } });
         } else if (outcome.status === "refused") {
@@ -749,7 +754,7 @@ export function registerAdminOperations(
       if (named === undefined) {
         return notAPack(c);
       }
-      const outcome = await publishing.withdraw(named, by, c.get("clientAddress"));
+      const outcome = await publishing.withdraw(named, by(c), c.get("clientAddress"));
       if (outcome.status === "done") {
         noted(c, { details: { commit: outcome.body.commit, keptAs: outcome.body.version } });
       }

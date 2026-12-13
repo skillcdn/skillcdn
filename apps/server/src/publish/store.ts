@@ -65,6 +65,7 @@ const manifestSchema = z.object({
     .discriminatedUnion("kind", [
       z.object({ kind: z.literal("operator") }),
       z.object({ kind: z.literal("token"), id: z.string().nullable(), label: z.string() }),
+      z.object({ kind: z.literal("account"), id: z.string().nullable(), label: z.string() }),
     ])
     .nullable(),
   files: z.array(

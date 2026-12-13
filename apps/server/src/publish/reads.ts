@@ -45,7 +45,9 @@ export function publicationBody(row: PublicationRecord): RestPublication {
     by:
       row.actor === "operator"
         ? { kind: "operator" }
-        : { kind: "token", id: row.tokenId, label: row.tokenLabel ?? "" },
+        : row.actor === "account"
+          ? { kind: "account", id: row.accountId, label: row.accountLabel ?? "" }
+          : { kind: "token", id: row.tokenId, label: row.tokenLabel ?? "" },
     clientAddress: row.clientAddress,
     commitBefore: row.commitBefore,
     commitAfter: row.commitAfter,

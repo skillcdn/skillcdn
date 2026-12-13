@@ -352,6 +352,27 @@ async function deployment(): Promise<Deployment> {
               createdAt: "2026-05-02T10:15:00.123Z",
             },
             {
+              id: "88888888-8888-4888-8888-888888888888",
+              address: "/local/harbour/handbook",
+              action: "withdraw",
+              outcome: "withdrawn",
+              reason: null,
+              by: {
+                kind: "account",
+                id: "99999999-9999-4999-8999-999999999999",
+                label: "ada@example.test",
+              },
+              clientAddress: "192.0.2.9",
+              commitBefore: COMMIT_ONE,
+              commitAfter: null,
+              version: VERSION_ONE,
+              files: 3,
+              bytes: 250,
+              diagnostics: 0,
+              changes: null,
+              createdAt: "2026-05-01T12:00:00.000Z",
+            },
+            {
               id: "77777777-7777-4777-8777-777777777777",
               address: "/local/harbour/handbook",
               action: "restore",
@@ -992,6 +1013,7 @@ describe("skillcdn admin", () => {
     expect(record.out).toBe(
       [
         `2026-05-02 10:15  local/harbour/handbook  published  by the token "the author" from 192.0.2.7  commit ${COMMIT_TWO}  rule files 1, skills 1, scripts 1, other files 1`,
+        '2026-05-01 12:00  local/harbour/handbook  withdrawn  by the administrator "ada@example.test" from 192.0.2.9',
         "2026-05-01 09:00  local/harbour/handbook  refused (publish.check_failed, 2)  by the operator",
         `The rows before these: skillcdn admin publications local/harbour/handbook --limit 2 --before '2026-05-01T09:00:00.000Z~7777' --url ${ADMIN_ORIGIN}`,
         "",

@@ -309,6 +309,13 @@
       "when": 1797154601534,
       "tag": "0043_accounts-of-the-installation",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797157660137,
+      "tag": "0044_publications-by-accounts",
+      "breakpoints": true
     }
   ]
 }

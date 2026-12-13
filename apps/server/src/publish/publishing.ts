@@ -55,12 +55,14 @@ import {
 // written to the record.
 
 /**
- * Who did it: a token the operator made, which publishes; or the operator, who puts a kept
- * version back and withdraws a pack through the admin API and publishes nothing.
+ * Who did it: a token made to publish; or the operator, or an administrator of the installation
+ * by their account's id and email (ADR-0175), who put a kept version back and withdraw a pack
+ * through the admin API and publish nothing.
  */
 export type Publisher =
   | { readonly kind: "operator" }
-  | { readonly kind: "token"; readonly id: string; readonly label: string };
+  | { readonly kind: "token"; readonly id: string; readonly label: string }
+  | { readonly kind: "account"; readonly id: string; readonly label: string };
 
 /** One thing that failed, as the answer names it. */
 export interface PublishFailure {
@@ -123,7 +125,7 @@ export interface PublishingOptions {
 }
 
 const publisherOf = (by: Publisher): RestPublisher =>
-  by.kind === "operator" ? { kind: "operator" } : { kind: "token", id: by.id, label: by.label };
+  by.kind === "operator" ? { kind: "operator" } : { kind: by.kind, id: by.id, label: by.label };
 
 const versionOf = (manifest: PackManifest): RestPackVersion => ({
   id: manifest.id,
@@ -249,14 +251,14 @@ export class Publishing {
     pack: PackName,
     by: Publisher,
     clientAddress: string | undefined,
-    row: Omit<Parameters<typeof recordPublication>[1], "pack" | "token" | "clientAddress" | "now">,
+    row: Omit<Parameters<typeof recordPublication>[1], "pack" | "by" | "clientAddress" | "now">,
   ): Promise<void> {
     const { database, clock, logger } = this.#options;
     try {
       await recordPublication(database, {
         ...row,
         pack: `${pack.owner}/${pack.name}`,
-        token: by.kind === "token" ? { id: by.id, label: by.label } : undefined,
+        by: by.kind === "operator" ? undefined : by,
         clientAddress,
         now: clock.now(),
       });
@@ -598,7 +600,7 @@ export class Publishing {
         files: files.length,
         bytes: input.bytes,
         pruned,
-        by: by.kind === "token" ? by.id : "operator",
+        by: by.kind === "operator" ? "operator" : by.id,
       },
       "a pack was put in place",
     );
@@ -647,7 +649,7 @@ export class Publishing {
           address: packAddress(pack),
           commit: manifest.commit,
           version: manifest.id,
-          by: by.kind === "token" ? by.id : "operator",
+          by: by.kind === "operator" ? "operator" : by.id,
         },
         "a pack was withdrawn",
       );

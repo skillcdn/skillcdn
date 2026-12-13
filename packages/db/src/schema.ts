@@ -1484,10 +1484,16 @@ export const publications = pgTable(
     }).notNull(),
     /** Why it was refused: the code of the answer. */
     reason: text(),
-    actor: text({ enum: ["operator", "token"] }).notNull(),
+    actor: text({ enum: ["operator", "token", "account"] }).notNull(),
     /** The token that did it, by its id and by the label it had then: the row outlives the token. */
     tokenId: uuid(),
     tokenLabel: text(),
+    /**
+     * The administrator's account that did it (ADR-0175), by its id and by the email it had then,
+     * without a reference: the row outlives the account as it outlives a token.
+     */
+    accountId: uuid(),
+    accountLabel: text(),
     clientAddress: text(),
     commitBefore: text(),
     commitAfter: text(),
@@ -1508,7 +1514,7 @@ export const publications = pgTable(
       "publications_outcome_check",
       sql`${table.outcome} in ('published', 'unchanged', 'restored', 'withdrawn', 'refused')`,
     ),
-    check("publications_actor_check", sql`${table.actor} in ('operator', 'token')`),
+    check("publications_actor_check", sql`${table.actor} in ('operator', 'token', 'account')`),
   ],
 );
 

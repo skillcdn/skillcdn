@@ -232,6 +232,7 @@ export {
   lastPublications,
   listPublications,
   type PublicationAction,
+  type PublicationActor,
   type PublicationCursor,
   type PublicationInput,
   type PublicationOutcome,

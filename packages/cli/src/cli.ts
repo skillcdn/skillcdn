@@ -736,7 +736,8 @@ place changes nothing.
 
 To change a published pack: skillcdn pull <address> <directory> fetches it into a new
 directory; change the files there; publish that directory to the same address. The trees
-before stay kept (skillcdn versions <address>), and the operator can put one back.
+before stay kept (skillcdn versions <address>), and the operator or an administrator can
+put one back.
 
 The deployment is --url, else SKILLCDN_URL, else the one this directory is bound to, else
 ${DEFAULT_ORIGIN}. The token is one its operator made to publish at the address:
@@ -772,8 +773,9 @@ or the deployment cannot be read; 64 a usage error, a directory that is not empt
 The pack published at local/<owner>/<name> as its publisher sees it: the commit it is served
 as; the tree in place, with its version, when it was published and by whom, its files and its
 size; and the trees kept from before, newest first, as many as the deployment keeps. A kept
-tree is put back by the operator, with skillcdn admin restore <address> <version>: it then
-becomes the tree in place, and the one it replaces is kept in its turn.
+tree is put back by the operator, with skillcdn admin restore <address> <version>, or by an
+administrator of the installation: it then becomes the tree in place, and the one it
+replaces is kept in its turn.
 
 The deployment and the token are found as skillcdn publish finds them. --json prints the
 REST API's answer.

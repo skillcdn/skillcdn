@@ -1,9 +1,17 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AUTH_ROUTES, restErrorSchema } from "@skillcdn/core";
+import {
+  AUTH_ROUTES,
+  restErrorSchema,
+  restPackSchema,
+  restPublicationsSchema,
+  restPublishedSchema,
+  restWithdrawnSchema,
+} from "@skillcdn/core";
 import { type AuditEventRecord, deleteAuditEventsBefore, listAuditEvents } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
+import { packTar } from "@skillcdn/indexer";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 
@@ -114,6 +122,26 @@ function ask(
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
+}
+
+/** Files as a tar archive, as a publish sends them. */
+async function tarOf(files: Record<string, string>): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  const entries = Object.entries(files).map(([path, body]) => {
+    const bytes = new TextEncoder().encode(body);
+    return {
+      path,
+      size: bytes.byteLength,
+      mtimeMs: Date.parse("2026-05-01T00:00:00Z"),
+      read: async function* () {
+        yield bytes;
+      },
+    };
+  });
+  for await (const chunk of packTar(entries)) {
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
 }
 
 const codeOf = async (response: Response): Promise<string> =>
@@ -341,7 +369,7 @@ describe("the operations an administrator is given", () => {
     expect(((await lists.json()) as { items: unknown[] }).items).toEqual([]);
   });
 
-  it("lists the directory's packs, makes tokens as theirs, and leaves a published pack the operator's", async () => {
+  it("lists the directory's packs and makes tokens as theirs", async () => {
     const h = harness({ packsPublish: {} });
     const admin = await account(h, fresh("hana"), "admin");
     const mine = { cookie: admin.cookie };
@@ -351,21 +379,6 @@ describe("the operations an administrator is given", () => {
     expect(listed.status).toBe(200);
     const theirs = await h.request("/admin/v1/packs", { headers: operator });
     expect(await listed.json()).toEqual(await theirs.json());
-
-    // What is done to a published pack, and the record of it, stay the operator's.
-    const said = await (await ask(h, { method: "GET", path: "/nothing" }, mine)).json();
-    for (const asked of [
-      { method: "GET", path: "/packs/local/atlas/rivers" },
-      { method: "POST", path: "/packs/local/atlas/rivers/versions/v1/restore" },
-      { method: "DELETE", path: "/packs/local/atlas/rivers" },
-      { method: "GET", path: "/publications" },
-    ] satisfies Ask[]) {
-      const name = `${asked.method} ${asked.path}`;
-      const response = await ask(h, asked, mine);
-      expect(response.status, name).toBe(404);
-      expect(await response.json(), name).toEqual(said);
-    }
-    expect((await h.request("/admin/v1/publications", { headers: operator })).status).toBe(200);
 
     // A token takes what it may as the operator's does, and says the administrator made it.
     const made = await ask(
@@ -394,6 +407,148 @@ describe("the operations an administrator is given", () => {
       items: { id: string; madeBy: unknown }[];
     };
     expect(all.items.find((one) => one.id === item.id)?.madeBy).toBe(admin.id);
+  });
+
+  it("reads a published pack and its record, puts a version back and withdraws it, as the administrator in both records", async () => {
+    // A directory of its own: what is published and withdrawn here is no other test's.
+    const own = mkdtempSync(join(tmpdir(), "skillcdn-managed-published-"));
+    try {
+      const h = harness({ packsRoot: own, packsPublish: {} });
+      const admin = await account(h, fresh("hana"), "admin");
+      const member = await account(h, fresh("ines"), "member");
+      const address = "/local/harbour/tides";
+      const publisher = await h.request("/admin/v1/pack-tokens", {
+        method: "POST",
+        headers: operator,
+        body: JSON.stringify({ address, label: "the harbour's publisher", may: "publish" }),
+      });
+      const { token } = (await publisher.json()) as { token: string };
+      const versions: string[] = [];
+      for (const sentence of ["High water at noon.", "High water at one."]) {
+        const put = await h.request(`/api/v1/packs${address}`, {
+          method: "PUT",
+          headers: { authorization: `Bearer ${token}` },
+          body: await tarOf({
+            "SKILLCDN.md":
+              "---\nname: Tides\ndescription: Tides, as a pack of documents for the harbour's agents.\ndocuments:\n  - docs\nlicense: MIT\n---\n",
+            "docs/README.md": `# Tides\n\n${sentence}\n`,
+          }),
+        });
+        expect(put.status).toBe(200);
+        versions.push(restPublishedSchema.parse(await put.json()).version);
+      }
+      await deleteAuditEventsBefore(testDatabase.database, new Date("2200-01-01T00:00:00Z"));
+
+      const steps: readonly { readonly ask: Ask; readonly status: number }[] = [
+        { ask: { method: "GET", path: `/packs${address}` }, status: 200 },
+        { ask: { method: "GET", path: `/publications?address=${address}` }, status: 200 },
+        {
+          ask: { method: "POST", path: `/packs${address}/versions/${versions[0]}/restore` },
+          status: 200,
+        },
+        { ask: { method: "DELETE", path: `/packs${address}` }, status: 200 },
+      ];
+      const answers: unknown[] = [];
+      for (const { ask: asked, status } of steps) {
+        const name = `${asked.method} ${asked.path}`;
+        const visitor = await ask(h, asked);
+        expect(visitor.status, name).toBe(401);
+        const byToken = await ask(h, asked, { bearer: ADMIN });
+        expect(byToken.status, name).toBe(401);
+        expect(await codeOf(byToken), name).toBe("auth.required");
+        const byMember = await ask(h, asked, { cookie: member.cookie });
+        expect(byMember.status, name).toBe(403);
+        expect(await codeOf(byMember), name).toBe("manage.forbidden");
+        if (asked.method !== "GET") {
+          for (const origin of [ELSEWHERE, null]) {
+            const foreign = await ask(h, asked, { cookie: admin.cookie, origin });
+            expect(foreign.status, name).toBe(403);
+            expect(await codeOf(foreign), name).toBe("auth.forbidden_origin");
+          }
+        }
+        const done = await ask(h, asked, { cookie: admin.cookie });
+        expect(done.status, name).toBe(status);
+        expect(done.headers.get("cache-control"), name).toBe("no-store");
+        answers.push(await done.json());
+      }
+
+      // What an administrator reads is what the operator reads.
+      const [pack, record, restoring, withdrawing] = answers;
+      expect(restPackSchema.parse(pack).versions.map((version) => version.id)).toEqual([
+        versions[0],
+      ]);
+      expect(restPublicationsSchema.parse(record).items).toHaveLength(2);
+      const restored = restPublishedSchema.parse(restoring);
+      expect(restored.outcome).toBe("restored");
+      expect(restWithdrawnSchema.parse(withdrawing).outcome).toBe("withdrawn");
+
+      // The record of publications names the administrator, by id and by email, as the audit
+      // record does; and the tree they put back says who put it there.
+      const rows = restPublicationsSchema.parse(
+        await (
+          await h.request(`/admin/v1/publications?address=${address}`, { headers: operator })
+        ).json(),
+      ).items;
+      const theirs = { kind: "account", id: admin.id, label: admin.email };
+      expect(rows.map((row) => [row.action, row.outcome, row.by])).toEqual([
+        ["withdraw", "withdrawn", theirs],
+        ["restore", "restored", theirs],
+        ["publish", "published", expect.objectContaining({ kind: "token" })],
+        ["publish", "published", expect.objectContaining({ kind: "token" })],
+      ]);
+      const events = await recorded();
+      expect(events.map((event) => [event.action, event.outcome, event.target])).toEqual([
+        ["pack.restored", "done", address],
+        ["pack.withdrawn", "done", address],
+      ]);
+      for (const event of events) {
+        expect([event.actorKind, event.actorId, event.actorLabel]).toEqual([
+          "account",
+          admin.id,
+          admin.email,
+        ]);
+      }
+      // A kept version brings the withdrawn pack back, and the tree in place says who put it.
+      const kept = restPackSchema.parse(
+        await (await h.request(`/admin/v1/packs${address}`, { headers: operator })).json(),
+      );
+      expect(kept.published).toBeNull();
+      const back = await ask(
+        h,
+        { method: "POST", path: `/packs${address}/versions/${kept.versions[0]?.id}/restore` },
+        { cookie: admin.cookie },
+      );
+      expect(back.status).toBe(200);
+      const again = restPackSchema.parse(
+        await (
+          await ask(h, { method: "GET", path: `/packs${address}` }, { cookie: admin.cookie })
+        ).json(),
+      );
+      expect(again.published?.publishedBy).toEqual(theirs);
+    } finally {
+      rmSync(own, { recursive: true, force: true });
+    }
+  });
+
+  it("puts back no version and withdraws no pack where the deployment takes no published packs", async () => {
+    const h = harness();
+    const admin = await account(h, fresh("hana"), "admin");
+    const mine = { cookie: admin.cookie };
+    const said = await (await ask(h, { method: "GET", path: "/nothing" }, mine)).json();
+    for (const asked of [
+      { method: "GET", path: "/packs/local/atlas/rivers" },
+      { method: "POST", path: "/packs/local/atlas/rivers/versions/v1/restore" },
+      { method: "DELETE", path: "/packs/local/atlas/rivers" },
+      { method: "GET", path: "/publications" },
+      { method: "POST", path: "/packs/local/atlas/rivers/versions/v1/restore/again" },
+      { method: "GET", path: "/packs/local/atlas" },
+      { method: "GET", path: "/packs/gh/acme/skills" },
+    ] satisfies Ask[]) {
+      const name = `${asked.method} ${asked.path}`;
+      const response = await ask(h, asked, mine);
+      expect(response.status, name).toBe(404);
+      expect(await response.json(), name).toEqual(said);
+    }
   });
 
   it("answers what the operator's own operations answer, by the same handlers", async () => {

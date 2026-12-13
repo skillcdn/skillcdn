@@ -1093,10 +1093,13 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       usage: new UsageReads({ database, clock: dependencies.tools.clock }),
       indexes: async (limit) =>
         listKeptRepositories(database, { listed: await dependencies.lists.listedKeys(), limit }),
-      // The tokens as the operator makes them, to read or to publish; and the directory's packs
-      // listed, without what the operator alone does to a published one (ADR-0173).
+      // The tokens as the operator makes them, to read or to publish; and the directory's packs,
+      // with what is done to a published one where the deployment takes them (ADR-0175).
       packTokens: dependencies.packTokens ?? dependencies.publishing?.tokens,
-      packs: dependencies.packReads === undefined ? undefined : { reads: dependencies.packReads },
+      packs:
+        dependencies.packReads === undefined
+          ? undefined
+          : { reads: dependencies.packReads, publishing: dependencies.publishing?.service },
       logger,
     });
   }

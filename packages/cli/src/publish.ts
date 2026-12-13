@@ -44,9 +44,14 @@ function by(publisher: RestPublisher | null): string {
   if (publisher === null) {
     return "placed by other means";
   }
-  return publisher.kind === "operator"
-    ? "by the operator"
-    : `by the token ${JSON.stringify(publisher.label)}`;
+  switch (publisher.kind) {
+    case "operator":
+      return "by the operator";
+    case "account":
+      return `by the administrator ${JSON.stringify(publisher.label)}`;
+    default:
+      return `by the token ${JSON.stringify(publisher.label)}`;
+  }
 }
 
 /** The day and the minute of a time of the API, which is as much as a list needs. */

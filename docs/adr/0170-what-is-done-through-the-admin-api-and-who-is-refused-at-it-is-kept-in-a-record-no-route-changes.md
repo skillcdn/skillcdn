@@ -1,6 +1,6 @@
 # ADR-0170: What is done through the admin API, and who is refused at it, is kept in a record no route changes
 
-- Status: Accepted
+- Status: Accepted; point 10 (no schema of an event in `@skillcdn/core`) is amended by ADR-0175, under which the pages read the record and core describes it
 - Date: 2026-12-13
 - Builds on [ADR-0169](0169-the-admin-api-answers-on-a-port-of-its-own-and-the-bundle-publishes-the-server-to-the-network-and-that-port-to-the-host-alone.md) (the operator's door, and the operations registered apart from it), [ADR-0165](0165-the-server-limits-what-one-client-may-make-it-work-for-in-each-process-as-a-floor-under-whatever-is-in-front.md) (the count the door keeps) and [ADR-0004](0004-postgresql-only-state.md) (what a deployment keeps is in PostgreSQL).
 
