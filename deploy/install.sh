@@ -595,35 +595,42 @@ $ready || fail "the server did not become ready; see: (cd $here && docker compos
 # and the email reaches the script as an argument, never as code. The answer's password is the
 # one secret this script prints, once, among the closing lines; an account the email has
 # already is left as it is. Made before those lines are written, so that they say how it went.
+# The accounts are listed first and the account made only where the email has none: a refused
+# making would be an event of the audit record at every later run, at the head of the latest.
 made=""
 password=""
 if [ -n "$admin" ]; then
   # Run by node in the container; the shell of this host expands nothing in it.
   # shellcheck disable=SC2016
   make_admin='
-    fetch(`http://127.0.0.1:${process.env.ADMIN_PORT}/admin/v1/accounts`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${process.env.ADMIN_TOKEN}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ email: process.argv[1], role: "admin" }),
-    }).then(
-      async (response) => {
-        const body = await response.json().catch(() => ({}));
-        if (response.status === 201 && typeof body.password === "string") {
-          process.stdout.write(`${body.password}\n`);
-          return;
-        }
-        if (body.error?.code === "account.exists") process.exit(3);
-        process.stderr.write(`the admin API answered ${response.status} ${body.error?.code ?? ""}: ${body.error?.message ?? ""}\n`);
-        process.exit(1);
-      },
-      (error) => {
-        process.stderr.write(`the admin API did not answer: ${error.message}\n`);
-        process.exit(1);
-      },
-    );'
+    const accounts = `http://127.0.0.1:${process.env.ADMIN_PORT}/admin/v1/accounts`;
+    const authorization = `Bearer ${process.env.ADMIN_TOKEN}`;
+    const email = process.argv[1];
+    const refused = (response, body) => {
+      process.stderr.write(`the admin API answered ${response.status} ${body.error?.code ?? ""}: ${body.error?.message ?? ""}\n`);
+      process.exit(1);
+    };
+    (async () => {
+      const listed = await fetch(accounts, { headers: { authorization } });
+      const list = await listed.json().catch(() => ({}));
+      if (listed.status !== 200 || !Array.isArray(list.items)) refused(listed, list);
+      if (list.items.some((account) => String(account.email).toLowerCase() === email.toLowerCase())) process.exit(3);
+      const response = await fetch(accounts, {
+        method: "POST",
+        headers: { authorization, "content-type": "application/json" },
+        body: JSON.stringify({ email, role: "admin" }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (response.status === 201 && typeof body.password === "string") {
+        process.stdout.write(`${body.password}\n`);
+        return;
+      }
+      if (body.error?.code === "account.exists") process.exit(3);
+      refused(response, body);
+    })().catch((error) => {
+      process.stderr.write(`the admin API did not answer: ${error.message}\n`);
+      process.exit(1);
+    });'
   made=0
   password=$(docker compose exec -T api node -e "$make_admin" "$admin") || made=$?
 fi
