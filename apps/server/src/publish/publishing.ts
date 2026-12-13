@@ -147,9 +147,19 @@ export class Publishing {
   /** The packs something is being done to, by the key of their lock. */
   readonly #underWay = new Set<string>();
   #unpacking = 0;
+  #revision = 0;
 
   constructor(options: PublishingOptions) {
     this.#options = options;
+  }
+
+  /**
+   * A number that changes whenever this process put a tree in place or took one away: what was
+   * read of the directory under another number, the names of its packs for one, is read again
+   * (ADR-0173). It says nothing of what another process did.
+   */
+  get revision(): number {
+    return this.#revision;
   }
 
   #address(pack: PackName): Address {
@@ -553,7 +563,14 @@ export class Publishing {
     }
     // A pack that cannot be read just now, or that the deployment does not serve, is in place
     // all the same: the answer names no commit, and the next request reads the directory.
-    const mount = await this.#renew(pack);
+    let mount: Mount | undefined;
+    try {
+      mount = await this.#renew(pack);
+    } finally {
+      // Whatever came of reading it, the directory holds another tree than before, and what
+      // was asked of the pack until now was answered from what is remembered no more.
+      this.#revision += 1;
+    }
     if (mount !== undefined) {
       await store.noteCommit(pack, manifest.id, mount.commit);
     }
@@ -615,6 +632,8 @@ export class Publishing {
         }
         throw error;
       }
+      // The directory holds the pack no more: its names are read again by whoever lists them.
+      this.#revision += 1;
       await mounts.withdrawLocal({ owner: pack.owner, repo: pack.name });
       this.#options.onWithdrawn?.();
       await this.#record(pack, by, clientAddress, {

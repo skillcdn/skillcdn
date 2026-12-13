@@ -7,6 +7,7 @@ import {
   restDirectoryPacksSchema,
   restMountSchema,
   restPackSchema,
+  restPacksSchema,
   restPublicationsSchema,
   restPublishedSchema,
   restPublishRefusedSchema,
@@ -1167,6 +1168,82 @@ describe("the operator's token, at the admin API alone", () => {
       ["publish", "token"],
       ["publish", "token"],
     ]);
+  });
+});
+
+describe("a published pack in the listing of the directory (ADR-0168)", () => {
+  /** The addresses `GET /api/v1/packs` names to a request, with a token or without. */
+  async function listed(h: Harness, token?: string, query = ""): Promise<string[]> {
+    const response = await h.request(
+      `/api/v1/packs${query}`,
+      token === undefined ? {} : { headers: bearer(token) },
+    );
+    expect(response.status).toBe(200);
+    return restPacksSchema.parse(await response.json()).items.map((item) => item.address);
+  }
+  const reader = async (h: Harness, address: string): Promise<string> =>
+    (await makeToken(h, { address, label: `reads ${address}`, may: "read" })).token;
+
+  it("is listed from its publish on to every token that reads it, and no more once withdrawn, without a git host", async () => {
+    // The names of the directory are believed for a day here, so only the publish itself can be
+    // what shows a new one. On the machine's own clock: a withdrawal is told by its time.
+    const h = publishing({
+      gitHosts: "none",
+      packsAccess: "token",
+      clock: { now: () => new Date() },
+    });
+    const berths = "/local/quay/berths";
+    const cranes = "/local/quay/cranes";
+    const every = await reader(h, "/local");
+    const owner = await reader(h, "/local/quay");
+    const one = await reader(h, cranes);
+    const elsewhere = await reader(h, "/local/mole");
+    await published(h, berths, pack("Berths", "Berth four is dredged to nine metres."));
+    // Asked before the second pack is there: what the listing holds of the directory is this.
+    expect(await listed(h, every)).toEqual([berths]);
+    expect(await listed(h, owner)).toEqual([berths]);
+    expect(await listed(h, one)).toEqual([]);
+
+    const first = await published(h, cranes, pack("Cranes", "Crane two lifts forty tonnes."));
+    expect(await listed(h, every)).toEqual([berths, cranes]);
+    expect(await listed(h, owner)).toEqual([berths, cranes]);
+    expect(await listed(h, owner, "?owner=quay")).toEqual([berths, cranes]);
+    expect(await listed(h, one)).toEqual([cranes]);
+    // A token that publishes reads what it reaches, the listing with it.
+    expect(await listed(h, (await publisher(h)).token)).toEqual([berths, cranes]);
+    // Whoever reads neither learns of neither.
+    expect(await listed(h, elsewhere)).toEqual([]);
+    expect(await listed(h)).toEqual([]);
+
+    await published(h, cranes, pack("Cranes", "Crane two lifts forty-five tonnes."));
+    expect((await operator(h, `/packs${cranes}`, { method: "DELETE" })).status).toBe(200);
+    expect(await listed(h, every)).toEqual([berths]);
+    expect(await listed(h, owner)).toEqual([berths]);
+    expect(await listed(h, one)).toEqual([]);
+    // A kept version put back brings the pack back, and its name with it.
+    const back = await operator(h, `/packs${cranes}/versions/${first.version}/restore`, {
+      method: "POST",
+    });
+    expect(back.status).toBe(200);
+    expect(await listed(h, every)).toEqual([berths, cranes]);
+    expect(await listed(h, one)).toEqual([cranes]);
+  });
+
+  it("is listed to everyone at once where everyone reads the packs, whatever page was kept", async () => {
+    const h = publishing({ clock: { now: () => new Date() } });
+    const lamps = "/local/pier/lamps";
+    const bells = "/local/pier/bells";
+    // A page of the listing is kept for a moment where it is the same for everyone.
+    expect(await listed(h)).toEqual([]);
+    await published(h, lamps, pack("Lamps", "The pier lamps are lit at dusk."));
+    expect(await listed(h)).toEqual([lamps]);
+    await published(h, bells, pack("Bells", "The fog bell sounds twice a minute."));
+    expect(await listed(h)).toEqual([bells, lamps]);
+    expect(await listed(h, undefined, "?owner=pier")).toEqual([bells, lamps]);
+
+    expect((await operator(h, `/packs${lamps}`, { method: "DELETE" })).status).toBe(200);
+    expect(await listed(h)).toEqual([bells]);
+    expect(await listed(h, undefined, "?owner=pier")).toEqual([bells]);
   });
 });
 

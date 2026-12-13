@@ -170,19 +170,26 @@ export class PackTokens {
   }
 
   /**
-   * Which packs a token could read, for whoever lists them (ADR-0168): `every` pack, the one
-   * it was made for as `owner/name`, or nothing for whatever is no token that still holds.
-   * One look, which decides no read: each pack is still read through `verify`.
+   * Which packs a token could read, for whoever lists them (ADR-0168): `every` pack, the packs
+   * of one owner (`name` left out), the one pack it was made for, or nothing for whatever is no
+   * token that still holds. A token that publishes reads what it reaches, so it is answered as
+   * one that reads. One look, which decides no read: each pack is still read through `verify`.
    */
-  async reads(presented: string): Promise<"every" | { readonly pack: string } | undefined> {
+  async reads(presented: string): Promise<"every" | NonNullable<PackTokenReach> | undefined> {
     const { database, clock } = this.#options;
-    if (!presented.startsWith(PACK_TOKEN_PREFIX)) {
+    const publishes = presented.startsWith(PUBLISH_TOKEN_PREFIX);
+    if (!publishes && !presented.startsWith(PACK_TOKEN_PREFIX)) {
       return undefined;
     }
     const record = await findPackToken(database, hashToken(presented), clock.now());
-    if (record === undefined) {
+    if (record === undefined || (record.may === "publish") !== publishes) {
       return undefined;
     }
-    return record.pack === null ? "every" : { pack: record.pack };
+    if (record.pack === null) {
+      return "every";
+    }
+    // A stored reach is `owner` or `owner/name`, and no name holds a slash.
+    const [owner = "", name] = record.pack.split("/");
+    return { owner, name };
   }
 }

@@ -16,7 +16,9 @@ import type { AppEnv } from "./request-context.js";
 // nothing is answered an empty list and learns nothing of what is there. Where the packs are
 // read with a token, the listing first asks which packs the request's token could read at all,
 // and looks at no other: a request without a token, or with one nobody made, has nothing looked
-// at for it, whatever the directory holds.
+// at for it, whatever the directory holds. What it keeps of the directory, the names and the
+// pages made of them, it keeps for a time, and no longer than until a pack is published or
+// withdrawn in this process (ADR-0173): a pack is listed from its publish on.
 
 /** How many packs of the directory a listing looks at; what the directory holds past it is not listed. */
 export const LISTED_PACKS_LIMIT = 2000;
@@ -29,6 +31,12 @@ const SHARED_PAGES = 64;
 export interface PackName {
   readonly owner: string;
   readonly name: string;
+}
+
+/** What a request could read at all, short of every pack: one pack, or every pack of one owner where `name` is left out. */
+export interface PackScope {
+  readonly owner: string;
+  readonly name?: string | undefined;
 }
 
 export interface PacksQuery {
@@ -72,10 +80,17 @@ export interface PackListingOptions {
   readonly shared: boolean;
   /**
    * Which packs the request could read at all, where that depends on the request: every pack,
-   * one, or none. Left out, every pack is asked about. It bounds what the listing looks at and
-   * decides nothing: `card` still answers for each pack.
+   * those of one owner, one, or none. Left out, every pack is asked about. It bounds what the
+   * listing looks at and decides nothing: `card` still answers for each pack.
    */
-  readonly within?: (c: Context<AppEnv>) => Promise<"every" | PackName | undefined>;
+  readonly within?: ((c: Context<AppEnv>) => Promise<"every" | PackScope | undefined>) | undefined;
+  /**
+   * A number that changes whenever this process puts a pack of the directory in place or takes
+   * one away (ADR-0173); left out where it does neither. What was read of the directory under
+   * another number is read again, so a pack published is listed by the next request, and one
+   * withdrawn is not.
+   */
+  readonly revision?: (() => number) | undefined;
   /** Milliseconds from a clock that never goes backwards. */
   readonly now: () => number;
 }
@@ -101,14 +116,22 @@ const isAfter = (pack: PackName, other: PackName): boolean =>
 
 export function createPackListing(options: PackListingOptions): PackListing {
   const { root, namesTtlMs, card, shared, within, now } = options;
+  const revision = options.revision ?? (() => 0);
 
   // The names are the same for everyone, and reading them is two levels of directory entries;
   // nothing of a pack is read for them.
-  let names: { readonly until: number; readonly found: Promise<readonly PackName[]> } | undefined;
+  let names:
+    | {
+        readonly until: number;
+        readonly revision: number;
+        readonly found: Promise<readonly PackName[]>;
+      }
+    | undefined;
   const namesNow = (): Promise<readonly PackName[]> => {
-    if (names === undefined || names.until <= now()) {
+    const at = revision();
+    if (names === undefined || names.until <= now() || names.revision !== at) {
       const found = listDirectoryPacks(root, LISTED_PACKS_LIMIT);
-      names = { until: now() + namesTtlMs, found };
+      names = { until: now() + namesTtlMs, revision: at, found };
       found.catch(() => {
         names = undefined;
       });
@@ -124,7 +147,8 @@ export function createPackListing(options: PackListingOptions): PackListing {
     }
     const candidates = (await namesNow()).filter(
       (pack) =>
-        (scope === "every" || (pack.owner === scope.owner && pack.name === scope.name)) &&
+        (scope === "every" ||
+          (pack.owner === scope.owner && (scope.name === undefined || pack.name === scope.name))) &&
         (query.owner === undefined || pack.owner === query.owner) &&
         (after === undefined || isAfter(pack, after)),
     );
@@ -160,7 +184,10 @@ export function createPackListing(options: PackListingOptions): PackListing {
     };
   };
 
-  const pages = new Map<string, { readonly until: number; readonly body: Promise<RestPacks> }>();
+  const pages = new Map<
+    string,
+    { readonly until: number; readonly revision: number; readonly body: Promise<RestPacks> }
+  >();
 
   return {
     page(c, query) {
@@ -168,15 +195,17 @@ export function createPackListing(options: PackListingOptions): PackListing {
         return load(c, query);
       }
       const key = JSON.stringify([query.owner ?? null, query.cursor ?? null, query.limit]);
+      const at = revision();
       const kept = pages.get(key);
-      if (kept !== undefined && kept.until > now()) {
+      // A page made before a pack was published or withdrawn is of a directory that is no more.
+      if (kept !== undefined && kept.until > now() && kept.revision === at) {
         return kept.body;
       }
       if (pages.size >= SHARED_PAGES) {
         pages.clear();
       }
       const body = load(c, query);
-      pages.set(key, { until: now() + SHARED_PAGE_MS, body });
+      pages.set(key, { until: now() + SHARED_PAGE_MS, revision: at, body });
       body.catch(() => {
         pages.delete(key);
       });

@@ -76,11 +76,15 @@ async function listOf(h: Harness, query = "", headers: Record<string, string> = 
 }
 
 /** Makes a token through the admin API, as the operator does, and answers with its secret. */
-async function makeToken(h: Harness, address: string): Promise<string> {
+async function makeToken(
+  h: Harness,
+  address: string,
+  may: "read" | "publish" = "read",
+): Promise<string> {
   const response = await h.request("/admin/v1/pack-tokens", {
     method: "POST",
     headers: { ...bearer(ADMIN), "content-type": "application/json" },
-    body: JSON.stringify({ address, label: "a reader" }),
+    body: JSON.stringify({ address, label: "a reader", may }),
   });
   expect(response.status).toBe(201);
   return ((await response.json()) as { token: string }).token;
@@ -183,7 +187,7 @@ describe("the listing of a deployment's own packs", () => {
     expect(wrong.response.headers.get("cache-control")).toBe("no-store");
   });
 
-  it("names to a token what the token reads: one pack, or every pack", async () => {
+  it("names to a token what the token reads: one pack, an owner's packs, or every pack", async () => {
     const h = guarded();
     const one = await makeToken(h, "/local/atlas/roads");
     const only = await listOf(h, "", bearer(one));
@@ -191,6 +195,21 @@ describe("the listing of a deployment's own packs", () => {
     expect(only.body.nextCursor).toBeNull();
     expect(only.response.headers.get("www-authenticate")).toBeNull();
     expect((await listOf(h, "?owner=ferry", bearer(one))).body.items).toEqual([]);
+
+    // A token of one owner reads that owner's packs, and is listed them and no other (ADR-0173).
+    const owner = await makeToken(h, "/local/atlas");
+    const owned = await listOf(h, "", bearer(owner));
+    expect(owned.body.items.map((item) => item.address)).toEqual(EVERY.slice(0, 2));
+    expect(owned.response.headers.get("www-authenticate")).toBeNull();
+    expect(
+      (await listOf(h, "?owner=atlas", bearer(owner))).body.items.map((item) => item.address),
+    ).toEqual(EVERY.slice(0, 2));
+    expect((await listOf(h, "?owner=ferry", bearer(owner))).body.items).toEqual([]);
+    // A token that publishes reads what it reaches, so it is listed that as well.
+    const publisher = await makeToken(h, "/local/ferry", "publish");
+    expect((await listOf(h, "", bearer(publisher))).body.items.map((item) => item.address)).toEqual(
+      EVERY.slice(2),
+    );
 
     const every = await makeToken(h, "/local");
     expect((await listOf(h, "", bearer(every))).body.items.map((item) => item.address)).toEqual(

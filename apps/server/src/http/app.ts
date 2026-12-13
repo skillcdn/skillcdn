@@ -906,14 +906,14 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
               : async (c) => {
                   const header = c.req.header("authorization")?.trim() ?? "";
                   const presented = /^Bearer\s+(\S+)$/i.exec(header)?.[1];
-                  const reads =
-                    presented === undefined ? undefined : await packTokens.reads(presented);
-                  if (reads === undefined || reads === "every") {
-                    return reads;
-                  }
-                  const [owner = "", name = ""] = reads.pack.split("/");
-                  return { owner, name };
+                  return presented === undefined ? undefined : packTokens.reads(presented);
                 },
+          // A pack published here is listed from the next request on, and one withdrawn is not
+          // (ADR-0173): what the listing keeps of the directory it keeps until then.
+          revision:
+            dependencies.publishing === undefined
+              ? undefined
+              : () => dependencies.publishing?.service.revision ?? 0,
           now: dependencies.requests.now,
         });
   /** A page of that listing for a request; `undefined` on a deployment without the directory. */
