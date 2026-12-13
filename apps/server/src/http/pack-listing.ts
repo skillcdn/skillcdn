@@ -14,11 +14,12 @@ import type { AppEnv } from "./request-context.js";
 // request that may read it, which the same guard decides that decides the reads, one pack at a
 // time; what the guard refuses is passed over without a trace, so that a request which reads
 // nothing is answered an empty list and learns nothing of what is there. Where the packs are
-// read with a token, the listing first asks which packs the request's token could read at all,
-// and looks at no other: a request without a token, or with one nobody made, has nothing looked
-// at for it, whatever the directory holds. What it keeps of the directory, the names and the
-// pages made of them, it keeps for a time, and no longer than until a pack is published or
-// withdrawn in this process (ADR-0173): a pack is listed from its publish on.
+// read with a token, the listing first asks which packs the request could read at all, by its
+// token or by the grants of the account its session is, and looks at no other: a request with
+// neither, or with a token nobody made, has nothing looked at for it, whatever the directory
+// holds. What it keeps of the directory, the names and the pages made of them, it keeps for a
+// time, and no longer than until a pack is published or withdrawn in this process (ADR-0173): a
+// pack is listed from its publish on.
 
 /** How many packs of the directory a listing looks at; what the directory holds past it is not listed. */
 export const LISTED_PACKS_LIMIT = 2000;
@@ -80,10 +81,14 @@ export interface PackListingOptions {
   readonly shared: boolean;
   /**
    * Which packs the request could read at all, where that depends on the request: every pack,
-   * those of one owner, one, or none. Left out, every pack is asked about. It bounds what the
-   * listing looks at and decides nothing: `card` still answers for each pack.
+   * those of one owner, one, those a test says, or none. Left out, every pack is asked about.
+   * It bounds what the listing looks at and decides nothing: `card` still answers for each pack.
    */
-  readonly within?: ((c: Context<AppEnv>) => Promise<"every" | PackScope | undefined>) | undefined;
+  readonly within?:
+    | ((
+        c: Context<AppEnv>,
+      ) => Promise<"every" | PackScope | ((pack: PackName) => boolean) | undefined>)
+    | undefined;
   /**
    * A number that changes whenever this process puts a pack of the directory in place or takes
    * one away (ADR-0173); left out where it does neither. What was read of the directory under
@@ -145,10 +150,14 @@ export function createPackListing(options: PackListingOptions): PackListing {
     if (scope === undefined) {
       return { items: [], nextCursor: null };
     }
+    const inScope = (pack: PackName): boolean =>
+      scope === "every" ||
+      (typeof scope === "function"
+        ? scope(pack)
+        : pack.owner === scope.owner && (scope.name === undefined || pack.name === scope.name));
     const candidates = (await namesNow()).filter(
       (pack) =>
-        (scope === "every" ||
-          (pack.owner === scope.owner && (scope.name === undefined || pack.name === scope.name))) &&
+        inScope(pack) &&
         (query.owner === undefined || pack.owner === query.owner) &&
         (after === undefined || isAfter(pack, after)),
     );

@@ -605,11 +605,14 @@ export function registerAdminOperations(
           400,
         );
       }
+      const actor = c.get("actor");
       const made = await packTokens.create({
         reach,
         may: parsed.data.may ?? "read",
         label: parsed.data.label,
         expiresInDays: parsed.data.expiresInDays ?? null,
+        // An administrator's token is theirs (ADR-0172); the operator's is nobody's.
+        madeBy: actor?.kind === "account" ? actor.id : null,
       });
       if (made === undefined) {
         return c.json(

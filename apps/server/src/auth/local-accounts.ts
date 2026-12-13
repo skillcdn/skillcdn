@@ -5,8 +5,14 @@ import {
   type Clock,
   hasForbiddenCodePoint,
   LOCAL_HOST_KEY,
+  localOwnerOfPath,
+  localOwnerPath,
+  parseAddress,
+  ROOT_PATH,
 } from "@skillcdn/core";
 import {
+  type AccountGrantRecord,
+  addAccountGrant,
   changeLocalAccount,
   createLocalAccount,
   type Database,
@@ -14,12 +20,15 @@ import {
   findLocalAccess,
   findLocalCredential,
   findLocalCredentialOf,
+  type GrantAbility,
+  type GrantScope,
   type ListedLocalAccount,
   type LocalAccess,
   type LocalAccountRecord,
   listLocalAccounts,
   noteLocalSignIn,
   rehashLocalPassword,
+  removeAccountGrant,
   setLocalAccountDisabled,
   setLocalPassword,
 } from "@skillcdn/db";
@@ -31,13 +40,69 @@ import type { SessionClient, Sessions } from "./sessions.js";
 // and a password. Nobody registers: an account is made for a person with a password the server
 // makes and shows once, which the person replaces by their own before anything is answered to
 // them. No password, of either kind, is logged, kept or returned by anything here but the one
-// answer that shows a new one.
+// answer that shows a new one. What an account reads is said by its role and its grants
+// (ADR-0172): an administrator reads every pack of the directory, a member what grants cover.
 
 /** How many accounts an installation holds: far more than the people of one, and a bound. */
 export const MAX_LOCAL_ACCOUNTS = 1000;
 /** An address of the mail system is at most this long. */
 export const ACCOUNT_EMAIL_MAX_LENGTH = 254;
 export const ACCOUNT_NAME_MAX_LENGTH = 80;
+/** How many grants one account holds: an owner's packs are one grant, so few are ever needed. */
+export const MAX_GRANTS_PER_ACCOUNT = 100;
+
+/** The packs a grant covers, without what it allows on them. */
+export type GrantedPacks = Pick<GrantScope, "owner" | "pack">;
+
+/**
+ * The packs a grant is asked for, as an address spells them: `/local` for every pack of the
+ * directory, `/local/<owner>` for an owner's, `/local/<owner>/<name>` for one. Nothing for
+ * anything else: a grant says nothing of a git host's repositories, of a ref or of a folder.
+ */
+export function grantedPacksOf(text: string): GrantedPacks | undefined {
+  if (text === `/${LOCAL_HOST_KEY}`) {
+    return { owner: null, pack: null };
+  }
+  const owner = localOwnerOfPath(text);
+  if (owner !== undefined) {
+    return { owner, pack: null };
+  }
+  const parsed = parseAddress(text);
+  return parsed.ok &&
+    parsed.value.host === LOCAL_HOST_KEY &&
+    parsed.value.ref === undefined &&
+    parsed.value.path === ROOT_PATH
+    ? { owner: parsed.value.owner, pack: parsed.value.repo }
+    : undefined;
+}
+
+/** The address of what a grant covers, as {@link grantedPacksOf} reads it. */
+export function addressOfGrant(grant: GrantedPacks): string {
+  if (grant.owner === null) {
+    return `/${LOCAL_HOST_KEY}`;
+  }
+  const owner = localOwnerPath(grant.owner);
+  return grant.pack === null ? owner : `${owner}/${grant.pack}`;
+}
+
+/**
+ * What an account reads of the directory's packs where they are not everyone's: every pack, the
+ * packs its grants cover, or none.
+ */
+export type PackReading = "every" | readonly GrantedPacks[] | undefined;
+
+/** Whether a reading covers a pack, named as the directory spells its owner and its name. */
+export function readingCovers(
+  reading: PackReading,
+  pack: { readonly owner: string; readonly name: string },
+): boolean {
+  if (reading === undefined || reading === "every") {
+    return reading === "every";
+  }
+  return reading.some(
+    (grant) => grant.owner === pack.owner && (grant.pack === null || grant.pack === pack.name),
+  );
+}
 
 /**
  * An email as an account is kept under: trimmed and in lower case. Nothing when it is not one
@@ -223,6 +288,26 @@ export class LocalAccounts {
     return findLocalAccess(this.#options.database, userId);
   }
 
+  /**
+   * What a signed-in user reads of the directory's packs (ADR-0172): an administrator every
+   * pack, a member what its grants cover, and a disabled account or a user that is no account
+   * of the installation nothing.
+   */
+  async reading(userId: string): Promise<PackReading> {
+    const access = await this.access(userId);
+    if (access === undefined || access.disabled) {
+      return undefined;
+    }
+    if (access.role === "admin") {
+      return "every";
+    }
+    const grants = access.grants.filter((grant) => grant.may === "read");
+    if (grants.some((grant) => grant.owner === null)) {
+      return "every";
+    }
+    return grants.length === 0 ? undefined : grants;
+  }
+
   list(): Promise<ListedLocalAccount[]> {
     return listLocalAccounts(this.#options.database);
   }
@@ -240,6 +325,8 @@ export class LocalAccounts {
     readonly email: string;
     readonly name: string | undefined;
     readonly role: AccountRole;
+    /** What the account may read from the start; none unless said. */
+    readonly grants?: readonly GrantScope[] | undefined;
     /** The administrator who makes it; left out for the operator. */
     readonly by: string | undefined;
   }): Promise<
@@ -260,7 +347,7 @@ export class LocalAccounts {
         role: input.role,
         passwordHash: await passwords.hash(password),
         createdBy: input.by,
-        grants: [],
+        grants: input.grants ?? [],
         now: clock.now(),
       },
       MAX_LOCAL_ACCOUNTS,
@@ -292,6 +379,37 @@ export class LocalAccounts {
       sessions: { by: "access", keep: keepPastSessions },
     });
     return ended === undefined ? undefined : password;
+  }
+
+  /**
+   * Gives an account a grant: what it may do on every pack, on an owner's or on one. `exists`
+   * with the grant it has for the same packs already, which changes nothing.
+   */
+  addGrant(
+    userId: string,
+    grant: GrantedPacks & { readonly may: GrantAbility; readonly by: string | undefined },
+  ): Promise<
+    | { readonly status: "made" | "exists"; readonly grant: AccountGrantRecord }
+    | { readonly status: "not_found" | "limit" }
+  > {
+    const { database, clock } = this.#options;
+    return addAccountGrant(
+      database,
+      {
+        userId,
+        owner: grant.owner,
+        pack: grant.pack,
+        may: grant.may,
+        createdBy: grant.by,
+        now: clock.now(),
+      },
+      MAX_GRANTS_PER_ACCOUNT,
+    );
+  }
+
+  /** Takes a grant from an account, and answers with it; nothing when the account holds none such. */
+  removeGrant(userId: string, grantId: string): Promise<AccountGrantRecord | undefined> {
+    return removeAccountGrant(this.#options.database, { userId, grantId });
   }
 
   /** Disables an account, which ends its sessions at once, or enables it again. */

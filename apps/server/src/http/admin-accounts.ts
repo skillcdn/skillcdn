@@ -1,5 +1,5 @@
-import { ACCOUNT_ROLES, hasForbiddenCodePoint } from "@skillcdn/core";
-import type { ListedLocalAccount } from "@skillcdn/db";
+import { ACCOUNT_ROLES, hasForbiddenCodePoint, LOCAL_HOST_KEY } from "@skillcdn/core";
+import type { AccountGrantRecord, ListedLocalAccount } from "@skillcdn/db";
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import * as z from "zod";
@@ -7,7 +7,10 @@ import {
   ACCOUNT_EMAIL_MAX_LENGTH,
   ACCOUNT_NAME_MAX_LENGTH,
   accountEmailOf,
+  addressOfGrant,
+  grantedPacksOf,
   type LocalAccounts,
+  MAX_GRANTS_PER_ACCOUNT,
   MAX_LOCAL_ACCOUNTS,
 } from "../auth/local-accounts.js";
 import { PasswordsBusyError } from "../auth/passwords.js";
@@ -17,9 +20,10 @@ import type { AppEnv } from "./request-context.js";
 import { errorBody } from "./rest.js";
 
 // The accounts of the installation as whoever manages them sees them (ADR-0171): made, listed,
-// renamed, given another role, given a new password, disabled and enabled. Nobody registers;
-// these operations are how an account comes to be. They check no credential themselves: the
-// operator reaches them on the admin API, behind the operator's door.
+// renamed, given another role, given a new password, disabled and enabled, and given and taken
+// what they may read (ADR-0172). Nobody registers; these operations are how an account comes to
+// be. They check no credential themselves: the operator reaches them on the admin API, behind
+// the operator's door, and an administrator under another prefix, behind a session's.
 
 /** A few short texts; far more than any body here is. */
 const MAX_BODY_BYTES = 16 * 1024;
@@ -30,14 +34,31 @@ const nameSchema = z
   .pipe(z.string().min(1).max(ACCOUNT_NAME_MAX_LENGTH))
   .refine((value) => !hasForbiddenCodePoint(value));
 const roleSchema = z.enum(ACCOUNT_ROLES);
+/** The packs a grant covers, as an address, and what it allows there: reading, unless said. */
+const grantSchema = z.object({
+  address: z.string().max(1024),
+  may: z.enum(["read"]).default("read"),
+});
 const newAccountSchema = z.object({
   email: z.string().max(ACCOUNT_EMAIL_MAX_LENGTH * 2),
   name: nameSchema.optional(),
   role: roleSchema,
+  grants: z.array(grantSchema).max(MAX_GRANTS_PER_ACCOUNT).optional(),
 });
 const changeSchema = z
   .object({ name: nameSchema.nullable().optional(), role: roleSchema.optional() })
   .refine((change) => change.name !== undefined || change.role !== undefined);
+
+const GRANT_SHAPE = `A grant takes an address, /${LOCAL_HOST_KEY} for every pack of the directory, /${LOCAL_HOST_KEY}/<owner> for the packs of an owner or /${LOCAL_HOST_KEY}/<owner>/<name> for one`;
+
+function shownGrant(grant: AccountGrantRecord) {
+  return {
+    id: grant.id,
+    address: addressOfGrant(grant),
+    may: grant.may,
+    createdAt: grant.createdAt.toISOString(),
+  };
+}
 
 /** An account as the list shows it: everything but what it signs in with. */
 function shownAccount(account: ListedLocalAccount) {
@@ -51,6 +72,8 @@ function shownAccount(account: ListedLocalAccount) {
     passwordMustChange: account.passwordMustChange,
     passwordSetAt: account.passwordSetAt.toISOString(),
     createdAt: account.createdAt.toISOString(),
+    /** What a member may read; an administrator reads everything, whatever is here. */
+    grants: account.grants.map(shownGrant),
   };
 }
 
@@ -106,22 +129,30 @@ export function registerAccountOperations(
   app.post(`${prefix}/accounts`, records("account.made"), smallJson, async (c) => {
     const parsed = newAccountSchema.safeParse(await c.req.json().catch(() => undefined));
     const email = parsed.success ? accountEmailOf(parsed.data.email) : undefined;
-    if (!parsed.success || email === undefined) {
+    const grants = parsed.success
+      ? (parsed.data.grants ?? []).map((grant) => {
+          const packs = grantedPacksOf(grant.address);
+          return packs === undefined ? undefined : { ...packs, may: grant.may };
+        })
+      : [];
+    const granted = grants.filter((grant) => grant !== undefined);
+    if (!parsed.success || email === undefined || granted.length < grants.length) {
       return c.json(
         errorBody(
           "account.invalid",
-          `An account takes an email, a role (${ACCOUNT_ROLES.join(" or ")}) and optionally a name of up to ${ACCOUNT_NAME_MAX_LENGTH} characters.`,
+          `An account takes an email, a role (${ACCOUNT_ROLES.join(" or ")}), optionally a name of up to ${ACCOUNT_NAME_MAX_LENGTH} characters, and optionally grants, ${MAX_GRANTS_PER_ACCOUNT} at most. ${GRANT_SHAPE}.`,
         ),
         400,
       );
     }
-    noted(c, { target: email, details: { role: parsed.data.role } });
+    noted(c, { target: email, details: { role: parsed.data.role, grants: granted.length } });
     let made: Awaited<ReturnType<LocalAccounts["make"]>>;
     try {
       made = await accounts.make({
         email,
         name: parsed.data.name,
         role: parsed.data.role,
+        grants: granted,
         by: madeBy(c),
       });
     } catch (error) {
@@ -213,6 +244,67 @@ export function registerAccountOperations(
       return c.json({ password, item: shownAccount(after) });
     },
   );
+
+  app.post(`${prefix}/accounts/:id/grants`, records("grant.made", idOf), smallJson, async (c) => {
+    const parsed = grantSchema.safeParse(await c.req.json().catch(() => undefined));
+    const packs = parsed.success ? grantedPacksOf(parsed.data.address) : undefined;
+    if (!parsed.success || packs === undefined) {
+      return c.json(errorBody("grant.invalid", `${GRANT_SHAPE}.`), 400);
+    }
+    const account = await found(c);
+    if (account === undefined) {
+      return noSuchAccount(c);
+    }
+    noted(c, { details: { address: addressOfGrant(packs), may: parsed.data.may } });
+    const outcome = await accounts.addGrant(account.user.id, {
+      ...packs,
+      may: parsed.data.may,
+      by: madeBy(c),
+    });
+    if (!("grant" in outcome)) {
+      return outcome.status === "not_found"
+        ? noSuchAccount(c)
+        : c.json(
+            errorBody(
+              "grant.limit",
+              `The account holds as many grants as it may, ${MAX_GRANTS_PER_ACCOUNT}. Remove one, or grant the packs of an owner at once.`,
+            ),
+            409,
+          );
+    }
+    // Asking for what the account has already changes nothing, and says so.
+    noted(c, { details: { grant: outcome.grant.id, changed: outcome.status === "made" } });
+    logger.info(
+      { account: account.user.id, grant: outcome.grant.id, requestId: c.get("requestId") },
+      "grant made",
+    );
+    const after = await accounts.find(account.user.id);
+    return after === undefined
+      ? noSuchAccount(c)
+      : c.json({ item: shownAccount(after) }, outcome.status === "made" ? 201 : 200);
+  });
+
+  app.delete(`${prefix}/accounts/:id/grants/:grant`, records("grant.removed", idOf), async (c) => {
+    const account = await found(c);
+    if (account === undefined) {
+      return noSuchAccount(c);
+    }
+    const id = z.uuid().safeParse(c.req.param("grant"));
+    const removed = id.success
+      ? await accounts.removeGrant(account.user.id, id.data.toLowerCase())
+      : undefined;
+    if (removed === undefined) {
+      return c.json(errorBody("grant.not_found", "The account holds no such grant."), 404);
+    }
+    noted(c, {
+      details: { grant: removed.id, address: addressOfGrant(removed), may: removed.may },
+    });
+    logger.info(
+      { account: account.user.id, grant: removed.id, requestId: c.get("requestId") },
+      "grant removed",
+    );
+    return shownAgain(c, account.user.id);
+  });
 
   for (const [verb, action] of [
     ["disable", "account.disabled"],

@@ -78,7 +78,7 @@ A public address needs no credential, and what is served does not depend on who 
 - **A session**: the cookie of the deployment's own pages, which a browser sends by itself.
 - **A token of this deployment**, in the `authorization` header with the `Bearer` scheme: an access token a person's app received from the authorization server, good at the one canonical address it was issued for, ref and path included ([tokens](permissions.md#tokens)), or a repository token a person made for an agent with nobody to sign in, good at every address of that one repository ([repository tokens](permissions.md#tokens-for-agents-with-nobody-to-sign-in)). A token presented wins over a session sent with the same request. A header that is not a bearer credential is a credential that is no good.
 
-On a deployment that reads the packs of its own directory with a token only, the same routes take a pack token at a `local` address, with or without signing in ([permissions](permissions.md#packs-of-the-deployments-own-directory)).
+On a deployment that reads the packs of its own directory with a token only, the same routes take a pack token at a `local` address, with or without signing in, and where the deployment keeps accounts of its own, the session of an account that may read the pack ([permissions](permissions.md#packs-of-the-deployments-own-directory)).
 
 The answers are those of the MCP endpoint ([permissions](permissions.md#mcp-authorization-is-optional)), with one difference: a request without any credential for anything that is not public is `404` here, never a challenge. The REST API has no discovery step: a program that runs against it is given its token by a person, and the pages read `404` as a repository that may be private, and offer to sign in.
 
@@ -194,7 +194,7 @@ The addresses the operator selects for the explorer (the featured list of the [a
 
 ### `GET /api/v1/packs?owner=&cursor=&limit=`
 
-The packs of the deployment's own directory that the caller may read ([ADR-0168](../adr/0168-a-deployment-may-have-no-git-host-and-its-front-page-is-its-landing-or-its-browse-page.md)), by owner and then by name, as the cards of `GET /api/v1/featured`: `items`, and `nextCursor` to pass as `cursor` for the page after, or `null`. `limit` is 1 to 100, default 24; `owner` lists one owner's packs. Whether a pack is listed is decided as a read of it is: where everyone reads the packs, everyone is listed all of them; where they are read with a token ([permissions](permissions.md#packs-of-the-deployments-own-directory)), a request is listed what the token it presents reads, one pack, the packs of one owner or every pack, a token that publishes as one that reads, and a request without a token, or with one that reads nothing, is answered an empty list, never an error. So is every request on a deployment without a directory, and for an owner that has nothing the caller may read. `400 request.invalid` for a `cursor` the listing did not give, an `owner` that is no name and a `limit` out of range. What the directory holds past 2000 packs is not listed. A pack [published](#publishing-to-the-directory) to the directory is listed from the next request on, and one withdrawn is listed no more; a pack that came into the directory by other means is listed once the time a ref is trusted is over.
+The packs of the deployment's own directory that the caller may read ([ADR-0168](../adr/0168-a-deployment-may-have-no-git-host-and-its-front-page-is-its-landing-or-its-browse-page.md)), by owner and then by name, as the cards of `GET /api/v1/featured`: `items`, and `nextCursor` to pass as `cursor` for the page after, or `null`. `limit` is 1 to 100, default 24; `owner` lists one owner's packs. Whether a pack is listed is decided as a read of it is: where everyone reads the packs, everyone is listed all of them; where they are read with a token ([permissions](permissions.md#packs-of-the-deployments-own-directory)), a request is listed what the token it presents reads, one pack, the packs of one owner or every pack, a token that publishes as one that reads, or, presenting none, what the account of its session may read; a request with neither, or with a token that reads nothing, is answered an empty list, never an error. So is every request on a deployment without a directory, and for an owner that has nothing the caller may read. `400 request.invalid` for a `cursor` the listing did not give, an `owner` that is no name and a `limit` out of range. What the directory holds past 2000 packs is not listed. A pack [published](#publishing-to-the-directory) to the directory is listed from the next request on, and one withdrawn is listed no more; a pack that came into the directory by other means is listed once the time a ref is trusted is over.
 
 ### `GET /api/v1/owners/gh/<owner>?page=`
 
@@ -312,7 +312,7 @@ A name that is no pack's is `400 publish.invalid_address` there as here, and one
 
 Present only on a deployment where people sign in ([permissions](permissions.md#signing-in)); elsewhere these paths are `404`. Signing in and out are navigations under `/auth/`, described there. Everything here is `no-store`.
 
-On a deployment that keeps accounts of its own ([permissions](permissions.md#accounts-of-the-installation)) people sign in with an email and a password instead. Of this section it has `GET /api/v1/me`, the routes of a person's sessions and the two routes under `/auth/local/`; everything about a git host's repositories, apps, tokens and auto-connect is `404` there.
+On a deployment that keeps accounts of its own ([permissions](permissions.md#accounts-of-the-installation)) people sign in with an email and a password instead. Of this section it has `GET /api/v1/me`, the routes of a person's sessions, the two routes under `/auth/local/` and what an administrator does under `/api/v1/manage`; everything about a git host's repositories, apps, tokens and auto-connect is `404` there.
 
 ### `GET /api/v1/me`
 
@@ -325,6 +325,22 @@ Signing in as an account of the installation, and setting its password ([permiss
 `POST /auth/local/login` takes `{ "email": "...", "password": "..." }` and answers `{ "status": "signed_in" }` with the session cookie, or `{ "status": "password_change_required" }` with none when the password is the one the server made for the account: the account sets its own first, below. `401` with `sign_in.refused` when the email or the password is wrong, in the same words for both; `403` with `account.disabled` for the right password of a disabled account; `429` with `request.limited` and `retry-after` once the client address sent too many wrong ones ([limits](#limits-per-client)), whatever it sends then; `503` with `sign_in.busy` and `retry-after` when more passwords are being checked at once than the deployment checks.
 
 `POST /auth/local/password` takes `{ "current": "...", "password": "..." }` with the session cookie and changes the password of the account that is signed in, which ends its other sessions. Without a session it takes `{ "email": "...", "current": "...", "password": "..." }`, where `current` is the password the server made: it sets the account's own and signs the browser in. Either way it answers `{ "ended": <how many other sessions ended> }`. A password is 10 to 256 characters (`400` with `password.length`), is not the account's email (`password.is_email`) and is not the current one (`password.unchanged`). `401` with `sign_in.refused` when `current` is wrong, counted as a wrong sign-in is, and with `auth.required` when the request has neither a session nor an email; `403`, `429` and `503` as above.
+
+### `/api/v1/manage`: what an administrator does
+
+On a deployment that keeps accounts of its own, a part of the admin API answers under `/api/v1/manage` to the session of an administrator ([permissions](permissions.md#what-an-account-reads-and-what-an-administrator-does), [ADR-0172](../adr/0172-an-account-is-an-administrator-or-a-member-a-member-reads-what-grants-cover-and-an-administrator-is-given-a-part-of-the-admin-api.md)). The operations are the admin API's own, described with it ([deploy](../../deploy/README.md#the-admin-api)): the same bodies, answers and errors, under this prefix in place of `/admin/v1`.
+
+| Request | What it is |
+|---|---|
+| `GET` and `POST .../accounts`, `PATCH .../accounts/<id>`, `POST .../accounts/<id>/password`, `.../disable` and `.../enable` | The accounts: listed, made, renamed or given another role, given a new password, disabled and enabled. |
+| `POST .../accounts/<id>/grants`, `DELETE .../accounts/<id>/grants/<grant>` | What an account may read. |
+| `GET` and `POST .../pack-tokens`, `DELETE .../pack-tokens/<id>` | The tokens of the directory's packs, where they are read with a token only or published to: to read or to publish, as the operator makes them, each saying the account that made it (`madeBy`). |
+| `GET .../packs` | The packs of the directory, as the operator's list has them; what the operator does to a published pack is not here. |
+| `GET .../repositories?kind=featured`, `PUT` and `DELETE .../repositories/featured/<address>` | The featured list, and none of the operator's other lists. |
+| `POST .../embeddings/index/local/<owner>/<name>` | A pack of the directory read now. |
+| `GET .../audit` | The audit record. |
+
+`401` with `auth.required` without a session, whatever else the request presents; `403` with `manage.forbidden` for an account that is no enabled administrator; `403` with `auth.forbidden_origin` for a request that changes something from another origin than the deployment's own pages; `404` for every other path, whatever the admin API holds there. Everything here is `no-store`. The packs themselves are listed by [`GET /api/v1/packs`](#get-apiv1packsownercursorlimit), which names every pack to an administrator.
 
 ### `GET /api/v1/me/repositories`
 

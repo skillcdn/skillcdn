@@ -70,7 +70,7 @@ import type { Audit } from "../audit/audit.js";
 import type { AutoConnect } from "../auth/auto-connect.js";
 import type { Connections } from "../auth/connections.js";
 import { CredentialsLostError, type UserCredentials } from "../auth/credentials.js";
-import type { LocalAccounts } from "../auth/local-accounts.js";
+import { type LocalAccounts, type PackReading, readingCovers } from "../auth/local-accounts.js";
 import type { Login } from "../auth/login.js";
 import {
   type AuthorizationServer,
@@ -114,6 +114,7 @@ import type { ClientAddressResolver } from "./client-address.js";
 import { isCrawler } from "./crawlers.js";
 import { limitedResponse } from "./limited.js";
 import { registerLocalAuth } from "./local-auth.js";
+import { registerManage } from "./manage.js";
 import { createPackListing, type PacksQuery } from "./pack-listing.js";
 import { registerPacks } from "./packs.js";
 import { type AppEnv, clientPlaceOf, requestContext } from "./request-context.js";
@@ -166,6 +167,8 @@ export interface AppAccounts {
   readonly origin: string;
   readonly sessions: Sessions;
   readonly accounts: LocalAccounts;
+  /** What an administrator asks of the index: that a pack of the directory be read now (ADR-0172). */
+  readonly embeddings: EmbeddingReads;
 }
 
 export interface AppDependencies {
@@ -552,6 +555,28 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
   };
 
   /**
+   * What the account signed in on a request reads of the directory's packs, where they are read
+   * with a token only (ADR-0172): asked once a request, and nothing for a request that carries
+   * no session, which costs nothing to tell.
+   */
+  const readings = new WeakMap<Request, Promise<PackReading>>();
+  const accountReading = (c: Context<AppEnv>): Promise<PackReading> => {
+    const local = dependencies.accounts;
+    const cookie = c.req.header("cookie");
+    if (local === undefined || !local.sessions.carriedBy(cookie)) {
+      return Promise.resolve(undefined);
+    }
+    let reading = readings.get(c.req.raw);
+    if (reading === undefined) {
+      reading = local.sessions
+        .resolve(cookie, clientPlaceOf(c))
+        .then((user) => (user === undefined ? undefined : local.accounts.reading(user.id)));
+      readings.set(c.req.raw, reading);
+    }
+    return reading;
+  };
+
+  /**
    * Resolves an address for the pages and the REST API. A person the git host no longer vouches
    * for is nobody, and to nobody what is not public does not exist.
    */
@@ -680,7 +705,11 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
    * (docs/specs/permissions.md, ADR-0088). The token decides before anything is looked up, so a
    * pack that is there and a name that is nothing take the same steps to the same answer: the
    * challenge over MCP, not-found over REST for a request that presents nothing, and that the
-   * credential is no good for one that presents anything else than a token for this pack.
+   * credential is no good for one that presents anything else than a token for this pack. Where
+   * the installation keeps accounts, a page or a REST request that presents no token is read
+   * for the account its session is: an administrator, or a member a grant covers the pack for
+   * (ADR-0172). The grant decides as the token does, before anything is looked up, and an MCP
+   * request is never a session's.
    */
   const guardedPackAt = async (
     c: Context<AppEnv>,
@@ -705,6 +734,18 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     };
     const header = c.req.header("authorization")?.trim() ?? "";
     if (header === "") {
+      if (
+        protocol === "rest" &&
+        readingCovers(await accountReading(c), { owner: address.owner, name: address.repo })
+      ) {
+        try {
+          const mount = await mounts.resolveGranted(address);
+          startIndexing(mount);
+          return mount;
+        } catch (error) {
+          return resolutionFailure(c, address, error);
+        }
+      }
       return protocol === "rest"
         ? resolutionFailure(
             c,
@@ -919,12 +960,19 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
           card: packCard,
           shared: packTokens === undefined,
           // Which packs the token a request presents could read: looked up once, so that a
-          // request without one, or with one nobody made, has no pack looked at for it.
+          // request without one, or with one nobody made, has no pack looked at for it. A
+          // request that presents nothing is asked what the account of its session reads.
           within:
             packTokens === undefined
               ? undefined
               : async (c) => {
                   const header = c.req.header("authorization")?.trim() ?? "";
+                  if (header === "") {
+                    const reading = await accountReading(c);
+                    return reading === undefined || reading === "every"
+                      ? reading
+                      : (pack) => readingCovers(reading, pack);
+                  }
                   const presented = /^Bearer\s+(\S+)$/i.exec(header)?.[1];
                   return presented === undefined ? undefined : packTokens.reads(presented);
                 },
@@ -1030,6 +1078,25 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       ...dependencies.accounts,
       rateLimits,
       audit: dependencies.audit,
+      logger,
+    });
+    // What an administrator does (ADR-0172): a part of the admin API, by a session and on this
+    // listener, whether or not the operator has a token and wherever the admin API answers.
+    registerManage(app, {
+      ...dependencies.accounts,
+      audit: dependencies.audit,
+      lists: dependencies.lists,
+      showcase: dependencies.showcase,
+      images: dependencies.images,
+      legal: dependencies.legal,
+      purge: purgeByAddress(database),
+      usage: new UsageReads({ database, clock: dependencies.tools.clock }),
+      indexes: async (limit) =>
+        listKeptRepositories(database, { listed: await dependencies.lists.listedKeys(), limit }),
+      // The tokens as the operator makes them, to read or to publish; and the directory's packs
+      // listed, without what the operator alone does to a published one (ADR-0173).
+      packTokens: dependencies.packTokens ?? dependencies.publishing?.tokens,
+      packs: dependencies.packReads === undefined ? undefined : { reads: dependencies.packReads },
       logger,
     });
   }
@@ -1394,7 +1461,22 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     }
     let mount: Mount;
     try {
-      mount = mountFor(await resolveFor(parsed.value, sessionViewer(c)), look);
+      // A pack of the directory that is read with a token only is read here for the account
+      // of the session, where a grant covers it (ADR-0172); to anyone else it is a name that
+      // is nothing, as it is to `resolve`.
+      const granted =
+        dependencies.packTokens !== undefined &&
+        parsed.value.host === LOCAL_HOST_KEY &&
+        readingCovers(await accountReading(c), {
+          owner: parsed.value.owner,
+          name: parsed.value.repo,
+        });
+      mount = mountFor(
+        granted
+          ? await mounts.resolveGranted(parsed.value)
+          : await resolveFor(parsed.value, sessionViewer(c)),
+        look,
+      );
     } catch (error) {
       if (error instanceof MountError) {
         const status = STATUS_BY_REASON[error.reason];

@@ -52,6 +52,8 @@ export async function createPackToken(
     readonly may: PackTokenMay;
     readonly label: string;
     readonly tokenHash: string;
+    /** The account that made it; null for the operator. */
+    readonly madeBy?: string | null | undefined;
     readonly expiresAt: Date | undefined;
     readonly now: Date;
   },
@@ -72,6 +74,7 @@ export async function createPackToken(
         may: input.may,
         label: input.label,
         tokenHash: input.tokenHash,
+        madeBy: input.madeBy ?? null,
         expiresAt: input.expiresAt ?? null,
         createdAt: input.now,
       })

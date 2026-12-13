@@ -53,6 +53,9 @@ export const AUDIT_ACTIONS = [
   "account.password_reset",
   "account.disabled",
   "account.enabled",
+  /** What an account may read, given or taken away (ADR-0172). */
+  "grant.made",
+  "grant.removed",
   "index.requested",
   "vectors.imported",
   /** A route that changes something and has not said what: the event names its method and path. */

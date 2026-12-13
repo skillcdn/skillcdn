@@ -86,6 +86,8 @@ export class PackTokens {
     readonly may: PackTokenMay;
     readonly label: string;
     readonly expiresInDays: number | null;
+    /** The account that made it; null, or left out, for the operator. */
+    readonly madeBy?: string | null | undefined;
   }): Promise<{ readonly token: string; readonly record: PackTokenRecord } | undefined> {
     const { database, clock } = this.#options;
     const now = clock.now();
@@ -97,6 +99,7 @@ export class PackTokens {
         may: input.may,
         label: input.label,
         tokenHash: hashToken(token),
+        madeBy: input.madeBy ?? null,
         expiresAt:
           input.expiresInDays === null
             ? undefined

@@ -482,6 +482,7 @@ export function createApi(
         sessions,
         keepPastSessions: config.accounts.sessionHistoryMs > 0,
       }),
+      embeddings,
     };
   }
 
