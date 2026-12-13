@@ -596,7 +596,7 @@ export const accountEn = {
       body: "Approve only if you ran the command yourself on another machine, such as a remote server or a container.",
     },
     what: "It gets a token that reads the skills and documents of this repository as you, at any branch, tag and folder. It cannot change anything, and it cannot read your other repositories.",
-    selfNamed: "The name is what the command calls itself.",
+    selfNamed: "The command's name above is what it calls itself.",
     form: {
       name: "Name",
       nameHint:
