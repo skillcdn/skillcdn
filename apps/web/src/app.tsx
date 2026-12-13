@@ -37,6 +37,7 @@ import type { DocsPageProps } from "./pages/docs.js";
 import { ExplorePage } from "./pages/explore.js";
 import { LandingPage } from "./pages/landing.js";
 import type { LegalPageProps } from "./pages/legal.js";
+import { ManageGate } from "./pages/manage-gate.js";
 import type { MountPageProps } from "./pages/mount.js";
 import { LocalOwnerPage } from "./pages/own-packs.js";
 import type { OwnerPageProps } from "./pages/owner.js";
@@ -151,6 +152,8 @@ function pageOf(
       return <LocalOwnerPage origin={origin} owner={route.owner} />;
     case "account":
       return <pages.account origin={origin} section={route.section} />;
+    case "manage":
+      return <ManageGate origin={origin} view={route.view} />;
     case "consent":
       return <pages.consent origin={origin} />;
     case "connect":
@@ -183,6 +186,7 @@ const OWN_HEAD: ReadonlySet<Route["name"]> = new Set([
   "owner",
   "local-owner",
   "account",
+  "manage",
   "consent",
   "connect",
 ]);

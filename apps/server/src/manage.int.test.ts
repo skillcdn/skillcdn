@@ -16,7 +16,9 @@ import { type AuditEventRecord, deleteAuditEventsBefore, listAuditEvents } from 
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { packTar } from "@skillcdn/indexer";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { loadWebBundle } from "./http/web.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
+import { createWebBuild } from "./testing/web-build.js";
 
 // What an administrator of the installation does (ADR-0172): a chosen part of the admin API
 // under `/api/v1/manage`, on the listener everyone reaches, by the session of an administrator
@@ -724,3 +726,42 @@ async function account2(h: Harness): Promise<Signed> {
   expect(set.status).toBe(200);
   return { id: body.item.id, email, cookie: await h.signInAccount(email, passwordOf(email)) };
 }
+
+describe("the administrators' pages", () => {
+  it("are one document for everyone where the installation keeps accounts, and nothing where it keeps none", async () => {
+    const build = createWebBuild();
+    try {
+      const web = await loadWebBundle(build.root, {
+        publicUrl: "https://skillcdn.test",
+        tags: { landingSections: [], packs: "token", signIn: "local", gitHost: false },
+      });
+      const browser = { accept: "text/html,application/xhtml+xml" };
+      // The browser shows the area to an administrator alone (ADR-0175); the server does not
+      // know who asks for a document, and sends everyone the same one.
+      const kept = harness({ web, gitHosts: "none", landing: false });
+      const admin = await account(kept, fresh("ines"), "admin");
+      for (const headers of [browser, { ...browser, cookie: admin.cookie }]) {
+        for (const path of ["/manage", "/manage/people", "/manage/packs/atlas/rivers"]) {
+          const page = await kept.request(path, { headers });
+          expect(page.status, path).toBe(200);
+          expect(page.headers.get("cache-control"), path).toBe(
+            "public, max-age=0, must-revalidate",
+          );
+        }
+      }
+      const none = createHarness(testDatabase, {
+        adminToken: ADMIN,
+        packsRoot: root,
+        packsAccess: "token",
+        gitHosts: "none",
+        landing: false,
+        web,
+      });
+      for (const path of ["/manage", "/manage/people"]) {
+        expect((await none.request(path, { headers: browser })).status, path).toBe(404);
+      }
+    } finally {
+      build.remove();
+    }
+  });
+});

@@ -217,6 +217,8 @@ export function pageOfRoute(route: Route): AnalyticsPage | undefined {
       return { path: "/bad-address", title: "bad-address" };
     case "not-found":
       return { path: "/not-found", title: "not-found" };
+    // The administrators' pages tell analytics nothing (ADR-0175): nothing on them is public.
+    case "manage":
     case "mount":
     case "owner":
     case "states":

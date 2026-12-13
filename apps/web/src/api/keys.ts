@@ -38,6 +38,8 @@ export const resourceKeys = {
   /** What the person may ask of a repository's index. */
   myIndex: (login: string, address: Address): string =>
     `me ${login} index ${formatAddress(address)}`,
+  /** What the administrators' pages read, as the administrator signed in reads it (ADR-0175). */
+  manage: (login: string, what: string): string => `manage ${login} ${what}`,
   /** What a client asked to be allowed, as whoever is looking sees it. */
   authorization: (request: string, login: string | undefined): string =>
     `authorization ${login ?? ""} ${request}`,

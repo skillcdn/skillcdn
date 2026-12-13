@@ -47,6 +47,7 @@ export const accountKo: typeof accountEn = {
     repositories: "비공개 저장소",
     apps: "연결된 앱",
     tokens: "토큰",
+    manage: "서버 관리",
     privateSignedOut:
       "비공개 저장소인가요? GitHub로 로그인하면 접근 권한이 있는 저장소를 열 수 있어요.",
     privateSignedIn:

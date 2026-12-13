@@ -13,6 +13,12 @@ const client = createClient({ baseUrl: "" });
 /** The client whole, for a page of an installation's own, which reads what it likes (ADR-0099). */
 export const restClient = client;
 
+/**
+ * What an administrator of the installation does, under `/api/v1/manage` by their session
+ * (ADR-0175). Only the administrators' pages ask it, and they are loaded apart.
+ */
+export const manageApi = client.manage;
+
 export const api = {
   /** Whoever is signed in on this browser, or nobody. */
   me: (signal: AbortSignal) => client.me(signal),

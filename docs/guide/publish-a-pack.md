@@ -6,7 +6,7 @@ An installation without a git host, on one machine or in a closed network, serve
 
 - **The origin of the installation**, as you reach it: `https://skills.example.com` on this page.
 - **The address of the pack**, `local/<owner>/<name>`: two names of letters, digits, `.`, `_` and `-`. The operator says which you may publish at.
-- **A token made to publish there**, which the operator gives you once. It begins `scdn_pub_` and reaches one pack, every pack of one owner, or the whole directory. Keep it as you keep a password: in the environment your agent runs in, or in the command's own store. Never in a pack, a script or an argument.
+- **A token made to publish there**, which the operator, or an administrator on the installation's pages where it keeps accounts, gives you once. It begins `scdn_pub_` and reaches one pack, every pack of one owner, or the whole directory. Keep it as you keep a password: in the environment your agent runs in, or in the command's own store. Never in a pack, a script or an argument.
 - **The `skillcdn` command**: `npm install -g @skillcdn/cli`, or `npx @skillcdn/cli@latest` in place of `skillcdn` in the lines below. A machine without the command publishes with [one line of `tar` and `curl`](#in-one-line-without-the-command).
 
 ## Make the pack, and check it
@@ -74,7 +74,7 @@ skillcdn check ./handbook
 skillcdn publish ./handbook local/acme/handbook --wait
 ```
 
-Publishing what is in place changes nothing and says so. `skillcdn versions local/acme/handbook` lists the tree in place and the ones the installation keeps from before; the operator can put one back.
+Publishing what is in place changes nothing and says so. `skillcdn versions local/acme/handbook` lists the tree in place and the ones the installation keeps from before; the operator can put one back, and so can an administrator of an installation that keeps accounts, on its pages.
 
 ## In one line, without the command
 
@@ -101,4 +101,5 @@ The answer is JSON: `outcome`, the `commit`, and `changes`, what changed for age
   The token is printed once. `local/acme` reaches every pack of that owner, those not there yet included, and `local` the whole directory. `skillcdn admin tokens` lists them without the tokens themselves, and `skillcdn admin tokens end <id>` ends one at once.
 - **Every `skillcdn admin` line takes the address of the admin API as `--url`**, as that one does, for everything it does. With the compose bundle that is `http://127.0.0.1:11187`, asked from a shell on the host: the bundle gives the admin API a port of its own (`ADMIN_PORT`) and publishes it to the host alone, where `SKILLCDN_ADMIN_PORT` moves it. An installation without `ADMIN_PORT` answers it at the server's own address. The admin token is taken there and nowhere else: it publishes nothing, so to publish a pack yourself, make a token that may, `local` for one that publishes anywhere, and publish with it as an author does.
 - **Read the record.** `skillcdn admin publications` lists who published what, from where, and which rule files, skills and scripts it changed, newest first, and for one pack when you name its address; `skillcdn admin packs` lists the packs of the directory with their commits and versions.
-- **Go back.** `skillcdn admin versions local/acme/handbook` lists the tree in place and the ones kept from before; `skillcdn admin restore local/acme/handbook <version>` puts one of them back in place; `skillcdn admin withdraw local/acme/handbook` takes the pack out, so that its address is nothing from then on. Putting back and withdrawing are yours alone, through the admin API: a token that publishes does neither, and each is written to the installation's audit record ([the admin API](../../deploy/README.md#the-audit-record)).
+- **Go back.** `skillcdn admin versions local/acme/handbook` lists the tree in place and the ones kept from before; `skillcdn admin restore local/acme/handbook <version>` puts one of them back in place; `skillcdn admin withdraw local/acme/handbook` takes the pack out, so that its address is nothing from then on. Putting back and withdrawing are yours, through the admin API, and an administrator's where the installation keeps accounts, on its pages ([people of the installation](../../deploy/README.md#people-of-the-installation)): a token that publishes does neither, and each is written to the installation's audit record ([the admin API](../../deploy/README.md#the-audit-record)).
+- **Or from the pages.** Where the installation keeps accounts of its own, an administrator signed in makes and ends pack tokens, reads the record of publications, puts a version back and withdraws a pack under `/manage`, with no admin token.

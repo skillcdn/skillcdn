@@ -3,7 +3,7 @@ import { track } from "../analytics.js";
 import { useSession } from "../auth/session.js";
 import { useI18n } from "../i18n/index.js";
 import { Link, navigate, useLocation } from "../navigation.js";
-import { accountHref, ownerHref, PATHS } from "../router.js";
+import { accountHref, manageHref, ownerHref, PATHS } from "../router.js";
 import { useSignInDialog } from "./sign-in-dialog.js";
 import { Avatar, Button } from "./ui.js";
 import styles from "./user-menu.module.css";
@@ -61,10 +61,14 @@ export function UserMenu() {
     }
   };
   // An account of the installation has no page at a git host, and none of what stands on one:
-  // its private repositories, the apps it connected and its tokens.
+  // its private repositories, the apps it connected and its tokens. An administrator of it has
+  // the pages that manage the installation (ADR-0175), which nobody else is shown.
   const links =
     user.host === "local"
-      ? [{ href: accountHref("overview"), label: t.auth.account }]
+      ? [
+          { href: accountHref("overview"), label: t.auth.account },
+          ...(user.role === "admin" ? [{ href: manageHref(), label: t.auth.manage }] : []),
+        ]
       : [
           {
             href: ownerHref({ host: user.host, owner: user.login.toLowerCase() }),

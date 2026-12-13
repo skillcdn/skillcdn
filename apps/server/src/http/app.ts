@@ -27,6 +27,7 @@ import {
   type LegalDocumentKind,
   LOCAL_HOST_KEY,
   localOwnerOfPath,
+  MANAGE_PAGE_PATH,
   MAX_QUERY_LENGTH,
   MAX_REPO_PATH_LENGTH,
   MEDIA_ROUTE,
@@ -2009,8 +2010,15 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       }
     } else if (dependencies.accounts !== undefined) {
       // An account of the installation has its own pages too. No client asks it for anything,
-      // and no command connects with a code: those pages are nothing here (ADR-0171).
-      for (const path of [ACCOUNT_PAGE_PATH, `${ACCOUNT_PAGE_PATH}/*`]) {
+      // and no command connects with a code: those pages are nothing here (ADR-0171). Its
+      // administrators have the pages that manage it, which the browser shows to them alone
+      // (ADR-0175); without accounts they are not registered, and are nothing.
+      for (const path of [
+        ACCOUNT_PAGE_PATH,
+        `${ACCOUNT_PAGE_PATH}/*`,
+        MANAGE_PAGE_PATH,
+        `${MANAGE_PAGE_PATH}/*`,
+      ]) {
         app.on(["GET", "HEAD"], path, async (c) => bundle.view(await pageRequestOf(c)));
       }
     }

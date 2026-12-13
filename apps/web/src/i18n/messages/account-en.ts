@@ -58,6 +58,8 @@ export const accountEn = {
     repositories: "Private repositories",
     apps: "Connected apps",
     tokens: "Tokens",
+    /** The administrators' pages (ADR-0175), in the menu of an administrator of the installation. */
+    manage: "Manage this server",
     /** Under a repository that was not found: it may be one the visitor has to sign in for. */
     privateSignedOut: "Is it private? Sign in with GitHub to open a repository you have access to.",
     privateSignedIn:

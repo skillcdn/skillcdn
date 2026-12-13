@@ -1,0 +1,416 @@
+/* The administrators' pages (ADR-0175) stand in the frame of the account pages, whose classes
+   they take for the page, the menu and the panel; what is theirs alone is here. */
+
+.subheading {
+  font-size: var(--text-md);
+}
+
+.lead {
+  max-width: var(--width-prose);
+  color: var(--color-text-muted);
+}
+
+.hint {
+  color: var(--color-text-faint);
+  font-size: var(--text-sm);
+}
+
+.part {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.muted {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* Why a control can't be used, under it: the last administrator's, say. */
+.note {
+  max-width: var(--width-prose);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+/* What cannot be taken back is said in the color of danger, on the button that does it. */
+.danger {
+  border-color: var(--color-danger);
+  background: var(--color-danger-subtle);
+  color: var(--color-danger);
+}
+
+.danger:hover:not(:disabled) {
+  background: var(--color-danger-subtle);
+  color: var(--color-text);
+}
+
+/* A form: a frame of its own, the fields in a row where there is room for them. */
+.form {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-4);
+  border: var(--border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--account-field-width), 1fr));
+  align-items: start;
+  gap: var(--space-3) var(--space-4);
+}
+
+.field {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.field > label,
+.legend {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.fieldset {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.control {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-size);
+  padding-inline: var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.control:focus-visible {
+  border-color: var(--color-accent);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--color-accent-subtle);
+}
+
+.control:disabled {
+  opacity: 0.55;
+}
+
+.control::placeholder {
+  color: var(--color-text-faint);
+}
+
+/* A choice among a few, each with what it means under its name. */
+.options {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.option input {
+  margin-top: var(--space-1);
+  accent-color: var(--color-accent);
+}
+
+.option small {
+  grid-column: 2;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+/* The packs to choose from: a list that scrolls where the directory is long. */
+.choices {
+  display: grid;
+  gap: var(--space-1);
+  max-height: var(--manage-choices-height);
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-3);
+  border: var(--border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+}
+
+/* The one thing on the page that will not be there again: lit like the current choice. */
+.secret {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+}
+
+.secret:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* A person being changed: under the list, in a frame of its own. */
+.editor {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-4);
+  border: var(--border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+}
+
+.editor:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.editorHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+
+.grants {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.grant {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border: var(--border);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+
+/* Tables: a row a thing, between hairlines; on a narrow screen a card a row. */
+.tableWrap {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.table th {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--border);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  text-align: start;
+  white-space: nowrap;
+}
+
+/* A long word widens its column rather than breaking, so an email stays on one line; the wrapper
+   scrolls when the table is wider than the panel. */
+.table td {
+  padding: var(--space-3);
+  border-bottom: var(--border);
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+
+.table .mono {
+  overflow-wrap: break-word;
+}
+
+.table th:first-child,
+.table td:first-child {
+  padding-inline-start: 0;
+}
+
+.cellLines {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.more {
+  display: flex;
+  justify-content: center;
+}
+
+/* Filters of the record: a row of fields and the buttons that apply them. */
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-3) var(--space-4);
+}
+
+.filters .field {
+  flex: 1 1 var(--account-field-width);
+}
+
+/* One pack: the way back, the facts, then what can be done to it. */
+.back {
+  justify-self: start;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--account-field-width), 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+
+.fact {
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.fact dt {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.fact dd {
+  overflow-wrap: anywhere;
+}
+
+.versions {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.version {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: var(--border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+}
+
+/* The question before what cannot be taken back: a narrow card over the page. */
+:global(html):has(.dialog[open]) {
+  overflow: hidden;
+}
+
+.dialog {
+  width: min(var(--width-dialog), calc(100vw - 2 * var(--space-4)));
+  max-width: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: none;
+  color: var(--color-text);
+  box-shadow: var(--shadow-stage);
+}
+
+.dialog::backdrop {
+  background: var(--color-scrim);
+  backdrop-filter: var(--scrim-backdrop);
+}
+
+.dialogCard {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border: var(--border);
+  border-radius: inherit;
+  background: var(--color-bg-subtle);
+}
+
+.dialogTitle {
+  font-size: var(--text-lg);
+}
+
+.dialogBody {
+  color: var(--color-text-muted);
+}
+
+.dialogActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+@media (max-width: 52rem) {
+  /* A card a row: each cell under its label, which the cell carries. */
+  .table thead {
+    display: none;
+  }
+
+  .table,
+  .table tbody,
+  .table tr,
+  .table td {
+    display: block;
+  }
+
+  .table tbody {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  .table tr {
+    padding: var(--space-3) var(--space-4);
+    border: var(--border);
+    border-radius: var(--radius-md);
+    background: var(--color-bg);
+  }
+
+  .table td,
+  .table td:first-child {
+    display: grid;
+    grid-template-columns: var(--manage-label-width) minmax(0, 1fr);
+    justify-items: start;
+    gap: var(--space-3);
+    padding: var(--space-1) 0;
+    border: 0;
+  }
+
+  .table td::before {
+    content: attr(data-label);
+    color: var(--color-text-muted);
+    font-size: var(--text-xs);
+  }
+}

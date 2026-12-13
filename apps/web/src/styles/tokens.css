@@ -484,6 +484,11 @@
   --session-icon-box: 2.5rem;
   --session-icon-size: 1.375rem;
   --session-lead-width: 18rem;
+  /* The administrators' pages (ADR-0175): the column of labels a row of a table has once it is
+     a card on a narrow screen, and how tall the list of packs to choose from gets before it
+     scrolls. */
+  --manage-label-width: 7rem;
+  --manage-choices-height: 14rem;
   --width-dialog: 32rem;
   /* The dialog a person signs in from: narrower than a question, since it holds one button. Its
      mark stands in a badge on a stage of its own, with a light behind it and rings that leave

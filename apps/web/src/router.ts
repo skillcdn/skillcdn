@@ -11,8 +11,10 @@ import {
   formatOwnerPath,
   LEGAL_PAGE_PATHS,
   type LegalDocumentKind,
+  LOCAL_HOST_KEY,
   localOwnerOfPath,
   localOwnerPath,
+  MANAGE_PAGE_PATH,
   type OwnerPath,
   parseAddress,
   parseOwnerPath,
@@ -56,6 +58,18 @@ export const ACCOUNT_SECTIONS = [
 ] as const;
 export type AccountSection = (typeof ACCOUNT_SECTIONS)[number];
 
+/**
+ * The sections of the pages of an installation's administrators (ADR-0175), in the order their
+ * menu lists them; `/manage` alone leads to the first.
+ */
+export const MANAGE_SECTIONS = ["people", "tokens", "packs", "record"] as const;
+export type ManageSection = (typeof MANAGE_SECTIONS)[number];
+
+/** A section of the administrators' pages, or the page of one pack of the directory under Packs. */
+export type ManageView =
+  | { readonly section: ManageSection }
+  | { readonly section: "packs"; readonly pack: Address };
+
 export type Route =
   | { readonly name: "landing" }
   /** Where a newcomer starts (ADR-0129): the ways to start, each with what to tell an agent. */
@@ -74,6 +88,11 @@ export type Route =
   | { readonly name: "local-owner"; readonly owner: string }
   /** The pages of whoever is signed in. */
   | { readonly name: "account"; readonly section: AccountSection }
+  /**
+   * The pages of an installation's administrators (ADR-0175): to anyone else the page of a path
+   * that is nothing, which the page itself decides once it knows who is signed in.
+   */
+  | { readonly name: "manage"; readonly view: ManageView }
   /** Where a person is asked whether an app may read an address for them. */
   | { readonly name: "consent" }
   /** Where a person approves a command that asked to connect: for one code, or asking for one. */
@@ -100,6 +119,7 @@ export const PATHS = {
   terms: LEGAL_PAGE_PATHS.terms,
   privacy: LEGAL_PAGE_PATHS.privacy,
   account: ACCOUNT_PAGE_PATH,
+  manage: MANAGE_PAGE_PATH,
   consent: CONSENT_PAGE_PATH,
   connect: CONNECT_PAGE_PATH,
   states: "/dev/states",
@@ -116,6 +136,25 @@ const ADDRESS_PREFIXES = ADDRESS_HOST_KEYS.map((host) => `/${host}/`);
 /** The path of a section of the account pages; the first section is the account page itself. */
 export function accountHref(section: AccountSection = "overview"): string {
   return section === "overview" ? PATHS.account : `${PATHS.account}/${section}`;
+}
+
+/** The path of a section of the administrators' pages, or of one pack's page under Packs. */
+export function manageHref(section: ManageSection = "people", pack?: Address): string {
+  return pack === undefined
+    ? `${PATHS.manage}/${section}`
+    : `${PATHS.manage}/packs/${pack.owner}/${pack.repo}`;
+}
+
+/** The pack of the directory two segments name, as the directory spells it; nothing else. */
+function localPackOf(owner: string, name: string): Address | undefined {
+  const parsed = parseAddress(`/${LOCAL_HOST_KEY}/${owner}/${name}`);
+  return parsed.ok &&
+    parsed.value.ref === undefined &&
+    parsed.value.path === ROOT_PATH &&
+    parsed.value.owner === owner &&
+    parsed.value.repo === name
+    ? parsed.value
+    : undefined;
 }
 
 /** The parameter of the tokens section that names the repository a token is about to be made for. */
@@ -236,6 +275,23 @@ export function matchRoute(
       (candidate) => candidate === wanted && accountHref(candidate) === pathname,
     );
     return section === undefined ? { name: "not-found" } : { name: "account", section };
+  }
+  if (pathname === PATHS.manage || pathname.startsWith(`${PATHS.manage}/`)) {
+    const [section, owner, name, ...rest] = pathname.slice(PATHS.manage.length + 1).split("/");
+    if (pathname === PATHS.manage) {
+      return { name: "manage", view: { section: "people" } };
+    }
+    const known = MANAGE_SECTIONS.find((candidate) => candidate === section);
+    if (known !== undefined && owner === undefined) {
+      return { name: "manage", view: { section: known } };
+    }
+    const pack =
+      known === "packs" && owner !== undefined && name !== undefined && rest.length === 0
+        ? localPackOf(owner, name)
+        : undefined;
+    return pack === undefined
+      ? { name: "not-found" }
+      : { name: "manage", view: { section: "packs", pack } };
   }
   if (ADDRESS_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
     const localOwner = localOwnerOfPath(pathname);
