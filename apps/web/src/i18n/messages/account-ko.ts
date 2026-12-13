@@ -158,7 +158,7 @@ export const accountKo: typeof accountEn = {
         "조직의 구성원이 각자 로그인하지 않아도 자기 AI 앱에서 비공개 저장소를 내 이름으로 읽게 해요.",
       autoConnectAction: "자동 연결 설정하기",
       signOutBody:
-        "로그아웃하면 이 브라우저의 로그인만 끝나요. 연결한 앱은 직접 삭제하기 전까지 계속 동작해요.",
+        "로그아웃하면 이 브라우저의 로그인만 끝나요. 연결한 앱은 연결을 끊기 전까지 계속 동작해요.",
       local: {
         lead: "이메일과 비밀번호로 로그인되어 있어요.",
         email: "이메일",
@@ -207,7 +207,7 @@ export const accountKo: typeof accountEn = {
       moreInstallations: "앞의 계정만 표시했어요.",
     },
     apps: {
-      lead: "이 앱들은 각각 비공개 주소 하나를 내 이름으로 읽을 수 있어요. 삭제하면 그 앱은 바로 로그아웃돼요.",
+      lead: "이 앱들은 각각 비공개 주소 하나를 내 이름으로 읽을 수 있어요. 연결을 끊으면 그 앱은 바로 읽지 못해요.",
       none: {
         title: "연결된 앱이 없어요",
         body: "AI 앱이 내 비공개 저장소에 연결을 요청하고 내가 허용하면 여기에 나타나요.",
@@ -215,13 +215,13 @@ export const accountKo: typeof accountEn = {
       connected: (iso: string) => `${day(iso)} 연결`,
       lastUsed: (iso: string) => `${day(iso)} 마지막 사용`,
       neverUsed: "아직 사용한 적 없음",
-      remove: "삭제",
-      removeLabel: (client: string, address: string) => `${address}에서 ${client} 삭제`,
-      removed: "삭제했어요. 앱이 다시 요청해야 해요.",
+      remove: "연결 끊기",
+      removeLabel: (client: string, address: string) => `${address}에서 ${client} 연결 끊기`,
+      removed: "연결을 끊었어요. 앱이 다시 연결을 요청해야 해요.",
     },
     sessions: {
       lead: (days: number) =>
-        `내 계정에 로그인된 브라우저예요. 모르는 브라우저나 더 이상 쓰지 않는 브라우저는 로그아웃하세요. ${days}일 동안 쓰지 않은 세션은 자동으로 끝나요.`,
+        `내 계정에 로그인된 브라우저예요. 모르는 브라우저나 더 이상 쓰지 않는 브라우저는 로그아웃하세요. ${days}일 동안 쓰지 않은 세션은 자동으로 로그아웃돼요.`,
       endOthers: "다른 세션 모두 로그아웃",
       devices: { desktop: "데스크톱", phone: "휴대폰", tablet: "태블릿", unknown: "기기" },
       unknownBrowser: "알 수 없는 브라우저",
@@ -242,10 +242,11 @@ export const accountKo: typeof accountEn = {
         none: "아직 지난 로그인이 없어요.",
         endedBy: {
           sign_out: (iso: string, _days: number) => `${dayTime(iso)} 로그아웃함`,
-          ended: (iso: string, _days: number) => `${dayTime(iso)} 다른 세션에서 종료함`,
-          expired: (iso: string, days: number) => `${days}일 동안 쓰지 않아 ${dayTime(iso)} 종료됨`,
+          ended: (iso: string, _days: number) => `${dayTime(iso)} 다른 세션에서 로그아웃함`,
+          expired: (iso: string, days: number) =>
+            `${days}일 동안 쓰지 않아 ${dayTime(iso)} 자동 로그아웃됨`,
           access: (iso: string, _days: number) =>
-            `GitHub 로그인이 더 이상 유효하지 않아 ${dayTime(iso)} 종료됨`,
+            `GitHub 로그인이 더 이상 유효하지 않아 ${dayTime(iso)} 로그아웃됨`,
         },
       },
     },
@@ -270,7 +271,7 @@ export const accountKo: typeof accountEn = {
       },
       made: {
         title: "지금 토큰을 복사하세요",
-        body: "이번 한 번만 보여 드려요. 이 페이지도 다시 보여 줄 수 없으니, 잃어버렸다면 삭제하고 새로 만드세요.",
+        body: "이번 한 번만 보여 드려요. 이 페이지도 다시 보여 줄 수 없으니, 잃어버렸다면 연결을 끊고 새로 만드세요.",
         token: "토큰",
         give: "에이전트에 넣기",
         giveBody: (repository: string) =>
@@ -307,9 +308,9 @@ export const accountKo: typeof accountEn = {
       noEnd: "만료 없음",
       lastUsed: (iso: string) => `${day(iso)} 마지막 사용`,
       neverUsed: "아직 사용한 적 없음",
-      remove: "삭제",
-      removeLabel: (label: string, address: string) => `${address}의 토큰 ${label} 삭제`,
-      removed: "삭제했어요. 이 토큰은 더 이상 쓸 수 없어요.",
+      remove: "연결 끊기",
+      removeLabel: (label: string, address: string) => `${address}의 토큰 ${label} 연결 끊기`,
+      removed: "연결을 끊었어요. 이 토큰은 더 이상 쓸 수 없어요.",
     },
     localTokens: {
       section: "에이전트용 토큰",
@@ -350,7 +351,7 @@ export const accountKo: typeof accountEn = {
       },
       made: {
         title: "지금 토큰을 복사하세요",
-        body: "토큰은 이번 한 번만 보여요. 이 페이지를 포함해 누구도 다시 보여 줄 수 없어요. 잃어버렸다면 끝내고 새로 만드세요.",
+        body: "토큰은 이번 한 번만 보여요. 이 페이지를 포함해 누구도 다시 보여 줄 수 없어요. 잃어버렸다면 연결을 끊고 새로 만드세요.",
         token: "토큰",
         give: "에이전트에게 건네기",
         giveBody:
@@ -364,9 +365,9 @@ export const accountKo: typeof accountEn = {
         body: "내가 만든 토큰과, 내가 코드를 승인해서 명령이 받은 토큰이 비밀 값 없이 여기에 나와요.",
       },
       publishes: "게시",
-      end: "끝내기",
-      endLabel: (label: string, address: string) => `${address}에 쓰는 토큰 ${label} 끝내기`,
-      ended: "끝냈어요. 이 토큰은 더 이상 동작하지 않아요.",
+      end: "연결 끊기",
+      endLabel: (label: string, address: string) => `${address}에 쓰는 토큰 ${label} 연결 끊기`,
+      ended: "연결을 끊었어요. 이 토큰은 더 이상 동작하지 않아요.",
     },
     autoConnect: {
       lead: "자동 연결을 켜면 조직의 구성원이 각자 로그인하지 않아도 자기 AI 앱에서 내 비공개 저장소 하나를 내 이름으로 읽을 수 있어요. 조직이 쓰는 발급자, 곧 앱 자체나 조직의 ID 공급자가 구성원이 누구인지 보증하고, 보증받은 사람은 그 저장소에서 내가 읽을 수 있는 것만 읽어요. 저장소의 GitHub 관리자만 허용할 수 있고, 구성원은 내가 관리자로 있는 동안에만 읽어요.",
@@ -557,7 +558,7 @@ export const accountKo: typeof accountEn = {
     },
     approved: {
       title: () => "명령이 내 이름으로 연결됐어요",
-      body: "명령이 토큰을 스스로 받아 가요. 복사할 것은 없어요. 이 페이지는 닫아도 돼요. 토큰은 다른 토큰과 함께 목록에 있고, 거기서 삭제할 수 있어요.",
+      body: "명령이 토큰을 스스로 받아 가요. 복사할 것은 없어요. 이 페이지는 닫아도 돼요. 토큰은 다른 토큰과 함께 목록에 있고, 거기서 연결을 끊을 수 있어요.",
       tokens: "내 토큰",
     },
     local: {
@@ -575,7 +576,7 @@ export const accountKo: typeof accountEn = {
         read: "이 팩들을 읽는 내 토큰을 받아요. 게시할 수는 없고, 다른 것은 읽지 못해요.",
         publish: "이 팩들을 읽고 게시하는 내 토큰을 받아요. 다른 곳에는 닿지 않아요.",
       },
-      kept: "토큰 이름은 명령의 이름을 따르고, 90일 뒤에 끝나요. 더 일찍 끝내려면 계정 페이지의 에이전트용 토큰에서 끝내세요.",
+      kept: "토큰 이름은 명령의 이름을 따르고, 90일 뒤에 끝나요. 더 일찍 끝내려면 계정 페이지의 에이전트용 토큰에서 연결을 끊으세요.",
       notCovered: {
         title: "요청한 범위가 나에게 허용되어 있지 않아요",
         body: "나에게 허용된 범위 안에서만 승인할 수 있는데, 이 요청은 그보다 넓어요. 허용 범위는 이 서버의 관리자가 정해요. 명령에는 아무것도 넘기지 않았어요.",

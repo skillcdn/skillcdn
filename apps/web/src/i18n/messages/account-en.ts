@@ -181,7 +181,7 @@ export const accountEn = {
         "Let an organization's members read a private repository through their AI app, as you, without each of them signing in.",
       autoConnectAction: "Set up auto-connect",
       signOutBody:
-        "Signing out ends this browser's session. Apps you connected keep working until you remove them.",
+        "Signing out ends this browser's session. Apps you connected keep working until you disconnect them.",
       /** For an account of the installation, which signs in with an email and a password. */
       local: {
         lead: "You are signed in with your email and password.",
@@ -243,14 +243,14 @@ export const accountEn = {
       connected: (iso: string) => `Connected ${day(iso)}`,
       lastUsed: (iso: string) => `Last used ${day(iso)}`,
       neverUsed: "Not used yet",
-      remove: "Remove",
-      removeLabel: (client: string, address: string) => `Remove ${client} from ${address}`,
-      removed: "Removed. The app has to ask again.",
+      remove: "Disconnect",
+      removeLabel: (client: string, address: string) => `Disconnect ${client} from ${address}`,
+      removed: "Disconnected. The app has to ask again.",
     },
     /** The browsers a person is signed in on, and their past sign-ins (ADR-0166). */
     sessions: {
       lead: (days: number) =>
-        `These browsers are signed in to your account. Sign out of any you do not recognize or no longer use. A session that is not used for ${days} days ends on its own.`,
+        `These browsers are signed in to your account. Sign out of any you do not recognize or no longer use. A session that is not used for ${days} days is signed out on its own.`,
       endOthers: "Sign out of all other sessions",
       /** The kind of device, said beside its picture. */
       devices: { desktop: "Desktop", phone: "Phone", tablet: "Tablet", unknown: "Device" },
@@ -275,11 +275,11 @@ export const accountEn = {
         /** How a session ended and when; `days` is how long a session lasts unused. */
         endedBy: {
           sign_out: (iso: string, _days: number) => `Signed out ${dayTime(iso)}`,
-          ended: (iso: string, _days: number) => `Ended from another session ${dayTime(iso)}`,
+          ended: (iso: string, _days: number) => `Signed out from another session ${dayTime(iso)}`,
           expired: (iso: string, days: number) =>
-            `Ended after ${days} days unused, ${dayTime(iso)}`,
+            `Signed out after ${days} days unused, ${dayTime(iso)}`,
           access: (iso: string, _days: number) =>
-            `Ended ${dayTime(iso)}, when GitHub no longer accepted the sign-in`,
+            `Signed out ${dayTime(iso)}, when GitHub no longer accepted the sign-in`,
         },
       },
     },
@@ -293,7 +293,7 @@ export const accountEn = {
         nameHint: "Only you see the name. Call it after whatever will use the token.",
         expires: "Expires",
         lifetime: (days: number) => (days === 365 ? "In 1 year" : `In ${days} days`),
-        /** The choice of no end: the token lasts until it is removed here. */
+        /** The choice of no end: the token lasts until it is disconnected here. */
         never: "Never",
         make: "Make token",
         making: "Making…",
@@ -305,7 +305,7 @@ export const accountEn = {
       },
       made: {
         title: "Copy your token now",
-        body: "It is shown this once. Nobody can show it to you again, this page included: if it is lost, remove it and make another.",
+        body: "It is shown this once. Nobody can show it to you again, this page included: if it is lost, disconnect it and make another.",
         token: "Token",
         give: "Give it to the agent",
         giveBody: (repository: string) =>
@@ -343,9 +343,10 @@ export const accountEn = {
       noEnd: "Does not expire",
       lastUsed: (iso: string) => `Last used ${day(iso)}`,
       neverUsed: "Not used yet",
-      remove: "Remove",
-      removeLabel: (label: string, address: string) => `Remove the token ${label} for ${address}`,
-      removed: "Removed. The token stopped working.",
+      remove: "Disconnect",
+      removeLabel: (label: string, address: string) =>
+        `Disconnect the token ${label} for ${address}`,
+      removed: "Disconnected. The token stopped working.",
     },
     /** The tokens an account of the installation makes for its agents (ADR-0178, ADR-0179). */
     localTokens: {
@@ -386,7 +387,7 @@ export const accountEn = {
       },
       made: {
         title: "Copy your token now",
-        body: "It is shown this once. Nobody can show it to you again, this page included: if it is lost, end it and make another.",
+        body: "It is shown this once. Nobody can show it to you again, this page included: if it is lost, disconnect it and make another.",
         token: "Token",
         give: "Give it to the agent",
         giveBody:
@@ -400,9 +401,9 @@ export const accountEn = {
         body: "The tokens you make, and those a command receives when you approve its code, are listed here without their secret.",
       },
       publishes: "Publishes",
-      end: "End",
-      endLabel: (label: string, address: string) => `End the token ${label} for ${address}`,
-      ended: "Ended. The token stopped working.",
+      end: "Disconnect",
+      endLabel: (label: string, address: string) => `Disconnect the token ${label} for ${address}`,
+      ended: "Disconnected. The token stopped working.",
     },
     autoConnect: {
       lead: "Auto-connect lets the members of an organization read one of your private repositories through their AI app, as you, without each of them signing in. An issuer the organization uses, the app's own or its identity provider, vouches for who they are; whoever it vouches for reads what you can read of that repository, and nothing else. Only an administrator of the repository on GitHub can allow it, and its members read only while you stay one.",
@@ -606,7 +607,7 @@ export const accountEn = {
     },
     approved: {
       title: (agent: string) => `${agent} is connected as you`,
-      body: "The command picks up its token on its own; there is nothing to copy. You can close this page. The token is listed with your others, where you can remove it.",
+      body: "The command picks up its token on its own; there is nothing to copy. You can close this page. The token is listed with your others, where you can disconnect it.",
       tokens: "Your tokens",
     },
     /** A command that asks for packs of the server's own directory (ADR-0179). */
@@ -626,7 +627,7 @@ export const accountEn = {
         publish:
           "It gets a token of yours that reads these packs and publishes to them. It reaches nothing else.",
       },
-      kept: "The token is named after the command and ends in 90 days. You end it sooner under Tokens for agents on your account page.",
+      kept: "The token is named after the command and ends in 90 days. You disconnect it sooner under Tokens for agents on your account page.",
       notCovered: {
         title: "What it asks is not granted to you",
         body: "You can approve only what you are granted, and this asks for more. An administrator of this server decides what you are granted. The command was given nothing.",
