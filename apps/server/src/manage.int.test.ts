@@ -609,6 +609,12 @@ describe("the operations an administrator is given", () => {
       actor: { kind: "account", id: admin.id, label: admin.email },
       target: email,
     });
+    // What this administrator did, and what nobody else did, by who acted.
+    const byThem = await ask(h, { method: "GET", path: `/audit?actor=${admin.id}` }, mine);
+    const done = restAuditEventsSchema.parse(await byThem.json());
+    expect(done.items.length).toBeGreaterThan(0);
+    expect(done.items.every((event) => event.actor.id === admin.id)).toBe(true);
+    expect(done.items.map((event) => event.action)).toContain("pack_token.made");
     // No password is in an answer but the one that made it, nor in the record or the log.
     const everything = JSON.stringify([events, seen, h.logs]);
     expect(everything).not.toContain(body.password);

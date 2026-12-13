@@ -99,6 +99,10 @@ export interface AuditQuery {
   readonly from?: Date | undefined;
   /** Only the events before this time. */
   readonly to?: Date | undefined;
+  /** Only the events of one kind of actor: `operator` for what the operator did. */
+  readonly actorKind?: AuditActorKind | undefined;
+  /** Only the events of one actor with an id: an account, or a token. */
+  readonly actorId?: string | undefined;
   /** Only the events older than this one, in the order of the list: the last of the page before. */
   readonly after?: AuditPosition | undefined;
   readonly limit: number;
@@ -109,7 +113,7 @@ export async function listAuditEvents(
   database: Database,
   query: AuditQuery,
 ): Promise<AuditEventRecord[]> {
-  const { actionPrefix, from, to, after } = query;
+  const { actionPrefix, from, to, actorKind, actorId, after } = query;
   return drizzleOf(database)
     .select(columns)
     .from(auditEvents)
@@ -120,6 +124,8 @@ export async function listAuditEvents(
           : sql`starts_with(${auditEvents.action}, ${actionPrefix})`,
         from === undefined ? undefined : gte(auditEvents.createdAt, from),
         to === undefined ? undefined : lt(auditEvents.createdAt, to),
+        actorKind === undefined ? undefined : eq(auditEvents.actorKind, actorKind),
+        actorId === undefined ? undefined : eq(auditEvents.actorId, actorId),
         after === undefined
           ? undefined
           : or(

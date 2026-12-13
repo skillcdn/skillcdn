@@ -20,9 +20,10 @@ import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
 import * as z from "zod";
-import { type Audit, NOBODY, OPERATOR, parseAuditCursor } from "../audit/audit.js";
+import { type Audit, NOBODY, OPERATOR, parseAuditActor, parseAuditCursor } from "../audit/audit.js";
 import type { LocalAccounts } from "../auth/local-accounts.js";
 import {
+  endedTokenDetails,
   PACK_TOKEN_MAX_DAYS,
   PACK_TOKEN_MAX_LABEL_LENGTH,
   type PackTokenReach,
@@ -657,10 +658,11 @@ export function registerAdminOperations(
 
     app.delete(`${prefix}/pack-tokens/:id`, records("pack_token.ended", idOf), async (c) => {
       const id = z.uuid().safeParse(c.req.param("id"));
-      const removed = id.success && (await packTokens.remove(id.data));
-      if (!removed) {
+      const removed = id.success ? await packTokens.remove(id.data) : undefined;
+      if (removed === undefined) {
         return c.json(errorBody("token.not_found", "No such token."), 404);
       }
+      noted(c, { details: endedTokenDetails(removed) });
       logger.info({ token: id.data, requestId: c.get("requestId") }, "pack token removed");
       return c.body(null, 204);
     });
@@ -845,12 +847,14 @@ export function registerAdminOperations(
     const action = c.req.query("action");
     const from = c.req.query("from");
     const to = c.req.query("to");
+    const actor = c.req.query("actor");
     const cursor = c.req.query("cursor");
     const limit = auditLimit.safeParse(c.req.query("limit"));
     const query = {
       actionPrefix: action === undefined ? undefined : auditAction.safeParse(action).data,
       from: from === undefined ? undefined : auditTime(from, "from"),
       to: to === undefined ? undefined : auditTime(to, "to"),
+      actor: actor === undefined ? undefined : parseAuditActor(actor),
       cursor: cursor === undefined ? undefined : parseAuditCursor(cursor),
     };
     if (
@@ -858,12 +862,13 @@ export function registerAdminOperations(
       (action !== undefined && query.actionPrefix === undefined) ||
       (from !== undefined && query.from === undefined) ||
       (to !== undefined && query.to === undefined) ||
+      (actor !== undefined && query.actor === undefined) ||
       (cursor !== undefined && query.cursor === undefined)
     ) {
       return c.json(
         errorBody(
           "audit.invalid_query",
-          "action is the start of an action's name; from and to are days written as YYYY-MM-DD or instants with their offset; limit is a number from 1 to 200; cursor is the nextCursor of the page before.",
+          "action is the start of an action's name; from and to are days written as YYYY-MM-DD or instants with their offset; actor is operator, nobody or the id of an account or a token; limit is a number from 1 to 200; cursor is the nextCursor of the page before.",
         ),
         400,
       );

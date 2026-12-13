@@ -103,6 +103,17 @@ export interface AuditNote {
   readonly details?: AuditDetails | undefined;
 }
 
+/** Who acted, as the list is asked for it: a kind without an id, or one actor by its id. */
+export type AuditActorFilter = { readonly kind: "operator" | "nobody" } | { readonly id: string };
+
+/** The actor a list is asked for, from what a request wrote: `operator`, `nobody` or an id. */
+export function parseAuditActor(text: string): AuditActorFilter | undefined {
+  if (text === "operator" || text === "nobody") {
+    return { kind: text };
+  }
+  return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(text) ? { id: text } : undefined;
+}
+
 /** A page of the record, newest first, and where the next begins; `null` at the end. */
 export interface AuditPage {
   readonly items: readonly AuditEventRecord[];
@@ -113,6 +124,8 @@ export interface AuditListQuery {
   readonly actionPrefix?: string | undefined;
   readonly from?: Date | undefined;
   readonly to?: Date | undefined;
+  /** Who acted: the operator, nobody the deployment knows, or an account or a token by its id. */
+  readonly actor?: AuditActorFilter | undefined;
   /** The `nextCursor` of the page before. */
   readonly cursor?: AuditPosition | undefined;
   readonly limit: number;
@@ -205,6 +218,8 @@ export class Audit {
       actionPrefix: query.actionPrefix,
       from: query.from,
       to: query.to,
+      actorKind: query.actor !== undefined && "kind" in query.actor ? query.actor.kind : undefined,
+      actorId: query.actor !== undefined && "id" in query.actor ? query.actor.id : undefined,
       after: query.cursor,
       limit: query.limit + 1,
     });

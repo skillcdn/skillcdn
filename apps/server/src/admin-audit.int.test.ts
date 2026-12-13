@@ -363,7 +363,13 @@ describe("the audit record of the admin API (ADR-0170)", () => {
     const ended = await asked(h, "DELETE", `/pack-tokens/${answer.item.id}`);
     expect(ended.status).toBe(204);
     expect(ended.events).toMatchObject([
-      { action: "pack_token.ended", target: answer.item.id, outcome: "done", details: {} },
+      {
+        action: "pack_token.ended",
+        target: answer.item.id,
+        outcome: "done",
+        // The token is gone once it ended: its event says which it was.
+        details: { address: "/local/harbour/charts", label: "the night desk's agent", may: "read" },
+      },
     ]);
     expect((await asked(h, "DELETE", `/pack-tokens/${answer.item.id}`)).events).toMatchObject([
       { action: "pack_token.ended", target: answer.item.id, outcome: "refused" },
@@ -667,8 +673,20 @@ describe("the audit record of the admin API (ADR-0170)", () => {
     expect(rest.items.map((item) => item.action)).toEqual(["list_entry.added"]);
     expect(rest.nextCursor).toBeNull();
 
+    // By who acted: the operator, nobody the deployment knows, or an account or a token by its
+    // id, which here has done nothing.
+    expect(await actions("?actor=operator")).toHaveLength(5);
+    expect(await actions("?actor=nobody")).toEqual(["operator.refused"]);
+    expect(await actions("?actor=0198a1b2-0000-7000-8000-000000000011")).toEqual([]);
+    expect(await actions("?actor=operator&action=legal")).toEqual([
+      "legal_document.removed",
+      "legal_document.written",
+    ]);
+
     // What is wrong with a question is said.
     for (const query of [
+      "?actor=someone",
+      "?actor=",
       "?limit=0",
       "?limit=201",
       "?action=Pack%20Token",

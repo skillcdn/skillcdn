@@ -155,6 +155,37 @@ describe("the audit record", () => {
     ]);
   });
 
+  it("filters by who acted: a kind of actor, or one actor by its id", async () => {
+    const mina = "0198a1b2-0000-7000-8000-000000000011";
+    const jun = "0198a1b2-0000-7000-8000-000000000012";
+    const day = (hour: number) => at(`2026-12-04T${String(hour).padStart(2, "0")}:00:00Z`);
+    await recordAuditEvent(database, event({ target: "operator", now: day(1) }));
+    await recordAuditEvent(
+      database,
+      event({ actorKind: "account", actorId: mina, target: "mina", now: day(2) }),
+    );
+    await recordAuditEvent(
+      database,
+      event({ actorKind: "account", actorId: jun, target: "jun", now: day(3) }),
+    );
+    await recordAuditEvent(
+      database,
+      event({ actorKind: "nobody", action: "account.sign_in_refused", target: "x", now: day(4) }),
+    );
+    const targets = async (query: Parameters<typeof listAuditEvents>[1]) =>
+      (await listAuditEvents(database, query)).map((item) => item.target);
+
+    expect(await targets({ limit: 10, actorKind: "operator" })).toEqual(["operator"]);
+    expect(await targets({ limit: 10, actorKind: "nobody" })).toEqual(["x"]);
+    expect(await targets({ limit: 10, actorId: mina })).toEqual(["mina"]);
+    expect(await targets({ limit: 10, actorKind: "account" })).toEqual(["jun", "mina"]);
+    // With the other filters, each narrowing what the one before kept.
+    expect(await targets({ limit: 10, actorId: jun, from: day(1), to: day(3) })).toEqual([]);
+    expect(await targets({ limit: 10, actorId: jun, actionPrefix: "pack_token." })).toEqual([
+      "jun",
+    ]);
+  });
+
   it("removes the events older than a time and no other", async () => {
     await recordAuditEvent(database, event({ target: "old", now: at("2025-01-01T00:00:00Z") }));
     await recordAuditEvent(database, event({ target: "edge", now: at("2025-06-01T00:00:00Z") }));

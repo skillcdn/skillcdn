@@ -639,8 +639,14 @@ describe("the tokens an account makes (ADR-0178)", () => {
       "token-counted@example.test",
     );
 
-    expect(await deletePackToken(database, first.id, other.user.id)).toBe(false);
-    expect(await deletePackToken(database, first.id, account.user.id)).toBe(true);
+    expect(await deletePackToken(database, first.id, other.user.id)).toBeUndefined();
+    // What ended it is answered the token as it was, which names it in the audit record.
+    expect(await deletePackToken(database, first.id, account.user.id)).toMatchObject({
+      id: first.id,
+      label: first.label,
+      may: first.may,
+      pack: first.pack,
+    });
     expect(await findPackTokenAuthors(database, [first.id])).toEqual(new Map());
   });
 });

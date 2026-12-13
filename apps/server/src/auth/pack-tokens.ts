@@ -1,4 +1,9 @@
-import { type Clock, PACK_TOKEN_MAX_DAYS, PACK_TOKEN_MAX_LABEL_LENGTH } from "@skillcdn/core";
+import {
+  type Clock,
+  LOCAL_HOST_KEY,
+  PACK_TOKEN_MAX_DAYS,
+  PACK_TOKEN_MAX_LABEL_LENGTH,
+} from "@skillcdn/core";
 import {
   createPackToken,
   type Database,
@@ -79,6 +84,17 @@ export const storedReach = (reach: PackTokenReach): string | null =>
     : reach.name === undefined
       ? reach.owner
       : `${reach.owner}/${reach.name}`;
+
+/**
+ * What the audit record says of a token that was ended: what it reached, what it was called and
+ * what it could do, as the event that made it says them, since nothing else is left to name it
+ * by once it is gone. Never its secret, which nothing holds.
+ */
+export const endedTokenDetails = (record: PackTokenRecord) => ({
+  address: record.pack === null ? `/${LOCAL_HOST_KEY}` : `/${LOCAL_HOST_KEY}/${record.pack}`,
+  label: record.label,
+  may: record.may,
+});
 
 /** A reach as the table holds it, read back. A stored reach is `owner` or `owner/name`, and no name holds a slash. */
 export function reachOfStored(stored: string | null): PackTokenReach {
@@ -209,9 +225,9 @@ export class PackTokens {
 
   /**
    * Takes a token back, which ends it at once: any token, or with `madeBy` only one that account
-   * made. True when there was one.
+   * made. Answers the token as it was, nothing where there was none.
    */
-  remove(id: string, madeBy?: string | undefined): Promise<boolean> {
+  remove(id: string, madeBy?: string | undefined): Promise<PackTokenRecord | undefined> {
     return deletePackToken(this.#options.database, id, madeBy);
   }
 

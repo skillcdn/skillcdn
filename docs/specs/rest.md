@@ -342,7 +342,7 @@ On a deployment that keeps accounts of its own, a part of the admin API answers 
 | `GET` and `DELETE .../packs/local/<owner>/<name>`, `POST .../packs/local/<owner>/<name>/versions/<id>/restore`, `GET .../publications` | Where packs are published to the directory: one pack with its kept versions, a version put back, a withdrawal, and the record of publications ([above](#putting-a-version-back-and-withdrawing-the-operators-at-the-admin-api-and-an-administrators)); what an administrator does is the account's in the record, `{ "kind": "account", "id", "label" }`, the label being its email then. |
 | `GET .../repositories?kind=featured`, `PUT` and `DELETE .../repositories/featured/<address>` | The featured list, and none of the operator's other lists. |
 | `POST .../embeddings/index/local/<owner>/<name>` | A pack of the directory read now. |
-| `GET .../audit` | The audit record. |
+| `GET .../audit` | The audit record, with the questions the admin API takes ([the audit record](../../deploy/README.md#the-audit-record)): the start of an action, a range of days, who acted (`actor`: `operator`, `nobody`, or the id of an account or a token), and a page after another. |
 
 `401` with `auth.required` without a session, whatever else the request presents; `403` with `manage.forbidden` for an account that is no enabled administrator; `403` with `auth.forbidden_origin` for a request that changes something from another origin than the deployment's own pages; `404` for every other path, whatever the admin API holds there. Everything here is `no-store`. The packs themselves are listed by [`GET /api/v1/packs`](#get-apiv1packsownercursorlimit), which names every pack to an administrator.
 

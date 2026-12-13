@@ -1090,6 +1090,9 @@ describe("what an administrator of the installation manages (ADR-0175)", () => {
     const client = createClient({ baseUrl: "http://127.0.0.1:11187", fetch, token: "admin" });
     expect((await client.auditEvents({ cursor: "c" })).nextCursor).toBe("c");
     expect(calls[0]?.url).toBe("http://127.0.0.1:11187/admin/v1/audit?cursor=c");
+    // Who acted, beside the other filters.
+    await client.auditEvents({ actor: "operator", action: "pack." });
+    expect(calls[1]?.url).toBe("http://127.0.0.1:11187/admin/v1/audit?action=pack.&actor=operator");
   });
 
   it("says what the server refused, and refuses an answer that is not the contract's", async () => {

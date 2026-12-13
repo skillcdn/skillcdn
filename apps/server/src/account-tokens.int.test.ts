@@ -579,6 +579,12 @@ describe("the tokens an account makes for its agents", () => {
       may: "read",
     });
     expect(events[1]?.target).toBe(one.item.id);
+    // The token is gone once it ended: its event says which it was.
+    expect(events[1]?.details).toMatchObject({
+      address: RIVERS,
+      label: "the rivers' agent",
+      may: "read",
+    });
     // The secret is in the answer alone.
     expect(JSON.stringify(await recorded())).not.toContain(one.token);
     expect(JSON.stringify(h.logs)).not.toContain(one.token);

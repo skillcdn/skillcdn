@@ -259,22 +259,23 @@ export async function findPackTokenAuthors(
 
 /**
  * Takes a token back, which ends it at once: any token, or, with `madeBy`, only one that
- * account made. False when there was none.
+ * account made. Answers the token as it was, so that what ended it can say which it was;
+ * nothing when there was none.
  */
 export async function deletePackToken(
   database: Database,
   id: string,
   madeBy?: string | undefined,
-): Promise<boolean> {
-  const rows = await drizzleOf(database)
+): Promise<PackTokenRecord | undefined> {
+  const [row] = await drizzleOf(database)
     .delete(packTokens)
     .where(
       madeBy === undefined
         ? eq(packTokens.id, id)
         : and(eq(packTokens.id, id), eq(packTokens.madeBy, madeBy)),
     )
-    .returning({ id: packTokens.id });
-  return rows.length > 0;
+    .returning(columns);
+  return row;
 }
 
 /** Notes that a token was used. */

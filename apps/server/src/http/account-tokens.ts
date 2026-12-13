@@ -23,6 +23,7 @@ import {
   type LocalAccounts,
 } from "../auth/local-accounts.js";
 import {
+  endedTokenDetails,
   MAX_PACK_TOKENS_PER_ACCOUNT,
   type MakerReach,
   type PackTokenReach,
@@ -250,14 +251,16 @@ export function registerAccountTokens(
       const userId = accountOf(c);
       const id = c.req.param("id");
       // Another account's token and one that is gone are the same nothing.
-      const removed = UUID.test(id) && (await tokens.remove(id.toLowerCase(), userId));
+      const removed = UUID.test(id) ? await tokens.remove(id.toLowerCase(), userId) : undefined;
       logger.info(
-        { account: userId, removed, requestId: c.get("requestId") },
+        { account: userId, removed: removed !== undefined, requestId: c.get("requestId") },
         "pack token ended by its account",
       );
-      return removed
-        ? c.body(null, 204)
-        : c.json(errorBody("token.not_found", "No such token."), 404);
+      if (removed === undefined) {
+        return c.json(errorBody("token.not_found", "No such token."), 404);
+      }
+      noted(c, { details: endedTokenDetails(removed) });
+      return c.body(null, 204);
     },
   );
 }

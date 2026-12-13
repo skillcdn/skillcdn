@@ -729,7 +729,7 @@ export function createClient(options: ClientOptions): SkillCdnClient {
         ),
       auditEvents: (query, signal) =>
         read(
-          `${prefix}/audit${queryOf({ action: query.action, from: query.from, to: query.to, limit: query.limit, cursor: query.cursor })}`,
+          `${prefix}/audit${queryOf({ action: query.action, from: query.from, to: query.to, actor: query.actor, limit: query.limit, cursor: query.cursor })}`,
           restAuditEventsSchema,
           signal,
         ),

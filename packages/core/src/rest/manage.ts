@@ -111,12 +111,15 @@ export const restAuditEventsSchema = z.object({
 
 /**
  * What a page of the audit record is asked for with: the start of an action's name, the first
- * and last days (`YYYY-MM-DD` in UTC, both included), how many, and where the page before ended.
+ * and last days (`YYYY-MM-DD` in UTC, both included), who acted, how many, and where the page
+ * before ended.
  */
 export interface RestAuditQuery {
   readonly action?: string | undefined;
   readonly from?: string | undefined;
   readonly to?: string | undefined;
+  /** `operator`, `nobody`, or the id of an account or a token: only what that actor did. */
+  readonly actor?: string | undefined;
   readonly limit?: number | undefined;
   readonly cursor?: string | undefined;
 }
