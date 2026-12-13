@@ -2,6 +2,7 @@
 
 export { createHubServer, type HubServerOptions } from "./hub.js";
 export {
+  answersAt,
   createLocalApp,
   type Listening,
   type LocalAppOptions,

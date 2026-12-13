@@ -24,6 +24,7 @@ import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import * as z from "zod";
 import {
+  answersAt,
   createLocalApp,
   listensBeyondLoopback,
   localMountBody,
@@ -1162,6 +1163,45 @@ describe("the address a directory served from a machine answers at", () => {
     for (const host of [undefined, "127.0.0.1", "127.1", "localhost", "::1", "[::1]"]) {
       expect({ host, beyond: listensBeyondLoopback(host) }).toEqual({ host, beyond: false });
     }
+  });
+
+  it("says whether a server of those names answers at an authority, for an app that checks it itself", () => {
+    const names = new Set(localNames({ names: ["Packs.Example"] }));
+    for (const authority of [
+      "localhost",
+      "LOCALHOST:11190",
+      "127.0.0.1:11190",
+      "192.0.2.10",
+      "[::1]:11190",
+      "[2001:db8::10]",
+      "packs.example",
+      "PACKS.Example:8443",
+      "packs.example:80",
+    ]) {
+      expect({ authority, answered: answersAt(names, authority) }).toEqual({
+        authority,
+        answered: true,
+      });
+    }
+    for (const authority of [
+      "pages.example",
+      "packs.example.pages.example",
+      "localhost.pages.example:11190",
+      "packs.example.",
+      // What is more than a host and a port addresses nothing.
+      "user@packs.example",
+      "packs.example/path",
+      "packs.example:port",
+      "",
+    ]) {
+      expect({ authority, answered: answersAt(names, authority) }).toEqual({
+        authority,
+        answered: false,
+      });
+    }
+    // With no name of its own a server answers at localhost and an address alone.
+    expect(answersAt(new Set(), "localhost:11190")).toBe(true);
+    expect(answersAt(new Set(), "packs.example")).toBe(false);
   });
 
   it("leaves a deployment's address routes readable from a page of any origin", async () => {

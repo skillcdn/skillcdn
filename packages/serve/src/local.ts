@@ -81,6 +81,19 @@ function hostNameOf(authority: string): string | undefined {
 const isAddress = (name: string): boolean =>
   name.startsWith("[") || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(name);
 
+/**
+ * Whether a server that answers at `names` answers a request addressed to `authority`, a host or
+ * `host:port` as a URL or a `Host` header writes it: at `localhost`, at an IP address, which
+ * resolves to nothing else, and at each of the names, written as `localNames` writes them
+ * (ADR-0151). An authority that is anything more, such as credentials or a path, is answered
+ * nowhere. For an app that keeps a page whose host name was made to resolve to the server from
+ * being answered as a page of the server's own.
+ */
+export function answersAt(names: ReadonlySet<string>, authority: string): boolean {
+  const name = hostNameOf(authority);
+  return name !== undefined && (name === "localhost" || isAddress(name) || names.has(name));
+}
+
 /** A host as an authority writes it: an IPv6 address given bare is put in its brackets. */
 const bracketed = (host: string): string =>
   host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
@@ -235,14 +248,10 @@ export function createLocalApp<M extends ServedMount>(options: LocalAppOptions<M
   // request for one is too. The origin a request may carry is the one it was addressed to,
   // scheme, name and port: a page of the server's own, under whichever of its names.
   const names = new Set(localNames(options));
-  const addressedHere = (authority: string): boolean => {
-    const name = hostNameOf(authority);
-    return name !== undefined && (name === "localhost" || isAddress(name) || names.has(name));
-  };
   app.use(async (c, next) => {
     const url = new URL(c.req.url);
     const host = c.req.header("host");
-    if (!addressedHere(url.host) || (host !== undefined && !addressedHere(host))) {
+    if (!answersAt(names, url.host) || (host !== undefined && !answersAt(names, host))) {
       return c.text("This server answers only at its own address.\n", 403);
     }
     const origin = c.req.header("origin");
