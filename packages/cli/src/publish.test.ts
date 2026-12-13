@@ -459,6 +459,31 @@ describe("skillcdn publish", () => {
     expect(out + err).not.toContain(PUBLISH_TOKEN);
   });
 
+  it("says a publish of what is in place without a wait for an index that is there", async () => {
+    const at = await deployment();
+    const root = await directory(PACK);
+    at.refuse = json({
+      ...publishedBody(4, 300, []),
+      outcome: "unchanged",
+      unchanged: true,
+      previousCommit: COMMIT_TWO,
+      notes: [],
+      notesTotal: 0,
+    });
+    const { code, out, err } = await run(["publish", root, "local/harbour/handbook"], at, {
+      environment: AUTHOR,
+    });
+    expect(err).toBe("");
+    expect(code).toBe(0);
+    expect(out).toBe(
+      [
+        `Unchanged: every file of local/harbour/handbook at ${ORIGIN} is as it is in place, commit ${COMMIT_TWO} (4 files, 300 bytes).`,
+        "Read it: skillcdn skills local/harbour/handbook",
+        "",
+      ].join("\n"),
+    );
+  });
+
   it("stops on what the deployment would refuse, before anything is sent", async () => {
     const at = await deployment();
     const broken = await directory({

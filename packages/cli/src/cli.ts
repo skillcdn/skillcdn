@@ -2200,8 +2200,11 @@ async function publishCommand(args: readonly string[], io: CliIo): Promise<numbe
     return 0;
   }
   if (parsed.values.wait !== true) {
+    // A publish of what is in place made no new commit to wait for.
     say(
-      `It is served once indexed, usually within seconds (--wait waits for it). Read it: ${reads}`,
+      published.outcome === "unchanged"
+        ? `Read it: ${reads}`
+        : `It is served once indexed, usually within seconds (--wait waits for it). Read it: ${reads}`,
     );
     return 0;
   }
