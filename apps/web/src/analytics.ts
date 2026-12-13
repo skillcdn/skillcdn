@@ -196,7 +196,7 @@ export function pageOfRoute(route: Route): AnalyticsPage | undefined {
     case "start":
       return { path: PATHS.start, title: "start" };
     case "explore":
-      return { path: PATHS.explore, title: "explore" };
+      return { path: route.front ? PATHS.landing : PATHS.explore, title: "explore" };
     // Without the term, which is what somebody typed: a search is counted, never read.
     case "search":
       return { path: PATHS.search, title: "search", params: { results: route.term !== undefined } };

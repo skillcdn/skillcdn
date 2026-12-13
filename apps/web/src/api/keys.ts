@@ -25,6 +25,10 @@ export const resourceKeys = {
   legal: (kind: LegalDocumentKind): string => `legal ${kind}`,
   /** The page of an account. */
   owner: (owner: OwnerPath): string => `owner ${formatOwnerPath(owner)}`,
+  /** What the operator features: one list for the whole site. */
+  featured: (): string => "featured",
+  /** The first page of the deployment's own packs: every owner's, or one owner's (ADR-0168). */
+  packs: (owner?: string): string => (owner === undefined ? "packs" : `packs ${owner}`),
   /** What is the signed-in person's: asked again whenever someone else signs in. */
   myRepositories: (login: string): string => `me ${login} repositories`,
   myGrants: (login: string): string => `me ${login} grants`,

@@ -23,10 +23,11 @@ import {
   VerifiedMark,
 } from "../components/ui.js";
 import ui from "../components/ui.module.css";
+import { hasLanding, useFeatures } from "../features.js";
 import { useI18n } from "../i18n/index.js";
 import { repositoryDescription, repositoryName, translationFor } from "../i18n/repository-text.js";
 import { Link } from "../navigation.js";
-import { accountHref, type MountView, PATHS } from "../router.js";
+import { accountHref, browseHref, type MountView } from "../router.js";
 import { applyHead, buildHead } from "../seo/head.js";
 import { hostTreeUrl } from "./host-links.js";
 import { LicenseValue } from "./license.js";
@@ -391,6 +392,8 @@ export interface MountPageProps {
 export function MountPage(props: MountPageProps) {
   const { t, language } = useI18n();
   const { address, view, origin } = props;
+  const features = useFeatures();
+  const landing = hasLanding(features);
   // Asked again while the commit is being indexed, and while its documents are being embedded,
   // so that the page shows the search catching up.
   const mount = useResource(
@@ -470,14 +473,17 @@ export function MountPage(props: MountPageProps) {
             address stays in a field to fix, and the featured skills are a way out. */}
         {mount.state === "error" && mount.error.status === 404 && (
           <div className={styles.lost}>
-            <p className={styles.note}>{t.mount.lost.lead}</p>
-            <AddressForm
-              origin={origin}
-              initialValue={formatAddress(address).replace(/^\/gh\//, "")}
-            />
+            <p className={styles.note}>{landing ? t.mount.lost.lead : t.mount.lost.plainLead}</p>
+            {/* The field opens a repository of a git host: without one (ADR-0168) there is none. */}
+            {features.gitHost && (
+              <AddressForm
+                origin={origin}
+                initialValue={formatAddress(address).replace(/^\/gh\//, "")}
+              />
+            )}
             <p className={styles.note}>
-              <Link href={PATHS.explore}>
-                {t.mount.lost.explore}
+              <Link href={browseHref(landing)}>
+                {landing ? t.mount.lost.explore : t.mount.lost.packs}
                 <span aria-hidden="true"> →</span>
               </Link>
             </p>

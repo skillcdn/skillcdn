@@ -1,0 +1,64 @@
+/* The packs of the deployment's own directory: a section of the browse page, and the page of
+   one owner. Quieter than the featured list above it: no light of its own. */
+.section {
+  margin-top: var(--space-8);
+}
+
+.heading {
+  margin-bottom: var(--space-5);
+  font-size: var(--text-2xl);
+  letter-spacing: var(--tracking-display);
+}
+
+/* One owner's packs under the owner's name, which leads to the owner's page. */
+.group + .group {
+  margin-top: var(--space-6);
+}
+
+.owner {
+  margin-bottom: var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.owner a {
+  color: inherit;
+}
+
+.more {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--space-5);
+}
+
+/* The page of an owner: the name, centred as the head of an account's page is, then the cards. */
+.page {
+  padding-block: var(--space-8) var(--space-9);
+}
+
+.header {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  text-align: center;
+}
+
+.kicker {
+  color: var(--color-accent);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.title {
+  font-size: var(--text-2xl);
+  overflow-wrap: anywhere;
+}
+
+.all {
+  margin-top: var(--space-6);
+  font-size: var(--text-sm);
+}

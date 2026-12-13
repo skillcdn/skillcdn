@@ -283,6 +283,11 @@
   margin-inline: auto;
 }
 
+/* Without the address, which needs a git host (ADR-0168), the legend is the one box there. */
+.layoutBare .asideAlone {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .box {
   padding: var(--space-5);
 }

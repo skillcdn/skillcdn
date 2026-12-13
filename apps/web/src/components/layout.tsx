@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useState } from "react";
 import type { AnalyticsState } from "../analytics.js";
-import { useFeatures } from "../features.js";
+import { hasLanding, useFeatures } from "../features.js";
 import { useI18n } from "../i18n/index.js";
 import { useLegalLinks } from "../legal-links.js";
 import { Link } from "../navigation.js";
@@ -22,6 +22,9 @@ export function Layout(props: {
 }) {
   const { t, language } = useI18n();
   const features = useFeatures();
+  // A deployment without a landing (ADR-0168) has no start page and no browse page beside its
+  // front page, which is the browse page; and nothing in its frame speaks for the service.
+  const landing = hasLanding(features);
   // The pages of the installation's own that ask for a place in the menu (ADR-0099).
   const sitePages = useSitePages().filter((page) => page.menu === true);
   // The deployment's own pages are written into the head by the server, so they are known only
@@ -58,9 +61,9 @@ export function Layout(props: {
           <Link className={styles.brand} href={PATHS.landing} aria-label={t.nav.home}>
             <BrandLogo className={styles.logo} />
           </Link>
-          <nav className={styles.nav} aria-label={t.nav.main}>
-            <Link href={PATHS.start}>{t.nav.start}</Link>
-            <Link href={PATHS.explore}>{t.nav.explore}</Link>
+          <nav className={cx(styles.nav, !landing && styles.navPlain)} aria-label={t.nav.main}>
+            {landing && <Link href={PATHS.start}>{t.nav.start}</Link>}
+            {landing && <Link href={PATHS.explore}>{t.nav.explore}</Link>}
             {features.search && <Link href={PATHS.search}>{t.nav.search}</Link>}
             <Link href={PATHS.docs}>{t.nav.docs}</Link>
             {sitePages.map((page) => (
@@ -68,7 +71,7 @@ export function Layout(props: {
                 {sitePageLabel(page, language)}
               </Link>
             ))}
-            <a href={LINKS.repository}>{t.nav.github}</a>
+            {landing && <a href={LINKS.repository}>{t.nav.github}</a>}
           </nav>
           <div className={styles.controls}>
             <LanguageSwitcher />
@@ -105,7 +108,7 @@ export function Layout(props: {
               </ul>
             )}
           </div>
-          <p className={styles.footerNote}>{t.footer.tagline}</p>
+          {landing && <p className={styles.footerNote}>{t.footer.tagline}</p>}
         </div>
       </footer>
       <ConsentBanner analytics={analytics} choices={choices} onClose={() => setChoices(false)} />

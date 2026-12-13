@@ -23,6 +23,7 @@ export function RepositoryCard(props: { readonly item: RestRepositoryCard }) {
       : repositoryDescription(item.manifest, language);
   const address = item.address.replace(/^\/gh\//, "");
   const more = (item.skillCount ?? 0) - item.skills.length;
+  const documents = item.documentCount ?? 0;
   return (
     <li className={styles.card}>
       {item.image !== null && <Picture className={styles.cardArt} src={item.image} />}
@@ -50,10 +51,18 @@ export function RepositoryCard(props: { readonly item: RestRepositoryCard }) {
           <p className={styles.cardText}>{description}</p>
         )}
         <p className={styles.cardMeta}>
-          {/* The point is for something to look at; a count of nothing is not that. */}
-          {item.status === "ready" && item.skillCount !== null && (
-            <Badge tone={item.skillCount > 0 ? "point" : "neutral"}>
-              {t.explore.featuredSkills(item.skillCount)}
+          {/* The point is for something to look at; a count of nothing is not that, and beside
+              a count of documents it is not said at all. */}
+          {item.status === "ready" &&
+            item.skillCount !== null &&
+            (item.skillCount > 0 || documents === 0) && (
+              <Badge tone={item.skillCount > 0 ? "point" : "neutral"}>
+                {t.explore.featuredSkills(item.skillCount)}
+              </Badge>
+            )}
+          {item.status === "ready" && documents > 0 && (
+            <Badge tone={item.skillCount === 0 ? "point" : "neutral"}>
+              {t.explore.featuredDocuments(documents)}
             </Badge>
           )}
           {/* What the repository is: a pack of skills, a pack of documents, or read without a

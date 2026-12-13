@@ -61,6 +61,9 @@ export const api = {
   file: (address: Address, path: string, offset: number, signal: AbortSignal) =>
     client.file(address, { path, offset: offset === 0 ? undefined : offset }, signal),
   featured: (signal: AbortSignal) => client.featured(signal),
+  /** A page of the deployment's own packs that this browser may read (ADR-0168). */
+  packs: (query: { readonly owner?: string; readonly cursor?: string }, signal: AbortSignal) =>
+    client.packs(query, signal),
   /** The search across every pack (ADR-0070), for the page of a term. */
   search: (query: string, limit: number, signal: AbortSignal) =>
     client.search(query, limit, signal),

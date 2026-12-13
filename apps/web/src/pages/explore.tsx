@@ -1,26 +1,54 @@
-import { formatAddress, parseAddress } from "@skillcdn/core";
+import { formatAddress, parseAddress, type RestFeatured } from "@skillcdn/core";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client.js";
-import { useResource } from "../api/use-resource.js";
+import { resourceKeys } from "../api/keys.js";
+import { type Resource, useResource } from "../api/use-resource.js";
 import { AuthorsInvite } from "../components/authors-invite.js";
 import { RepositoryGrid } from "../components/repository-card.js";
 import { SearchForm } from "../components/search-form.js";
 import { Button, Container, Skeleton } from "../components/ui.js";
-import { useFeatures } from "../features.js";
+import { hasLanding, useFeatures } from "../features.js";
 import { useI18n } from "../i18n/index.js";
 import styles from "./explore.module.css";
+import { OwnPacks, useOwnPacks } from "./own-packs.js";
 
 /** Cards per page. The list is the operator's and arrives whole; the page keeps it readable. */
 const PAGE_SIZE = 12;
 
+type FeaturedItems = RestFeatured["items"];
+
+/** The featured repositories the page shows: each address once, without what is retired. */
+function shownFeatured(items: FeaturedItems): FeaturedItems {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    const parsed = parseAddress(item.address);
+    if (!parsed.ok) return false;
+    const address = parsed.value;
+    // Retired public examples are now hidden, test-only fixtures, including at named refs.
+    if (
+      address.owner === "skillcdn" &&
+      address.repo === "skillcdn" &&
+      /^skills\/(?:single-skill|multi-skill|hostile|with-manifest)(?:\/|$)/.test(address.path)
+    )
+      return false;
+    const canonical = formatAddress(address);
+    if (seen.has(canonical)) return false;
+    seen.add(canonical);
+    return true;
+  });
+}
+
 /**
  * The operator's featured list (ADR-0026, ADR-0028): what the explorer leads with. It is its own
- * list, apart from the showcase of the front page; a fresh deployment features the reference
- * repository until the operator features something.
+ * list, apart from the showcase of the front page; a fresh deployment with a git host features
+ * the reference repository until the operator features something.
  */
-function Featured() {
+function Featured(props: {
+  readonly featured: Resource<RestFeatured>;
+  readonly items: FeaturedItems;
+}) {
   const { t } = useI18n();
-  const featured = useResource("featured", (signal) => api.featured(signal));
+  const { featured, items } = props;
   const [page, setPage] = useState(1);
   const top = useRef<HTMLElement>(null);
   // A new page starts where the list starts, not wherever the buttons were.
@@ -47,23 +75,6 @@ function Featured() {
       </section>
     );
   }
-  const seen = new Set<string>();
-  const items = featured.value.items.filter((item) => {
-    const parsed = parseAddress(item.address);
-    if (!parsed.ok) return false;
-    const address = parsed.value;
-    // Retired public examples are now hidden, test-only fixtures, including at named refs.
-    if (
-      address.owner === "skillcdn" &&
-      address.repo === "skillcdn" &&
-      /^skills\/(?:single-skill|multi-skill|hostile|with-manifest)(?:\/|$)/.test(address.path)
-    )
-      return false;
-    const canonical = formatAddress(address);
-    if (seen.has(canonical)) return false;
-    seen.add(canonical);
-    return true;
-  });
   if (items.length === 0) {
     return null;
   }
@@ -89,21 +100,48 @@ function Featured() {
   );
 }
 
+/**
+ * The browse page: the search box, what the operator features, the packs of the deployment's
+ * own directory, and the box that opens a repository by its address. Beside a landing it speaks
+ * as the landing does; where the deployment has no landing it is the front page (ADR-0168), and
+ * says plainly what is here: no terms to try, and nothing that needs a git host where there is
+ * none.
+ */
 export function ExplorePage(props: { readonly origin: string }) {
   const { t } = useI18n();
   const features = useFeatures();
+  const landing = hasLanding(features);
+  const featured = useResource(resourceKeys.featured(), (signal) => api.featured(signal));
+  const items = featured.state === "ready" ? shownFeatured(featured.value.items) : [];
+  const own = useOwnPacks(undefined);
   return (
     <Container className={styles.page}>
       <div className={styles.head}>
-        <p className={styles.kicker}>{t.explore.kicker}</p>
-        <h1 className={styles.title}>{t.explore.title}</h1>
-        <p className={styles.lead}>{t.explore.lead}</p>
-        {features.search && (
-          <SearchForm className={styles.search} from="explore" chips={t.landing.search.chips} />
-        )}
+        {landing && <p className={styles.kicker}>{t.explore.kicker}</p>}
+        <h1 className={styles.title}>{landing ? t.explore.title : t.browse.title}</h1>
+        <p className={styles.lead}>{landing ? t.explore.lead : t.browse.lead}</p>
+        {features.search &&
+          (landing ? (
+            <SearchForm className={styles.search} from="explore" chips={t.landing.search.chips} />
+          ) : (
+            <SearchForm
+              className={styles.search}
+              from="explore"
+              placeholder={t.search.plain.placeholder}
+            />
+          ))}
       </div>
-      <Featured />
-      <AuthorsInvite origin={props.origin} className={styles.invite} footnote />
+      <Featured featured={featured} items={items} />
+      <OwnPacks
+        packs={own}
+        // What is featured is shown once, above; the heading says so where it is.
+        featured={items.map((item) => item.address)}
+        // Until the featured list has answered, nobody knows whether the directory is all there is.
+        settled={featured.state !== "loading"}
+      />
+      {features.gitHost && (
+        <AuthorsInvite origin={props.origin} className={styles.invite} footnote />
+      )}
     </Container>
   );
 }

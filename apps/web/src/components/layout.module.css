@@ -285,6 +285,12 @@
     display: none;
   }
 
+  /* Without a landing the bar has the search and the documentation to lead to, and room for
+     both: neither is reached from anywhere else on a narrow screen. */
+  .navPlain a:nth-child(2) {
+    display: inline;
+  }
+
   .footerInner {
     padding-inline: var(--space-4);
   }

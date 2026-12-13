@@ -19,11 +19,17 @@ import { SessionProvider, useSession } from "./auth/session.js";
 import { Layout } from "./components/layout.js";
 import { SignInDialogProvider } from "./components/sign-in-dialog.js";
 import { Container, Skeleton } from "./components/ui.js";
-import { DEFAULT_FEATURES, FeaturesContext, type SiteFeatures } from "./features.js";
+import {
+  DEFAULT_FEATURES,
+  FeaturesContext,
+  hasLanding,
+  type SiteFeatures,
+  useFeatures,
+} from "./features.js";
 import { I18nContext, LanguagePreferenceContext, messagesFor } from "./i18n/index.js";
 import { LANGUAGE_PENDING_ATTRIBUTE, type Language, resolveLanguage } from "./i18n/languages.js";
 import { LegalLinksProvider } from "./legal-links.js";
-import { type AppLocation, LocationProvider, useLocation } from "./navigation.js";
+import { type AppLocation, LocationProvider, navigate, useLocation } from "./navigation.js";
 import type { AccountPageProps } from "./pages/account.js";
 import type { ConnectPageProps } from "./pages/connect.js";
 import type { ConsentPageProps } from "./pages/consent.js";
@@ -32,12 +38,13 @@ import { ExplorePage } from "./pages/explore.js";
 import { LandingPage } from "./pages/landing.js";
 import type { LegalPageProps } from "./pages/legal.js";
 import type { MountPageProps } from "./pages/mount.js";
+import { LocalOwnerPage } from "./pages/own-packs.js";
 import type { OwnerPageProps } from "./pages/owner.js";
 import type { SearchPageProps } from "./pages/search.js";
 import { BadAddressPage, NotFoundPage } from "./pages/simple.js";
 import { SitePageView } from "./pages/site-page.js";
 import { StartPage } from "./pages/start.js";
-import { matchRoute, type Route } from "./router.js";
+import { matchRoute, PATHS, type Route } from "./router.js";
 import { applyHead, buildHead } from "./seo/head.js";
 import { SITE, SiteContext, useSitePages } from "./site-config.js";
 import type { SiteConfig, SitePage } from "./site-pages.js";
@@ -140,6 +147,8 @@ function pageOf(
       return <pages.mount origin={origin} address={route.address} view={route.view} />;
     case "owner":
       return <pages.owner origin={origin} owner={route.owner} />;
+    case "local-owner":
+      return <LocalOwnerPage origin={origin} owner={route.owner} />;
     case "account":
       return <pages.account origin={origin} section={route.section} />;
     case "consent":
@@ -172,6 +181,7 @@ const OWN_HEAD: ReadonlySet<Route["name"]> = new Set([
   "search",
   "legal",
   "owner",
+  "local-owner",
   "account",
   "consent",
   "connect",
@@ -187,7 +197,21 @@ function Routed(props: {
   const language = resolveLanguage(location.search, props.preferredLanguage);
   const i18n = useMemo(() => ({ language, t: messagesFor(language) }), [language]);
   const sitePages = useSitePages();
-  const route = matchRoute(location.pathname, location.search, import.meta.env.DEV, sitePages);
+  const route = matchRoute(
+    location.pathname,
+    location.search,
+    import.meta.env.DEV,
+    sitePages,
+    hasLanding(useFeatures()),
+  );
+  // Without a landing the pages that stand beside one are the front page (ADR-0168): the
+  // address says so too, as the server's redirect does for a document.
+  const misplaced = route.name === "explore" && route.front && location.pathname !== PATHS.landing;
+  useEffect(() => {
+    if (misplaced) {
+      navigate(`${PATHS.landing}${window.location.search}`, { replace: true });
+    }
+  }, [misplaced]);
   const sitePage =
     route.name === "site" ? sitePages.find((page) => page.key === route.key) : undefined;
 

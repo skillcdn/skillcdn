@@ -3,6 +3,7 @@ import type {
   RestLegalDocument,
   RestMount,
   RestOwner,
+  RestPacks,
   RestSearch,
   RestShowcase,
   RestSkill,
@@ -15,7 +16,7 @@ import { type InitialData, type InitialResource, renderInitialData } from "./api
 import { resourceKeys } from "./api/keys.js";
 import { App } from "./app.js";
 import { DOCS_PAGES, docsPage, docsSectionLabel } from "./docs/catalog.js";
-import { type FeaturesInput, featuresOf } from "./features.js";
+import { type FeaturesInput, featuresOf, hasLanding } from "./features.js";
 import { messagesFor } from "./i18n/index.js";
 import {
   DEFAULT_LANGUAGE,
@@ -189,6 +190,11 @@ export function renderDocument(template: string, page: RenderedPage): string {
     );
 }
 
+/** The route of a path on a deployment with these features: with a landing, or without one. */
+function routeFor(pathname: string, search: string, features: FeaturesInput | undefined) {
+  return matchRoute(pathname, search, false, SITE_PAGES, hasLanding(featuresOf(features)));
+}
+
 /** What the server knows when it renders the view of an address. */
 export interface AddressPageInput {
   /**
@@ -205,8 +211,10 @@ export interface AddressPageInput {
   /** What the deployment has (ADR-0075); left out, everything. */
   readonly features?: FeaturesInput | undefined;
   /**
-   * The answers the page would ask the REST API for: what the address serves and one skill, or
-   * for the page of an account, its first page.
+   * The answers the page would ask the REST API for: what the address serves and one skill;
+   * for the page of an account, its first page; for the browse page, the featured list and the
+   * first page of the deployment's own packs, and for the page of an owner of such packs, the
+   * first page of the owner's (ADR-0168).
    */
   readonly data: {
     readonly mount?: InitialResource | undefined;
@@ -214,6 +222,8 @@ export interface AddressPageInput {
     readonly browse?: InitialResource | undefined;
     readonly find?: InitialResource | undefined;
     readonly owner?: InitialResource | undefined;
+    readonly featured?: InitialResource | undefined;
+    readonly packs?: InitialResource | undefined;
   };
 }
 
@@ -232,9 +242,31 @@ export interface AddressPageOutput {
  */
 export function renderAddressPage(template: string, input: AddressPageInput): AddressPageOutput {
   const language = isLanguage(input.language) ? input.language : DEFAULT_LANGUAGE;
-  const route = matchRoute(input.pathname, input.search);
+  const features = featuresOf(input.features);
+  const route = routeFor(input.pathname, input.search, input.features);
   const initialData: Record<string, InitialResource> = {};
-  const pageData: { mount?: RestMount; skill?: RestSkill; owner?: RestOwner["owner"] } = {};
+  const pageData: {
+    mount?: RestMount;
+    skill?: RestSkill;
+    owner?: RestOwner["owner"];
+    localOwner?: boolean;
+  } = {};
+  if (route.name === "explore") {
+    if (input.data.featured !== undefined) {
+      initialData[resourceKeys.featured()] = input.data.featured;
+    }
+    if (input.data.packs !== undefined) {
+      initialData[resourceKeys.packs()] = input.data.packs;
+    }
+  }
+  if (route.name === "local-owner" && input.data.packs !== undefined) {
+    initialData[resourceKeys.packs(route.owner)] = input.data.packs;
+    // A page to find where it lists something everyone reads; what a token reads is its holder's.
+    pageData.localOwner =
+      features.packs === "public" &&
+      input.data.packs.ready !== undefined &&
+      (input.data.packs.ready as RestPacks).items.length > 0;
+  }
   if (route.name === "owner" && input.data.owner !== undefined) {
     initialData[resourceKeys.owner(route.owner)] = input.data.owner;
     if (input.data.owner.ready !== undefined) {
@@ -275,7 +307,7 @@ export function renderAddressPage(template: string, input: AddressPageInput): Ad
         initialData={initialData}
         pages={SERVER_PAGES}
         preferredLanguage={language}
-        features={featuresOf(input.features)}
+        features={features}
       />
     </StrictMode>,
   );
@@ -308,6 +340,11 @@ export interface LandingPageInput {
  * prerendered page, which shows the build's own, is the same page.
  */
 export function renderLandingPage(template: string, input: LandingPageInput): AddressPageOutput {
+  // A deployment without a landing has the browse page here (ADR-0168), rendered as it is
+  // anywhere else: the lists it shows are the browser's to ask for.
+  if (!hasLanding(featuresOf(input.features))) {
+    return renderAddressPage(template, { ...input, data: {} });
+  }
   const language = isLanguage(input.language) ? input.language : DEFAULT_LANGUAGE;
   const initialData: Record<string, InitialResource> = {};
   const pageData: { showcase?: RestShowcase } = {};
@@ -361,7 +398,7 @@ export interface SearchPageInput {
  */
 export function renderSearchPage(template: string, input: SearchPageInput): AddressPageOutput {
   const language = isLanguage(input.language) ? input.language : DEFAULT_LANGUAGE;
-  const route = matchRoute(input.pathname, input.search);
+  const route = routeFor(input.pathname, input.search, input.features);
   const initialData: Record<string, InitialResource> = {};
   const pageData: { search?: RestSearch } = {};
   if (route.name === "search" && route.term !== undefined && input.data.results !== undefined) {
@@ -408,7 +445,7 @@ export interface SitePageInput {
  */
 export function renderSitePage(template: string, input: SitePageInput): AddressPageOutput {
   const language = isLanguage(input.language) ? input.language : DEFAULT_LANGUAGE;
-  const route = matchRoute(input.pathname, input.search);
+  const route = routeFor(input.pathname, input.search, input.features);
   const head = buildHead(route, language, input.origin);
   const body = renderToString(
     <StrictMode>
@@ -450,7 +487,7 @@ export interface LegalPageInput {
  */
 export function renderLegalPage(template: string, input: LegalPageInput): AddressPageOutput {
   const language = isLanguage(input.language) ? input.language : DEFAULT_LANGUAGE;
-  const route = matchRoute(input.pathname, input.search);
+  const route = routeFor(input.pathname, input.search, input.features);
   const initialData: Record<string, InitialResource> = {};
   const pageData: { legal?: RestLegalDocument } = {};
   if (route.name === "legal" && input.data.legal !== undefined) {
@@ -519,6 +556,25 @@ export function docsSocialCard(
 }
 
 /**
+ * The words of the social preview of the site itself where it has no landing (ADR-0168): what
+ * the front page says, on a card the server draws as it draws the card of an address, in place
+ * of the build's picture, which is the landing's.
+ */
+export function siteSocialCard(language: string, origin: string): SocialCard {
+  const t = messagesFor(isLanguage(language) ? language : DEFAULT_LANGUAGE);
+  return {
+    kicker: t.meta.siteName,
+    title: t.browse.title,
+    subtitle: origin.replace(/^https?:\/\//, ""),
+    description: t.browse.lead,
+    badges: [],
+    verified: false,
+    avatar: "",
+    siteName: t.meta.siteName,
+  };
+}
+
+/**
  * Every page of the documentation in one plain-text file, after the llms-full.txt convention:
  * what the site is, the list of pages, then the Markdown of each with where it is served.
  */
@@ -550,11 +606,49 @@ export function renderLlmsFullTxt(): string {
 /**
  * A plain-text description of the site for language models, after the llms.txt convention: what
  * it is in one sentence, what there is to make (the operator's showcase, else the build's own),
- * how it goes, where the pages are, and the documentation as Markdown.
+ * how it goes, where the pages are, and the documentation as Markdown. A deployment without a
+ * landing (ADR-0168) says what it is and where its packs are found, and no more.
  */
-export function renderLlmsTxt(language: Language, showcase?: RestShowcase): string {
+export function renderLlmsTxt(
+  language: Language,
+  showcase?: RestShowcase,
+  features?: FeaturesInput,
+): string {
   const t = messagesFor(language);
   const origin = ORIGIN_PLACEHOLDER;
+  const has = featuresOf(features);
+  if (!hasLanding(has)) {
+    return [
+      `# ${t.meta.siteName}`,
+      "",
+      `> ${t.browse.metaDescription}`,
+      "",
+      t.meta.landing.about,
+      "",
+      `## ${t.browse.title}`,
+      "",
+      `- [${t.browse.title}](${origin}${withLanguage(PATHS.landing, language)}): ${t.browse.lead}`,
+      ...(has.search
+        ? [
+            `- [${t.nav.search}](${origin}${withLanguage(searchHref(), language)}): ${t.search.plain.lead}`,
+          ]
+        : []),
+      ...(has.gitHost ? [`- \`${origin}/gh/owner/repo\`: ${t.address.hint}`] : []),
+      `- ${t.connect.copyTitle}: ${t.connect.copyHint}`,
+      "",
+      `## ${t.docs.title}`,
+      "",
+      `- [${t.docs.title}](${origin}${withLanguage(PATHS.docs, language)}): ${t.docs.lead}`,
+      ...DOCS_PAGES.map(
+        (page) => `- [${page.title}](${origin}${docsHref(page.slug)}.md): ${page.description}`,
+      ),
+      "",
+      "## Optional",
+      "",
+      `- [${t.docs.allInOne}](${origin}/llms-full.txt)`,
+      "",
+    ].join("\n");
+  }
   const lines = [
     `# ${t.meta.siteName}`,
     "",

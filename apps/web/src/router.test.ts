@@ -4,7 +4,9 @@ import {
   ACCOUNT_SECTIONS,
   accountHref,
   addressFromInput,
+  browseHref,
   docsHref,
+  localOwnerHref,
   matchRoute,
   mountHref,
   ownerFromInput,
@@ -22,8 +24,18 @@ describe("matchRoute", () => {
     expect(matchRoute("/start/board", "")).toEqual({ name: "not-found" });
     expect(startHref()).toBe("/start");
     expect(startHref("board")).toBe("/start#board");
-    expect(matchRoute("/explore", "")).toEqual({ name: "explore" });
+    expect(matchRoute("/explore", "")).toEqual({ name: "explore", front: false });
     expect(matchRoute("/explore/", "")).toEqual({ name: "not-found" });
+    // Without a landing the browse page is the front page, and the pages beside a landing are
+    // that page too (ADR-0168); every other page is where it was.
+    const frontless = (path: string) => matchRoute(path, "", false, [], false);
+    for (const path of ["/", "/start", "/explore"]) {
+      expect(frontless(path), path).toEqual({ name: "explore", front: true });
+    }
+    expect(frontless("/search")).toEqual({ name: "search", term: undefined });
+    expect(frontless("/start/board")).toEqual({ name: "not-found" });
+    expect(browseHref(true)).toBe("/explore");
+    expect(browseHref(false)).toBe("/");
     // The search across the packs (ADR-0075): the box alone, or the page of a term as written.
     expect(matchRoute("/search", "")).toEqual({ name: "search", term: undefined });
     expect(matchRoute("/search", "?q=x")).toEqual({ name: "search", term: undefined });
@@ -107,16 +119,16 @@ describe("matchRoute", () => {
   });
 
   it("reads an address of a pack served from a directory of the deployment the same way", () => {
-    // ADR-0071: `local` is a host of its own, with names as written and no page of an owner.
+    // ADR-0071: `local` is a host of its own, with names as written.
     expect(matchRoute("/local/Acme/Handbook", "?file=docs/a.md")).toEqual({
       name: "mount",
       address: { host: "local", owner: "Acme", repo: "Handbook", path: "" },
       view: { kind: "file", path: "docs/a.md" },
     });
-    expect(matchRoute("/local/acme", "")).toMatchObject({
-      name: "bad-address",
-      error: { code: "missing_repo" },
-    });
+    // One segment short of a pack is the page of its owner, as written (ADR-0168).
+    expect(matchRoute("/local/Acme", "")).toEqual({ name: "local-owner", owner: "Acme" });
+    expect(localOwnerHref("Acme")).toBe("/local/Acme");
+    expect(matchRoute("/local/acme/", "")).toMatchObject({ name: "bad-address" });
     expect(matchRoute("/local/", "")).toMatchObject({ name: "bad-address" });
     expect(matchRoute("/locale/acme/handbook", "")).toEqual({ name: "not-found" });
   });
@@ -156,7 +168,7 @@ describe("matchRoute", () => {
     // Where the browser leaves for the git host is the server's, not a page.
     expect(matchRoute("/auth/gh/login", "")).toEqual({ name: "not-found" });
     // What asks a page to open the dialog changes nothing about which page it is.
-    expect(matchRoute("/explore", "?sign_in=open")).toEqual({ name: "explore" });
+    expect(matchRoute("/explore", "?sign_in=open")).toEqual({ name: "explore", front: false });
     expect(matchRoute("/account/tokens", "?sign_in=denied")).toEqual({
       name: "account",
       section: "tokens",

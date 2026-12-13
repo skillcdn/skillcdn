@@ -24,6 +24,7 @@ import {
   Skeleton,
   VerifiedMark,
 } from "../components/ui.js";
+import { hasLanding, useFeatures } from "../features.js";
 import { useI18n } from "../i18n/index.js";
 import { skillDescription, skillTitle } from "../i18n/repository-text.js";
 import { Link } from "../navigation.js";
@@ -264,6 +265,11 @@ function Results(props: { readonly term: string; readonly origin: string }) {
 export function SearchPage(props: SearchPageProps) {
   const { t, language } = useI18n();
   const { term } = props;
+  const features = useFeatures();
+  // Beside a landing the box speaks as the landing does, with terms to try; without one
+  // (ADR-0168) it says what it searches. The box that opens a repository needs a git host.
+  const landing = hasLanding(features);
+  const bare = landing ? t.search.bare : t.search.plain;
   // The head says what the page found, once it has: the same head the server writes.
   const found = useResource(
     term === undefined ? "search none" : resourceKeys.search(term),
@@ -281,15 +287,16 @@ export function SearchPage(props: SearchPageProps) {
         <Container>
           {term === undefined && (
             <div className={styles.bare}>
-              <h1>{t.search.bare.title}</h1>
-              <p>{t.search.bare.lead}</p>
+              <h1>{bare.title}</h1>
+              <p>{bare.lead}</p>
             </div>
           )}
           <SearchForm
             className={styles.form}
             initialValue={term}
             from="results"
-            chips={term === undefined ? t.landing.search.chips : undefined}
+            placeholder={landing ? undefined : t.search.plain.placeholder}
+            chips={term === undefined && landing ? t.landing.search.chips : undefined}
           />
           {term !== undefined && <h1 className={styles.heading}>{t.search.heading(term)}</h1>}
         </Container>
@@ -300,12 +307,14 @@ export function SearchPage(props: SearchPageProps) {
             <Results term={term} origin={props.origin} />
           </div>
         )}
-        <aside className={styles.aside}>
-          <div className={cx(glass.pane, styles.box)}>
-            <h2>{t.search.aside.address.title}</h2>
-            <p>{t.search.aside.address.body}</p>
-            <AddressForm origin={props.origin} />
-          </div>
+        <aside className={cx(styles.aside, !features.gitHost && styles.asideAlone)}>
+          {features.gitHost && (
+            <div className={cx(glass.pane, styles.box)}>
+              <h2>{t.search.aside.address.title}</h2>
+              <p>{t.search.aside.address.body}</p>
+              <AddressForm origin={props.origin} />
+            </div>
+          )}
           <div className={cx(glass.pane, styles.box)}>
             <h2>{t.packKinds.legend.title}</h2>
             <dl className={styles.legend}>

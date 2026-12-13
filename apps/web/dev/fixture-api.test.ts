@@ -20,6 +20,7 @@ import {
   restMyRepositoriesSchema,
   restNewRepoTokenSchema,
   restOwnerSchema,
+  restPacksSchema,
   restRepoTokensSchema,
   restSearchSchema,
   restSessionsEndedSchema,
@@ -80,6 +81,7 @@ describe("the fixture API", () => {
       }
     }
     expect(restFeaturedSchema.safeParse(ask("/api/v1/featured").body).success).toBe(true);
+    expect(restPacksSchema.safeParse(ask("/api/v1/packs").body).success).toBe(true);
     expect(restShowcaseSchema.safeParse(ask("/api/v1/showcase").body).success).toBe(true);
     // The search across the packs: what the fixture repositories hold, each in its pack.
     const search = restSearchSchema.parse(ask("/api/v1/search?query=review&limit=20", 10_000).body);

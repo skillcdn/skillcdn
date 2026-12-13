@@ -132,6 +132,39 @@ export const ko: Messages = {
     next: "다음",
   },
 
+  browse: {
+    title: "팩",
+    lead: "이 서버에 있는 팩을 찾아보세요. 사용 중인 AI 앱에 연결하는 방법은 각 팩 페이지에 있습니다.",
+    metaTitle: "팩 | SkillCDN",
+    metaDescription:
+      "이 서버가 제공하는 팩입니다. 팩을 연결하면 AI 앱이 그 안의 스킬과 문서를 읽습니다. 연결하는 방법은 팩 페이지에 있습니다.",
+    own: {
+      title: "이 서버의 팩",
+      titleAfterFeatured: "이 서버의 다른 팩",
+      more: "팩 더 보기",
+    },
+    empty: {
+      title: "아직 팩이 없습니다",
+      body: "PACKS_DIR 아래에 <소유자>/<이름> 폴더를 두면 팩이 됩니다.",
+      guide: "팩을 추가하는 방법",
+    },
+    token: {
+      title: "이곳의 팩은 토큰으로 읽습니다",
+      body: "AI 앱은 운영자가 발급한 토큰으로 이 서버의 팩을 읽습니다. 이 페이지에는 팩이 표시되지 않습니다.",
+      guide: "토큰으로 팩을 읽는 방법",
+    },
+    owner: {
+      metaTitle: (owner: string) => `${owner} | SkillCDN`,
+      metaDescription: (owner: string) => `이 서버에 있는 ${owner}의 팩입니다.`,
+      kicker: "소유자",
+      all: "모든 팩",
+      notFound: {
+        title: "이 이름으로 된 팩이 없습니다",
+        body: "이 이름 아래에 팩이 없거나, 읽을 수 있는 팩이 없습니다.",
+      },
+    },
+  },
+
   packKinds: {
     skills: "스킬 팩",
     documents: "문서 팩",
@@ -152,6 +185,11 @@ export const ko: Messages = {
     bare: {
       title: "무엇을 만들까요?",
       lead: "모든 공개 팩의 스킬과 문서를 단어와 의미로 찾습니다.",
+    },
+    plain: {
+      title: "스킬과 문서 검색",
+      lead: "이 서버에 있는 팩의 스킬과 문서를 단어와 의미로 찾습니다.",
+      placeholder: "스킬과 문서 검색",
     },
     found: (count: number, packs: number) => `공개 팩 ${packs}개에서 ${count}건`,
     ranking: {
@@ -222,6 +260,8 @@ export const ko: Messages = {
     lost: {
       lead: "주소를 확인하거나, 추천 스킬에서 시작해 보세요.",
       explore: "추천 스킬 보기",
+      plainLead: "주소를 확인하거나, 이 서버의 팩을 둘러보세요.",
+      packs: "팩 둘러보기",
     },
     indexing: {
       title: "이 커밋을 색인하는 중…",

@@ -145,6 +145,46 @@ export const en = {
     next: "Next",
   },
 
+  /**
+   * The browse page where it is the front page of a deployment without a landing, and the
+   * packs of the deployment's own directory wherever they are listed (ADR-0168). Plain words:
+   * what is here and how it is used, nothing of what the service promises.
+   */
+  browse: {
+    title: "Packs",
+    lead: "Find a pack on this server. A pack's page says how to connect it to the AI app you use.",
+    metaTitle: "Packs | SkillCDN",
+    metaDescription:
+      "The packs this server serves: skills and documents an AI app reads once a pack is connected. A pack's page says how to connect it.",
+    own: {
+      title: "Packs on this server",
+      /** Under the featured packs, which are not listed twice. */
+      titleAfterFeatured: "Other packs on this server",
+      more: "Show more packs",
+    },
+    empty: {
+      title: "No packs yet",
+      body: "A folder under PACKS_DIR, at <owner>/<name>, is a pack.",
+      guide: "How to add a pack",
+    },
+    token: {
+      title: "Packs here are read with a token",
+      body: "An agent reads a pack of this server with a token the operator made for it. This page lists none of them.",
+      guide: "How a pack is read with a token",
+    },
+    /** The page of an owner of such packs. */
+    owner: {
+      metaTitle: (owner: string) => `${owner} | SkillCDN`,
+      metaDescription: (owner: string) => `The packs of ${owner} on this server.`,
+      kicker: "Owner",
+      all: "All packs",
+      notFound: {
+        title: "No packs under this name",
+        body: "Nothing is here under this name, or nothing you may read.",
+      },
+    },
+  },
+
   /** What a pack is, said in a pill on its card and beside a search result. */
   packKinds: {
     skills: "Skill pack",
@@ -168,6 +208,12 @@ export const en = {
     bare: {
       title: "What will you make?",
       lead: "Search the skills and documents of every public pack, by words and by meaning.",
+    },
+    /** The same on a deployment without a landing (ADR-0168): what the box does, and no more. */
+    plain: {
+      title: "Search skills and documents",
+      lead: "Search the skills and documents of the packs on this server, by words and by meaning.",
+      placeholder: "Search skills and documents",
     },
     found: (count: number, packs: number) =>
       `${count === 1 ? "1 result" : `${count} results`} across ${packs === 1 ? "1 public pack" : `${packs} public packs`}`,
@@ -249,6 +295,9 @@ export const en = {
     lost: {
       lead: "Check the address, or start from the featured skills.",
       explore: "Browse featured skills",
+      /** On a deployment without a landing, whose front page lists its packs (ADR-0168). */
+      plainLead: "Check the address, or look through the packs on this server.",
+      packs: "Browse the packs",
     },
     indexing: {
       title: "Indexing this commit…",

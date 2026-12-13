@@ -31,6 +31,7 @@ import { firstParagraph, legalTexts } from "../legal.js";
 import {
   docsHref,
   docsSectionHref,
+  localOwnerHref,
   mountHref,
   ownerHref,
   PATHS,
@@ -73,6 +74,11 @@ export interface PageData {
   readonly owner?: RestOwner["owner"] | undefined;
   /** What a search found, for the page of a term (ADR-0075). */
   readonly search?: RestSearch | undefined;
+  /**
+   * Whether the page of an owner of the deployment's own packs lists a pack everyone reads
+   * (ADR-0168): only then is it a page to find.
+   */
+  readonly localOwner?: boolean | undefined;
 }
 
 /**
@@ -108,7 +114,10 @@ function indexablePathOf(route: Route, data: PageData | undefined): string | und
     case "start":
       return PATHS.start;
     case "explore":
-      return PATHS.explore;
+      // Without a landing the browse page is the front page, at the front page's address.
+      return route.front ? PATHS.landing : PATHS.explore;
+    case "local-owner":
+      return data?.localOwner === true ? localOwnerHref(route.owner) : undefined;
     case "search":
       // The page of the box alone is a page of the site; the page of a term is one to find once
       // it has enough to show, as its results were there to render. What is left of a search
@@ -273,52 +282,59 @@ export function buildHead(
       : route.name === "start"
         ? t.meta.start
         : route.name === "explore"
-          ? t.meta.explore
-          : route.name === "search"
-            ? route.term === undefined
-              ? t.meta.search
-              : {
-                  title: t.meta.search.resultsTitle(route.term),
-                  description: t.meta.search.resultsDescription(
-                    route.term,
-                    data?.search?.items.length ?? 0,
-                    data?.search?.packs ?? 0,
-                  ),
-                }
-            : route.name === "mount"
-              ? mountText(route, language, data)
-              : route.name === "legal"
-                ? legalText(route, language, data)
-                : route.name === "docs"
-                  ? docsText(route, language)
-                  : route.name === "owner"
-                    ? {
-                        // Named as the host spells it once that is known, as its path writes it before.
-                        title: t.owner.metaTitle(data?.owner?.login ?? route.owner.owner),
-                        description: t.owner.metaDescription(
-                          data?.owner?.login ?? route.owner.owner,
-                        ),
-                      }
-                    : route.name === "site"
+          ? route.front
+            ? { title: t.browse.metaTitle, description: t.browse.metaDescription }
+            : t.meta.explore
+          : route.name === "local-owner"
+            ? {
+                title: t.browse.owner.metaTitle(route.owner),
+                description: t.browse.owner.metaDescription(route.owner),
+              }
+            : route.name === "search"
+              ? route.term === undefined
+                ? t.meta.search
+                : {
+                    title: t.meta.search.resultsTitle(route.term),
+                    description: t.meta.search.resultsDescription(
+                      route.term,
+                      data?.search?.items.length ?? 0,
+                      data?.search?.packs ?? 0,
+                    ),
+                  }
+              : route.name === "mount"
+                ? mountText(route, language, data)
+                : route.name === "legal"
+                  ? legalText(route, language, data)
+                  : route.name === "docs"
+                    ? docsText(route, language)
+                    : route.name === "owner"
                       ? {
-                          // Named as the installation names it; never a page to find.
-                          title: `${siteLabelOf(sitePages, route.key, language)} | ${t.meta.siteName}`,
-                          description: "",
+                          // Named as the host spells it once that is known, as its path writes it before.
+                          title: t.owner.metaTitle(data?.owner?.login ?? route.owner.owner),
+                          description: t.owner.metaDescription(
+                            data?.owner?.login ?? route.owner.owner,
+                          ),
                         }
-                      : route.name === "account"
-                        ? { title: t.account.metaTitle, description: "" }
-                        : route.name === "consent"
-                          ? { title: t.authorize.metaTitle, description: "" }
-                          : route.name === "connect"
-                            ? { title: t.connectCommand.metaTitle, description: "" }
-                            : route.name === "states" || route.name === "og-card"
-                              ? { title: t.meta.siteName, description: "" }
-                              : route.name === "bad-address"
-                                ? {
-                                    title: `${t.address.invalid} | ${t.meta.siteName}`,
-                                    description: "",
-                                  }
-                                : t.meta.notFound;
+                      : route.name === "site"
+                        ? {
+                            // Named as the installation names it; never a page to find.
+                            title: `${siteLabelOf(sitePages, route.key, language)} | ${t.meta.siteName}`,
+                            description: "",
+                          }
+                        : route.name === "account"
+                          ? { title: t.account.metaTitle, description: "" }
+                          : route.name === "consent"
+                            ? { title: t.authorize.metaTitle, description: "" }
+                            : route.name === "connect"
+                              ? { title: t.connectCommand.metaTitle, description: "" }
+                              : route.name === "states" || route.name === "og-card"
+                                ? { title: t.meta.siteName, description: "" }
+                                : route.name === "bad-address"
+                                  ? {
+                                      title: `${t.address.invalid} | ${t.meta.siteName}`,
+                                      description: "",
+                                    }
+                                  : t.meta.notFound;
 
   const jsonLd: Record<string, unknown>[] = [];
   // The front page shows the operator's showcase, else the build's own (ADR-0028).
@@ -537,7 +553,8 @@ export function buildHead(
       drawn === undefined
         ? {
             url: social === null ? `${origin}/og/og-${language}.png` : `${origin}${social.url}`,
-            alt: t.meta.ogImageAlt,
+            // Without a landing the server draws the site's card from what the page says.
+            alt: route.name === "explore" && route.front ? text.title : t.meta.ogImageAlt,
           }
         : { url: drawn, alt: text.title },
     jsonLd,

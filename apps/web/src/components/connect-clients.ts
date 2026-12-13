@@ -13,6 +13,26 @@ export const CONNECT_CLIENTS = [
 
 export type ConnectClient = (typeof CONNECT_CLIENTS)[number];
 
+/** Whether the app runs on the person's own machine, and so reaches whatever that machine reaches. */
+export function runsOnOwnMachine(client: ConnectClient): boolean {
+  return client !== "chatgpt" && client !== "claude" && client !== "other";
+}
+
+/**
+ * The clients in the order the guide lists them. A deployment without a git host (ADR-0168) is,
+ * as a rule, reached from inside a network, which an app that connects from its vendor's
+ * servers is outside of: there the apps that run on the person's own machine come first.
+ */
+export function connectClientsFor(gitHost: boolean): readonly ConnectClient[] {
+  if (gitHost) {
+    return CONNECT_CLIENTS;
+  }
+  const hosted = CONNECT_CLIENTS.filter(
+    (client) => !runsOnOwnMachine(client) && client !== "other",
+  );
+  return [...CONNECT_CLIENTS.filter(runsOnOwnMachine), ...hosted, "other"];
+}
+
 export const CLIENT_DETAILS: Record<
   ConnectClient,
   {

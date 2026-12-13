@@ -38,6 +38,7 @@ import {
   type RestMyRepositories,
   type RestNewRepoToken,
   type RestOwner,
+  type RestPacks,
   type RestRepositoryCard,
   type RestRepoTokens,
   type RestSearch,
@@ -1486,6 +1487,11 @@ export function handleFixtureRequest(
   }
   if (url.pathname === REST_ROUTES.featured) {
     return { status: 200, body: featuredBody(now) };
+  }
+  if (url.pathname === REST_ROUTES.packs) {
+    // No directory of packs here: what a deployment without one answers everyone (ADR-0168).
+    const body: RestPacks = { items: [], nextCursor: null };
+    return { status: 200, body };
   }
   if (url.pathname.startsWith(`${REST_ROUTES.owners}/`)) {
     return ownerAnswer(url.pathname.slice(REST_ROUTES.owners.length), url.searchParams, now);

@@ -6,15 +6,19 @@ import {
   CONNECT_PAGE_PATH,
   CONSENT_PAGE_PATH,
   DOCS_PAGE_PATH,
+  EXPLORE_PAGE_PATH,
   formatAddress,
   formatOwnerPath,
   LEGAL_PAGE_PATHS,
   type LegalDocumentKind,
+  localOwnerOfPath,
+  localOwnerPath,
   type OwnerPath,
   parseAddress,
   parseOwnerPath,
   ROOT_PATH,
   SEARCH_PAGE_PATH,
+  START_PAGE_PATH,
   searchPagePath,
   searchTermOfPath,
 } from "@skillcdn/core";
@@ -56,12 +60,18 @@ export type Route =
   | { readonly name: "landing" }
   /** Where a newcomer starts (ADR-0129): the ways to start, each with what to tell an agent. */
   | { readonly name: "start" }
-  | { readonly name: "explore" }
+  /**
+   * The browse page. `front` where the deployment has no landing and the browse page is its
+   * front page (ADR-0168), whatever path led to it.
+   */
+  | { readonly name: "explore"; readonly front: boolean }
   /** A search across the packs (ADR-0075): the results of a term, or the page of the box alone. */
   | { readonly name: "search"; readonly term: string | undefined }
   | { readonly name: "mount"; readonly address: Address; readonly view: MountView }
   /** The page of an account of the git host: one segment short of an address (ADR-0037). */
   | { readonly name: "owner"; readonly owner: OwnerPath }
+  /** The page of an owner of the deployment's own packs: one segment short of a pack (ADR-0168). */
+  | { readonly name: "local-owner"; readonly owner: string }
   /** The pages of whoever is signed in. */
   | { readonly name: "account"; readonly section: AccountSection }
   /** Where a person is asked whether an app may read an address for them. */
@@ -83,8 +93,8 @@ export type Route =
 
 export const PATHS = {
   landing: "/",
-  start: "/start",
-  explore: "/explore",
+  start: START_PAGE_PATH,
+  explore: EXPLORE_PAGE_PATH,
   search: SEARCH_PAGE_PATH,
   docs: DOCS_PAGE_PATH,
   terms: LEGAL_PAGE_PATHS.terms,
@@ -122,6 +132,16 @@ export function ownerHref(owner: OwnerPath): string {
   return formatOwnerPath(owner);
 }
 
+/** The path of the page of an owner of the deployment's own packs. */
+export function localOwnerHref(owner: string): string {
+  return localOwnerPath(owner);
+}
+
+/** Where the packs are browsed: the browse page beside a landing, the front page without one. */
+export function browseHref(landing: boolean): string {
+  return landing ? PATHS.explore : PATHS.landing;
+}
+
 /** The page of the results of a term, or the page of the box alone for none. */
 export function searchHref(term?: string): string {
   return searchPagePath(term ?? "");
@@ -157,19 +177,24 @@ export function matchRoute(
   development = false,
   /** The pages of the installation's own; those the build was configured with unless given. */
   sitePages: readonly SitePage[] = SITE_PAGES,
+  /**
+   * Whether the deployment has a landing; it has unless told. Without one the browse page is
+   * the front page, and the pages that stand beside a landing are that page too (ADR-0168).
+   */
+  landing = true,
 ): Route {
   if (pathname === PATHS.landing) {
-    return { name: "landing" };
+    return landing ? { name: "landing" } : { name: "explore", front: true };
   }
   const sitePage = sitePageAt(sitePages, pathname);
   if (sitePage !== undefined) {
     return { name: "site", key: sitePage.key };
   }
   if (pathname === PATHS.start) {
-    return { name: "start" };
+    return landing ? { name: "start" } : { name: "explore", front: true };
   }
   if (pathname === PATHS.explore) {
-    return { name: "explore" };
+    return { name: "explore", front: !landing };
   }
   if (pathname === PATHS.search || pathname.startsWith(`${PATHS.search}/`)) {
     // The term as written: the server has sent every other spelling to the one page of it.
@@ -213,6 +238,10 @@ export function matchRoute(
     return section === undefined ? { name: "not-found" } : { name: "account", section };
   }
   if (ADDRESS_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
+    const localOwner = localOwnerOfPath(pathname);
+    if (localOwner !== undefined) {
+      return { name: "local-owner", owner: localOwner };
+    }
     const owner = parseOwnerPath(pathname);
     if (owner !== undefined) {
       return { name: "owner", owner };
