@@ -149,6 +149,9 @@ function MountHeader(props: {
 }) {
   const { t, language } = useI18n();
   const { address, mount } = props;
+  // A pack of the deployment's own directory is no repository of a git host, and follows the
+  // directory's working tree, which is no branch.
+  const local = address.host === LOCAL_HOST_KEY;
   const repository =
     mount === undefined
       ? `${address.owner}/${address.repo}`
@@ -216,14 +219,18 @@ function MountHeader(props: {
                 </Badge>
               </li>
             )}
-            {name !== repository && <Fact label={t.mount.repository}>{repository}</Fact>}
+            {name !== repository && (
+              <Fact label={local ? t.mount.pack : t.mount.repository}>{repository}</Fact>
+            )}
             {mount.pinned ? (
               <Fact label={t.mount.pinned}>{mount.commit.slice(0, 7)}</Fact>
             ) : (
               <>
-                <Fact label={mount.ref === null ? t.mount.defaultBranch : t.mount.ref}>
-                  {mount.ref ?? mount.repository.defaultBranch}
-                </Fact>
+                {!local && (
+                  <Fact label={mount.ref === null ? t.mount.defaultBranch : t.mount.ref}>
+                    {mount.ref ?? mount.repository.defaultBranch}
+                  </Fact>
+                )}
                 <Fact label={t.mount.commit}>{mount.commit.slice(0, 7)}</Fact>
               </>
             )}
@@ -514,7 +521,9 @@ export function MountPage(props: MountPageProps) {
         {mount.state === "ready" && (
           <>
             {mount.value.index.status === "ready" && mount.value.index.truncated && (
-              <Callout tone="warning">{t.mount.truncated}</Callout>
+              <Callout tone="warning">
+                {address.host === LOCAL_HOST_KEY ? t.mount.truncatedPack : t.mount.truncated}
+              </Callout>
             )}
             <MountBody
               address={address}

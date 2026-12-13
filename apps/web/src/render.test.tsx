@@ -1166,6 +1166,57 @@ describe("the page of an address", () => {
     }
   });
 
+  it("names a pack of the server's own a pack, and gives it no branch", () => {
+    const named = {
+      path: "SKILLCDN.md",
+      name: "Harbour handbook",
+      description: "How the harbour works.",
+      language: null,
+      translations: {},
+    };
+    for (const language of LANGUAGES) {
+      const t = messagesFor(language);
+      const page = (address: string, repository: RestMount["repository"]) =>
+        renderAddressPage(TEMPLATE, {
+          language,
+          origin: "https://skills.example",
+          pathname: address,
+          search: "",
+          data: {
+            mount: {
+              ready: {
+                ...MOUNT,
+                address,
+                repository,
+                index: { ...MOUNT.index, manifest: named },
+              },
+            },
+            browse: { ready: BROWSE },
+          },
+        }).html;
+      const local = page("/local/harbour/handbook", {
+        ...MOUNT.repository,
+        host: "local",
+        owner: "harbour",
+        name: "handbook",
+        defaultBranch: "working",
+        avatar: "",
+      });
+      expect(local).toContain(`>${t.mount.pack}</span><code>harbour/handbook</code>`);
+      expect(local).not.toContain(`>${t.mount.repository}</span>`);
+      expect(local).not.toContain(`>${t.mount.defaultBranch}</span>`);
+      expect(local).not.toContain("<code>working</code>");
+      expect(local).toContain(`>${t.mount.browse.titlePack}</h2>`);
+      expect(local).toContain(`aria-label="${t.mount.browse.breadcrumbPack}"`);
+      // A repository of a git host keeps its words and its branch.
+      const hosted = page("/gh/acme/skills", MOUNT.repository);
+      expect(hosted).toContain(`>${t.mount.repository}</span><code>Acme/skills</code>`);
+      expect(hosted).toContain(`>${t.mount.defaultBranch}</span><code>main</code>`);
+      expect(hosted).toContain(`>${t.mount.browse.title}</h2>`);
+      expect(hosted).not.toContain(t.mount.browse.titlePack);
+    }
+  });
+
   it("says that a private repository is one, and what its AI app has to do to read it", () => {
     for (const language of LANGUAGES) {
       const t = messagesFor(language);

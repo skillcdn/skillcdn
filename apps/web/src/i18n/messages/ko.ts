@@ -256,6 +256,7 @@ export const ko: Messages = {
 
   mount: {
     repository: "저장소",
+    pack: "팩",
     defaultBranch: "기본 브랜치",
     ref: "ref",
     pinned: "고정된 커밋",
@@ -304,6 +305,7 @@ export const ko: Messages = {
         `색인을 다시 만들지 못했습니다 (${code}). 자동으로 다시 시도하며, 그때까지 이 페이지와 모든 에이전트에는 이전 규칙으로 만든 색인이 제공됩니다.`,
     },
     truncated: "저장소가 색인 한도보다 커서 일부 파일이 색인에서 빠졌습니다.",
+    truncatedPack: "팩이 색인 한도보다 커서 일부 파일이 색인에서 빠졌습니다.",
     indexNow: {
       button: "지금 색인",
       hint: "최신 커밋을 지금 읽고, 그 문서들을 가장 먼저 임베딩합니다. GitHub에서 이 저장소를 관리하는 사람에게 보입니다.",
@@ -328,12 +330,16 @@ export const ko: Messages = {
     },
     diagnostics: {
       lead: "아래 매니페스트는 제공되지 않았습니다. 수정해서 푸시하면 다음 커밋부터 다시 색인됩니다.",
+      leadPack:
+        "아래 매니페스트는 제공되지 않았습니다. 디렉터리에서 고치면 팩이 바뀌는 대로 다시 색인됩니다.",
     },
     warnings: (count: number) => `경고 ${count}개`,
     browse: {
       title: "저장소 둘러보기",
+      titlePack: "팩 둘러보기",
       root: "전체",
       breadcrumb: "저장소 폴더",
+      breadcrumbPack: "팩 폴더",
       introduction: "소개 읽기",
       folders: "폴더",
       skills: "스킬",

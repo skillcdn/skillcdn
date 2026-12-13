@@ -9,6 +9,7 @@ import type {
   RestSkillSummary,
   RestSkillTranslation,
 } from "@skillcdn/core";
+import { LOCAL_HOST_KEY } from "@skillcdn/core";
 import { type FormEvent, useState } from "react";
 import { ApiError, api } from "../api/client.js";
 import { resourceKeys } from "../api/keys.js";
@@ -476,7 +477,9 @@ export function MountOverview(props: {
   return (
     <div className={styles.stack}>
       <header className={styles.browseHeader}>
-        <h2 className={styles.subheading}>{t.mount.browse.title}</h2>
+        <h2 className={styles.subheading}>
+          {address.host === LOCAL_HOST_KEY ? t.mount.browse.titlePack : t.mount.browse.title}
+        </h2>
         {path === address.path && (
           <p className={styles.note}>
             {t.mount.browse.counts(index.skillCount, index.documentCount)}
@@ -530,7 +533,11 @@ export function MountOverview(props: {
       {index.diagnostics.length > 0 && (
         <details className={styles.diagnosticDetails}>
           <summary>{t.mount.tabs.diagnostics(index.diagnostics.length)}</summary>
-          <p className={styles.note}>{t.mount.diagnostics.lead}</p>
+          <p className={styles.note}>
+            {address.host === LOCAL_HOST_KEY
+              ? t.mount.diagnostics.leadPack
+              : t.mount.diagnostics.lead}
+          </p>
           <ul className={styles.diagnostics}>
             {index.diagnostics.map((diagnostic) => (
               <li key={`${diagnostic.path} ${diagnostic.code}`} className={styles.diagnostic}>

@@ -302,6 +302,8 @@ export const en = {
 
   mount: {
     repository: "Repository",
+    /** Where a pack of the deployment's own directory is named: it is no repository of a host. */
+    pack: "Pack",
     defaultBranch: "Default branch",
     ref: "Ref",
     pinned: "Pinned commit",
@@ -356,6 +358,8 @@ export const en = {
     },
     truncated:
       "This repository is larger than the indexing limits, so some files are missing from the index.",
+    truncatedPack:
+      "This pack is larger than the indexing limits, so some files are missing from the index.",
     /** For whoever administers the repository on the git host: have it indexed now (ADR-0064). */
     indexNow: {
       button: "Index now",
@@ -380,12 +384,16 @@ export const en = {
     },
     diagnostics: {
       lead: "These manifests were not served. Fix them and push: the next commit is indexed again.",
+      leadPack:
+        "These manifests were not served. Fix them in the directory: the pack is indexed again once it changes.",
     },
     warnings: (count: number) => (count === 1 ? "1 warning" : `${count} warnings`),
     browse: {
       title: "Explore this repository",
+      titlePack: "Explore this pack",
       root: "Everything",
       breadcrumb: "Repository folders",
+      breadcrumbPack: "Pack folders",
       introduction: "Read the introduction",
       folders: "Folders",
       skills: "Skills",

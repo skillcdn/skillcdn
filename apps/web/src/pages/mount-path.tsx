@@ -1,4 +1,4 @@
-import type { Address } from "@skillcdn/core";
+import { type Address, LOCAL_HOST_KEY } from "@skillcdn/core";
 import { useI18n } from "../i18n/index.js";
 import { Link } from "../navigation.js";
 import { mountHref } from "../router.js";
@@ -40,7 +40,11 @@ export function MountPath(props: { readonly address: Address; readonly path: str
     })),
   ];
   return (
-    <nav aria-label={t.mount.browse.breadcrumb}>
+    <nav
+      aria-label={
+        address.host === LOCAL_HOST_KEY ? t.mount.browse.breadcrumbPack : t.mount.browse.breadcrumb
+      }
+    >
       <ol className={styles.breadcrumbs}>
         {crumbs.map((crumb, index) => (
           <li key={crumb.path}>
