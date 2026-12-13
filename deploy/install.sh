@@ -29,11 +29,16 @@
 #                  check every file against the bundle's digests, and never pull
 #   --with FILE    a compose file of your own beside this script, laid over the bundle's; what
 #                  a bundle was made with (bundle.sh --overlay) is on without it
+#   --admin EMAIL  keep accounts of the installation's own (LOCAL_ACCOUNTS=true), with this
+#                  email as the first administrator, made through the admin API once the server
+#                  is up; needs --url, the address people sign in at
 #   --no-start     pull the image, write the settings and stop
 #
 # It reads no secret from its arguments and takes none: the database password, the admin token
 # and the key of the usage statistics are made here, written to .env beside this script with
-# the owner alone allowed to read it, and stay there.
+# the owner alone allowed to read it, and stay there. The one secret it prints is the password
+# the server makes for the first administrator under --admin, once, to be replaced at the first
+# sign-in; it is in no file.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -60,6 +65,7 @@ gpu=false
 offline=false
 start=true
 with=()
+admin=""
 
 fail() {
   echo "install: $*" >&2
@@ -81,8 +87,9 @@ while [ $# -gt 0 ]; do
     --gpu) meaning=true; rerank=true; gpu=true; shift ;;
     --offline) offline=true; shift ;;
     --with) [ $# -ge 2 ] || fail "--with takes a compose file"; with+=("$2"); shift 2 ;;
+    --admin) [ $# -ge 2 ] || fail "--admin takes an email"; admin=$2; shift 2 ;;
     --no-start) start=false; shift ;;
-    -h | --help) sed -n '2,36p' "$0" | sed 's/^# {0,1}//'; exit 0 ;;
+    -h | --help) sed -n '2,41p' "$0" | sed 's/^# {0,1}//'; exit 0 ;;
     *) fail "unknown option: $1 (see --help)" ;;
   esac
 done
@@ -94,6 +101,13 @@ esac
 case "$port" in
   "") ;;
   *[!0-9]*) fail "--port is a number" ;;
+esac
+# An email as the server takes one: one @, something on both sides, no space, 254 at most.
+case "$admin" in
+  "") ;;
+  *[[:space:]]* | @* | *@ | *@*@*) fail "--admin takes an email, such as dana@example.com" ;;
+  *@*) [ ${#admin} -le 254 ] || fail "--admin takes an email of 254 characters at most" ;;
+  *) fail "--admin takes an email, such as dana@example.com" ;;
 esac
 if $build && [ -n "$image" ]; then
   fail "--build and --image name two different images"
@@ -137,6 +151,16 @@ set_setting() {
   cat "$rest" >"$env_file"
   rm -f "$rest"
 }
+
+# Accounts of the installation's own (ADR-0171) are held to the one address people sign in at,
+# and people sign in one way: what would stop the server is said here, before anything is pulled.
+if [ -n "$admin" ]; then
+  [ -n "$url" ] || [ -n "$(setting PUBLIC_URL)" ] ||
+    fail "--admin needs the address people sign in at: name it with --url, such as --url https://skills.example.com"
+  if [ -f "$env_file" ] && grep -q '^GITHUB_APP_[A-Z_]*=.' "$env_file"; then
+    fail "people of this installation sign in at a git host (GITHUB_APP_* in $env_file); --admin is for one that keeps accounts of its own, and the two do not go together"
+  fi
+fi
 
 # The digest of what a `docker pull` fetched, read from what the pull printed: the digest of
 # what the name meant in the registry at that moment. The same in bundle.sh.
@@ -281,6 +305,14 @@ if $offline && [ -f "$here/VERSION" ]; then
 fi
 [ -z "$url" ] || set_setting PUBLIC_URL "${url%/}"
 [ -z "$port" ] || set_setting SKILLCDN_PORT "$port"
+if [ -n "$admin" ]; then
+  set_setting LOCAL_ACCOUNTS true
+  # The passwords of the accounts are hashed under it: made once and never replaced, since
+  # another one would make every password wrong. The first administrator is made with the
+  # admin token, through the admin API.
+  [ -n "$(setting AUTH_SECRET)" ] || set_setting AUTH_SECRET "$(secret)"
+  [ -n "$(setting ADMIN_TOKEN)" ] || set_setting ADMIN_TOKEN "$(secret)"
+fi
 
 files=compose.yaml
 if [ -n "$packs" ]; then
@@ -388,6 +420,7 @@ if ! $start; then
   if $publish && ! $volume; then
     echo "published packs are written into $served by the user of the image, which has to be allowed to write it"
   fi
+  [ -z "$admin" ] || echo "the first administrator is made once the server is up: run this again with --admin $admin and without --no-start"
   exit 0
 fi
 
@@ -465,3 +498,52 @@ fi
 echo "Settings and secrets: $env_file."
 [ -z "$(setting ADMIN_TOKEN)" ] || echo "The admin API answers on this host alone, at $admin_url/admin/v1, to the ADMIN_TOKEN written there."
 [ -z "$others" ] || echo "Requests arrive in plain HTTP, tokens with them: put TLS in front where the network is not trusted (deploy/README.md, \"Behind a reverse proxy\")."
+
+# The first administrator (ADR-0171), made through the admin API from inside the api container,
+# which has the admin token in its environment: the token is in no command line of this host,
+# and the email reaches the script as an argument, never as code. The answer's password is the
+# one secret this script prints, once; an account the email has already is left as it is.
+if [ -n "$admin" ]; then
+  # Run by node in the container; the shell of this host expands nothing in it.
+  # shellcheck disable=SC2016
+  make_admin='
+    fetch(`http://127.0.0.1:${process.env.ADMIN_PORT}/admin/v1/accounts`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${process.env.ADMIN_TOKEN}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ email: process.argv[1], role: "admin" }),
+    }).then(
+      async (response) => {
+        const body = await response.json().catch(() => ({}));
+        if (response.status === 201 && typeof body.password === "string") {
+          process.stdout.write(`${body.password}\n`);
+          return;
+        }
+        if (body.error?.code === "account.exists") process.exit(3);
+        process.stderr.write(`the admin API answered ${response.status} ${body.error?.code ?? ""}: ${body.error?.message ?? ""}\n`);
+        process.exit(1);
+      },
+      (error) => {
+        process.stderr.write(`the admin API did not answer: ${error.message}\n`);
+        process.exit(1);
+      },
+    );'
+  made=0
+  password=$(docker compose exec -T api node -e "$make_admin" "$admin") || made=$?
+  echo
+  case "$made" in
+    0)
+      echo "The first administrator is $admin. Sign in at $(setting PUBLIC_URL) with that email and this password, made by the server and shown this once:"
+      echo "  $password"
+      echo "It signs nobody in by itself: the sign-in asks for a password of your own, and that one signs you in."
+      ;;
+    3)
+      echo "$admin is an account of this installation already: nothing of it was changed, its password included. A new password is made for an account through the admin API (deploy/README.md, \"People of the installation\")."
+      ;;
+    *)
+      fail "the first administrator could not be made, and the installation runs without one; run this again with --admin $admin, or make one through the admin API (deploy/README.md, \"People of the installation\")"
+      ;;
+  esac
+fi
