@@ -451,13 +451,26 @@ describe("a walk through a long context", () => {
   const linesOf = (line: string, length: number): string =>
     line.repeat(Math.ceil(length / line.length));
 
-  // Timed at an eighth of the size and at the whole: a walk that reads each line once takes about
-  // eight times as long, one that reads from the start for every page about sixty-four. Compared
-  // with itself, the bound holds on a slow machine as on a fast one; the best of three runs keeps
-  // out what other work on the same machine costs one run.
-  const within = (eighth: number): number => Math.max(24 * eighth, 250);
-  const best = (work: () => unknown): number =>
-    Math.min(...Array.from({ length: 3 }, () => timed(work).ms));
+  // Timed over the same amount of text: the whole walked once, then an eighth of the size walked
+  // eight times. A walk that reads each line once takes about as long for both; one that reads
+  // from the start for every page takes eight times as long for the whole. Compared with itself,
+  // the bound holds on a slow machine as on a fast one, and since the two runs last about as long
+  // and follow each other, other work on the same machine slows both alike: a run short enough
+  // to fit between that work, held against a long one, made a walk look ten times slower than
+  // it was. Of three such pairs the best counts, which keeps out what one pair pays alone.
+  /** How much of its bound a walk of the whole took, at best: under one, it held. */
+  const taken = (whole: () => unknown, eighth: () => unknown): number =>
+    Math.min(
+      ...Array.from({ length: 3 }, () => {
+        const once = timed(whole).ms;
+        const eighths = timed(() => {
+          for (let run = 0; run < 8; run += 1) {
+            eighth();
+          }
+        }).ms;
+        return once / Math.max(4 * eighths, 250);
+      }),
+    );
   type Make = (size: number) => readonly string[];
   const prose: Make = (size) => [`# Title\n\n${linesOf("A line of prose, then another.\n", size)}`];
   const table: Make = (size) => [`| a | b |\n|---|---|\n${linesOf("| 1 | 2 |\n", size)}`];
@@ -481,10 +494,18 @@ describe("a walk through a long context", () => {
       const texts = make(WHOLE);
       const total = texts.reduce((sum, text) => sum + text.length, 0);
       expect(countContextPages(texts, PAGE)).toBeGreaterThanOrEqual(Math.floor(total / PAGE));
-      const counted = best(() => countContextPages(texts, PAGE));
-      expect(counted).toBeLessThan(within(best(() => countContextPages(eighth, PAGE))));
-      const cut = best(() => contextPageCuts(texts, PAGE));
-      expect(cut).toBeLessThan(within(best(() => contextPageCuts(eighth, PAGE))));
+      expect(
+        taken(
+          () => countContextPages(texts, PAGE),
+          () => countContextPages(eighth, PAGE),
+        ),
+      ).toBeLessThan(1);
+      expect(
+        taken(
+          () => contextPageCuts(texts, PAGE),
+          () => contextPageCuts(eighth, PAGE),
+        ),
+      ).toBeLessThan(1);
     },
     60_000,
   );
