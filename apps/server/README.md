@@ -84,7 +84,9 @@ src/
                  off removed
   janitor.ts     ends the sessions nobody used and removes what time has ended: past sign-ins, tokens, express setup's tokens, the
                  assertions remembered against replay, answers of the git host that nothing
-                 believes any more, and the events of the audit record past their days
+                 believes any more, the events of the audit record past their days and,
+                 where packs are published, the rows of that record past their time and the
+                 uploads a process left half-way
   audit/         the audit record (ADR-0170): the vocabulary of actions and the one helper that
                  writes an event, told who acted; http/audited.ts is how a route names its event
                  and how a group of routes is recorded
@@ -114,7 +116,14 @@ src/
                  addresses, and the deployment's own pages (ADR-0026, ADR-0028, ADR-0029, ADR-0031);
                  entitlements.ts puts the blocked list in front of whatever else decides
   directory/     the packs of the deployment's own directory (ADR-0071): directory-host.ts reads
-                 a working tree behind the git-host port, the hash of the tree as its commit
+                 a working tree behind the git-host port, the hash of the tree as its commit;
+                 pack-locks.ts is the lock a read of a pack and a swap of it share
+  publish/       publishing to that directory (ADR-0173): store.ts lays out the server's corner
+                 of it (staging, manifests, kept versions, what was withdrawn, the note of a swap)
+                 and exchanges a tree by renames; publishing.ts takes an upload through the
+                 archive reader and the reading rules, puts it in place, ends what is remembered
+                 and keeps the record; reads.ts is what the operator's lists show. The routes are
+                 http/packs.ts, and http/request-time.ts gives an upload a time of its own
   search/        the search across every pack (ADR-0070): hub.ts answers it, by words and by
                  meaning; cache.ts keeps its answers for a while and bounds how many run at once
   retrieval/     what `eval:search` runs: the questions of the evaluation sets asked of an index
@@ -169,6 +178,7 @@ Create directories when they get their first file. Do not add empty scaffolding.
 - `src/worker.int.test.ts` covers the worker against the fixture host and an embedder in the process: a repository indexed on request and then embedded ahead of the rest, every section of a snapshot embedded once in slices that take turns on the queue, a slice tried again after the embedder failed, the sweep that backfills what is served and drops a replaced model's vectors once nothing is left, the api queueing the commits it indexes and the snapshots a search asks for, and what is not embedded: a repository out of the scope, one the entitlements refuse, the documents a manifest keeps to the words, and what lies past the bounds per repository and per account and day, with the usage events of what was.
 - `src/index-ahead.int.test.ts` covers the worker indexing ahead of requests (ADR-0085), on a clock the tests move: a push the host announced looked at first and indexed without a request, a ref looked at again when its time is up for the repositories the scope names, a commit sent back for a rebuild, a repository that is no pack left to requests, a ref the host no longer has forgotten, the packs of the directory found on disk, a host that gives no answer left alone, and a look run from the real queue.
 - `src/pack-tokens.int.test.ts` covers a deployment that reads the packs of its directory with a token only (ADR-0088): one answer for a pack and for a name that is nothing to a request that presents nothing, over REST, over MCP and on the pages; a token for one pack and for every pack, made, listed and removed through the admin API; a token ending at its time; nothing that lists what everyone is served naming such a pack; and the worker indexing the directory all the same.
+- `src/publishing.int.test.ts` covers publishing to the directory (ADR-0173): a pack published and read over REST and MCP, a second publish served from the next request on, an upload that changes nothing, the refusals that leave everything as it was, what an answer says changed for agents, one answer for a request without the right whether or not the pack exists, a token's reach, the routes absent where publishing is off, one publish of a pack at a time, the versions kept and pruned, the archive, restore and withdraw, a pack placed by hand published over, and the operator's lists. The corner of the directory and the exchange are covered in `src/publish/store.test.ts`, what a reader sees during one in `src/directory/directory-host.publish.test.ts`.
 - `src/retention.int.test.ts` covers which indexes are kept (ADR-0086, ADR-0145): the commit a ref of a pack points at and the one before it whatever their age, the commit a ref of any other repository points at only while it is read, the operator's list making a pack of one, a commit a ref moved on from and a pinned commit while they are read, the bodies nothing names any more removed with them, an index being built left alone, a pass that ends when its time is up or the worker stops (ADR-0139), and a read noted at most once an hour. How an index is removed, a batch of entries at a time, with what a pass that fails or is bounded leaves, is covered in `packages/db` (`src/retention.int.test.ts`).
 - `src/memory-index.int.test.ts` holds the reader over an index in memory and over the index the database keeps to the same answers from the same fixture (ADR-0053, ADR-0054). `src/stats.int.test.ts` covers the usage statistics: what an MCP session and REST reads count, distinct clients by keyed hash folded when the day is over, the names of client apps, and writes that pile up or fail.
 - The rest, each named for what it covers: `src/directory-packs.int.test.ts` (a deployment with a directory of packs), `src/pack-listing.int.test.ts` (the listing of those packs for whoever may read them, the browse page as the front page and the page of an owner, ADR-0168), `src/no-git-host.int.test.ts` (a deployment without a git host, whose fixture host is asked nothing), `src/hub.int.test.ts` and `src/hub-entries.int.test.ts` (the search across every pack, and the copy of the entries it reads), `src/index-now.int.test.ts` (what a person may ask of a repository's index), `src/rest-crawlers.int.test.ts` (what the REST API answers a request that names itself a crawler, ADR-0144), `src/serving.int.test.ts` (a moving ref whose newest commit is not ready) and `src/worker-rollout.int.test.ts` (a worker beside one of the build before). The evaluation of the search, `src/retrieval.test.ts`, `src/retrieval.int.test.ts` and `src/specification.test.ts`, is described with [its fixtures](fixtures/retrieval/README.md).

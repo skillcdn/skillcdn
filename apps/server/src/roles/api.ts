@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
 import process from "node:process";
 import { serve } from "@hono/node-server";
 import {
@@ -58,10 +59,12 @@ import {
   HUB_DEFAULTS,
 } from "../config/config.js";
 import { createDirectoryHost, openPackFile, routeGitHosts } from "../directory/directory-host.js";
+import { PackLocks, packLockKey } from "../directory/pack-locks.js";
 import { HostEvents } from "../events/host-events.js";
 import { type AppAuth, createApp, createOperatorApp } from "../http/app.js";
 import { createClientAddressResolver } from "../http/client-address.js";
 import type { AppEnv } from "../http/request-context.js";
+import { boundRequestTime, isPublishRequest } from "../http/request-time.js";
 import { loadWebBundle, type WebBundle, WebBundleError } from "../http/web.js";
 import { SnapshotService } from "../indexer/snapshot-service.js";
 import { Janitor } from "../janitor.js";
@@ -78,6 +81,9 @@ import { LegalDocuments } from "../operator/legal.js";
 import { OperatorLists } from "../operator/lists.js";
 import { Showcase } from "../operator/showcase.js";
 import { OwnerService } from "../owners/owner-service.js";
+import { Publishing } from "../publish/publishing.js";
+import { PublishReads } from "../publish/reads.js";
+import { PackStore, PackStoreError } from "../publish/store.js";
 import { withSearchCache } from "../search/cache.js";
 import { createHubSearch } from "../search/hub.js";
 import { SocialCards } from "../social/cards.js";
@@ -89,6 +95,8 @@ import { SERVER_NAME, UNRELEASED_VERSION, userAgentOf } from "../version.js";
 const STALE_GRACE_FACTOR = 10;
 /** How often what time has ended is removed from the tables that hold it. */
 const JANITOR_INTERVAL_MS = 15 * 60_000;
+/** How much longer than an upload may take, twice over, a staging directory is left alone. */
+const STAGING_GRACE_MS = 10 * 60_000;
 
 export interface ApiPorts {
   readonly database: Database;
@@ -223,20 +231,24 @@ export function createApi(
   // The packs of the deployment's own directory are read through the same port as a git host's
   // repositories, by the host key of the address (ADR-0071). A deployment without a git host
   // (ADR-0168) has no host under that key: whatever asks for one is told there is nothing.
+  // Where packs are published to the directory, a swap of this process and a read of the pack
+  // take one lock in turn (ADR-0173).
+  const packLocks = config.packs?.publish === undefined ? undefined : new PackLocks();
+  const directoryHost =
+    config.packs === undefined
+      ? undefined
+      : createDirectoryHost({
+          root: config.packs.root,
+          limits,
+          visibility: config.packs.access === "token" ? "private" : "public",
+          locks: packLocks,
+        });
   const gitHost =
-    remoteHost !== undefined && config.packs === undefined
+    remoteHost !== undefined && directoryHost === undefined
       ? remoteHost
       : routeGitHosts({
           ...(remoteHost === undefined ? {} : { gh: remoteHost }),
-          ...(config.packs === undefined
-            ? {}
-            : {
-                local: createDirectoryHost({
-                  root: config.packs.root,
-                  limits,
-                  visibility: config.packs.access === "token" ? "private" : "public",
-                }),
-              }),
+          ...(directoryHost === undefined ? {} : { local: directoryHost }),
         });
 
   // The operator's deny list decides first; whatever the port was given decides the rest.
@@ -529,6 +541,39 @@ export function createApi(
     config.admin?.token !== undefined && config.admin.port !== undefined
       ? createOperatorApp({ logger, requests })
       : undefined;
+  // The operator makes tokens where the packs are read with one, or published with one
+  // (ADR-0088, ADR-0173).
+  const packTokens =
+    packs !== undefined && (packs.access === "token" || packs.publish !== undefined)
+      ? new PackTokens({ database, clock, logger })
+      : undefined;
+  const packStore =
+    packs?.publish === undefined ? undefined : new PackStore({ root: packs.root, clock });
+  const publishing =
+    packs?.publish === undefined ||
+    packStore === undefined ||
+    packLocks === undefined ||
+    directoryHost === undefined ||
+    packTokens === undefined
+      ? undefined
+      : {
+          service: new Publishing({
+            store: packStore,
+            locks: packLocks,
+            database,
+            clock,
+            logger,
+            limits,
+            config: packs.publish,
+            host: directoryHost,
+            mounts,
+            snapshots,
+            // The answers kept of a pack that was withdrawn are given no more (ADR-0161).
+            onWithdrawn: hub === undefined ? undefined : () => hub.forget(),
+          }),
+          tokens: packTokens,
+          maxBytes: packs.publish.maxBytes,
+        };
   const app = createApp({
     database,
     auth,
@@ -539,10 +584,15 @@ export function createApi(
     rawFile:
       packs === undefined
         ? undefined
-        : (mount, path) =>
-            mount.address.host === "local"
-              ? openPackFile(packs.root, mount.coordinates, path)
-              : Promise.resolve(undefined),
+        : (mount, path) => {
+            if (mount.address.host !== "local") {
+              return Promise.resolve(undefined);
+            }
+            const open = () => openPackFile(packs.root, mount.coordinates, path);
+            return packLocks === undefined
+              ? open()
+              : packLocks.run(packLockKey(mount.coordinates.owner, mount.coordinates.repo), open);
+          },
     webhooks:
       ports.events === undefined
         ? undefined
@@ -579,8 +629,18 @@ export function createApi(
         : { token: config.admin.token, embeddings, on: operator },
     openaiAppsChallenge: config.openaiAppsChallenge,
     // Where the packs of the directory are read with a token only (ADR-0088).
-    packTokens:
-      config.packs?.access === "token" ? new PackTokens({ database, clock, logger }) : undefined,
+    packTokens: packs?.access === "token" ? packTokens : undefined,
+    publishing,
+    packReads:
+      packs === undefined
+        ? undefined
+        : new PublishReads({
+            root: packs.root,
+            store: packStore,
+            database,
+            mounts,
+            embeddingKey: ports.embedding?.vectors === true ? ports.embedding.key : undefined,
+          }),
     web: ports.web,
     social,
     pictures,
@@ -618,6 +678,8 @@ async function listen(
   app: Hono<AppEnv>,
   port: number,
   http: Config["http"],
+  /** Where packs are published here (ADR-0173): how long an upload may take to arrive. */
+  uploadTimeoutMs?: number,
 ): Promise<ReturnType<typeof serve>> {
   const server = serve({
     fetch: app.fetch,
@@ -627,10 +689,18 @@ async function listen(
       // A proxy in front reuses idle connections. If this side closes them first, the proxy
       // now and then sends a request into a connection that is already gone.
       keepAliveTimeout: http.keepAliveMs,
-      requestTimeout: http.requestTimeoutMs,
+      // A listener has one time for every request. Where packs are published it is an upload's,
+      // and every other request is ended at the time it had, below (ADR-0173).
+      requestTimeout: Math.max(http.requestTimeoutMs, uploadTimeoutMs ?? 0),
       headersTimeout: Math.min(http.requestTimeoutMs, 60_000),
     },
   });
+  if (uploadTimeoutMs !== undefined && uploadTimeoutMs > http.requestTimeoutMs) {
+    boundRequestTime(server as Server, {
+      timeoutMs: http.requestTimeoutMs,
+      exempt: isPublishRequest,
+    });
+  }
   await new Promise<void>((resolve, reject) => {
     server.once("listening", resolve);
     server.once("error", reject);
@@ -748,12 +818,40 @@ export async function startApi(config: Config, logger: Logger): Promise<RunningA
     // down as public no longer, before this process lists or searches anything (ADR-0088).
     await markHostRepositoriesNotPublic(database, LOCAL_HOST_KEY, systemClock.now());
   }
+  // A deployment that takes published packs writes its directory (ADR-0173): it says so now
+  // when it cannot, and mends what a process that stopped half-way left there.
+  const publish = config.packs?.publish;
+  const packStore =
+    config.packs === undefined || publish === undefined
+      ? undefined
+      : new PackStore({ root: config.packs.root, clock: systemClock });
+  if (packStore !== undefined) {
+    try {
+      await packStore.prepare();
+    } catch (error) {
+      if (error instanceof PackStoreError && error.code === "not_writable") {
+        throw new ConfigError([
+          "PACKS_PUBLISH: the directory of PACKS_DIR cannot be written by this process",
+        ]);
+      }
+      throw error;
+    }
+  }
   const janitor = new Janitor({
     database,
     clock: systemClock,
     logger,
     sessionHistoryMs: config.auth?.sessionHistoryMs ?? 0,
     auditRetentionMs: config.audit.retentionMs,
+    publishing:
+      packStore === undefined || publish === undefined
+        ? undefined
+        : {
+            store: packStore,
+            recordMs: publish.recordMs,
+            // An upload may take its time to arrive, and as long again to be checked.
+            stagingMs: publish.timeoutMs * 2 + STAGING_GRACE_MS,
+          },
   });
   janitor.start(JANITOR_INTERVAL_MS);
 
@@ -837,7 +935,7 @@ export async function startApi(config: Config, logger: Logger): Promise<RunningA
     isShuttingDown: () => shuttingDown,
   });
 
-  const servers = [await listen(app, config.http.port, config.http)];
+  const servers = [await listen(app, config.http.port, config.http, publish?.timeoutMs)];
   logger.info({ host: config.http.host, port: config.http.port }, "api listening");
   if (operator !== undefined && config.admin.port !== undefined) {
     try {

@@ -205,6 +205,17 @@ export {
   saveRepoPermission,
 } from "./queries/permissions.js";
 export {
+  deletePublicationsBefore,
+  lastPublications,
+  listPublications,
+  type PublicationAction,
+  type PublicationCursor,
+  type PublicationInput,
+  type PublicationOutcome,
+  type PublicationRecord,
+  recordPublication,
+} from "./queries/publications.js";
+export {
   createRepoToken,
   deleteExpiredRepoTokens,
   deleteRepoToken,
@@ -220,6 +231,7 @@ export {
   type CachedRef,
   deleteCachedRef,
   deleteMissingRefs,
+  deleteMissingRepo,
   deleteRepoAlias,
   deleteStaleMissingRefs,
   deleteStaleMissingRepos,
@@ -362,3 +374,4 @@ export {
   vectorsOfTexts,
   writeSectionVectors,
 } from "./queries/vectors.js";
+export type { PublicationChangeList, PublicationChanges } from "./schema.js";

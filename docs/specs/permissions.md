@@ -275,6 +275,23 @@ A pack of the directory a deployment serves at `local` addresses is public to ev
 
 The challenge names no authorization server: a deployment where nobody signs in has none, and the token is given to the agent by a person. So no `local` address has [protected resource metadata](#discovery), and a route that takes no token, a page, the social preview, the badge or the icon of an address, answers it as a name that is nothing before anything is looked up: nothing of the directory is read for it, nothing is written down, and the git host people sign in at is not asked. The deployment's own worker reads the directory whatever its packs are to everyone, so they are indexed ahead of requests as before.
 
+### Publishing to the directory
+
+A deployment that takes packs published to its own directory (`PACKS_PUBLISH=on`, [ADR-0173](../adr/0173-a-pack-of-the-directory-is-published-to-the-deployment.md)) is written through [its routes](rest.md#publishing-to-the-directory) by two credentials, whether its packs are read by everyone or with a token only:
+
+- **A pack token that may publish**, made by the operator as any pack token is. Within its reach it publishes a pack, one that is not there yet included, reads it back as its publisher and fetches its tree. A token of one pack is the narrowest; a token of an owner publishes every pack under that owner; a token of the whole directory publishes anywhere.
+- **The operator's token** (`ADMIN_TOKEN`) publishes anywhere, and alone puts a kept version back and withdraws a pack.
+
+Who may is decided from the credential and the address, before anything of the pack is looked at:
+
+| Request to a route that publishes | Answer |
+|---|---|
+| No `authorization` header | `401` with `WWW-Authenticate: Bearer realm="packs"` and `auth.required`. |
+| A token that may publish and whose reach holds the pack, or the operator's token | Done, or refused for what was sent. |
+| Anything else: a token that reads, a token of another reach, one that ended or was removed, a token that publishes asked to put back or withdraw, any other word | `401` with `error="invalid_token"` and `auth.invalid_token`: one answer, whether or not a pack is there. |
+
+Whoever may publish a pack decides what the agents that read it take as instructions, so a token that publishes is given the narrowest reach that does the work, and each publish says which rule files, skills and scripts it changed, in its answer and in the record the operator reads ([the admin API](../../deploy/README.md#the-admin-api)). A request refused for its credential is logged with the address and where it came from, never with what it presented, and is not written to the record. A token has a place for the account that made it, empty for one the operator made: accounts of the installation that make tokens within what they were granted are not built.
+
 ## Not yet
 
 - **Other git hosts.** Signing in goes through GitHub, the one adapter there is.

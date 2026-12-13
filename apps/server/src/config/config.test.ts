@@ -408,6 +408,59 @@ describe("loadConfig", () => {
     }
   });
 
+  it("takes published packs only where it is turned on, with a directory and the operator's token", () => {
+    const ADMIN_TOKEN = "an-operator-token-of-enough-length";
+    const base = { DATABASE_URL, PACKS_DIR: "/srv/packs", ADMIN_TOKEN };
+    expect(loadConfig(base, noFiles).packs?.publish).toBeUndefined();
+    expect(loadConfig({ ...base, PACKS_PUBLISH: "off" }, noFiles).packs?.publish).toBeUndefined();
+    expect(loadConfig({ ...base, PACKS_PUBLISH: "on" }, noFiles).packs?.publish).toEqual({
+      maxBytes: 1024 ** 3,
+      maxFileBytes: 256 * 1024 ** 2,
+      maxFiles: 20_000,
+      keep: 3,
+      timeoutMs: 900_000,
+      recordMs: 365 * 86_400_000,
+    });
+    expect(
+      loadConfig(
+        {
+          ...base,
+          PACKS_PUBLISH: "on",
+          PACKS_PUBLISH_MAX_BYTES: String(32 * 1024 ** 3),
+          PACKS_PUBLISH_MAX_FILE_BYTES: "4096",
+          PACKS_PUBLISH_MAX_FILES: "10",
+          PACKS_PUBLISH_KEEP: "0",
+          PACKS_PUBLISH_TIMEOUT_SECONDS: "3600",
+          PACKS_PUBLISH_RECORD_DAYS: "0",
+        },
+        noFiles,
+      ).packs?.publish,
+    ).toEqual({
+      maxBytes: 32 * 1024 ** 3,
+      maxFileBytes: 4096,
+      maxFiles: 10,
+      keep: 0,
+      timeoutMs: 3_600_000,
+      // Zero days keeps every row.
+      recordMs: undefined,
+    });
+    expect(problemsOf({ DATABASE_URL, ADMIN_TOKEN, PACKS_PUBLISH: "on" }).problems).toEqual([
+      "PACKS_PUBLISH: needs PACKS_DIR, the directory packs are published to",
+    ]);
+    expect(
+      problemsOf({ DATABASE_URL, PACKS_DIR: "/srv/packs", PACKS_PUBLISH: "on" }).problems,
+    ).toEqual(["PACKS_PUBLISH: needs ADMIN_TOKEN, which makes the tokens that publish"]);
+    for (const [name, value] of [
+      ["PACKS_PUBLISH", "yes"],
+      ["PACKS_PUBLISH_MAX_BYTES", "1024"],
+      ["PACKS_PUBLISH_MAX_FILES", "0"],
+      ["PACKS_PUBLISH_KEEP", "101"],
+      ["PACKS_PUBLISH_TIMEOUT_SECONDS", "30"],
+    ] as const) {
+      expect(problemsOf({ ...base, [name]: value }).problems).toHaveLength(1);
+    }
+  });
+
   it("looks ahead of requests at what the operator lists, and keeps an unread index a month, unless told otherwise", () => {
     const { ahead, retentionMs } = loadConfig({ DATABASE_URL }, noFiles).indexing;
     expect(ahead).toEqual({ scope: "listed", intervalMs: 15 * 60_000, limit: 50 });

@@ -367,6 +367,22 @@ export async function saveMissingRepo(
     });
 }
 
+/**
+ * Forgets that a name was nothing to the public: a pack was just published under it (ADR-0173),
+ * and the next request is to ask what is there.
+ */
+export async function deleteMissingRepo(database: Database, alias: RepoAlias): Promise<void> {
+  await drizzleOf(database)
+    .delete(missingRepos)
+    .where(
+      and(
+        eq(missingRepos.host, alias.host),
+        eq(missingRepos.owner, alias.owner),
+        eq(missingRepos.name, alias.repo),
+      ),
+    );
+}
+
 /** Removes the notes made before `before`, which nothing believes any more. */
 export async function deleteStaleMissingRepos(database: Database, before: Date): Promise<number> {
   const rows = await drizzleOf(database)

@@ -132,6 +132,7 @@ export {
   resolveLocalLink,
   resolveMarkdownReference,
 } from "./markdown-links.js";
+export { packChanges, type TreeFile } from "./pack-changes.js";
 export type { BlobStore } from "./ports/blob-store.js";
 export type { Clock } from "./ports/clock.js";
 export type { Embedder, EmbeddingRole, Embeddings } from "./ports/embedder.js";
@@ -452,6 +453,48 @@ export {
   type RestLegalDocument,
   restLegalDocumentSchema,
 } from "./rest/legal.js";
+export {
+  type PackName,
+  PUBLISH_CHANGES_NAMED,
+  PUBLISH_NOTES_NAMED,
+  PUBLISH_SCRIPT_EXTENSIONS,
+  packAddress,
+  packArchivePath,
+  packPath,
+  packRestorePath,
+  type RestDirectoryPack,
+  type RestDirectoryPacks,
+  type RestNewPackToken,
+  type RestPack,
+  type RestPackChangeList,
+  type RestPackChanges,
+  type RestPackNote,
+  type RestPackToken,
+  type RestPackTokens,
+  type RestPackVersion,
+  type RestPublication,
+  type RestPublications,
+  type RestPublished,
+  type RestPublisher,
+  type RestPublishRefused,
+  type RestWithdrawn,
+  restDirectoryPackSchema,
+  restDirectoryPacksSchema,
+  restNewPackTokenSchema,
+  restPackChangeListSchema,
+  restPackChangesSchema,
+  restPackNoteSchema,
+  restPackSchema,
+  restPackTokenSchema,
+  restPackTokensSchema,
+  restPackVersionSchema,
+  restPublicationSchema,
+  restPublicationsSchema,
+  restPublishedSchema,
+  restPublisherSchema,
+  restPublishRefusedSchema,
+  restWithdrawnSchema,
+} from "./rest/packs.js";
 export {
   EXPLORE_PAGE_PATH,
   FEATURE_META_NAMES,

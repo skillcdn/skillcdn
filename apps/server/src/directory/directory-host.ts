@@ -22,6 +22,8 @@ import {
   readWorkingTree,
   type WorkingTreeFile,
 } from "@skillcdn/indexer";
+import { generationOf, swapSettled, swapUnderWay } from "../publish/store.js";
+import { type PackLocks, packLockKey } from "./pack-locks.js";
 
 // The git-host port over a directory of the deployment's own filesystem (ADR-0071): the packs
 // an installation keeps where no git host can be read from, each a directory `<owner>/<name>`
@@ -32,6 +34,12 @@ import {
 // ever read: the names of an address are the grammar's, and the root is resolved once. The
 // files the reading rules do not read as text are read from disk when something asks for their
 // bytes, and sent as they are by the route of ADR-0077.
+//
+// A deployment that takes published packs exchanges the tree of a pack by two moves (ADR-0173).
+// A read never sees the instant between them, nor one half of each tree: within the process the
+// read and the swap take the pack's lock in turn, and across processes the swap leaves a note on
+// disk for as long as it lasts, which a read that finds no pack, or read a tree while one was
+// exchanged, waits for and reads again.
 
 export interface DirectoryHostOptions {
   /** The directory whose children are the owners, and their children the packs. */
@@ -43,6 +51,14 @@ export interface DirectoryHostOptions {
    * served to nobody in particular, and read with a token the operator made (ADR-0088).
    */
   readonly visibility?: "public" | "private" | undefined;
+  /** The locks a publish of this process swaps a pack's tree under (ADR-0173); left out, reads take none. */
+  readonly locks?: PackLocks | undefined;
+}
+
+/** The git-host port over a directory, and what a publish asks of it besides. */
+export interface DirectoryHost extends GitHost {
+  /** Lets go of the last read of a pack, so that the next question reads the directory. */
+  forget(coordinates: Pick<RepoCoordinates, "owner" | "repo">): void;
 }
 
 interface Read {
@@ -81,13 +97,28 @@ async function packDirectoryOf(root: string, coordinates: RepoCoordinates): Prom
   // The owner and the pack are directories of their own, not links: a link would lead the
   // address out of the root, which `listDirectoryPacks` and the reads of a tree never follow.
   // `lstat` takes a junction of Windows for a link too.
-  for (const level of [join(root, owner), directory]) {
-    const info = await lstat(level).catch(() => undefined);
-    if (info === undefined || info.isSymbolicLink() || !info.isDirectory()) {
-      throw notFound("no such pack");
+  const there = async (): Promise<boolean> => {
+    for (const level of [join(root, owner), directory]) {
+      const info = await lstat(level).catch(() => undefined);
+      if (info === undefined || info.isSymbolicLink() || !info.isDirectory()) {
+        return false;
+      }
+    }
+    return true;
+  };
+  if (await there()) {
+    return directory;
+  }
+  // A pack whose tree another process is exchanging right now is there in a moment (ADR-0173):
+  // the answer of this instant would be remembered as a name that is nothing.
+  const pack = { owner, name: repo };
+  if (await swapUnderWay(root, pack)) {
+    await swapSettled(root, pack);
+    if (await there()) {
+      return directory;
     }
   }
-  return directory;
+  throw notFound("no such pack");
 }
 
 /**
@@ -140,21 +171,48 @@ export async function listDirectoryPacks(
   return packs;
 }
 
-export function createDirectoryHost(options: DirectoryHostOptions): GitHost {
+/** How often a tree is read again because it was exchanged while it was read. */
+const READ_TRIES = 3;
+
+export function createDirectoryHost(options: DirectoryHostOptions): DirectoryHost {
   const root = resolve(options.root);
   /** The last read of each pack, by `owner/name`: what `getTree` and `readBlob` answer from. */
   const reads = new Map<string, Read>();
   const keyOf = (coordinates: RepoCoordinates): string =>
     `${coordinates.owner}/${coordinates.repo}`;
 
-  const read = async (coordinates: RepoCoordinates): Promise<Read> => {
-    const directory = await packDirectoryOf(root, coordinates);
-    let files: LocalFile[];
-    try {
-      files = (await readWorkingTree(directory, options.limits)).files;
-    } catch (error) {
-      throw new GitHostError("transient", "the directory could not be read", { cause: error });
+  /** Runs under the lock of the pack, where this process publishes; as it is, where it does not. */
+  const locked = <T>(coordinates: RepoCoordinates, work: () => Promise<T>): Promise<T> =>
+    options.locks === undefined
+      ? work()
+      : options.locks.run(packLockKey(coordinates.owner, coordinates.repo), work);
+
+  /** The files of the pack, as one tree: read again when the tree was exchanged meanwhile. */
+  const filesOf = async (coordinates: RepoCoordinates): Promise<LocalFile[]> => {
+    const pack = { owner: coordinates.owner, name: coordinates.repo };
+    for (let attempt = 1; ; attempt += 1) {
+      const before = await generationOf(root, pack);
+      const directory = await packDirectoryOf(root, coordinates);
+      let files: LocalFile[];
+      try {
+        files = (await readWorkingTree(directory, options.limits)).files;
+      } catch (error) {
+        throw new GitHostError("transient", "the directory could not be read", { cause: error });
+      }
+      const exchanged =
+        (await swapUnderWay(root, pack)) || (await generationOf(root, pack)) !== before;
+      if (!exchanged || attempt >= READ_TRIES) {
+        return files;
+      }
+      await swapSettled(root, pack);
     }
+  };
+
+  const read = (coordinates: RepoCoordinates): Promise<Read> =>
+    locked(coordinates, () => readUnlocked(coordinates));
+
+  const readUnlocked = async (coordinates: RepoCoordinates): Promise<Read> => {
+    const files = await filesOf(coordinates);
     const made: Read = {
       commit: commitOf(files),
       files,
@@ -188,8 +246,11 @@ export function createDirectoryHost(options: DirectoryHostOptions): GitHost {
   };
 
   return {
+    forget(coordinates): void {
+      reads.delete(`${coordinates.owner}/${coordinates.repo}`);
+    },
     async getRepository(coordinates): Promise<HostRepository> {
-      await packDirectoryOf(root, coordinates);
+      await locked(coordinates, () => packDirectoryOf(root, coordinates));
       return {
         hostRepoId: keyOf(coordinates),
         owner: { hostAccountId: coordinates.owner, login: coordinates.owner, kind: "organization" },

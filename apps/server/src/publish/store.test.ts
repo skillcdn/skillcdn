@@ -1,0 +1,252 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { stat, utimes } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import {
+  CORNER,
+  generationOf,
+  type PackManifest,
+  PackStore,
+  PackStoreError,
+  setFileTime,
+  swapUnderWay,
+  VERSION_ID,
+} from "./store.js";
+
+// The server's own corner of the directory of packs (ADR-0173): a tree is put in place by two
+// moves, the one before kept beside its manifest; a manifest is believed only while it says what
+// is on disk; a withdrawn tree is kept apart; and what a process that stopped half-way left is
+// mended.
+
+const PACK = { owner: "acme", name: "handbook" };
+const roots: string[] = [];
+afterAll(() => {
+  for (const root of roots) {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/**
+ * A store over a directory of its own, on a clock that moves a second with every look, or on
+ * the machine's own where a test compares with the times of files.
+ */
+async function storeOf(clock?: "system"): Promise<{ store: PackStore; root: string }> {
+  const root = mkdtempSync(join(tmpdir(), "skillcdn-store-"));
+  roots.push(root);
+  let now = Date.parse("2026-12-13T10:00:00Z");
+  let suffix = 0;
+  const store = new PackStore({
+    root,
+    clock: {
+      now: () => {
+        now += 1000;
+        return clock === "system" ? new Date() : new Date(now);
+      },
+    },
+    newSuffix: () => {
+      suffix += 1;
+      return suffix.toString(16).padStart(8, "0");
+    },
+  });
+  await store.prepare();
+  return { store, root };
+}
+
+/** Stages a tree of the given files and describes it, as a publish does. */
+async function staged(
+  store: PackStore,
+  files: Record<string, string>,
+): Promise<{ tree: string; manifest: PackManifest; discard: () => Promise<void> }> {
+  const upload = await store.stage();
+  for (const [path, body] of Object.entries(files)) {
+    mkdirSync(join(upload.tree, path, ".."), { recursive: true });
+    writeFileSync(join(upload.tree, path), body);
+  }
+  const described = await store.describe(upload.tree);
+  return {
+    tree: upload.tree,
+    manifest: { ...described, id: upload.id, publishedAt: "2026-12-13T10:00:00.000Z" },
+    discard: () => store.discard(upload),
+  };
+}
+
+describe("the server's corner of the directory of packs", () => {
+  it("is made at start, under a name no owner has, and names its trees by the moment", async () => {
+    const { store, root } = await storeOf();
+    for (const part of ["staging", "current", "versions", "removed", "swapping"]) {
+      expect(existsSync(join(root, CORNER, part))).toBe(true);
+    }
+    expect(CORNER).toBe(".skillcdn");
+    expect(store.newId()).toMatch(VERSION_ID);
+    expect(store.newId()).toBe("20261213T100003000Z-00000002");
+    expect(await store.inPlace(PACK)).toBeUndefined();
+    expect(await store.versions(PACK)).toEqual([]);
+  });
+
+  it("says at start that a directory cannot be written", async () => {
+    const root = mkdtempSync(join(tmpdir(), "skillcdn-store-"));
+    roots.push(root);
+    // A file where the directory should be: nothing can be made under it.
+    writeFileSync(join(root, "packs"), "not a directory");
+    const store = new PackStore({ root: join(root, "packs"), clock: { now: () => new Date() } });
+    await expect(store.prepare()).rejects.toMatchObject({
+      name: "PackStoreError",
+      code: "not_writable",
+    });
+  });
+
+  it("puts a tree in place, keeps the one before beside its manifest, and prunes the oldest", async () => {
+    const { store, root } = await storeOf();
+    const first = await staged(store, { "SKILLCDN.md": "one", "docs/a.md": "a" });
+    await store.swap(PACK, first.tree, first.manifest, undefined);
+    await first.discard();
+    expect(readFileSync(join(root, "acme", "handbook", "SKILLCDN.md"), "utf8")).toBe("one");
+    expect((await store.inPlace(PACK))?.manifest).toEqual(first.manifest);
+    expect(await store.versions(PACK)).toEqual([]);
+    // Nothing is left of the upload, and no note of a swap.
+    expect(existsSync(first.tree)).toBe(false);
+    expect(await swapUnderWay(root, PACK)).toBe(false);
+
+    const generation = await generationOf(root, PACK);
+    const second = await staged(store, { "SKILLCDN.md": "two" });
+    await store.swap(PACK, second.tree, second.manifest, first.manifest);
+    expect(readFileSync(join(root, "acme", "handbook", "SKILLCDN.md"), "utf8")).toBe("two");
+    expect(existsSync(join(root, "acme", "handbook", "docs"))).toBe(false);
+    // A reader tells by this that the tree was exchanged.
+    expect(await generationOf(root, PACK)).not.toBe(generation);
+    expect(await store.versions(PACK)).toEqual([first.manifest]);
+    const kept = store.versionOf(PACK, first.manifest.id);
+    expect(readFileSync(join(kept.tree, "docs", "a.md"), "utf8")).toBe("a");
+
+    const third = await staged(store, { "SKILLCDN.md": "three" });
+    await store.swap(PACK, third.tree, third.manifest, second.manifest);
+    expect((await store.versions(PACK)).map((manifest) => manifest.id)).toEqual([
+      second.manifest.id,
+      first.manifest.id,
+    ]);
+    expect(await store.prune(PACK, 1)).toBe(1);
+    expect(await store.versions(PACK)).toEqual([second.manifest]);
+    expect(existsSync(kept.directory)).toBe(false);
+    expect(await store.prune(PACK, 0)).toBe(1);
+    expect(await store.versions(PACK)).toEqual([]);
+  });
+
+  it("believes a manifest only while it says what is on disk", async () => {
+    const { store, root } = await storeOf();
+    const upload = await staged(store, { "SKILLCDN.md": "one", "docs/a.md": "a" });
+    await store.swap(PACK, upload.tree, upload.manifest, undefined);
+    expect((await store.inPlace(PACK))?.manifest).toEqual(upload.manifest);
+    // A file changed by other means: another time, so the manifest says another tree.
+    const changed = join(root, "acme", "handbook", "docs", "a.md");
+    await utimes(changed, new Date(), new Date(Date.parse("2020-01-01T00:00:00Z")));
+    const inPlace = await store.inPlace(PACK);
+    expect(inPlace?.directory).toBe(join(root, "acme", "handbook"));
+    expect(inPlace?.manifest).toBeUndefined();
+    // So does a file added, and what was kept is still what was written.
+    expect(await store.manifestOf(PACK)).toEqual(upload.manifest);
+    const described = await store.describe(join(root, "acme", "handbook"));
+    expect(described.publishedAt).toBeNull();
+    expect(described.files.map((file) => file.path)).toEqual(["SKILLCDN.md", "docs/a.md"]);
+    await store.adopt(PACK, described);
+    expect((await store.inPlace(PACK))?.manifest).toEqual(described);
+  });
+
+  it("writes down the commit a tree was read as, on the manifest of that tree alone", async () => {
+    const { store } = await storeOf();
+    const upload = await staged(store, { "SKILLCDN.md": "one" });
+    await store.swap(PACK, upload.tree, upload.manifest, undefined);
+    await store.noteCommit(PACK, "20200101T000000000Z-00000000", "f".repeat(40));
+    expect((await store.manifestOf(PACK))?.commit).toBeNull();
+    await store.noteCommit(PACK, upload.manifest.id, "a".repeat(40));
+    expect((await store.manifestOf(PACK))?.commit).toBe("a".repeat(40));
+  });
+
+  it("refuses a swap as busy while another one's note stands, with nothing changed", async () => {
+    const { store, root } = await storeOf();
+    const first = await staged(store, { "SKILLCDN.md": "one" });
+    await store.swap(PACK, first.tree, first.manifest, undefined);
+    mkdirSync(join(root, CORNER, "swapping", "acme"), { recursive: true });
+    writeFileSync(join(root, CORNER, "swapping", "acme", "handbook.json"), '{"version":null}');
+    expect(await swapUnderWay(root, PACK)).toBe(true);
+    const second = await staged(store, { "SKILLCDN.md": "two" });
+    const refused = await store
+      .swap(PACK, second.tree, second.manifest, first.manifest)
+      .catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(PackStoreError);
+    expect((refused as PackStoreError).code).toBe("busy");
+    expect(readFileSync(join(root, "acme", "handbook", "SKILLCDN.md"), "utf8")).toBe("one");
+    expect(await store.versions(PACK)).toEqual([]);
+    // The note is the other swap's to take away.
+    expect(await swapUnderWay(root, PACK)).toBe(true);
+  });
+
+  it("moves a withdrawn tree to where the server never empties, and keeps the versions", async () => {
+    const { store, root } = await storeOf();
+    const first = await staged(store, { "SKILLCDN.md": "one" });
+    await store.swap(PACK, first.tree, first.manifest, undefined);
+    const second = await staged(store, { "SKILLCDN.md": "two" });
+    await store.swap(PACK, second.tree, second.manifest, first.manifest);
+    await store.withdraw(PACK, second.manifest);
+    expect(await store.inPlace(PACK)).toBeUndefined();
+    expect(await store.manifestOf(PACK)).toBeUndefined();
+    const removed = join(root, CORNER, "removed", "acme", "handbook", second.manifest.id);
+    expect(readFileSync(join(removed, "tree", "SKILLCDN.md"), "utf8")).toBe("two");
+    expect(JSON.parse(readFileSync(join(removed, "manifest.json"), "utf8"))).toEqual(
+      second.manifest,
+    );
+    expect(await store.versions(PACK)).toEqual([first.manifest]);
+    // Whatever a pass removes, what was withdrawn is the operator's to empty.
+    await store.sweep(0);
+    expect(existsSync(removed)).toBe(true);
+  });
+
+  it("removes uploads left unpacked, and moves back a tree a stopped swap had moved out", async () => {
+    const { store, root } = await storeOf("system");
+    const first = await staged(store, { "SKILLCDN.md": "one" });
+    await store.swap(PACK, first.tree, first.manifest, undefined);
+    await first.discard();
+    // A process stopped between the two moves of a swap: the tree is with the versions, its
+    // note stands, nothing is in place; and an upload lies unpacked.
+    const kept = store.versionOf(PACK, first.manifest.id);
+    mkdirSync(kept.directory, { recursive: true });
+    writeFileSync(join(kept.directory, "manifest.json"), JSON.stringify(first.manifest));
+    renameSync(join(root, "acme", "handbook"), kept.tree);
+    mkdirSync(join(root, CORNER, "swapping", "acme"), { recursive: true });
+    writeFileSync(
+      join(root, CORNER, "swapping", "acme", "handbook.json"),
+      JSON.stringify({ version: first.manifest.id }),
+    );
+    const abandoned = await store.stage();
+    writeFileSync(join(abandoned.tree, "half.md"), "half");
+
+    // Neither is old enough yet for a pass that leaves the young alone.
+    expect(await store.sweep(3_600_000)).toBe(0);
+    expect(existsSync(abandoned.directory)).toBe(true);
+    // At start everything left behind is mended.
+    await store.prepare();
+    expect(existsSync(abandoned.directory)).toBe(false);
+    expect(await swapUnderWay(root, PACK)).toBe(false);
+    expect(readFileSync(join(root, "acme", "handbook", "SKILLCDN.md"), "utf8")).toBe("one");
+    expect((await store.inPlace(PACK))?.manifest).toEqual(first.manifest);
+    expect(await store.versions(PACK)).toEqual([]);
+  });
+
+  it("sets a file's time so that it reads back as the whole millisecond asked for", async () => {
+    const { root } = await storeOf();
+    const file = join(root, "timed.bin");
+    writeFileSync(file, "x");
+    for (const mtimeMs of [1_700_000_000_123, 1_700_000_000_000, 1_765_620_000_999]) {
+      await setFileTime(file, mtimeMs);
+      expect(Math.floor((await stat(file)).mtimeMs)).toBe(mtimeMs);
+    }
+  });
+});

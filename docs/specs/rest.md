@@ -3,7 +3,7 @@
 - Status: **Draft.** Version 1 serves the web UI, the `skillcdn` command and any program that reads a pack.
 - Response schemas live in `packages/core`, the routes of an address in `packages/serve` and the client in `packages/client` ([ADR-0056](../adr/0056-the-rest-api-has-a-client-and-the-command-reads-a-deployment-through-it.md), [ADR-0057](../adr/0057-a-directory-is-served-by-the-command-over-stdio-and-http.md)); `apps/server` composes them with the deployment's own routes.
 
-The API shows a person what an agent gets from an address, and gives a program the same ([serving an agent from a program](#serving-an-agent-from-a-program)). Without a credential it is anonymous, read-only and limited to public repositories; on a deployment where people sign in, a request that carries the session cookie of the deployment's own pages, or a token of this deployment ([authorization](#authorization)), is answered for that person, private repositories they can see included ([permissions](permissions.md)), and a few routes under [People](#people) belong to whoever is signed in. It shares the index, canonical paths and reading rules of the [tools](tools.md). [ADR-0022](../adr/0022-repository-paths-and-progressive-skill-loading.md) explicitly changed the pre-alpha v1 path and skill contracts, and [ADR-0024](../adr/0024-skills-travel-through-the-mcp-skills-extension.md) records the last such replacement; from its surface on, changes are additive unless an ADR defines a breaking transition.
+The API shows a person what an agent gets from an address, and gives a program the same ([serving an agent from a program](#serving-an-agent-from-a-program)). Without a credential it is anonymous, read-only and limited to public repositories; the one thing written through it is a pack of the deployment's own directory, where the deployment takes them ([publishing](#publishing-to-the-directory)); on a deployment where people sign in, a request that carries the session cookie of the deployment's own pages, or a token of this deployment ([authorization](#authorization)), is answered for that person, private repositories they can see included ([permissions](permissions.md)), and a few routes under [People](#people) belong to whoever is signed in. It shares the index, canonical paths and reading rules of the [tools](tools.md). [ADR-0022](../adr/0022-repository-paths-and-progressive-skill-loading.md) explicitly changed the pre-alpha v1 path and skill contracts, and [ADR-0024](../adr/0024-skills-travel-through-the-mcp-skills-extension.md) records the last such replacement; from its surface on, changes are additive unless an ADR defines a breaking transition.
 
 ## Conventions
 
@@ -47,6 +47,11 @@ The API shows a person what an agent gets from an address, and gives a program t
 | 503 | `connect.busy` | The deployment holds as many connection requests as it will; `retry-after` is set. |
 | 429 | `request.limited` | The client made more requests of a kind than the deployment takes from one client in a time; `retry-after` says when it takes the next ([limits per client](#limits-per-client)). |
 | 421 | `request.misdirected` | The request is addressed to a host name the deployment does not answer under ([conventions](#conventions)); the message says the name and what its operator sets. Any path answers so, before anything is read. |
+| 400 | `publish.invalid_address` | The path after `/packs` is not `/local/<owner>/<name>` ([publishing](#publishing-to-the-directory)). |
+| 422 | `publish.archive_refused`, `publish.check_failed`, `publish.no_pack` | What was sent is not published: the archive, the pack's diagnostics, or a tree that holds no pack. `failures` lists what failed and `total` counts it; nothing changed. |
+| 409 | `publish.in_progress` | Something else is being done to the pack right now. |
+| 503 | `publish.busy` | The deployment unpacks as many uploads as it will, or the file system holds the pack's tree fast; `retry-after` is set. |
+| 404 | `publish.not_found` | No such pack in the directory, or no such kept version of it. |
 
 ## Index state and paging
 
@@ -230,6 +235,72 @@ A program that gives an agent what MCP gives it, a console, a command-line tool,
 | The skills extension: `skills/list`, `skills/get`, `resources/read` and `resources/directory/read` | `GET /api/v1/listing/<address>?cursor=` and `?uri=` | The listed skills with their files and digests, a page at a time; one URI of the listing: a skill with its assembled `SKILL.md`, a file as text or bytes with its digest, or a directory's entries. What a program that installs skills into an agent's own folder reads, checking each file against its digest ([listing](#get-apiv1listingaddresscursor-and-uri)). |
 
 What the program tells the agent is what the tool descriptions tell a model ([inputs](tools.md#inputs), [indexing and trust](tools.md#indexing-and-trust)): content paths start at the repository root and are the only identifiers, a cursor continues one listing and is not reusable, every result names its commit and a moving ref may move between calls, and the content comes from the pack's author, under its license and with its provenance notice until the repository is vouched for. A program that holds a token sends it with every request, keeps it where passwords are kept and prints it nowhere; what it reads from a private repository is that person's for the staleness bound, so it shows it to that person's agent and keeps no copy beyond the request.
+
+## Publishing to the directory
+
+Present only on a deployment that takes packs published to its own directory, `PACKS_PUBLISH=on` ([ADR-0173](../adr/0173-a-pack-of-the-directory-is-published-to-the-deployment.md), [the directory](../../deploy/README.md#packs-from-a-directory-of-the-deployment)); elsewhere these paths are `404`, as any path that is nothing. A pack of the directory is published to its own address: what a push is to a repository of a git host. The paths are `/api/v1/packs/local/<owner>/<name>`, the address without a ref or a path, and what follows the address is one of two fixed words. Everything here is `no-store`. The schemas are `restPublishedSchema`, `restPackSchema`, `restWithdrawnSchema` and `restPublishRefusedSchema` of `packages/core`.
+
+**Who may.** The request carries a credential in the `authorization` header with the `Bearer` scheme: a pack token that may publish at the address, which begins `scdn_pub_`, or the operator's token ([permissions](permissions.md#publishing-to-the-directory)). It is decided from the credential and the address alone, before anything of the pack is looked at, so no answer tells whether a pack is there:
+
+| Request | Answer |
+|---|---|
+| No credential | `401 auth.required`, with `www-authenticate: Bearer realm="packs"`. |
+| Anything that may not do what is asked at the address: a token that reads, a token of another pack or owner, one that ended, any other word | `401 auth.invalid_token`, with `error="invalid_token"` in `www-authenticate`; the same answer whatever is there. |
+| A token that may publish at the address | Publishes, reads the pack back and fetches its archive. Putting a version back and withdrawing are the operator's alone. |
+
+A page of another origin cannot call these routes: the API's CORS answer allows such a page `GET`, and every route here takes a credential a page does not hold.
+
+### `PUT /api/v1/packs/local/<owner>/<name>`
+
+Publishes the pack. The body is the pack's tree as a tar archive, compressed with gzip or not, told by its first bytes, so that one line publishes from a machine without the command:
+
+```sh
+tar -C ./handbook -cf - . | curl -sS -T - -H "authorization: Bearer $SKILLCDN_TOKEN" \
+  https://skills.example.com/api/v1/packs/local/acme/handbook
+```
+
+The archive is unpacked beside the directory and checked there; only a tree that passed every check is put in place, at once. What is read: ustar, pax extended headers and the GNU long name; regular files and directories.
+
+- **Paths** are relative and within what a path of a repository is; a leading `./` is dropped. `.git` and `node_modules` entries are left out and named in `leftOut`. Refused: a symbolic or hard link, a device, a FIFO, a sparse file; `..`, an absolute path, a drive, a backslash, a control character; two paths that differ only in case or in how their characters are composed; a name not every file system holds, one of `< > : " | ? *`, a trailing dot or space, a device's name.
+- **Sizes** are counted on the unpacked bytes as they arrive, what is left out included: the whole upload, one file and the number of files, each a setting of the deployment ([configuration](../../deploy/README.md#environment-contract)).
+- **Modes and owners** are ignored. **File times** are the archive's; a file whose bytes equal the one in place keeps the time it has there, so that a file the reading rules do not read as text stays the same file in the new commit ([ADR-0077](../adr/0077-the-bytes-of-a-file-that-is-not-text-are-sent-from-where-they-are.md)).
+- **The reading rules** read the tree as [`skillcdn check`](../../packages/cli/README.md) reads a directory: any diagnostic refuses the upload, and a tree with no manifest, no skill and no document is no pack.
+
+`200` answers what was done:
+
+| Field | Meaning |
+|---|---|
+| `address` | `/local/<owner>/<name>`. |
+| `outcome`, `unchanged` | `published`; or `unchanged`, with `unchanged: true`, when every file equals the tree in place: nothing was swapped. |
+| `commit`, `previousCommit` | The commit the directory holds now, and the one the address was last resolved to before, or `null`. `commit` is `null` where the deployment could not read the pack just now or does not serve it ([operator lists](../../deploy/README.md#the-admin-api)); the `mounts` route says which. |
+| `version` | The name the tree in place is kept under once it is replaced. |
+| `files`, `bytes` | What the tree holds. |
+| `leftOut` | The entries left out, the topmost path of each, up to 50. |
+| `notes`, `notesTotal`, `warnings`, `warningsTotal`, `truncated` | The notes of the check (`subject`, `code`, `message`) and the warnings of front matter (`path`, `message`), up to 50 of each with how many there are, and whether the pack is over the indexing limits. Nothing is wrong with a pack that has them. |
+| `changes` | What changes for the agents that read the pack, compared with the tree before: `rules`, the `SKILLCDN.md` files anywhere in the tree, and `skills`, by their folders (the one at the root as `.`), each as `added`, `changed` and `removed` with a `total`; `scripts`, the files under a skill's folder added or changed that a skill could have an agent run, by extension (`.sh`, `.bash`, `.zsh`, `.ps1`, `.bat`, `.cmd`, `.py`, `.js`, `.mjs`, `.cjs`, `.ts`, `.rb`, `.pl`, `.php`), as `items` with a `total`; and `otherFiles`, how many other files were added, changed or removed. Each list names up to 50 paths. A skill is changed when any file under its folder is. |
+| `index` | The path of the [`mounts`](#get-apiv1mountsaddress) route of the address, which says when the new commit is served. |
+
+The answer comes when the tree is in place, without waiting for the index: the address resolves to the new commit from the next request on, the commit before answers until the new one is indexed ([index state](#index-state-and-paging)), and the time a ref is otherwise believed is not waited for.
+
+`422` refuses what was sent, with nothing changed: `{ "error": { "code", "message", "failures": [{ "path", "code", "message" }], "total" } }`. With `publish.archive_refused` the failures are the archive's, `path` empty for one of the archive as a whole, and their codes are `archive_unreadable`, `archive_truncated`, `archive_too_large`, `too_many_files`, `file_too_large`, `entry_unsupported`, `path_invalid`, `path_unportable`, `path_twin` and `path_conflict`; with `publish.check_failed` they are the pack's diagnostics, as the check names them; `publish.no_pack` has none. Up to 50 are named and `total` counts them all.
+
+One publish, restore or withdrawal of a pack runs at a time: another gets `409 publish.in_progress`. A deployment unpacks a few uploads at once and answers more with `503 publish.busy` and `retry-after`. An upload may take the time the deployment gives one to arrive; a connection cut off before the answer was most likely over the size the deployment takes, since an upload is read no further than that.
+
+### `GET /api/v1/packs/local/<owner>/<name>`
+
+The pack as its publisher sees it: `address`; `commit`, the commit the deployment last resolved the address to, or `null`; `published`, the tree in place, or `null` where the directory holds no such pack or one that came by other means; `versions`, the trees kept before it, newest first; and `index`, the path of the `mounts` route. A tree is `id`, `commit`, `publishedAt`, `publishedBy` (`{ "kind": "operator" }` or `{ "kind": "token", "id", "label" }`), `files` and `bytes`; a tree that came into the directory by other means has `null` for when and by whom. `404 publish.not_found` where the directory holds no such pack and keeps nothing of one.
+
+### `GET /api/v1/packs/local/<owner>/<name>/archive`
+
+The tree in place as a tar archive, `application/x-tar`, compressed with gzip when the request accepts it (`content-encoding: gzip`): what a publish of it would send, for whoever changes a pack they did not make. It takes the right to publish at the address, not the right to read: a tree holds files the reading rules do not serve. Whoever unpacks it checks it as the server checks an upload; an archive that ends before its end mark was cut off, by a pack that changed while it was sent, and is fetched again.
+
+### `POST /api/v1/packs/local/<owner>/<name>/versions/<id>/restore`
+
+Puts a kept version back in place, as a publish of it: the tree it replaces is kept in its turn, and the reading rules check the tree again, since they may have changed since it was published. The answer is that of a publish, with `outcome: "restored"`. The operator's alone. `404 publish.not_found` for a version that is not kept.
+
+### `DELETE /api/v1/packs/local/<owner>/<name>`
+
+Withdraws the pack: its tree leaves the directory for where the operator finds it, the address is nothing from the next request on, and what was indexed of it is removed, as the operator's purge removes it. The versions kept before stay, and one of them can be put back. The answer is `address`, `outcome: "withdrawn"`, the `commit` it was served as or `null`, the `version` its tree is kept under, `files` and `bytes`. The operator's alone. `404 publish.not_found` where there is no such pack.
 
 ## People
 

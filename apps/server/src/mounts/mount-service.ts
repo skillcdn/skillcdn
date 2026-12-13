@@ -25,7 +25,10 @@ import {
   type Database,
   deleteCachedRef,
   deleteMissingRefs,
+  deleteMissingRepo,
   deleteRepoAlias,
+  expireRepoAliases,
+  expireRepoRefs,
   findCachedRef,
   findMissingRef,
   findMissingRepo,
@@ -33,6 +36,7 @@ import {
   getRepo,
   markRepositoryNotPublic,
   PINNED_REF_PREFIX,
+  purgeRepositoryIndex,
   type RepoAliasRecord,
   type RepoRecord,
   saveCachedRef,
@@ -353,6 +357,70 @@ export class MountService {
       this.#resolveGranted(name),
     );
     return this.#mountOf(address, name, repo);
+  }
+
+  /**
+   * Ends what is remembered of a pack of the directory whose tree was exchanged (ADR-0173):
+   * that its name was nothing, what its name leads to, where its ref points and that a ref of
+   * it was nothing. Nothing is established: the next question reads the directory. What is
+   * ended is ended in the database, where every process reads it, and in this process's own
+   * notes. Answers the repository's row, where the deployment has one of it.
+   */
+  async forgetLocal(pack: {
+    readonly owner: string;
+    readonly repo: string;
+  }): Promise<RepoRecord | undefined> {
+    const { database, clock, repoTtlMs, refTtlMs } = this.#options;
+    const coordinates: RepoCoordinates = { host: LOCAL_HOST_KEY, ...pack };
+    this.#missing.delete(`${coordinates.host}/${coordinates.owner}/${coordinates.repo}`);
+    await deleteMissingRepo(database, coordinates);
+    const known = await findRepoByAlias(database, coordinates);
+    if (known === undefined) {
+      return undefined;
+    }
+    const scope = { accountId: known.accountId, repoId: known.id };
+    const now = clock.now().getTime();
+    await expireRepoAliases(database, scope, new Date(now - repoTtlMs));
+    await expireRepoRefs(database, scope, new Date(now - refTtlMs));
+    await deleteMissingRefs(database, scope);
+    return known;
+  }
+
+  /**
+   * The commit the deployment last resolved a pack of the directory to, with the repository's
+   * row; nothing where it never read the pack. Asks the directory nothing.
+   */
+  async lastLocal(pack: {
+    readonly owner: string;
+    readonly repo: string;
+  }): Promise<{ readonly repo: RepoRecord; readonly commit: string | undefined } | undefined> {
+    const { database } = this.#options;
+    const known = await findRepoByAlias(database, { host: LOCAL_HOST_KEY, ...pack });
+    if (known === undefined) {
+      return undefined;
+    }
+    const ref = await findCachedRef(database, { accountId: known.accountId, repoId: known.id }, "");
+    return { repo: known, commit: ref?.commitSha };
+  }
+
+  /**
+   * Takes a pack of the directory that was withdrawn out of what the deployment serves, at once
+   * (ADR-0173): its name leads nowhere, it is public no longer, so that nothing lists or
+   * searches it, and what was indexed of it is removed, as the operator's purge removes it.
+   */
+  async withdrawLocal(pack: { readonly owner: string; readonly repo: string }): Promise<void> {
+    const { database, clock } = this.#options;
+    const known = await this.forgetLocal(pack);
+    if (known === undefined) {
+      return;
+    }
+    await deleteRepoAlias(database, { host: LOCAL_HOST_KEY, ...pack });
+    await markRepositoryNotPublic(
+      database,
+      { accountId: known.accountId, repoId: known.id },
+      clock.now(),
+    );
+    await purgeRepositoryIndex(database, known.id);
   }
 
   async #resolveGranted(coordinates: RepoCoordinates): Promise<RepoRecord> {

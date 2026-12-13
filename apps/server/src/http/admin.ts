@@ -32,6 +32,7 @@ import { OperatorImageError, type OperatorImages } from "../operator/images.js";
 import { LegalDocumentError, LegalDocuments } from "../operator/legal.js";
 import { OperatorListError, OperatorLists } from "../operator/lists.js";
 import { type Showcase, ShowcaseError } from "../operator/showcase.js";
+import { type PublishReads, parsePublicationCursor } from "../publish/reads.js";
 import {
   DEFAULT_LIMIT,
   daysInRange,
@@ -74,6 +75,12 @@ export interface AdminDependencies {
    * takes packs published to it (ADR-0088, ADR-0173).
    */
   readonly packTokens?: PackTokens | undefined;
+  /**
+   * The packs of the directory and the record of what was published to it (ADR-0173): the
+   * list of packs where the deployment has a directory, the record where it takes published
+   * packs.
+   */
+  readonly packs?: { readonly reads: PublishReads; readonly recorded: boolean } | undefined;
   readonly logger: Logger;
 }
 
@@ -129,7 +136,7 @@ function shownEvent(event: AuditEventRecord) {
 }
 
 /** Equal without leaking how far the comparison got; the hashes make the lengths equal. */
-function sameToken(presented: string, expected: string): boolean {
+export function sameToken(presented: string, expected: string): boolean {
   const digest = (value: string): Buffer => createHash("sha256").update(value).digest();
   return timingSafeEqual(digest(presented), digest(expected));
 }
@@ -618,6 +625,59 @@ export function registerAdminOperations(
       }
       logger.info({ token: id.data, requestId: c.get("requestId") }, "pack token removed");
       return c.body(null, 204);
+    });
+  }
+
+  // The packs of the directory as the deployment knows them, and what was published to it
+  // (ADR-0173). The second is there only where the deployment takes published packs.
+  const { packs } = dependencies;
+  if (packs !== undefined) {
+    app.get(`${prefix}/packs`, async (c) => {
+      const limit = repositoriesLimit.safeParse(c.req.query("limit"));
+      if (!limit.success) {
+        return c.json(
+          errorBody("usage.invalid_limit", `limit is a number from 1 to ${MAX_REPOSITORIES}.`),
+          400,
+        );
+      }
+      return c.json(await packs.reads.packs(limit.data));
+    });
+  }
+  if (packs?.recorded === true) {
+    app.get(`${prefix}/publications`, async (c) => {
+      const limit = repositoriesLimit.safeParse(c.req.query("limit"));
+      if (!limit.success) {
+        return c.json(
+          errorBody("usage.invalid_limit", `limit is a number from 1 to ${MAX_REPOSITORIES}.`),
+          400,
+        );
+      }
+      const written = c.req.query("address");
+      const reach = written === undefined ? undefined : reachOf(written);
+      if (reach === "invalid" || (written !== undefined && reach?.name === undefined)) {
+        return c.json(
+          errorBody(
+            "publish.invalid_address",
+            "address is a pack of the directory: /local/<owner>/<name>.",
+          ),
+          400,
+        );
+      }
+      const after = c.req.query("before");
+      const before = after === undefined ? undefined : parsePublicationCursor(after);
+      if (before === "invalid") {
+        return c.json(
+          errorBody("request.invalid", "before is the nextCursor of the page before."),
+          400,
+        );
+      }
+      return c.json(
+        await packs.reads.publications({
+          pack: reach?.name === undefined ? undefined : { owner: reach.owner, name: reach.name },
+          before,
+          limit: limit.data,
+        }),
+      );
     });
   }
 

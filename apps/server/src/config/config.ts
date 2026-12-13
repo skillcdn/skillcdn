@@ -291,6 +291,13 @@ const environmentSchema = z.object({
   SOCIAL_CARD_CONCURRENCY: integer(SOCIAL_CARD_CONCURRENCY, 1, 64),
   PACKS_DIR: z.string().min(1).optional(),
   PACKS_ACCESS: z.enum(["public", "token"]).default("public"),
+  PACKS_PUBLISH: z.enum(["off", "on"]).default("off"),
+  PACKS_PUBLISH_MAX_BYTES: integer(1024 ** 3, 1024 ** 2, 64 * 1024 ** 3),
+  PACKS_PUBLISH_MAX_FILE_BYTES: integer(256 * 1024 ** 2, 1024, 64 * 1024 ** 3),
+  PACKS_PUBLISH_MAX_FILES: integer(20_000, 1, 1_000_000),
+  PACKS_PUBLISH_KEEP: integer(3, 0, 100),
+  PACKS_PUBLISH_TIMEOUT_SECONDS: integer(900, 60, 86_400),
+  PACKS_PUBLISH_RECORD_DAYS: integer(365, 0, 3650),
   PUBLIC_URL: z
     .url({ protocol: /^https?$/ })
     .refine((value) => {
@@ -671,8 +678,27 @@ export interface Config {
          * only a request that presents a token the operator made for the pack.
          */
         readonly access: "public" | "token";
+        /**
+         * Taking packs published to the directory (ADR-0173). Left out, nothing is published
+         * here and the routes are not there.
+         */
+        readonly publish?: PublishConfig | undefined;
       }
     | undefined;
+}
+
+/** What a deployment that takes published packs allows of one (ADR-0173). */
+export interface PublishConfig {
+  /** The most an upload may unpack to, one file of it, and how many files it may hold. */
+  readonly maxBytes: number;
+  readonly maxFileBytes: number;
+  readonly maxFiles: number;
+  /** How many trees a pack had before the one in place are kept to go back to. */
+  readonly keep: number;
+  /** How long an upload may take to arrive. */
+  readonly timeoutMs: number;
+  /** How long a row of the record is kept; `undefined` keeps every row. */
+  readonly recordMs: number | undefined;
 }
 
 export interface HubConfig {
@@ -981,6 +1007,15 @@ export function loadConfig(
   if (env.ADMIN_PORT === env.PORT) {
     problems.push("ADMIN_PORT: must be another port than PORT");
   }
+  // Publishing writes the directory, and its tokens are made through the admin API (ADR-0173).
+  if (env.PACKS_PUBLISH === "on") {
+    if (env.PACKS_DIR === undefined) {
+      problems.push("PACKS_PUBLISH: needs PACKS_DIR, the directory packs are published to");
+    }
+    if (env.ADMIN_TOKEN === undefined) {
+      problems.push("PACKS_PUBLISH: needs ADMIN_TOKEN, which makes the tokens that publish");
+    }
+  }
   if (problems.length > 0) {
     throw new ConfigError(problems);
   }
@@ -1068,7 +1103,27 @@ export function loadConfig(
       sitemapTerms: env.SEARCH_SITEMAP_TERMS,
     },
     packs:
-      env.PACKS_DIR === undefined ? undefined : { root: env.PACKS_DIR, access: env.PACKS_ACCESS },
+      env.PACKS_DIR === undefined
+        ? undefined
+        : {
+            root: env.PACKS_DIR,
+            access: env.PACKS_ACCESS,
+            ...(env.PACKS_PUBLISH === "on"
+              ? {
+                  publish: {
+                    maxBytes: env.PACKS_PUBLISH_MAX_BYTES,
+                    maxFileBytes: env.PACKS_PUBLISH_MAX_FILE_BYTES,
+                    maxFiles: env.PACKS_PUBLISH_MAX_FILES,
+                    keep: env.PACKS_PUBLISH_KEEP,
+                    timeoutMs: env.PACKS_PUBLISH_TIMEOUT_SECONDS * 1000,
+                    recordMs:
+                      env.PACKS_PUBLISH_RECORD_DAYS === 0
+                        ? undefined
+                        : env.PACKS_PUBLISH_RECORD_DAYS * 86_400_000,
+                  },
+                }
+              : {}),
+          },
   };
 }
 

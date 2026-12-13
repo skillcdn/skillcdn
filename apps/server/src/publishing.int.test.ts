@@ -1,0 +1,983 @@
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gzipSync } from "node:zlib";
+import {
+  restDirectoryPacksSchema,
+  restMountSchema,
+  restPackSchema,
+  restPublicationsSchema,
+  restPublishedSchema,
+  restPublishRefusedSchema,
+  restWithdrawnSchema,
+} from "@skillcdn/core";
+import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
+import { packTar, unpackTar } from "@skillcdn/indexer";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CORNER } from "./publish/store.js";
+import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
+
+// A deployment that takes packs published to its own directory (ADR-0173): an archive put at a
+// pack's address is checked and swapped in at once, the commit it makes is what the next request
+// starts from, the tree before is kept and can be put back, a pack is withdrawn, and a record
+// says who did what. Who may is decided before anything of the pack is looked at. Every test
+// has a directory of its own; all share one database.
+
+const ADMIN = "an-admin-token-of-at-least-thirty-two-characters";
+const INDEXED_WITHIN = { timeout: 15_000, interval: 50 };
+const WHEN = Date.parse("2026-05-01T00:00:00Z");
+
+let testDatabase: TestDatabase;
+const roots: string[] = [];
+beforeAll(async () => {
+  testDatabase = await createTestDatabase(process.env.TEST_DATABASE_URL ?? DEV_DATABASE_URL);
+});
+afterAll(async () => {
+  for (const root of roots) {
+    rmSync(root, { recursive: true, force: true });
+  }
+  await testDatabase?.drop();
+});
+
+function directory(): string {
+  const root = mkdtempSync(join(tmpdir(), "skillcdn-publish-"));
+  roots.push(root);
+  return root;
+}
+
+/**
+ * A harness that takes published packs into a directory of its own. Its clock moves a
+ * millisecond with every look, and what the server remembers is believed for a day: nothing
+ * ends by time within a test, so what a publish does not end stays.
+ */
+function publishing(options: HarnessOptions = {}): Harness & { readonly root: string } {
+  const root = options.packsRoot ?? directory();
+  let now = WHEN;
+  const h = createHarness(testDatabase, {
+    packsRoot: root,
+    packsPublish: {},
+    adminToken: ADMIN,
+    ttlMs: 86_400_000,
+    clock: {
+      now: () => {
+        now += 1;
+        return new Date(now);
+      },
+    },
+    ...options,
+  });
+  return { ...h, root };
+}
+
+type Files = Record<string, string | Uint8Array>;
+
+const bytesOf = (body: string | Uint8Array): Uint8Array =>
+  typeof body === "string" ? new TextEncoder().encode(body) : body;
+
+/** The files as a tar archive, every file at the same time unless said. */
+async function tarOf(files: Files, mtimeMs = WHEN): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  const entries = Object.entries(files).map(([path, body]) => {
+    const bytes = bytesOf(body);
+    return {
+      path,
+      size: bytes.byteLength,
+      mtimeMs,
+      read: async function* () {
+        yield bytes;
+      },
+    };
+  });
+  for await (const chunk of packTar(entries)) {
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+/** A pack of documents about a harbour, with one chapter that says `sentence` and its original. */
+function pack(title: string, sentence: string, more: Files = {}): Files {
+  return {
+    "SKILLCDN.md": `---\nname: ${title}\ndescription: ${title}, as a pack of documents for the harbour's agents.\ndocuments:\n  - docs\nlicense: MIT\n---\n`,
+    "docs/README.md": `# ${title}\n\n- tides.md\n`,
+    "docs/tides.md": `---\ntitle: Tides\nsource: sources/tides.pdf\n---\n# Tides\n\n${sentence}\n`,
+    "docs/sources/tides.pdf": "%PDF-1.7 pretend",
+    ...more,
+  };
+}
+
+const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+
+async function put(
+  h: Harness,
+  address: string,
+  body: Uint8Array | ReadableStream<Uint8Array>,
+  token: string = ADMIN,
+): Promise<Response> {
+  return h.request(`/api/v1/packs${address}`, {
+    method: "PUT",
+    headers: bearer(token),
+    body,
+    // A body that is a stream is sent as it is read.
+    ...(body instanceof ReadableStream ? { duplex: "half" } : {}),
+  } as RequestInit);
+}
+
+async function published(h: Harness, address: string, files: Files, token: string = ADMIN) {
+  const response = await put(h, address, await tarOf(files), token);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  return restPublishedSchema.parse(await response.json());
+}
+
+async function mountOf(h: Harness, address: string, token?: string) {
+  const response = await h.request(
+    `/api/v1/mounts${address}`,
+    token === undefined ? {} : { headers: bearer(token) },
+  );
+  expect(response.status).toBe(200);
+  return restMountSchema.parse(await response.json());
+}
+
+/** The mount once the index of `commit` is what it is served from. */
+async function served(h: Harness, address: string, commit: string, token?: string) {
+  await expect
+    .poll(async () => {
+      const body = await mountOf(h, address, token);
+      return body.index.status === "ready" && body.newest === null && body.commit === commit;
+    }, INDEXED_WITHIN)
+    .toBe(true);
+}
+
+async function chapter(h: Harness, address: string): Promise<string> {
+  const response = await h.request(`/api/v1/files${address}?path=docs/tides.md`);
+  expect(response.status).toBe(200);
+  return response.text();
+}
+
+async function makeToken(
+  h: Harness,
+  body: { address: string; label: string; may: "read" | "publish" },
+): Promise<{ token: string; id: string }> {
+  const response = await h.request("/admin/v1/pack-tokens", {
+    method: "POST",
+    headers: { ...bearer(ADMIN), "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  expect(response.status).toBe(201);
+  const made = (await response.json()) as { token: string; item: { id: string } };
+  return { token: made.token, id: made.item.id };
+}
+
+async function recordOf(h: Harness, address?: string) {
+  const response = await h.request(
+    `/admin/v1/publications${address === undefined ? "" : `?address=${encodeURIComponent(address)}`}`,
+    { headers: bearer(ADMIN) },
+  );
+  expect(response.status).toBe(200);
+  return restPublicationsSchema.parse(await response.json());
+}
+
+/** What lies under the server's corner of a directory, at one level. */
+const cornerOf = (root: string, ...parts: string[]): string[] => {
+  const path = join(root, CORNER, ...parts);
+  return existsSync(path) ? readdirSync(path).sort() : [];
+};
+
+/** A body that sends `first` and then waits for `finish` before it sends the rest. */
+function stalled(bytes: Uint8Array): { body: ReadableStream<Uint8Array>; finish: () => void } {
+  let finish: () => void = () => undefined;
+  const waiting = new Promise<void>((done) => {
+    finish = done;
+  });
+  let sent = false;
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (!sent) {
+        sent = true;
+        controller.enqueue(bytes.subarray(0, 512));
+        return;
+      }
+      await waiting;
+      controller.enqueue(bytes.subarray(512));
+      controller.close();
+    },
+  });
+  return { body, finish };
+}
+
+describe("publishing a pack to the deployment's directory", () => {
+  it("puts a pack that was not there in place, and serves it over REST and MCP", async () => {
+    const h = publishing();
+    const address = "/local/harbour/charts";
+    const answer = await published(h, address, pack("Charts", "The east quay floods first."));
+    expect(answer).toMatchObject({
+      address,
+      outcome: "published",
+      unchanged: false,
+      previousCommit: null,
+      files: 4,
+      leftOut: [],
+      notes: [],
+      warnings: [],
+      truncated: false,
+      index: `/api/v1/mounts${address}`,
+      changes: {
+        rules: { added: ["SKILLCDN.md"], changed: [], removed: [], total: 1 },
+        skills: { added: [], changed: [], removed: [], total: 0 },
+        scripts: { items: [], total: 0 },
+        otherFiles: 3,
+      },
+    });
+    expect(answer.commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(answer.version).toMatch(/^\d{8}T\d{9}Z-[0-9a-f]{8}$/);
+    // The tree is where every reader of the directory reads it, and nothing is left unpacked.
+    expect(readFileSync(join(h.root, "harbour", "charts", "docs", "tides.md"), "utf8")).toContain(
+      "The east quay floods first.",
+    );
+    expect(cornerOf(h.root, "staging")).toEqual([]);
+    expect(cornerOf(h.root, "swapping", "harbour")).toEqual([]);
+    expect(cornerOf(h.root, "current", "harbour")).toEqual(["charts.json"]);
+
+    await served(h, address, answer.commit ?? "");
+    expect(await chapter(h, address)).toContain("The east quay floods first.");
+    const client = await h.connect(address);
+    expect(client.getInstructions() ?? "").toContain(`(commit ${answer.commit?.slice(0, 7)}`);
+    await client.close();
+
+    // Read back as its publisher sees it.
+    const back = await h.request(`/api/v1/packs${address}`, { headers: bearer(ADMIN) });
+    expect(back.status).toBe(200);
+    expect(restPackSchema.parse(await back.json())).toEqual({
+      address,
+      commit: answer.commit,
+      published: {
+        id: answer.version,
+        commit: answer.commit,
+        publishedAt: expect.any(String),
+        publishedBy: { kind: "operator" },
+        files: 4,
+        bytes: answer.bytes,
+      },
+      versions: [],
+      index: `/api/v1/mounts${address}`,
+    });
+  });
+
+  it("serves the commit of a second publish at once, without waiting for the time of a ref", async () => {
+    const h = publishing();
+    const address = "/local/harbour/notices";
+    const first = await published(h, address, pack("Notices", "The lock opens at dawn."));
+    // The second follows at once, before the first is indexed and long before a ref's time is up.
+    const second = await published(h, address, pack("Notices", "The lock opens at noon."));
+    expect(second.outcome).toBe("published");
+    expect(second.commit).not.toBe(first.commit);
+    expect(second.previousCommit).toBe(first.commit);
+    expect(second.changes).toMatchObject({
+      rules: { total: 0 },
+      skills: { total: 0 },
+      otherFiles: 1,
+    });
+    // The address resolves to the new commit from the next request on.
+    const now = await mountOf(h, address);
+    expect(now.newest?.commit ?? now.commit).toBe(second.commit);
+    await served(h, address, second.commit ?? "");
+    expect(await chapter(h, address)).toContain("The lock opens at noon.");
+    // The tree before is kept, beside its manifest.
+    expect(cornerOf(h.root, "versions", "harbour", "notices")).toEqual([first.version]);
+    const record = await recordOf(h, address);
+    expect(record.items.map((row) => [row.action, row.outcome, row.commitAfter])).toEqual([
+      ["publish", "published", second.commit],
+      ["publish", "published", first.commit],
+    ]);
+    expect(record.items[0]).toMatchObject({
+      address,
+      by: { kind: "operator" },
+      commitBefore: first.commit,
+      version: second.version,
+      files: 4,
+      diagnostics: 0,
+      reason: null,
+      changes: second.changes,
+    });
+  });
+
+  it("swaps nothing when every file is as it is in place, whatever times the archive gives", async () => {
+    const h = publishing();
+    const address = "/local/harbour/tides";
+    const files = pack("Tides", "Spring tides follow the new moon.");
+    const first = await published(h, address, files);
+    const again = await put(h, address, gzipSync(await tarOf(files, WHEN + 86_400_000)));
+    expect(again.status).toBe(200);
+    const answer = restPublishedSchema.parse(await again.json());
+    expect(answer).toMatchObject({
+      outcome: "unchanged",
+      unchanged: true,
+      commit: first.commit,
+      previousCommit: first.commit,
+      version: first.version,
+      changes: { rules: { total: 0 }, skills: { total: 0 }, otherFiles: 0 },
+    });
+    expect(cornerOf(h.root, "versions", "harbour")).toEqual([]);
+    expect(cornerOf(h.root, "staging")).toEqual([]);
+
+    // A chapter changes and the original beside it does not: the original, which the reading
+    // rules tell by its size and time, is the same file in the new commit, though this archive
+    // gives it another time.
+    const next = await put(
+      h,
+      address,
+      await tarOf(pack("Tides", "Neap tides follow the half moon."), WHEN + 172_800_000),
+    );
+    const changed = restPublishedSchema.parse(await next.json());
+    expect(changed.outcome).toBe("published");
+    const manifest = JSON.parse(
+      readFileSync(join(h.root, CORNER, "current", "harbour", "tides.json"), "utf8"),
+    ) as { files: { path: string; mtimeMs: number }[] };
+    const timeOf = (path: string) => manifest.files.find((file) => file.path === path)?.mtimeMs;
+    expect(timeOf("docs/sources/tides.pdf")).toBe(WHEN);
+    expect(timeOf("docs/tides.md")).toBe(WHEN + 172_800_000);
+
+    // An original whose bytes change under the same size and time is another file.
+    const swapped = await published(
+      h,
+      address,
+      pack("Tides", "Neap tides follow the half moon.", {
+        "docs/sources/tides.pdf": "%PDF-1.7 another",
+      }),
+    );
+    expect(swapped.outcome).toBe("published");
+    expect(swapped.commit).not.toBe(changed.commit);
+  });
+
+  it("refuses a pack with a diagnostic, an archive with a path of no pack and a tree that is no pack, with nothing changed", async () => {
+    const h = publishing({ packsPublish: { maxFileBytes: 2048 } });
+    const address = "/local/harbour/pilots";
+    const first = await published(h, address, pack("Pilots", "Pilots board at the fairway buoy."));
+    const before = readFileSync(join(h.root, "harbour", "pilots", "docs", "tides.md"), "utf8");
+
+    const broken = await put(
+      h,
+      address,
+      await tarOf(
+        pack("Pilots", "Pilots board at the breakwater.", {
+          "docs/broken.md": "# Broken\n\nSee [the chart](charts/missing.md).\n",
+          "docs/README.md": "# Pilots\n\n- tides.md\n- broken.md\n",
+        }),
+      ),
+    );
+    expect(broken.status).toBe(422);
+    const refusal = restPublishRefusedSchema.parse(await broken.json());
+    expect(refusal.error.code).toBe("publish.check_failed");
+    expect(refusal.error.total).toBe(1);
+    expect(refusal.error.failures).toEqual([
+      expect.objectContaining({ path: "docs/broken.md", code: "link_missing" }),
+    ]);
+
+    const hostile = await put(
+      h,
+      address,
+      await tarOf({ ...pack("Pilots", "x"), "docs/a:b.md": "# A name not every disk holds\n" }),
+    );
+    expect(hostile.status).toBe(422);
+    const named = restPublishRefusedSchema.parse(await hostile.json());
+    expect(named.error.code).toBe("publish.archive_refused");
+    expect(named.error.failures).toEqual([
+      expect.objectContaining({ path: "docs/a:b.md", code: "path_unportable" }),
+    ]);
+
+    const large = await put(
+      h,
+      address,
+      await tarOf({
+        ...pack("Pilots", "x"),
+        "docs/large.md": `# Large\n\n${"tide ".repeat(600)}\n`,
+      }),
+    );
+    expect(large.status).toBe(422);
+    expect(restPublishRefusedSchema.parse(await large.json()).error.failures).toEqual([
+      expect.objectContaining({ path: "docs/large.md", code: "file_too_large" }),
+    ]);
+
+    const nothing = await put(h, address, await tarOf({ "notes.txt": "no pack at all" }));
+    expect(nothing.status).toBe(422);
+    expect(restPublishRefusedSchema.parse(await nothing.json()).error).toMatchObject({
+      code: "publish.no_pack",
+      failures: [],
+      total: 0,
+    });
+
+    const garbage = await put(h, address, new TextEncoder().encode("this is no archive"));
+    expect(garbage.status).toBe(422);
+    expect(restPublishRefusedSchema.parse(await garbage.json()).error.code).toBe(
+      "publish.archive_refused",
+    );
+
+    // Nothing changed: the tree, the commit served, the versions; nothing is left unpacked.
+    expect(readFileSync(join(h.root, "harbour", "pilots", "docs", "tides.md"), "utf8")).toBe(
+      before,
+    );
+    expect(existsSync(join(h.root, "harbour", "pilots", "docs", "broken.md"))).toBe(false);
+    expect(cornerOf(h.root, "staging")).toEqual([]);
+    expect(cornerOf(h.root, "versions", "harbour")).toEqual([]);
+    const now = await mountOf(h, address);
+    expect(now.newest?.commit ?? now.commit).toBe(first.commit);
+    // Each is in the record, with why.
+    const record = await recordOf(h, address);
+    expect(record.items.map((row) => [row.outcome, row.reason, row.diagnostics])).toEqual([
+      ["refused", "publish.archive_refused", 1],
+      ["refused", "publish.no_pack", 0],
+      ["refused", "publish.archive_refused", 1],
+      ["refused", "publish.archive_refused", 1],
+      ["refused", "publish.check_failed", 1],
+      ["published", null, 0],
+    ]);
+  });
+
+  it("leaves out what a reader of a directory leaves out, and says so", async () => {
+    const h = publishing();
+    const answer = await published(
+      h,
+      "/local/harbour/berths",
+      pack("Berths", "Berth nine takes the deepest draught.", {
+        ".git/HEAD": "ref: refs/heads/main\n",
+        "node_modules/left/index.js": "module.exports = 1;\n",
+        "skills/mooring/SKILL.md":
+          "---\nname: mooring\ndescription: Moors a vessel at a berth of the harbour, step by step.\n---\n# Mooring\n\nRun scripts/lines.sh.\n",
+        "skills/mooring/scripts/lines.sh": "#!/bin/sh\necho lines\n",
+      }),
+    );
+    expect(answer.leftOut).toEqual([".git", "node_modules"]);
+    expect(answer.files).toBe(6);
+    expect(existsSync(join(h.root, "harbour", "berths", ".git"))).toBe(false);
+    expect(existsSync(join(h.root, "harbour", "berths", "node_modules"))).toBe(false);
+    // What an agent would take as instructions, or run, is named apart from the other files.
+    expect(answer.changes).toEqual({
+      rules: { added: ["SKILLCDN.md"], changed: [], removed: [], total: 1 },
+      skills: { added: ["skills/mooring"], changed: [], removed: [], total: 1 },
+      scripts: { items: ["skills/mooring/scripts/lines.sh"], total: 1 },
+      otherFiles: 3,
+    });
+  });
+});
+
+describe("who may publish", () => {
+  it("is decided before anything of the pack is looked at: one answer whether or not it is there", async () => {
+    const h = publishing({ packsAccess: "token" });
+    const there = "/local/harbour/ledger";
+    const nothing = "/local/harbour/nothing";
+    await published(h, there, pack("Ledger", "Dues are paid at the harbour office."));
+    const reads = await makeToken(h, { address: "/local/harbour", label: "reads", may: "read" });
+    const elsewhere = await makeToken(h, {
+      address: "/local/quay",
+      label: "another owner",
+      may: "publish",
+    });
+    const other = await makeToken(h, {
+      address: "/local/harbour/other",
+      label: "another pack",
+      may: "publish",
+    });
+    const archive = await tarOf(pack("Ledger", "Dues are paid at the gate."));
+
+    const asked = async (address: string, token: string | undefined) => {
+      const headers = token === undefined ? {} : bearer(token);
+      const answers: [string, Response][] = [
+        [
+          "PUT",
+          await h.request(`/api/v1/packs${address}`, { method: "PUT", headers, body: archive }),
+        ],
+        ["GET", await h.request(`/api/v1/packs${address}`, { headers })],
+        ["GET archive", await h.request(`/api/v1/packs${address}/archive`, { headers })],
+        [
+          "POST restore",
+          await h.request(`/api/v1/packs${address}/versions/20260501T000000000Z-00000000/restore`, {
+            method: "POST",
+            headers,
+          }),
+        ],
+        ["DELETE", await h.request(`/api/v1/packs${address}`, { method: "DELETE", headers })],
+      ];
+      return Promise.all(
+        answers.map(async ([what, response]) => ({
+          what,
+          status: response.status,
+          challenge: response.headers.get("www-authenticate"),
+          cache: response.headers.get("cache-control"),
+          body: await response.text(),
+        })),
+      );
+    };
+
+    // Nothing presented: a challenge that says a credential is needed, and nothing else.
+    const anonymous = await asked(there, undefined);
+    for (const answer of anonymous) {
+      expect(answer.status).toBe(401);
+      expect(answer.challenge).toBe('Bearer realm="packs"');
+      expect(answer.cache).toBe("no-store");
+      expect(JSON.parse(answer.body)).toMatchObject({ error: { code: "auth.required" } });
+    }
+    expect(await asked(nothing, undefined)).toEqual(anonymous);
+
+    // Anything presented that may not: a token that reads, one of another owner, one of another
+    // pack, the admin token misspelled, a word that is no token. One answer, for a pack that is
+    // there and for a name that is nothing.
+    const refused = await asked(there, reads.token);
+    for (const answer of refused) {
+      expect(answer.status).toBe(401);
+      expect(answer.challenge).toContain('error="invalid_token"');
+      expect(JSON.parse(answer.body)).toMatchObject({ error: { code: "auth.invalid_token" } });
+    }
+    for (const token of [reads.token, elsewhere.token, other.token, `${ADMIN}x`, "a-word"]) {
+      expect(await asked(there, token)).toEqual(refused);
+      expect(await asked(nothing, token)).toEqual(refused);
+    }
+    // Nothing was changed by any of it, and none of it is in the record.
+    expect(readFileSync(join(h.root, "harbour", "ledger", "docs", "tides.md"), "utf8")).toContain(
+      "harbour office",
+    );
+    expect((await recordOf(h)).items.filter((row) => row.address === there)).toHaveLength(1);
+    expect(
+      h.logs.filter((line) => line.msg === "a request to publish was refused for its credential")
+        .length,
+    ).toBeGreaterThan(0);
+    // No log line holds a token.
+    expect(JSON.stringify(h.logs)).not.toContain(reads.token);
+  });
+
+  it("lets a token publish within its reach, read what it published, and nothing more", async () => {
+    const h = publishing({ packsAccess: "token" });
+    const owner = await makeToken(h, {
+      address: "/local/pier",
+      label: "the pier's agent",
+      may: "publish",
+    });
+    const one = await makeToken(h, {
+      address: "/local/pier/lights",
+      label: "the lights' agent",
+      may: "publish",
+    });
+    // A token of an owner publishes a pack of it that was not there.
+    const address = "/local/pier/lights";
+    const first = await published(
+      h,
+      address,
+      pack("Lights", "The pier light shows green."),
+      owner.token,
+    );
+    // A token of one pack publishes that pack, and no other of the owner.
+    const second = await published(
+      h,
+      address,
+      pack("Lights", "The pier light shows red."),
+      one.token,
+    );
+    expect(second.previousCommit).toBe(first.commit);
+    const beside = await put(h, "/local/pier/bells", await tarOf(pack("Bells", "x")), one.token);
+    expect(beside.status).toBe(401);
+    expect(existsSync(join(h.root, "pier", "bells"))).toBe(false);
+
+    // A token that publishes reads its reach too, and fetches the tree; without one the pack
+    // is a name that is nothing.
+    await served(h, address, second.commit ?? "", one.token);
+    expect((await h.request(`/api/v1/mounts${address}`)).status).toBe(404);
+    const archive = await h.request(`/api/v1/packs${address}/archive`, {
+      headers: bearer(one.token),
+    });
+    expect(archive.status).toBe(200);
+    expect(archive.headers.get("content-type")).toBe("application/x-tar");
+    await archive.arrayBuffer();
+    // Putting back and withdrawing are the operator's alone.
+    const restore = await h.request(`/api/v1/packs${address}/versions/${first.version}/restore`, {
+      method: "POST",
+      headers: bearer(owner.token),
+    });
+    expect(restore.status).toBe(401);
+    const withdraw = await h.request(`/api/v1/packs${address}`, {
+      method: "DELETE",
+      headers: bearer(owner.token),
+    });
+    expect(withdraw.status).toBe(401);
+    // The record says which token, by its id and its label, and from where.
+    const record = await recordOf(h, address);
+    expect(record.items.map((row) => row.by)).toEqual([
+      { kind: "token", id: one.id, label: "the lights' agent" },
+      { kind: "token", id: owner.id, label: "the pier's agent" },
+    ]);
+  });
+
+  it("names a pack by an address of the directory, and nothing else", async () => {
+    const h = publishing();
+    const archive = await tarOf(pack("Charts", "x"));
+    for (const address of [
+      "/local/.skillcdn/staging",
+      "/local/harbour/.hidden",
+      "/local/harbour/charts@v1",
+      "/local/harbour/charts.git",
+      "/local/har%2Fbour/charts",
+    ]) {
+      const response = await put(h, address, archive);
+      expect([address, response.status]).toEqual([address, 400]);
+      expect(await response.json()).toMatchObject({ error: { code: "publish.invalid_address" } });
+    }
+    // An address with a path is no route of a pack.
+    expect((await put(h, "/local/harbour/charts/docs", archive)).status).toBe(404);
+    expect(existsSync(join(h.root, "harbour"))).toBe(false);
+    expect(cornerOf(h.root, "staging")).toEqual([]);
+  });
+
+  it("has no such routes where publishing is off, and no tokens to make where nothing needs one", async () => {
+    const root = directory();
+    for (const [path, body] of Object.entries(pack("Charts", "The east quay floods first."))) {
+      mkdirSync(join(root, "offshore", "charts", path, ".."), { recursive: true });
+      await writeFile(join(root, "offshore", "charts", path), bytesOf(body));
+    }
+    const h = createHarness(testDatabase, { packsRoot: root, adminToken: ADMIN });
+    const address = "/local/offshore/charts";
+    const archive = await tarOf(pack("Charts", "x"));
+    const nothing = await h.request("/api/v1/nothing-at-all", { headers: bearer(ADMIN) });
+    for (const response of [
+      await put(h, address, archive),
+      await h.request(`/api/v1/packs${address}`, { headers: bearer(ADMIN) }),
+      await h.request(`/api/v1/packs${address}/archive`, { headers: bearer(ADMIN) }),
+      await h.request(`/api/v1/packs${address}`, { method: "DELETE", headers: bearer(ADMIN) }),
+      await h.request("/admin/v1/publications", { headers: bearer(ADMIN) }),
+      await h.request("/admin/v1/pack-tokens", { headers: bearer(ADMIN) }),
+    ]) {
+      expect(response.status).toBe(nothing.status);
+    }
+    expect(nothing.status).toBe(404);
+    expect(existsSync(join(root, CORNER))).toBe(false);
+    // The packs of the directory are the operator's to list wherever there is a directory.
+    const packs = await h.request("/admin/v1/packs", { headers: bearer(ADMIN) });
+    expect(packs.status).toBe(200);
+    expect(restDirectoryPacksSchema.parse(await packs.json())).toEqual({
+      items: [
+        {
+          address,
+          commit: null,
+          index: null,
+          embedding: null,
+          published: null,
+          versions: [],
+          lastPublication: null,
+        },
+      ],
+      truncated: false,
+    });
+  });
+});
+
+describe("one publish of a pack at a time", () => {
+  it("answers a second with 409, and more uploads than it unpacks at once with 503", async () => {
+    const h = publishing();
+    const archive = await tarOf(pack("Charts", "The east quay floods first."));
+    const first = stalled(archive);
+    const second = stalled(archive);
+    const one = put(h, "/local/dock/one", first.body);
+    const two = put(h, "/local/dock/two", second.body);
+    // Both are being unpacked: a second publish of one of them, and a third upload.
+    await expect.poll(() => cornerOf(h.root, "staging").length, INDEXED_WITHIN).toBe(2);
+    const same = await put(h, "/local/dock/one", archive);
+    expect(same.status).toBe(409);
+    expect(await same.json()).toMatchObject({ error: { code: "publish.in_progress" } });
+    const third = await put(h, "/local/dock/three", archive);
+    expect(third.status).toBe(503);
+    expect(third.headers.get("retry-after")).toBe("5");
+    expect(await third.json()).toMatchObject({ error: { code: "publish.busy" } });
+    first.finish();
+    second.finish();
+    expect((await one).status).toBe(200);
+    expect((await two).status).toBe(200);
+    // Neither refusal is in the record, and the pack is free again.
+    expect((await recordOf(h, "/local/dock/one")).items).toHaveLength(1);
+    expect((await recordOf(h, "/local/dock/three")).items).toHaveLength(0);
+    expect((await put(h, "/local/dock/three", archive)).status).toBe(200);
+  });
+
+  it("changes nothing when an upload stops arriving", async () => {
+    const h = publishing();
+    const archive = await tarOf(pack("Charts", "The east quay floods first."));
+    let sent = false;
+    const failing = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent) {
+          controller.error(new Error("the connection was lost"));
+          return;
+        }
+        sent = true;
+        controller.enqueue(archive.subarray(0, 700));
+      },
+    });
+    const response = await put(h, "/local/dock/lost", failing);
+    expect(response.status).toBe(500);
+    expect(await response.json()).toMatchObject({ error: { code: "publish.failed" } });
+    expect(existsSync(join(h.root, "dock", "lost"))).toBe(false);
+    expect(cornerOf(h.root, "staging")).toEqual([]);
+  });
+});
+
+describe("the trees before, going back, and withdrawing", () => {
+  it("keeps the newest trees before, sends the tree in place as an archive, and puts a kept one back", async () => {
+    const h = publishing({ packsPublish: { keep: 2 } });
+    const address = "/local/harbour/signals";
+    const versions: string[] = [];
+    const commits: (string | null)[] = [];
+    for (const sentence of ["One flag.", "Two flags.", "Three flags.", "Four flags."]) {
+      const answer = await published(h, address, pack("Signals", sentence));
+      versions.push(answer.version);
+      commits.push(answer.commit);
+    }
+    // Three trees were replaced; the newest two of them are kept.
+    expect(cornerOf(h.root, "versions", "harbour", "signals")).toEqual([versions[1], versions[2]]);
+    const back = restPackSchema.parse(
+      await (await h.request(`/api/v1/packs${address}`, { headers: bearer(ADMIN) })).json(),
+    );
+    expect(back.published?.id).toBe(versions[3]);
+    expect(back.versions.map((version) => [version.id, version.commit])).toEqual([
+      [versions[2], commits[2]],
+      [versions[1], commits[1]],
+    ]);
+
+    // The tree in place, as an archive: what a publish of it would send, compressed when asked.
+    const plain = await h.request(`/api/v1/packs${address}/archive`, {
+      headers: { ...bearer(ADMIN), "accept-encoding": "identity" },
+    });
+    expect(plain.status).toBe(200);
+    expect(plain.headers.get("content-encoding")).toBeNull();
+    expect(plain.headers.get("content-disposition")).toBe('attachment; filename="signals.tar"');
+    expect(plain.headers.get("cache-control")).toBe("no-store");
+    const pulled = join(directory(), "pulled");
+    mkdirSync(pulled);
+    const unpacked = await unpackTar({
+      source: (async function* () {
+        yield new Uint8Array(await plain.arrayBuffer());
+      })(),
+      directory: pulled,
+      limits: { maxBytes: 1_000_000, maxFileBytes: 1_000_000, maxFiles: 100 },
+    });
+    expect(unpacked.ok && unpacked.value.files.map((file) => file.path)).toEqual([
+      "SKILLCDN.md",
+      "docs/README.md",
+      "docs/sources/tides.pdf",
+      "docs/tides.md",
+    ]);
+    expect(readFileSync(join(pulled, "docs", "tides.md"), "utf8")).toContain("Four flags.");
+    const compressed = await h.request(`/api/v1/packs${address}/archive`, {
+      headers: { ...bearer(ADMIN), "accept-encoding": "gzip" },
+    });
+    expect(compressed.headers.get("content-encoding")).toBe("gzip");
+    await compressed.arrayBuffer();
+    // What is pulled, published again as it is, changes nothing.
+    const same = await put(
+      h,
+      address,
+      new Uint8Array(
+        await (
+          await h.request(`/api/v1/packs${address}/archive`, {
+            headers: { ...bearer(ADMIN), "accept-encoding": "identity" },
+          })
+        ).arrayBuffer(),
+      ),
+    );
+    expect(restPublishedSchema.parse(await same.json()).outcome).toBe("unchanged");
+
+    // A kept tree is put back as a publish of it: the tree it replaces is kept in its turn.
+    const restore = await h.request(`/api/v1/packs${address}/versions/${versions[1]}/restore`, {
+      method: "POST",
+      headers: bearer(ADMIN),
+    });
+    expect(restore.status).toBe(200);
+    const restored = restPublishedSchema.parse(await restore.json());
+    expect(restored).toMatchObject({
+      outcome: "restored",
+      commit: commits[1],
+      previousCommit: commits[3],
+      changes: { otherFiles: 1 },
+    });
+    expect(restored.version).not.toBe(versions[1]);
+    await served(h, address, commits[1] ?? "");
+    expect(await chapter(h, address)).toContain("Two flags.");
+    expect(cornerOf(h.root, "versions", "harbour", "signals")).toEqual([versions[2], versions[3]]);
+    // A version that is not kept, or no version's name at all, is nothing.
+    for (const version of [
+      versions[0],
+      versions[1],
+      "no-version",
+      "20260501T000000000Z-0000000g",
+    ]) {
+      const response = await h.request(
+        `/api/v1/packs${address}/versions/${encodeURIComponent(version ?? "")}/restore`,
+        { method: "POST", headers: bearer(ADMIN) },
+      );
+      expect(response.status).toBe(404);
+      expect(await response.json()).toMatchObject({ error: { code: "publish.not_found" } });
+    }
+    const record = await recordOf(h, address);
+    expect(record.items[0]).toMatchObject({
+      action: "restore",
+      outcome: "restored",
+      commitBefore: commits[3],
+      commitAfter: commits[1],
+      version: restored.version,
+    });
+  });
+
+  it("withdraws a pack: its tree leaves the directory, and the server forgets it at once", async () => {
+    // On the machine's own clock: what a withdrawal writes down is told from what was known before by its time.
+    const h = publishing({ clock: { now: () => new Date() } });
+    const address = "/local/harbour/wrecks";
+    const first = await published(h, address, pack("Wrecks", "The wreck lies north of the bar."));
+    const second = await published(h, address, pack("Wrecks", "The wreck was lifted in spring."));
+    await served(h, address, second.commit ?? "");
+
+    const response = await h.request(`/api/v1/packs${address}`, {
+      method: "DELETE",
+      headers: bearer(ADMIN),
+    });
+    expect(response.status).toBe(200);
+    const withdrawn = restWithdrawnSchema.parse(await response.json());
+    expect(withdrawn).toEqual({
+      address,
+      outcome: "withdrawn",
+      commit: second.commit,
+      version: second.version,
+      files: 4,
+      bytes: second.bytes,
+    });
+    // Gone from where it was served, kept where the operator finds it, with the tree before it.
+    expect(existsSync(join(h.root, "harbour", "wrecks"))).toBe(false);
+    expect(cornerOf(h.root, "removed", "harbour", "wrecks")).toEqual([second.version]);
+    expect(cornerOf(h.root, "versions", "harbour", "wrecks")).toEqual([first.version]);
+    // The address is nothing from the next request on, and nothing of its index is left.
+    expect((await h.request(`/api/v1/mounts${address}`)).status).toBe(404);
+    expect((await h.request(`/api/v1/files${address}?path=docs/tides.md`)).status).toBe(404);
+    const packs = restDirectoryPacksSchema.parse(
+      await (await h.request("/admin/v1/packs", { headers: bearer(ADMIN) })).json(),
+    );
+    expect(packs.items.map((item) => item.address)).not.toContain(address);
+    // Withdrawing what is not there is nothing; reading it back shows what is kept.
+    const again = await h.request(`/api/v1/packs${address}`, {
+      method: "DELETE",
+      headers: bearer(ADMIN),
+    });
+    expect(again.status).toBe(404);
+    const back = restPackSchema.parse(
+      await (await h.request(`/api/v1/packs${address}`, { headers: bearer(ADMIN) })).json(),
+    );
+    expect(back).toMatchObject({ commit: null, published: null });
+    expect(back.versions.map((version) => version.id)).toEqual([first.version]);
+    expect((await recordOf(h, address)).items[0]).toMatchObject({
+      action: "withdraw",
+      outcome: "withdrawn",
+      commitBefore: second.commit,
+      commitAfter: null,
+      version: second.version,
+    });
+
+    // The name is free: a pack published there again is served as any other.
+    const anew = await published(h, address, pack("Wrecks", "A new wreck lies south of the bar."));
+    expect(anew.outcome).toBe("published");
+    await served(h, address, anew.commit ?? "");
+    expect(await chapter(h, address)).toContain("A new wreck lies south of the bar.");
+  });
+
+  it("publishes over a pack that came into the directory by other means, and keeps it", async () => {
+    const root = directory();
+    const address = "/local/harbour/byhand";
+    for (const [path, body] of Object.entries(pack("By hand", "Copied here by hand."))) {
+      mkdirSync(join(root, "harbour", "byhand", path, ".."), { recursive: true });
+      await writeFile(join(root, "harbour", "byhand", path), bytesOf(body));
+    }
+    const h = publishing({ packsRoot: root });
+    const before = await mountOf(h, address);
+    const answer = await published(h, address, pack("By hand", "Published over it."));
+    expect(answer.previousCommit).toBe(before.newest?.commit ?? before.commit);
+    expect(answer.changes).toMatchObject({ rules: { total: 0 }, otherFiles: 1 });
+    const back = restPackSchema.parse(
+      await (await h.request(`/api/v1/packs${address}`, { headers: bearer(ADMIN) })).json(),
+    );
+    // The tree that was there is a version like any other, published by nobody.
+    expect(back.versions).toHaveLength(1);
+    expect(back.versions[0]).toMatchObject({ publishedAt: null, publishedBy: null, files: 4 });
+    const kept = join(root, CORNER, "versions", "harbour", "byhand", back.versions[0]?.id ?? "");
+    expect(readFileSync(join(kept, "tree", "docs", "tides.md"), "utf8")).toContain(
+      "Copied here by hand.",
+    );
+  });
+});
+
+describe("what the operator reads of what was published", () => {
+  it("lists the record newest first, a page at a time, and the packs with what is known of each", async () => {
+    const h = publishing();
+    const address = "/local/ferry/timetable";
+    const answers = [];
+    for (const sentence of ["Six sailings.", "Seven sailings.", "Eight sailings."]) {
+      answers.push(await published(h, address, pack("Timetable", sentence)));
+    }
+    const last = answers.at(-1);
+    await served(h, address, last?.commit ?? "");
+    const page = async (query: string) =>
+      restPublicationsSchema.parse(
+        await (
+          await h.request(`/admin/v1/publications?${query}`, { headers: bearer(ADMIN) })
+        ).json(),
+      );
+    const filter = `address=${encodeURIComponent(address)}`;
+    const first = await page(`${filter}&limit=2`);
+    expect(first.items.map((row) => row.commitAfter)).toEqual([
+      answers[2]?.commit,
+      answers[1]?.commit,
+    ]);
+    expect(first.nextCursor).not.toBeNull();
+    const second = await page(
+      `${filter}&limit=2&before=${encodeURIComponent(first.nextCursor ?? "")}`,
+    );
+    expect(second.items.map((row) => row.commitAfter)).toEqual([answers[0]?.commit]);
+    expect(second.nextCursor).toBeNull();
+    for (const query of [
+      "limit=0",
+      "address=/gh/acme/skills",
+      "address=/local/ferry",
+      "before=x",
+    ]) {
+      const response = await h.request(`/admin/v1/publications?${query}`, {
+        headers: bearer(ADMIN),
+      });
+      expect([query, response.status]).toEqual([query, 400]);
+    }
+    expect((await h.request("/admin/v1/publications")).status).toBe(401);
+
+    const packs = restDirectoryPacksSchema.parse(
+      await (await h.request("/admin/v1/packs", { headers: bearer(ADMIN) })).json(),
+    );
+    expect(packs.truncated).toBe(false);
+    expect(packs.items).toEqual([
+      {
+        address,
+        commit: last?.commit,
+        index: { status: "ready", errorCode: null },
+        embedding: null,
+        published: {
+          id: last?.version,
+          commit: last?.commit,
+          publishedAt: expect.any(String),
+          publishedBy: { kind: "operator" },
+          files: 4,
+          bytes: last?.bytes,
+        },
+        versions: [
+          expect.objectContaining({ id: answers[1]?.version, commit: answers[1]?.commit }),
+          expect.objectContaining({ id: answers[0]?.version, commit: answers[0]?.commit }),
+        ],
+        lastPublication: expect.objectContaining({
+          action: "publish",
+          outcome: "published",
+          commitAfter: last?.commit,
+        }),
+      },
+    ]);
+    const one = await h.request("/admin/v1/packs?limit=1", { headers: bearer(ADMIN) });
+    expect(restDirectoryPacksSchema.parse(await one.json()).items).toHaveLength(1);
+  });
+});

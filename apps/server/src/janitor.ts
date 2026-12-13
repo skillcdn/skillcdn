@@ -7,6 +7,7 @@ import {
   deleteExpiredConnectRequests,
   deleteExpiredOAuth,
   deleteExpiredRepoTokens,
+  deletePublicationsBefore,
   deleteStaleMissingRefs,
   deleteStaleMissingRepos,
   deleteStaleRepoPermissions,
@@ -14,6 +15,7 @@ import {
   expireSessions,
 } from "@skillcdn/db";
 import type { Logger } from "./logger.js";
+import type { PackStore } from "./publish/store.js";
 
 /** A registration nobody allowed anything within this long was a one-off. */
 const UNUSED_CLIENT_MS = 7 * 24 * 60 * 60_000;
@@ -23,6 +25,15 @@ const UNUSED_CLIENT_MS = 7 * 24 * 60 * 60_000;
  */
 const STALE_ANSWER_MS = 24 * 60 * 60_000;
 
+/** What a deployment that takes published packs has the janitor remove (ADR-0173). */
+export interface JanitorPublishing {
+  readonly store: Pick<PackStore, "sweep">;
+  /** How long a row of the record is kept; `undefined` keeps every row. */
+  readonly recordMs: number | undefined;
+  /** How old an upload left unpacked, or a swap left half-way, is before it is taken for abandoned. */
+  readonly stagingMs: number;
+}
+
 /**
  * Removes what time has ended: codes, tokens and grants past their end, answers of the git host
  * nobody trusts any more, and clients that registered and never came back. A session past its
@@ -30,7 +41,8 @@ const STALE_ANSWER_MS = 24 * 60 * 60_000;
  * those are kept (ADR-0166). None of it is needed for correctness, since every read checks the
  * time itself; this only keeps the tables from growing. Every process may run it: deleting
  * twice deletes once. The events of the audit record older than the deployment keeps them go the
- * same way (ADR-0170).
+ * same way (ADR-0170). Where the deployment takes published packs (ADR-0173) it also removes the
+ * rows of that record past their time, and the uploads a process left unpacked in the directory.
  */
 export class Janitor {
   readonly #database: Database;
@@ -38,6 +50,7 @@ export class Janitor {
   readonly #logger: Logger;
   readonly #sessionHistoryMs: number;
   readonly #auditRetentionMs: number;
+  readonly #publishing: JanitorPublishing | undefined;
   #timer: ReturnType<typeof setInterval> | undefined;
   #running: Promise<void> = Promise.resolve();
 
@@ -49,12 +62,14 @@ export class Janitor {
     readonly sessionHistoryMs: number;
     /** How long an event of the audit record is kept; 0 or left out, none is removed. */
     readonly auditRetentionMs?: number | undefined;
+    readonly publishing?: JanitorPublishing | undefined;
   }) {
     this.#database = options.database;
     this.#clock = options.clock;
     this.#logger = options.logger;
     this.#sessionHistoryMs = options.sessionHistoryMs;
     this.#auditRetentionMs = options.auditRetentionMs ?? 0;
+    this.#publishing = options.publishing;
   }
 
   /** One pass. Resolves when it is done, or given up on: a failed pass is the next one's work. */
@@ -88,6 +103,16 @@ export class Janitor {
                 new Date(now.getTime() - this.#auditRetentionMs),
               )
             : 0;
+        const publishing = this.#publishing;
+        const publications =
+          publishing?.recordMs === undefined
+            ? 0
+            : await deletePublicationsBefore(
+                this.#database,
+                new Date(now.getTime() - publishing.recordMs),
+              );
+        const uploads =
+          publishing === undefined ? 0 : await publishing.store.sweep(publishing.stagingMs);
         const removed = {
           sessions,
           pastSessions,
@@ -101,6 +126,8 @@ export class Janitor {
           missingRefs,
           clients,
           auditEvents,
+          publications,
+          uploads,
         };
         if (Object.values(removed).some((count) => count > 0)) {
           this.#logger.info(removed, "what time has ended was removed");

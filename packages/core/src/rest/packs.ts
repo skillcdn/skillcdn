@@ -1,0 +1,260 @@
+// The mini build of zod, as in contracts.ts: these schemas also run in the browser.
+import * as z from "zod/mini";
+import { LOCAL_HOST_KEY } from "../address.js";
+import { REST_ROUTES, restDiagnosticSchema } from "./contracts.js";
+
+// Packs published to the deployment's own directory (docs/specs/rest.md, ADR-0173): what the
+// routes under `/api/v1/packs` answer, and what the operator's lists of tokens, packs and
+// publications answer. Absent values are `null` on the wire, never missing keys.
+
+/** How many paths each list of what a publication changes names; the rest are counted. */
+export const PUBLISH_CHANGES_NAMED = 50;
+/** How many notes, warnings and left-out paths an answer names. */
+export const PUBLISH_NOTES_NAMED = 50;
+/**
+ * The extensions by which a file under a skill's folder is taken for one a skill could have an
+ * agent run: what a publication names as its script files.
+ */
+export const PUBLISH_SCRIPT_EXTENSIONS = [
+  ".sh",
+  ".bash",
+  ".zsh",
+  ".ps1",
+  ".bat",
+  ".cmd",
+  ".py",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".ts",
+  ".rb",
+  ".pl",
+  ".php",
+] as const;
+
+/** A pack of the directory, as the routes that publish name it. */
+export interface PackName {
+  readonly owner: string;
+  readonly name: string;
+}
+
+/** The address of a pack of the directory: `/local/<owner>/<name>`. */
+export function packAddress(pack: PackName): string {
+  return `/${LOCAL_HOST_KEY}/${pack.owner}/${pack.name}`;
+}
+
+/** The path a pack is published to, read back from and withdrawn at. */
+export function packPath(pack: PackName): string {
+  return `${REST_ROUTES.packs}${packAddress(pack)}`;
+}
+
+/** The path the tree in place is fetched from, as a tar archive. */
+export function packArchivePath(pack: PackName): string {
+  return `${packPath(pack)}/archive`;
+}
+
+/** The path that puts a kept version back in place. */
+export function packRestorePath(pack: PackName, version: string): string {
+  return `${packPath(pack)}/versions/${encodeURIComponent(version)}/restore`;
+}
+
+const count = z.int().check(z.nonnegative());
+
+/** Who published: the operator, or a token by its id and the label it had then. */
+export const restPublisherSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("operator") }),
+  z.object({ kind: z.literal("token"), id: z.nullable(z.string()), label: z.string() }),
+]);
+
+/** Paths added, changed and removed: up to {@link PUBLISH_CHANGES_NAMED} of each, and how many in all. */
+export const restPackChangeListSchema = z.object({
+  added: z.array(z.string()),
+  changed: z.array(z.string()),
+  removed: z.array(z.string()),
+  total: count,
+});
+
+/**
+ * What a publication changes for the agents that read the pack, compared with the tree before:
+ * the rule files (`SKILLCDN.md`, anywhere), the skills by their folders, the script files under
+ * a skill's folder added or changed, and how many other files were added, changed or removed.
+ */
+export const restPackChangesSchema = z.object({
+  rules: restPackChangeListSchema,
+  skills: restPackChangeListSchema,
+  scripts: z.object({ items: z.array(z.string()), total: count }),
+  otherFiles: count,
+});
+
+/** A note of the check: what an author may want to know and nothing is wrong with. */
+export const restPackNoteSchema = z.object({
+  subject: z.string(),
+  code: z.string(),
+  message: z.string(),
+});
+
+/** What a publish or a restore answers when the pack is in place. */
+export const restPublishedSchema = z.object({
+  address: z.string(),
+  outcome: z.enum(["published", "unchanged", "restored"]),
+  /** True when every file equals the tree in place: nothing was swapped. */
+  unchanged: z.boolean(),
+  /**
+   * The commit the directory holds now; null where the deployment could not read the pack just
+   * now or does not serve it, which the `index` route says.
+   */
+  commit: z.nullable(z.string()),
+  /** The commit the address was last resolved to before; null where it never was. */
+  previousCommit: z.nullable(z.string()),
+  /** The name the tree in place is kept under once it is replaced. */
+  version: z.string(),
+  files: count,
+  bytes: count,
+  /** The entries of the archive left out as a reader of a directory leaves them out. */
+  leftOut: z.array(z.string()),
+  notes: z.array(restPackNoteSchema),
+  notesTotal: count,
+  warnings: z.array(z.object({ path: z.string(), message: z.string() })),
+  warningsTotal: count,
+  /** True when the pack is over the indexing limits, so that its index is partial. */
+  truncated: z.boolean(),
+  changes: restPackChangesSchema,
+  /** The path of the `mounts` route of the address, which says when the index is ready. */
+  index: z.string(),
+});
+
+/** A tree the deployment keeps: the one in place, or one before it. */
+export const restPackVersionSchema = z.object({
+  id: z.string(),
+  /** The commit it was served as; null where it was never read. */
+  commit: z.nullable(z.string()),
+  /** Null for a tree that came into the directory by other means. */
+  publishedAt: z.nullable(z.string()),
+  publishedBy: z.nullable(restPublisherSchema),
+  files: count,
+  bytes: count,
+});
+
+/** A pack of the directory as its publisher sees it. */
+export const restPackSchema = z.object({
+  address: z.string(),
+  /** The commit the deployment last resolved the address to; null when it has not read it. */
+  commit: z.nullable(z.string()),
+  /** The tree in place; null when the directory holds no such pack, or one that was never published. */
+  published: z.nullable(restPackVersionSchema),
+  /** The trees before it, newest first. */
+  versions: z.array(restPackVersionSchema),
+  index: z.string(),
+});
+
+/** What withdrawing a pack answers. */
+export const restWithdrawnSchema = z.object({
+  address: z.string(),
+  outcome: z.literal("withdrawn"),
+  /** The commit it was served as; null where it was never read. */
+  commit: z.nullable(z.string()),
+  /** The name its tree is kept under, with the withdrawn packs. */
+  version: z.string(),
+  files: count,
+  bytes: count,
+});
+
+/** A publish or a restore refused for what it held: the error of the REST API, with what failed. */
+export const restPublishRefusedSchema = z.object({
+  error: z.object({
+    code: z.string(),
+    message: z.string(),
+    /** What failed, entry by entry where it can be said: path, code and message. */
+    failures: z.array(restDiagnosticSchema),
+    /** How many failed in all, `failures` being the first of them. */
+    total: count,
+  }),
+});
+
+/** A token of the directory's packs, as the operator's list shows it: never its secret. */
+export const restPackTokenSchema = z.object({
+  id: z.string(),
+  /** What it reaches: `/local/<owner>/<name>`, `/local/<owner>` or `/local`. */
+  address: z.string(),
+  may: z.enum(["read", "publish"]),
+  /** The account that made it; null for one the operator made. */
+  madeBy: z.nullable(z.string()),
+  label: z.string(),
+  createdAt: z.string(),
+  expiresAt: z.nullable(z.string()),
+  lastUsedAt: z.nullable(z.string()),
+});
+export const restPackTokensSchema = z.object({ items: z.array(restPackTokenSchema) });
+/** A token just made: the secret, this once, and the token as the list shows it. */
+export const restNewPackTokenSchema = z.object({ token: z.string(), item: restPackTokenSchema });
+
+/** One row of the record of publications. */
+export const restPublicationSchema = z.object({
+  id: z.string(),
+  address: z.string(),
+  action: z.enum(["publish", "restore", "withdraw"]),
+  outcome: z.enum(["published", "unchanged", "restored", "withdrawn", "refused"]),
+  /** The code of the answer that refused it. */
+  reason: z.nullable(z.string()),
+  by: restPublisherSchema,
+  clientAddress: z.nullable(z.string()),
+  commitBefore: z.nullable(z.string()),
+  commitAfter: z.nullable(z.string()),
+  version: z.nullable(z.string()),
+  files: z.nullable(count),
+  bytes: z.nullable(count),
+  diagnostics: count,
+  changes: z.nullable(restPackChangesSchema),
+  createdAt: z.string(),
+});
+export const restPublicationsSchema = z.object({
+  items: z.array(restPublicationSchema),
+  /** What `before` takes to continue; null at the end. */
+  nextCursor: z.nullable(z.string()),
+});
+
+/** A pack of the directory, as the operator's list shows it. */
+export const restDirectoryPackSchema = z.object({
+  address: z.string(),
+  /** The commit the deployment last resolved the address to; null when it has not read it. */
+  commit: z.nullable(z.string()),
+  /** The index of that commit: null where there is none yet. */
+  index: z.nullable(
+    z.object({
+      status: z.enum(["pending", "indexing", "ready", "failed"]),
+      errorCode: z.nullable(z.string()),
+    }),
+  ),
+  /**
+   * The embedding of that index for the search by meaning: null where the deployment embeds
+   * nothing or the commit has no index.
+   */
+  embedding: z.nullable(z.object({ status: z.enum(["none", "under_way", "completed"]) })),
+  /** The tree in place, when it was published. */
+  published: z.nullable(restPackVersionSchema),
+  /** The trees kept before it, newest first. */
+  versions: z.array(restPackVersionSchema),
+  lastPublication: z.nullable(restPublicationSchema),
+});
+export const restDirectoryPacksSchema = z.object({
+  items: z.array(restDirectoryPackSchema),
+  /** True when the directory holds more packs than were listed. */
+  truncated: z.boolean(),
+});
+
+export type RestPublisher = z.infer<typeof restPublisherSchema>;
+export type RestPackChangeList = z.infer<typeof restPackChangeListSchema>;
+export type RestPackChanges = z.infer<typeof restPackChangesSchema>;
+export type RestPackNote = z.infer<typeof restPackNoteSchema>;
+export type RestPublished = z.infer<typeof restPublishedSchema>;
+export type RestPackVersion = z.infer<typeof restPackVersionSchema>;
+export type RestPack = z.infer<typeof restPackSchema>;
+export type RestWithdrawn = z.infer<typeof restWithdrawnSchema>;
+export type RestPublishRefused = z.infer<typeof restPublishRefusedSchema>;
+export type RestPackToken = z.infer<typeof restPackTokenSchema>;
+export type RestPackTokens = z.infer<typeof restPackTokensSchema>;
+export type RestNewPackToken = z.infer<typeof restNewPackTokenSchema>;
+export type RestPublication = z.infer<typeof restPublicationSchema>;
+export type RestPublications = z.infer<typeof restPublicationsSchema>;
+export type RestDirectoryPack = z.infer<typeof restDirectoryPackSchema>;
+export type RestDirectoryPacks = z.infer<typeof restDirectoryPacksSchema>;

@@ -12,7 +12,7 @@ import type { Hono } from "hono";
 import { pino } from "pino";
 import type { Audit } from "../audit/audit.js";
 import type { DocumentFetcher } from "../auth/oauth/document-fetch.js";
-import type { HubConfig } from "../config/config.js";
+import type { HubConfig, PublishConfig } from "../config/config.js";
 import type { AppAuth } from "../http/app.js";
 import { browserRulesOf, type CorsOrigins } from "../http/browser-rules.js";
 import { parseCidr } from "../http/client-address.js";
@@ -114,6 +114,8 @@ export interface HarnessOptions {
   readonly packsRoot?: string;
   /** Who reads the packs of that directory (ADR-0088): everyone unless said. */
   readonly packsAccess?: "public" | "token";
+  /** Taking packs published to that directory (ADR-0173), within small limits unless said; left out, nothing is published. */
+  readonly packsPublish?: Partial<PublishConfig>;
   readonly entitlements?: Entitlements;
   readonly host?: FixtureHost;
   /**
@@ -220,7 +222,23 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
       packs:
         options.packsRoot === undefined
           ? undefined
-          : { root: options.packsRoot, access: options.packsAccess ?? "public" },
+          : {
+              root: options.packsRoot,
+              access: options.packsAccess ?? "public",
+              ...(options.packsPublish === undefined
+                ? {}
+                : {
+                    publish: {
+                      maxBytes: 8 * 1024 * 1024,
+                      maxFileBytes: 1024 * 1024,
+                      maxFiles: 200,
+                      keep: 3,
+                      timeoutMs: 900_000,
+                      recordMs: undefined,
+                      ...options.packsPublish,
+                    },
+                  }),
+            },
       web: {
         ...(publicUrl === undefined ? {} : { publicUrl }),
         socialConcurrency: options.socialConcurrency,

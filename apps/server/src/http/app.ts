@@ -92,6 +92,8 @@ import type { LegalDocuments } from "../operator/legal.js";
 import type { OperatorLists } from "../operator/lists.js";
 import type { Showcase } from "../operator/showcase.js";
 import { OwnerNotFoundError, type OwnerService } from "../owners/owner-service.js";
+import type { Publishing } from "../publish/publishing.js";
+import type { PublishReads } from "../publish/reads.js";
 import { SearchBusyError } from "../search/cache.js";
 import { answeredInFull, type HubSearch } from "../search/hub.js";
 import {
@@ -111,6 +113,7 @@ import type { ClientAddressResolver } from "./client-address.js";
 import { isCrawler } from "./crawlers.js";
 import { limitedResponse } from "./limited.js";
 import { createPackListing, type PacksQuery } from "./pack-listing.js";
+import { registerPacks } from "./packs.js";
 import { type AppEnv, clientPlaceOf, requestContext } from "./request-context.js";
 import {
   hostFailure,
@@ -229,6 +232,16 @@ export interface AppDependencies {
    * deployment, and the names it answers under. Left out, a page of any origin, under any name.
    */
   readonly browsers?: BrowserRules | undefined;
+  /**
+   * Taking packs published to the directory (ADR-0173): what publishes, the tokens the operator
+   * made, of which one that may publish at an address does, and how much of a body is received.
+   * Left out, the routes are not there.
+   */
+  readonly publishing?:
+    | { readonly service: Publishing; readonly tokens: PackTokens; readonly maxBytes: number }
+    | undefined;
+  /** What the operator reads of the packs of the directory, where the deployment has one. */
+  readonly packReads?: PublishReads | undefined;
   /** A build of the web UI to serve. Left out, the server is MCP and REST only. */
   readonly web: WebBundle | undefined;
   /** Draws the social previews of addresses (ADR-0032); nothing to draw without the web UI. */
@@ -953,6 +966,18 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     owners: dependencies.owners,
     now: dependencies.requests.now,
   });
+  // After the REST API, whose rules for `/api/` (nothing cached, read as the type it says)
+  // then hold for these too. A page of another origin cannot call them: the API allows such a
+  // page to read, and these are asked with other methods or a credential.
+  if (dependencies.publishing !== undefined) {
+    registerPacks(app, {
+      publishing: dependencies.publishing.service,
+      tokens: dependencies.publishing.tokens,
+      adminToken: dependencies.admin?.token,
+      maxBytes: dependencies.publishing.maxBytes,
+      logger,
+    });
+  }
   // After the REST API, whose rules for `/api/` (the origins the deployment lets read, without
   // credentials, nothing cached) then hold for what a signed-in person asks as well.
   if (auth !== undefined) {
@@ -997,7 +1022,12 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       embeddings: dependencies.admin.embeddings,
       indexes: async (limit) =>
         listKeptRepositories(database, { listed: await dependencies.lists.listedKeys(), limit }),
-      packTokens: dependencies.packTokens,
+      // The tokens are the operator's to make where a pack is read with one, or published with one.
+      packTokens: dependencies.packTokens ?? dependencies.publishing?.tokens,
+      packs:
+        dependencies.packReads === undefined
+          ? undefined
+          : { reads: dependencies.packReads, recorded: dependencies.publishing !== undefined },
       logger,
     });
   }

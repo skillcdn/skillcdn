@@ -24,7 +24,10 @@ export const REST_ROUTES = {
   /** The fenced code blocks of a document, or of every document under a folder, as data (ADR-0080). */
   code: "/api/v1/code",
   featured: "/api/v1/featured",
-  /** The packs of the deployment's own directory the caller may read (ADR-0168). */
+  /**
+   * The packs of the deployment's own directory the caller may read (ADR-0168), and one of them,
+   * read and published to it: `/api/v1/packs/local/<owner>/<name>` (packs.ts, ADR-0173).
+   */
   packs: "/api/v1/packs",
   showcase: "/api/v1/showcase",
   legal: "/api/v1/legal",
