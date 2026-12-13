@@ -677,7 +677,7 @@ is kept for one.
   logout: `usage: skillcdn logout --url <origin> [<address>]
 
 Forgets the tokens kept for a deployment, or the one kept there for the repository given. The
-token itself is ended on the person's account page.
+token itself is disconnected on the person's account page.
 `,
   logins: `usage: skillcdn logins
 
@@ -1907,7 +1907,7 @@ async function logoutCommand(args: readonly string[], io: CliIo): Promise<number
   }
   await store.save(withoutLogin(credentials, url, repository));
   io.stdout(
-    `${kept.length === 1 ? "The token" : `The ${kept.length} tokens`} kept for ${where} ${kept.length === 1 ? "is" : "are"} forgotten here; end ${kept.length === 1 ? "it" : "them"} on the account page as well.\n`,
+    `${kept.length === 1 ? "The token" : `The ${kept.length} tokens`} kept for ${where} ${kept.length === 1 ? "is" : "are"} forgotten here; disconnect ${kept.length === 1 ? "it" : "them"} on the account page as well.\n`,
   );
   return 0;
 }

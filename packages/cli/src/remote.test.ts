@@ -434,8 +434,10 @@ describe("a pack at a deployment", () => {
       deployment,
       { store },
     );
-    expect(forgotOne.out).toContain(
-      "The token kept for /gh/acme/skills at https://skillcdn.example is forgotten",
+    // The account page says Disconnect for what an agent holds, and the command sends the person
+    // there in the same word.
+    expect(forgotOne.out).toBe(
+      "The token kept for /gh/acme/skills at https://skillcdn.example is forgotten here; disconnect it on the account page as well.\n",
     );
     expect((await run(["logins"], deployment, { store })).out).toBe(
       "https://skillcdn.example  every repository  since 2026-10-18T00:00:00.000Z\n",
