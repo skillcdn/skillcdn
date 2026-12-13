@@ -2,12 +2,17 @@
 # Installs the self-hosting bundle on this host (deploy/README.md, "Installing with the script"):
 # checks what it needs, writes the settings file with secrets of its own making when there is
 # none, and brings the compose bundle up. Run again, it keeps every setting that is there and
-# brings the bundle up on what it is told; nothing it writes is ever printed.
+# brings the bundle up on what it is told; nothing it writes is ever printed. The image it pulls
+# is written to the settings by its digest, so the installation runs that image, whatever its
+# tag means later, until this script is run again (ADR-0162).
 #
 # Usage: install.sh [options]
 #
 #   --image REF    the server image; unless said, the image of the release these files are of
 #   --build        build the image from this checkout instead, as skillcdn:local
+#   --verify       before anything is started, check that the image was built by the release
+#                  workflow of the product's repository, with gh where it is signed in, else
+#                  with cosign; offline, take only a bundle that was made with --verify
 #   --url ORIGIN   the origin people and agents use, such as https://skills.example.com
 #   --port PORT    the port of this host the server listens on, on 127.0.0.1 (11188 unless said)
 #   --packs DIR    serve the packs of this directory at /local/<owner>/<name>
@@ -20,7 +25,7 @@
 #                  check every file against the bundle's digests, and never pull
 #   --with FILE    a compose file of your own beside this script, laid over the bundle's; what
 #                  a bundle was made with (bundle.sh --overlay) is on without it
-#   --no-start     write the settings and stop
+#   --no-start     pull the image, write the settings and stop
 #
 # It reads no secret from its arguments and takes none: the database password, the admin token
 # and the key of the usage statistics are made here, written to .env beside this script with
@@ -29,9 +34,17 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 registry_image=ghcr.io/skillcdn/skillcdn
+# Who builds the image of a release, which --verify checks: the release workflow of the
+# product's repository on its main branch, as GitHub Actions names the job that signed.
+source_repo=skillcdn/skillcdn
+builder=https://github.com/$source_repo/.github/workflows/release.yml@refs/heads/main
+issuer=https://token.actions.githubusercontent.com
+# The last release whose image was published before images were attested.
+unattested=0.6.6
 
 image=""
 build=false
+verify=false
 url=""
 port=""
 packs=""
@@ -52,6 +65,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --image) [ $# -ge 2 ] || fail "--image takes an image reference"; image=$2; shift 2 ;;
     --build) build=true; shift ;;
+    --verify) verify=true; shift ;;
     --url) [ $# -ge 2 ] || fail "--url takes an origin"; url=$2; shift 2 ;;
     --port) [ $# -ge 2 ] || fail "--port takes a port"; port=$2; shift 2 ;;
     --packs) [ $# -ge 2 ] || fail "--packs takes a directory"; packs=$2; shift 2 ;;
@@ -62,7 +76,7 @@ while [ $# -gt 0 ]; do
     --offline) offline=true; shift ;;
     --with) [ $# -ge 2 ] || fail "--with takes a compose file"; with+=("$2"); shift 2 ;;
     --no-start) start=false; shift ;;
-    -h | --help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) fail "unknown option: $1 (see --help)" ;;
   esac
 done
@@ -80,6 +94,9 @@ if $build && [ -n "$image" ]; then
 fi
 if $build && $offline; then
   fail "--build fetches what the image is built from; an offline installation takes its image from the bundle"
+fi
+if $build && $verify; then
+  fail "--verify checks where an image of a registry came from; --build makes the image here"
 fi
 
 command -v docker >/dev/null 2>&1 || fail "docker is not installed"
@@ -115,11 +132,40 @@ set_setting() {
   rm -f "$rest"
 }
 
+# The digest of what a `docker pull` fetched, read from what the pull printed: the digest of
+# what the name meant in the registry at that moment. The same in bundle.sh.
+pulled_digest() {
+  sed -n 's/^Digest: \(sha256:[0-9a-f]\{64\}\)[[:space:]]*$/\1/p' | tail -n 1
+}
+
+# Checks that the image of a digest was built by the release workflow of the product's
+# repository (ADR-0162): the attestation that workflow signed for the digest is asked of GitHub
+# by gh, where gh is signed in, and is otherwise read by cosign beside the image in its
+# registry. Says which of the two checked, in `verified`. The same in bundle.sh.
+verified=""
+verify_provenance() {
+  local ref=$1
+  if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+    echo "verifying where $ref came from, with gh"
+    gh attestation verify "oci://$ref" --repo "$source_repo" --cert-identity "$builder" || return 1
+    verified=gh
+  elif command -v cosign >/dev/null 2>&1; then
+    echo "verifying where $ref came from, with cosign"
+    cosign verify-attestation --type slsaprovenance1 --certificate-oidc-issuer "$issuer" \
+      --certificate-identity "$builder" "$ref" >/dev/null || return 1
+    verified=cosign
+  else
+    fail "--verify needs gh, signed in (gh auth login), or cosign 3 or newer, and this host has neither"
+  fi
+}
+
 # The release these files are of: named by the bundle, else read from the checkout.
 release=""
+bundled=""
 if [ -f "$here/VERSION" ]; then
   release=$(sed -n 's/^version=//p' "$here/VERSION")
-  [ -n "$image" ] || image=$(sed -n 's/^image=//p' "$here/VERSION")
+  bundled=$(sed -n 's/^image=//p' "$here/VERSION")
+  [ -n "$image" ] || image=$bundled
 elif [ -f "$here/../packages/cli/package.json" ]; then
   release=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$here/../packages/cli/package.json" | head -n 1)
 fi
@@ -128,8 +174,20 @@ if $offline; then
   if [ -f "$here/SHA256SUMS" ]; then
     echo "checking the files of the bundle against its digests"
     (cd "$here" && sha256sum -c --quiet SHA256SUMS) || fail "a file of the bundle is not what the bundle was made with; nothing was installed"
+  elif $verify; then
+    fail "--verify takes a bundle whose files are under its digests, and there is no SHA256SUMS beside this script"
   else
     echo "no SHA256SUMS beside this script: the files are taken as they are" >&2
+  fi
+  # Nothing can be asked of a registry here. What a bundle says of its image was written when
+  # it was made, where the image was verified, and is under the digests just checked.
+  if $verify; then
+    how=""
+    [ ! -f "$here/VERSION" ] || how=$(sed -n 's/^verified=//p' "$here/VERSION" | head -n 1)
+    if [ -z "$how" ] || [ "$image" != "$bundled" ]; then
+      fail "--verify takes a bundle made with bundle.sh --verify, and the image it names; this one does not say that the image was verified"
+    fi
+    echo "the bundle's image was verified when the bundle was made (with $how)"
   fi
   for archive in "$here"/images/*.tar "$here"/images/*.tar.gz; do
     [ -f "$archive" ] || continue
@@ -144,11 +202,52 @@ if $build; then
   echo "building $image"
   docker build -f "$here/Dockerfile" -t "$image" "$here/.."
 fi
+
+# The image: the one this run names, or the bundle's; else the one the settings name, when it
+# is the installation's own. An image of the releases' registry is not: it follows the release
+# these files are of, so that running the script again from the files of a newer release moves
+# the installation to that release.
+pull=true
 if [ -z "$image" ]; then
-  image=$(setting SKILLCDN_IMAGE)
+  kept=$(setting SKILLCDN_IMAGE)
+  case "$kept" in
+    "" | "$registry_image" | "$registry_image":* | "$registry_image"@*) image=$registry_image:${release:-latest} ;;
+    *) image=$kept; pull=false ;;
+  esac
 fi
-if [ -z "$image" ]; then
-  image=$registry_image:${release:-latest}
+if $offline || $build; then
+  pull=false
+fi
+
+# What a registry gives is written to the settings by its digest (ADR-0162): the settings then
+# name one image, whatever its tag means later, and a restart or `docker compose up` runs that
+# image until this script is run again. An image built or loaded here keeps its name.
+if $pull; then
+  echo "pulling $image"
+  if said=$(docker pull "$image" 2>&1); then
+    digest=$(printf '%s\n' "$said" | pulled_digest)
+    [ -z "$digest" ] || image=${image%@*}@$digest
+  elif docker image inspect "$image" >/dev/null 2>&1; then
+    # No registry gave it now. The digest the settings hold for this name stays, where this
+    # host still has that image.
+    kept=$(setting SKILLCDN_IMAGE)
+    if [ "${kept%@*}" = "${image%@*}" ] && docker image inspect "$kept" >/dev/null 2>&1; then
+      image=$kept
+    fi
+    echo "no registry gave $image now: the image this host has is taken" >&2
+  else
+    fail "the image $image could not be pulled, and this host has none of that name: $(printf '%s\n' "$said" | tail -n 1)"
+  fi
+fi
+
+if $verify && ! $offline; then
+  case "$image" in
+    *@sha256:*) ;;
+    *) fail "--verify checks an image by the digest a registry knows it under, and $image has none: it was built or loaded on this host" ;;
+  esac
+  verify_provenance "$image" ||
+    fail "where $image came from could not be verified, and nothing was installed. The images of the releases up to $unattested were published without an attestation, and so is an image of your own"
+  echo "the release workflow of $source_repo built it (checked with $verified)"
 fi
 
 # The settings file: made once, readable by its owner alone, and never replaced.
@@ -165,6 +264,15 @@ else
 fi
 chmod 600 "$env_file" 2>/dev/null || true
 set_setting SKILLCDN_IMAGE "$image"
+# The compose files name the database's image and the inference server's by their digests, and
+# an image loaded from a bundle answers to its name alone: offline, the settings name the two
+# as the bundle carries them.
+if $offline && [ -f "$here/VERSION" ]; then
+  carried=$(sed -n 's/^database_image=//p' "$here/VERSION" | head -n 1)
+  [ -z "$carried" ] || set_setting POSTGRES_IMAGE "$carried"
+  carried=$(sed -n 's/^inference_image=//p' "$here/VERSION" | head -n 1)
+  [ -z "$carried" ] || set_setting LLAMA_CPP_IMAGE "$carried"
+fi
 [ -z "$url" ] || set_setting PUBLIC_URL "${url%/}"
 [ -z "$port" ] || set_setting SKILLCDN_PORT "$port"
 

@@ -23,7 +23,9 @@ x-server: &server
 
 services:
   postgres:
-    image: pgvector/pgvector:pg18
+    # Named by its digest, which is what runs whatever the tag means later (ADR-0162).
+    # POSTGRES_IMAGE names another: install.sh --offline names there the image its bundle carried.
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector:pg18@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d}
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-skillcdn}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
