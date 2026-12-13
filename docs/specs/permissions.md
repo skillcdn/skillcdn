@@ -376,6 +376,6 @@ The `skillcdn` command connects to packs of the directory as it connects to a re
 ## Not yet
 
 - **Other git hosts.** Signing in goes through GitHub, the one adapter there is.
-- **More for the accounts of an installation.** An account connects no app by OAuth: an agent reads with a pack token the account, its operator or an administrator made, or one a command was handed for a code. No page of the product administers accounts, grants or tokens yet: the operations are there ([above](#what-an-account-reads-and-what-an-administrator-does)).
+- **More for the accounts of an installation.** An account connects no app by OAuth: an agent reads with a pack token the account, its operator or an administrator made, or one a command was handed for a code.
 - **Signing in against an identity provider of the installation.** The [accounts an installation keeps](#accounts-of-the-installation) sign in with a password it keeps itself; signing them in through a provider of its own is not decided.
 - **Asserted client keys.** A client's metadata document may name `private_key_jwt`; such a client is treated as a public client, protected by PKCE alone. ChatGPT's document names it as what it would rather use and `none` as what it also can, and the server's metadata offers `none`.
