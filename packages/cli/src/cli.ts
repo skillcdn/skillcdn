@@ -82,6 +82,14 @@ import {
 } from "./local.js";
 import { type Pack, PackError } from "./pack.js";
 import {
+  type AddressesOf,
+  beforeSending,
+  handedIn,
+  refusedBy,
+  runTransport,
+  systemAddresses,
+} from "./plain-http.js";
+import {
   COMMAND_WORDS,
   FILE_PAGE_CHARS,
   type PackRead,
@@ -109,6 +117,11 @@ export interface CliIo {
   readonly cwd?: string | undefined;
   /** How a deployment is reached; the platform's `fetch` when left out. */
   readonly fetch?: FetchLike | undefined;
+  /**
+   * The addresses a host name resolves to, asked before anything is sent to a deployment named
+   * by one over `http://` (ADR-0176); the system's resolver when left out.
+   */
+  readonly addresses?: AddressesOf | undefined;
   /** All of standard input, for a token given to `login`. */
   readonly readStdin?: (() => Promise<string>) | undefined;
   /** Where the logins are kept; nowhere, for this run only, when left out. */
@@ -364,7 +377,8 @@ Exit codes: 0 done; 1 the pack does not have it, or refuses it; 2 the pack canno
 
 const READ_OPTIONS = `  --url <origin>  The deployment an address is read at; else SKILLCDN_URL, else the one this
                   directory is bound to, else ${DEFAULT_ORIGIN}. The token kept for it and for the
-                  repository is sent, or SKILLCDN_TOKEN beside SKILLCDN_URL.
+                  repository is sent, or SKILLCDN_TOKEN beside SKILLCDN_URL. An origin is
+                  https://<host>, or http://<host> on this machine or a private network.
   --as <address>  Address a directory as local/<owner>/<name> instead of its parent's and its own name.
   --json          Print the JSON the REST API answers instead of the words a model is given.`;
 
@@ -592,6 +606,10 @@ together do the same.
 A token is kept in the person's configuration directory, readable by them alone where the
 system can say so, one per deployment and repository; a second login for the same replaces the
 first. It goes to the deployment it was kept for and nowhere else.
+
+An origin is https://<host>[:<port>]; or http://<host>[:<port>] for a deployment on this
+machine or a private network, by an address of one or a name that resolves to such addresses
+alone. Plain HTTP is spoken to no other, and no token is kept for one.
 `,
   logout: `usage: skillcdn logout --url <origin> [<address>]
 
@@ -905,7 +923,7 @@ function meaningOf(io: CliIo): LocalMeaning | undefined {
   }
   // The package's own transport, where the caller hands in none: the platform's `fetch` ends a
   // call after five minutes whatever `EMBEDDINGS_TIMEOUT_MS` says.
-  const fetchLike: FetchLike = io.fetch ?? inferenceFetch;
+  const fetchLike: FetchLike = handedIn(io.fetch) ?? inferenceFetch;
   const userAgent = io.userAgent ?? "skillcdn";
   const embedder = withQueryCache(
     createEmbeddingsApi({
@@ -1036,7 +1054,7 @@ function originFor(
   const url = originOf(written);
   if (url === undefined) {
     throw new Misuse(
-      `Not the origin of a deployment: ${written}. An origin is https://<host>, or http://localhost for this machine.`,
+      `Not the origin of a deployment: ${written}. An origin is https://<host>, or http://<host> on this machine or a private network.`,
     );
   }
   return url;
@@ -1064,6 +1082,9 @@ async function deploymentOf(
     );
   }
   const url = originFor(io, flagUrl, specUrl, boundUrl);
+  // Before a token is looked for: plain HTTP is spoken to this machine and a private network
+  // alone (ADR-0176).
+  await beforeSending(io.fetch, url);
   if (envUrl !== undefined && envToken !== undefined && originOf(envUrl) === url) {
     return { url, token: envToken.trim() };
   }
@@ -1506,6 +1527,8 @@ async function loginCommand(args: readonly string[], io: CliIo): Promise<number>
   if (more.length > 0) {
     throw new Misuse("login takes one repository at most.");
   }
+  // A token is kept only for a deployment a read would send it to (ADR-0176).
+  await beforeSending(io.fetch, url);
   const repository = await repositoryFor(given, io);
   const store = io.store ?? createMemoryStore();
   const now = (): Date => io.now?.() ?? new Date();
@@ -1829,7 +1852,10 @@ function writtenAt(io: CliIo): CliIo {
 
 /** Runs the command with `args` (without the program name) and returns its exit code. */
 export async function runCli(args: readonly string[], given: CliIo): Promise<number> {
-  const io = writtenAt(given);
+  // Every request of the run passes one transport, which speaks plain HTTP to this machine and
+  // a private network alone (ADR-0176): a command that sends anything inherits it.
+  const transport = runTransport(given.fetch, given.addresses ?? systemAddresses);
+  const io = writtenAt({ ...given, fetch: transport });
   const [name, ...rest] = args;
   if (name === "--version" || name === "-v") {
     io.stdout(`${version()}\n`);
@@ -1884,6 +1910,13 @@ export async function runCli(args: readonly string[], given: CliIo): Promise<num
         return await readCommand(name, rest, io);
     }
   } catch (error) {
+    // What the transport refused is the misuse the run ends as, whatever the command made of
+    // the request that failed: a client answers any failure of its transport as the network's.
+    const refused = refusedBy(transport);
+    if (refused !== undefined) {
+      io.stderr(misused(name, refused));
+      return EXIT_USAGE;
+    }
     if (error instanceof ReadMisuse) {
       io.stderr(misused(name, error.message));
       return EXIT_USAGE;
@@ -1951,7 +1984,7 @@ export function isLaterRelease(candidate: string, current: string): boolean {
  * no other way to know that newer ones are out.
  */
 async function laterVersion(io: CliIo, current: string): Promise<string | undefined> {
-  const fetchLike = io.fetch;
+  const fetchLike = handedIn(io.fetch);
   if (fetchLike === undefined) return undefined;
   const asked = (async (): Promise<string | undefined> => {
     try {
@@ -2014,7 +2047,7 @@ function packReferenceVerifier(
           answer.kind === "file" ? { found: true } : { detail: "a folder, not a file" },
         );
       } catch (error) {
-        if (error instanceof Misuse) throw error;
+        if (error instanceof ReadMisuse) throw error;
         const code = error instanceof PackError ? error.code : "unreachable";
         verdicts.push(code === "file.not_found" ? { found: false } : { detail: code });
       }

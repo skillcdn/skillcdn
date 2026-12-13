@@ -90,8 +90,11 @@ const DEPLOYMENT_HOST =
   /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*|\[[0-9a-f:.]+\])$/;
 
 /**
- * An origin as the command keeps one: `https://host[:port]`, or `http://` for this machine only,
- * where the host is a name, an IPv4 address or an IPv6 address in brackets.
+ * An origin as the command keeps one: `https://host[:port]` or `http://host[:port]`, where the
+ * host is a name, an IPv4 address or an IPv6 address in brackets. This is how an origin is
+ * spelled and asks nothing: whether one written `http://` is on this machine or a private
+ * network, the only places plain HTTP is spoken to, is asked before anything is sent to it
+ * (ADR-0176, `plain-http.ts`).
  */
 export function originOf(text: string): string | undefined {
   let url: URL;
@@ -101,9 +104,6 @@ export function originOf(text: string): string | undefined {
     return undefined;
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") {
-    return undefined;
-  }
-  if (url.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
     return undefined;
   }
   if (url.username !== "" || url.password !== "") {

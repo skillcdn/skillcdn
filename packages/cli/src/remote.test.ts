@@ -168,10 +168,13 @@ async function run(
     readonly directory?: ReturnType<typeof createMemoryDirectoryStore>;
     readonly stdin?: string;
     readonly cwd?: string;
+    /** The names the resolver knows; it knows no other, and no test asks the system's. */
+    readonly addresses?: Record<string, readonly string[]>;
   } = {},
 ) {
   let out = "";
   let err = "";
+  const resolved: string[] = [];
   const code = await runCli(args, {
     environment: options.environment ?? {},
     stdout: (text) => {
@@ -181,6 +184,14 @@ async function run(
       err += text;
     },
     fetch: deployment.fetch,
+    addresses: async (name) => {
+      resolved.push(name);
+      const addresses = options.addresses?.[name];
+      if (addresses === undefined) {
+        throw new Error(`getaddrinfo ENOTFOUND ${name}`);
+      }
+      return addresses;
+    },
     store: options.store,
     directory: options.directory,
     cwd: options.cwd,
@@ -189,7 +200,7 @@ async function run(
     now: () => new Date("2026-10-18T00:00:00Z"),
     userAgent: "skillcdn-cli/test",
   });
-  return { code, out, err };
+  return { code, out, err, resolved };
 }
 
 /** The words of a read with the source line left out, which names where the pack is. */
@@ -429,15 +440,18 @@ describe("a pack at a deployment", () => {
     expect((await run(["logins"], deployment, { store })).out).toBe(
       "https://skillcdn.example  every repository  since 2026-10-18T00:00:00.000Z\n",
     );
+    // Over plain HTTP a token is kept for this machine and a private network alone (ADR-0176).
     const insecure = await run(
       ["login", "--url", "http://skillcdn.example", "--token-stdin"],
       deployment,
       {
         store,
         stdin: "x",
+        addresses: { "skillcdn.example": ["203.0.113.9"] },
       },
     );
     expect(insecure.code).toBe(EXIT_USAGE);
+    expect(insecure.err).toContain("http://skillcdn.example is not reached over plain HTTP");
     const forgotten = await run(["logout", "--url", "https://skillcdn.example"], deployment, {
       store,
     });
@@ -870,9 +884,29 @@ describe("a pack at a deployment", () => {
       "http://localhost:11188",
       "http://127.0.0.1:11188",
       "http://[::1]:11188",
+      // An origin written http:// is spelled as one whatever its host: whether plain HTTP is
+      // spoken there is asked before anything is sent to it (ADR-0176).
+      "http://10.1.2.3:11188",
+      "http://packs.internal:11188",
+      "http://workbench-7:11189",
+      "http://[fd12:3456::5]:11188",
+      "http://example.com",
     ]) {
       expect(originOf(kept)).toBe(kept);
     }
+    // Nothing but the two schemes, and no name and password in it.
+    for (const refused of [
+      "ftp://skillcdn.example",
+      "file:///etc/hosts",
+      "http://someone:secret@10.1.2.3:11188",
+      "http://x(y).z",
+      "10.1.2.3:11188",
+    ]) {
+      expect(originOf(refused)).toBeUndefined();
+    }
+    // An origin is kept without what follows it, as the parser writes it.
+    expect(originOf("http://10.1.2.3:11188/gh/acme/skills")).toBe("http://10.1.2.3:11188");
+    expect(originOf("http://10.1.2.3:80")).toBe("http://10.1.2.3");
     // A name the parser keeps beside the letters of a host name is no host a deployment has,
     // and would reach a line printed to run.
     for (const refused of [
@@ -940,6 +974,222 @@ describe("a pack at a deployment", () => {
     expect(unreachable.code).toBe(EXIT_UNREADABLE);
     expect(unreachable.err).toContain("network");
     expect(DEFAULT_ORIGIN).toBe("https://skillcdn.ai");
+  });
+});
+
+describe("a deployment reached over plain HTTP (ADR-0176)", () => {
+  /** What the resolver of these tests knows: a name of a private network, and names beyond one. */
+  const NAMES: Record<string, readonly string[]> = {
+    "packs.internal": ["10.1.2.3", "fd12:3456::5"],
+    "example.com": ["203.0.113.9"],
+    "mixed.example": ["10.1.2.3", "203.0.113.9"],
+  };
+
+  it("reads one at an address of a private network, with the token kept for it", async () => {
+    const deployment = await deploymentOf(await repository(PACK));
+    const store = createMemoryStore();
+    const kept = await run(
+      ["login", "--url", "http://10.1.2.3:11188", "gh/acme/skills", "--token-stdin"],
+      deployment,
+      { store, stdin: "scdn_repo_near\n" },
+    );
+    expect(kept.code).toBe(0);
+    expect(kept.out).toContain("A token is kept for /gh/acme/skills at http://10.1.2.3:11188");
+    const read = await run(
+      ["skills", "gh/acme/skills", "--url", "http://10.1.2.3:11188"],
+      deployment,
+      { store },
+    );
+    expect(read.code).toBe(0);
+    expect(read.out).toContain("marketing/ads/SKILL.md");
+    // Nothing is said of the scheme where it is taken.
+    expect(read.err).toBe("");
+    expect(deployment.requests.length).toBeGreaterThan(0);
+    for (const request of deployment.requests) {
+      expect(request.url.startsWith("http://10.1.2.3:11188/api/v1/")).toBe(true);
+      expect(request.authorization).toBe("Bearer scdn_repo_near");
+    }
+    // An address needs no resolver.
+    expect(read.resolved).toEqual([]);
+    // The URL of the pack there names the deployment as well.
+    deployment.requests.length = 0;
+    const byUrl = await run(["skills", "http://10.1.2.3:11188/gh/acme/skills"], deployment, {
+      store,
+    });
+    expect(byUrl.code).toBe(0);
+    expect(deployment.requests[0]?.url.startsWith("http://10.1.2.3:11188/")).toBe(true);
+    // The token kept for it goes to no other, however near.
+    deployment.requests.length = 0;
+    await run(["skills", "gh/acme/skills", "--url", "http://10.1.2.4:11188"], deployment, {
+      store,
+    });
+    expect(deployment.requests.length).toBeGreaterThan(0);
+    expect(deployment.requests.every((request) => request.authorization === undefined)).toBe(true);
+  });
+
+  it("reads one named by a host that resolves to a private network alone, asked once in a run", async () => {
+    const deployment = await deploymentOf(await repository(PACK));
+    const read = await run(
+      ["skills", "gh/acme/skills", "--url", "http://packs.internal:11188"],
+      deployment,
+      { addresses: NAMES },
+    );
+    expect(read.code).toBe(0);
+    expect(read.err).toBe("");
+    expect(deployment.requests.length).toBeGreaterThan(1);
+    expect(read.resolved).toEqual(["packs.internal"]);
+    // From the environment, with its token.
+    deployment.requests.length = 0;
+    const job = await run(["skills", "gh/acme/skills"], deployment, {
+      addresses: NAMES,
+      environment: { SKILLCDN_URL: "http://packs.internal:11188", SKILLCDN_TOKEN: "scdn_repo_env" },
+    });
+    expect(job.code).toBe(0);
+    expect(
+      deployment.requests.every(
+        (request) =>
+          request.url.startsWith("http://packs.internal:11188/") &&
+          request.authorization === "Bearer scdn_repo_env",
+      ),
+    ).toBe(true);
+    // From the file a checkout commits, which may name such a deployment.
+    const parent = await mkdtemp(join(tmpdir(), "skillcdn-bound-"));
+    await writeFile(
+      join(parent, ".skillcdn.json"),
+      JSON.stringify({ pack: "gh/acme/skills", url: "http://packs.internal:11188" }),
+    );
+    expect((await createDirectoryStore(parent).load())?.url).toBe("http://packs.internal:11188");
+    deployment.requests.length = 0;
+    const bound = await run(["skills"], deployment, {
+      addresses: NAMES,
+      directory: createDirectoryStore(parent),
+    });
+    expect(bound.code).toBe(0);
+    expect(deployment.requests[0]?.url.startsWith("http://packs.internal:11188/")).toBe(true);
+    // What says where the directory reads sends nothing, and asks no resolver.
+    const status = await run(["status"], deployment, {
+      addresses: NAMES,
+      directory: createDirectoryStore(parent),
+    });
+    expect(status.out).toContain("http://packs.internal:11188");
+    expect(status.resolved).toEqual([]);
+  });
+
+  it("refuses one anywhere else over http://, says why and what to do, and sends it nothing", async () => {
+    const deployment = await deploymentOf(await repository(PACK));
+    const store = createMemoryStore({
+      logins: [{ url: "http://example.com", token: "scdn_repo_far", since: undefined }],
+    });
+    const named = await run(
+      ["skills", "gh/acme/skills", "--url", "http://example.com"],
+      deployment,
+      { store, addresses: NAMES },
+    );
+    expect(named.code).toBe(EXIT_USAGE);
+    expect(named.err).toContain(
+      "http://example.com is not reached over plain HTTP: example.com resolves to 203.0.113.9, which is neither this machine nor an address of a private network, and a token sent there would travel unencrypted. Name the deployment with https://, or by its address on the private network.\n\nusage: skillcdn skills",
+    );
+    expect(named.err).not.toContain("scdn_repo_far");
+    expect(named.out).toBe("");
+    const address = await run(
+      ["skills", "gh/acme/skills", "--url", "http://203.0.113.9:11188"],
+      deployment,
+      { store },
+    );
+    expect(address.code).toBe(EXIT_USAGE);
+    expect(address.err).toContain(
+      "http://203.0.113.9:11188 is not reached over plain HTTP: 203.0.113.9 is neither this machine nor an address of a private network, and a token sent there would travel unencrypted. Name the deployment with https://.\n",
+    );
+    expect(address.resolved).toEqual([]);
+    // A name with one address beyond a private network is refused for that address.
+    const mixed = await run(
+      ["skills", "gh/acme/skills", "--url", "http://mixed.example:11188"],
+      deployment,
+      { addresses: NAMES },
+    );
+    expect(mixed.code).toBe(EXIT_USAGE);
+    expect(mixed.err).toContain("mixed.example resolves to 203.0.113.9");
+    // Wherever the deployment is named: the URL of the pack, the environment, a checkout's file.
+    const byUrl = await run(["skills", "http://example.com/gh/acme/skills"], deployment, {
+      addresses: NAMES,
+    });
+    expect(byUrl.code).toBe(EXIT_USAGE);
+    expect(byUrl.err).toContain("http://example.com is not reached over plain HTTP");
+    const job = await run(["skills", "gh/acme/skills"], deployment, {
+      addresses: NAMES,
+      environment: { SKILLCDN_URL: "http://example.com", SKILLCDN_TOKEN: "scdn_repo_env" },
+    });
+    expect(job.code).toBe(EXIT_USAGE);
+    expect(job.err).toContain("http://example.com is not reached over plain HTTP");
+    expect(job.err).not.toContain("scdn_repo_env");
+    // The file is written as it is spelled, and the read it leads to is refused.
+    const directory = createMemoryDirectoryStore();
+    const binding = await run(
+      ["use", "gh/acme/skills", "--url", "http://example.com"],
+      deployment,
+      {
+        directory,
+        addresses: NAMES,
+      },
+    );
+    expect(binding.code).toBe(0);
+    expect(binding.resolved).toEqual([]);
+    const bound = await run(["skill", "marketing/ads/SKILL.md"], deployment, {
+      directory,
+      addresses: NAMES,
+    });
+    expect(bound.code).toBe(EXIT_USAGE);
+    expect(bound.err).toContain("http://example.com is not reached over plain HTTP");
+    // Nothing was sent, a token least of all.
+    expect(deployment.requests).toEqual([]);
+  });
+
+  it("fails for a name that does not resolve as for any deployment out of reach", async () => {
+    const deployment = await deploymentOf(await repository(PACK));
+    const unknown = await run(
+      ["skills", "gh/acme/skills", "--url", "http://nothing.example:11188"],
+      deployment,
+      { addresses: NAMES },
+    );
+    expect(unknown.code).toBe(EXIT_UNREADABLE);
+    expect(unknown.err).toBe("network: The server could not be reached.\n");
+    expect(unknown.resolved).toEqual(["nothing.example"]);
+    expect(deployment.requests).toEqual([]);
+  });
+
+  it("keeps a token only for a deployment a read would send it to", async () => {
+    const deployment = await deploymentOf(await repository(PACK));
+    const store = createMemoryStore();
+    const far = await run(["login", "--url", "http://example.com", "--token-stdin"], deployment, {
+      store,
+      stdin: "scdn_repo_far",
+      addresses: NAMES,
+    });
+    expect(far.code).toBe(EXIT_USAGE);
+    expect(far.err).toContain("http://example.com is not reached over plain HTTP");
+    expect(far.err).toContain("usage: skillcdn login");
+    expect(far.err).not.toContain("scdn_repo_far");
+    // Asking to connect says what the command calls itself: refused before it is sent.
+    const connecting = await run(
+      ["login", "--url", "http://example.com", "gh/acme/skills"],
+      deployment,
+      { store, addresses: NAMES },
+    );
+    expect(connecting.code).toBe(EXIT_USAGE);
+    expect(connecting.err).toContain("http://example.com is not reached over plain HTTP");
+    expect(deployment.requests).toEqual([]);
+    expect((await run(["logins"], deployment, { store })).out).toBe(
+      "No token is kept for any deployment.\n",
+    );
+    const near = await run(
+      ["login", "--url", "http://packs.internal:11188", "--token-stdin"],
+      deployment,
+      { store, stdin: "scdn_repo_near", addresses: NAMES },
+    );
+    expect(near.code).toBe(0);
+    expect((await run(["logins"], deployment, { store })).out).toBe(
+      "http://packs.internal:11188  every repository  since 2026-10-18T00:00:00.000Z\n",
+    );
   });
 });
 
@@ -1064,6 +1314,32 @@ describe("a search across the packs of a deployment (ADR-0070)", () => {
     expect(full.out).toContain(long.trim().slice(0, 300));
   });
 
+  it("searches over plain HTTP on this machine and a private network alone (ADR-0176)", async () => {
+    const deployment = searching(() => json(FOUND));
+    const near = await run(
+      ["search", "release notes", "--url", "http://10.1.2.3:11188"],
+      deployment,
+    );
+    expect(near.code).toBe(0);
+    expect(deployment.requests[0]?.url.startsWith("http://10.1.2.3:11188/api/v1/search")).toBe(
+      true,
+    );
+    deployment.requests.length = 0;
+    // The search looks for no token and hands its deployment to the client: what refuses it is
+    // the transport every request passes, and the run ends with that, not as a network's failure.
+    const far = await run(["search", "release notes", "--url", "http://example.com"], deployment, {
+      addresses: { "example.com": ["203.0.113.9"] },
+    });
+    expect(far.code).toBe(EXIT_USAGE);
+    expect(far.err).toContain(
+      "http://example.com is not reached over plain HTTP: example.com resolves to 203.0.113.9,",
+    );
+    expect(far.err).toContain("usage: skillcdn search");
+    expect(far.err).not.toContain("could not be reached");
+    expect(far.out).toBe("");
+    expect(deployment.requests).toEqual([]);
+  });
+
   it("searches the deployment named, the environment's, or the one the directory is bound to", async () => {
     const deployment = searching(() => json(FOUND));
     await run(["search", "notes", "--url", "https://packs.example"], deployment);
@@ -1179,6 +1455,30 @@ describe("links to files of other packs (ADR-0120)", () => {
     expect(
       (await run(["check", studio, "--url", "https://skillcdn.example"], deployment)).code,
     ).toBe(EXIT_USAGE);
+  });
+
+  it("asks a deployment over plain HTTP on this machine and a private network alone (ADR-0176)", async () => {
+    const deployment = await deploymentOf(await repository(PACK));
+    const studio = await repository(STUDIO, "studio");
+    // Not a reference that is not known, which the check would pass over: a misuse.
+    const far = await run(
+      ["check", studio, "--references", "--url", "http://example.com"],
+      deployment,
+      { addresses: { "example.com": ["203.0.113.9"] } },
+    );
+    expect(far.code).toBe(EXIT_USAGE);
+    expect(far.err).toContain("http://example.com is not reached over plain HTTP");
+    expect(far.err).toContain("usage: skillcdn check");
+    // The registry is asked for a later version beside it, and that deployment for nothing.
+    expect(deployment.requests.map((request) => new URL(request.url).host)).toEqual([
+      "registry.npmjs.org",
+    ]);
+    const near = await run(
+      ["check", studio, "--references", "--url", "http://10.1.2.3:11188"],
+      deployment,
+    );
+    expect(near.code).toBe(1);
+    expect(near.out).toContain("- gh/acme/skills docs/guide.md (from docs/notes.md): there\n");
   });
 
   it("tells a reader of the skill, and of a page, what they link to elsewhere and how it is read", async () => {

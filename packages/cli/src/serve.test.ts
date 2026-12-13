@@ -397,6 +397,50 @@ describe("skillcdn serve and whom it answers", () => {
     expect(alone.out().split("\n")).toHaveLength(4);
   });
 
+  it("says for other machines an address the command on one of them reads (ADR-0176)", async () => {
+    const root = await repository(FILES);
+    type Listen = NonNullable<CliIo["listen"]>;
+    const made: { app?: Parameters<Listen>[0] } = {};
+    const listen: Listen = async (app, { host, port }) => {
+      made.app = app;
+      return { url: `http://${host}:${port}`, close: async () => undefined };
+    };
+    // The command on another machine of the network, whose resolver knows this one by its name
+    // and whose requests reach the app as the command made it.
+    const elsewhere = harness({
+      fetch: async (input, init) => {
+        const answer = await made.app?.request(input, init);
+        if (answer === undefined) {
+          throw new TypeError("fetch failed");
+        }
+        return answer;
+      },
+      addresses: async (name) => {
+        if (name !== "workbench-7") {
+          throw new Error(`getaddrinfo ENOTFOUND ${name}`);
+        }
+        return ["192.168.1.5", "fe80::1ff:fe23:4567:890a%12"];
+      },
+    });
+    const seen: { printed?: string; read?: number } = {};
+    const h = harness({
+      hostname: "Workbench-7",
+      listen,
+      hold: async () => {
+        seen.printed = /, as (http:\/\/\S+)\. Nothing signs anyone in/.exec(h.out())?.[1];
+        seen.read = await runCli(
+          ["skills", addressOf(root).slice(1), "--url", seen.printed ?? ""],
+          elsewhere.io,
+        );
+      },
+    });
+    expect(await runCli(["serve", root, "--host", "0.0.0.0", "--port", "11190"], h.io)).toBe(0);
+    expect(seen.printed).toBe("http://workbench-7:11190");
+    expect(elsewhere.err()).toBe("");
+    expect(seen.read).toBe(0);
+    expect(elsewhere.out()).toContain("marketing/ads/SKILL.md");
+  });
+
   it("takes a host name for --allow-host, and nothing else", async () => {
     const root = await repository(FILES);
     for (const name of [
