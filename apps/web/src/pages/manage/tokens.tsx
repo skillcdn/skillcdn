@@ -407,6 +407,8 @@ function MakeToken(props: { readonly onMade: () => void; readonly onClose: () =>
                 ))}
                 <option value={TYPED}>{f.typed}</option>
               </select>
+              {/* Under the reach it narrows, and not under the lifetime beside it. */}
+              {searchable && <ReachSearch value={find} disabled={working} onChange={setFind} />}
             </div>
             <div className={styles.field}>
               <label htmlFor={`${id}-ends`}>{f.ends}</label>
@@ -428,7 +430,6 @@ function MakeToken(props: { readonly onMade: () => void; readonly onClose: () =>
               </select>
             </div>
           </div>
-          {searchable && <ReachSearch value={find} disabled={working} onChange={setFind} />}
           <p id={`${id}-reach-hint`} className={styles.hint}>
             {f.reachHint}
           </p>
