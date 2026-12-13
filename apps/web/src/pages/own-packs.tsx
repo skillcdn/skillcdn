@@ -87,8 +87,9 @@ function More(props: { readonly more: OwnPacksState["more"] }) {
  * The deployment's own packs on the browse page, under the name of each owner, which leads to
  * the owner's page. A pack the operator features is shown with the featured ones and not again
  * here, and the heading says "other" where that is so. Where there is nothing to list the page
- * says why: no pack is in the directory yet, or the packs are read with a token. Where the
- * installation keeps accounts (ADR-0172), a visitor is offered signing in, and a member no grant
+ * says why: no pack is in the directory yet, or the packs here may be private (ADR-0180), as the
+ * listing says. Where the installation keeps accounts (ADR-0172), a visitor is offered signing
+ * in, under the packs everyone reads too where a pack may be private, and a member no grant
  * covers a pack for is told who decides what they read.
  */
 export function OwnPacks(props: {
@@ -117,39 +118,41 @@ export function OwnPacks(props: {
   // to one an empty list is an empty directory; a member reads what grants cover.
   const account =
     session.status === "user" && session.user.host === "local" ? session.user.role : null;
+  // Whether a pack may be private here, as the listing says; a server that does not say is
+  // taken at its default.
+  const restricted =
+    packs.first.state === "ready"
+      ? (packs.first.value.restricted ?? features.packs === "token")
+      : features.packs === "token";
+  // Known only once the browser has asked who is there; the server renders the rest alone.
+  const offered = restricted && session.status === "anonymous" && session.signsInWith === "local";
+  const signIn = (
+    <>
+      <p>{t.browse.token.signIn}</p>
+      <Button
+        size="sm"
+        variant="primary"
+        onClick={() => {
+          track("sign_in_open", { from: "browse" });
+          openSignIn();
+        }}
+      >
+        {t.auth.signIn}
+      </Button>
+    </>
+  );
   if (packs.items.length === 0) {
-    if (features.packs === "token" && account === "member") {
+    if (restricted && account === "member") {
       return (
         <section className={styles.section}>
           <EmptyState title={t.browse.member.title}>{t.browse.member.body}</EmptyState>
         </section>
       );
     }
-    if (features.packs === "token" && account !== "admin") {
-      // Known only once the browser has asked who is there; the server renders the rest alone.
-      const offered = session.status === "anonymous" && session.signsInWith === "local";
+    if (restricted && account !== "admin") {
       return (
         <section className={styles.section}>
-          <EmptyState
-            title={t.browse.token.title}
-            action={
-              offered ? (
-                <>
-                  <p>{t.browse.token.signIn}</p>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={() => {
-                      track("sign_in_open", { from: "browse" });
-                      openSignIn();
-                    }}
-                  >
-                    {t.auth.signIn}
-                  </Button>
-                </>
-              ) : undefined
-            }
-          >
+          <EmptyState title={t.browse.token.title} action={offered ? signIn : undefined}>
             {t.browse.token.body} <Link href={TOKEN_GUIDE}>{t.browse.token.guide}</Link>
           </EmptyState>
         </section>
@@ -183,6 +186,7 @@ export function OwnPacks(props: {
         </div>
       ))}
       <More more={packs.more} />
+      {offered && <div className={styles.signIn}>{signIn}</div>}
     </section>
   );
 }
@@ -204,10 +208,15 @@ export function LocalOwnerPage(props: LocalOwnerPageProps) {
   const packs = useOwnPacks(owner);
   const { first } = packs;
   const found = first.state === "ready" && first.value.items.length > 0;
-  // The head offers the page to search engines only once it is known to be one.
+  // The head offers the page to search engines only once it is known to be one, and only where
+  // it shows no private pack (ADR-0180), as the server says it.
+  const indexable =
+    found && first.value.items.every((item) => item.repository.visibility !== "private");
   useEffect(() => {
-    applyHead(buildHead({ name: "local-owner", owner }, language, origin, { localOwner: found }));
-  }, [owner, language, origin, found]);
+    applyHead(
+      buildHead({ name: "local-owner", owner }, language, origin, { localOwner: indexable }),
+    );
+  }, [owner, language, origin, indexable]);
 
   if (first.state === "loading") {
     return (

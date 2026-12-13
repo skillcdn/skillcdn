@@ -178,14 +178,18 @@ export const en = {
       body: "A folder under PACKS_DIR, at <owner>/<name>, is a pack.",
       guide: "How to add a pack",
     },
+    /** Where a pack of this server may be private (ADR-0180), and the page shows none. */
     token: {
-      title: "Packs here are read with a token",
-      body: "An agent reads a pack of this server with a token the operator made for it. This page lists none of them.",
-      guide: "How a pack is read with a token",
-      /** Where the installation keeps accounts, to a visitor who is not signed in. */
+      title: "Packs here are private",
+      body: "A private pack is read by an agent with a token made for it, and by the people of this server given it. This page lists none of them.",
+      guide: "How a private pack is read",
+      /**
+       * Where the installation keeps accounts, to a visitor who is not signed in: under the
+       * empty page, and under the packs everyone reads where a pack may be private.
+       */
       signIn: "People of this server see the packs they may read once they sign in.",
     },
-    /** Where the packs are read with a token, to a member no grant covers any pack for. */
+    /** Where a pack may be private, to a member no grant covers any pack for. */
     member: {
       title: "No packs for you yet",
       body: "An administrator of this server decides which packs you read. Ask one for access.",
@@ -201,6 +205,15 @@ export const en = {
         body: "Nothing is here under this name, or nothing you may read.",
       },
     },
+  },
+
+  /**
+   * A pack of this server that not everyone reads (ADR-0180), marked on its card, beside a
+   * search result and on its page, to whoever may read it.
+   */
+  privatePack: {
+    mark: "Private",
+    hint: "Only the people and agents this server gave it to can read this pack.",
   },
 
   /** What a pack is, said in a pill on its card and beside a search result. */
@@ -233,8 +246,9 @@ export const en = {
       lead: "Search the skills and documents of the packs on this server, by words and by meaning.",
       placeholder: "Search skills and documents",
     },
+    // The packs searched are the public ones and, for whoever may read them, private ones too.
     found: (count: number, packs: number) =>
-      `${count === 1 ? "1 result" : `${count} results`} across ${packs === 1 ? "1 public pack" : `${packs} public packs`}`,
+      `${count === 1 ? "1 result" : `${count} results`} across ${packs === 1 ? "1 pack" : `${packs} packs`}`,
     ranking: {
       words: "ranked by words",
       meaning: "ranked by words and meaning",

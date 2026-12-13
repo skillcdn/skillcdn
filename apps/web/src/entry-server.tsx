@@ -261,11 +261,13 @@ export function renderAddressPage(template: string, input: AddressPageInput): Ad
   }
   if (route.name === "local-owner" && input.data.packs !== undefined) {
     initialData[resourceKeys.packs(route.owner)] = input.data.packs;
-    // A page to find where it lists something everyone reads; what a token reads is its holder's.
+    // A page to find where it lists packs, all of them ones everyone reads: one that shows a
+    // private pack is its reader's (ADR-0180).
+    const listed = input.data.packs.ready as RestPacks | undefined;
     pageData.localOwner =
-      features.packs === "public" &&
-      input.data.packs.ready !== undefined &&
-      (input.data.packs.ready as RestPacks).items.length > 0;
+      listed !== undefined &&
+      listed.items.length > 0 &&
+      listed.items.every((item) => item.repository.visibility !== "private");
   }
   if (route.name === "owner" && input.data.owner !== undefined) {
     initialData[resourceKeys.owner(route.owner)] = input.data.owner;

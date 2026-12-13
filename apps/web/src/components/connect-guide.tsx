@@ -2,6 +2,7 @@ import {
   type Address,
   compactSummary,
   formatAddress,
+  LOCAL_HOST_KEY,
   type RestMount,
   shellLine,
 } from "@skillcdn/core";
@@ -10,7 +11,7 @@ import { track } from "../analytics.js";
 import { useFeatures } from "../features.js";
 import { useI18n } from "../i18n/index.js";
 import { Link } from "../navigation.js";
-import { docsHref, tokensHref } from "../router.js";
+import { accountHref, docsHref, tokensHref } from "../router.js";
 import { ClientIcon } from "./client-icon.js";
 import { CodeBlock, CopyButton } from "./code-block.js";
 import {
@@ -79,6 +80,7 @@ export function ClientGuide({
   url,
   description,
   signIn,
+  privatePack = false,
 }: {
   readonly client: ConnectClient;
   /** The origin of the deployment, which the command is told where the repository is private. */
@@ -89,6 +91,8 @@ export function ClientGuide({
   readonly description: string;
   /** The repository is private: the app has to sign in as its person before it can read it. */
   readonly signIn: boolean;
+  /** A private pack of this server's own: the app reads it with a token (ADR-0180). */
+  readonly privatePack?: boolean;
 }) {
   const { t, language } = useI18n();
   const c = t.connect.clients[client];
@@ -194,6 +198,14 @@ export function ClientGuide({
         description={description}
         signIn={signIn}
       />
+      {privatePack && (
+        <Callout title={t.connect.privatePack.title}>
+          <p>
+            {t.connect.privatePack.body}{" "}
+            <Link href={accountHref("tokens")}>{t.connect.privatePack.action}</Link>
+          </p>
+        </Callout>
+      )}
       {/* What a private repository adds: the app signs in, once, and how this app starts it. */}
       {signIn && (
         <Callout title={t.connect.private.title}>
@@ -307,7 +319,10 @@ export function ConnectGuide({
   const url = `${origin}${formatAddress(address)}`;
   const manifest = mount?.index.status === "ready" ? mount.index.manifest : undefined;
   const name = serverNameOf(address, manifest?.name);
-  const signIn = mount?.repository.visibility === "private";
+  // A private repository of a git host is opened by signing in; a private pack of this
+  // server's own directory, with a token made for it (ADR-0180).
+  const privatePack = mount?.repository.visibility === "private" && address.host === LOCAL_HOST_KEY;
+  const signIn = mount?.repository.visibility === "private" && !privatePack;
   // What an app that asks for a description is told: the repository's own words, shortened to
   // what such a field holds, so that an agent choosing among servers knows what this one is for.
   const repository =
@@ -335,6 +350,7 @@ export function ConnectGuide({
         url={url}
         description={description}
         signIn={signIn}
+        privatePack={privatePack}
       />
     ),
   }));

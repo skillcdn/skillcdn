@@ -80,6 +80,10 @@ export function RepositoryCard(props: { readonly item: RestRepositoryCard }) {
               }
             </Badge>
           )}
+          {/* A pack not everyone reads says so to whoever is shown it (ADR-0180). */}
+          {item.repository.visibility === "private" && (
+            <Badge title={t.privatePack.hint}>{t.privatePack.mark}</Badge>
+          )}
           {item.status === "indexing" && <Badge>{t.explore.featuredIndexing}</Badge>}
           {item.status === "failed" && <Badge tone="warning">{t.explore.featuredFailed}</Badge>}
         </p>

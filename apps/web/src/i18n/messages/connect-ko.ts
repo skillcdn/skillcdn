@@ -42,6 +42,11 @@ export const connectKo: typeof connectEn = {
     copy: "이 메시지 복사하기",
     link: "가이드에서 자세히 보기",
   },
+  privatePack: {
+    title: "비공개 팩이에요",
+    body: "AI 앱은 이 팩을 위해 만든 토큰으로 읽어요. 앱에 토큰을 Bearer 토큰으로 넣어 주세요. 이 팩의 권한을 받았다면 내 계정 페이지에서 토큰을 만들 수 있어요.",
+    action: "토큰 만들기",
+  },
   private: {
     title: "비공개 저장소예요",
     body: "AI 앱이 이 저장소를 읽으려면 먼저 내 이름으로 로그인해야 해요. 브라우저에 SkillCDN 페이지가 열리면 GitHub로 로그인하고 앱을 허용하세요. GitHub에서 이 저장소를 볼 수 있는 사람만 들어올 수 있어요.",

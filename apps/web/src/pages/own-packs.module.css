@@ -33,6 +33,17 @@
   margin-top: var(--space-5);
 }
 
+/* Under the packs everyone reads, where a pack may be private: signing in may show more. */
+.signIn {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-6);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
 /* The page of an owner: the name, centred as the head of an account's page is, then the cards. */
 .page {
   padding-block: var(--space-8) var(--space-9);

@@ -46,6 +46,9 @@ import {
 
 const TEMPLATE = `<!doctype html>\n${TEMPLATE_MARKERS.htmlLang}<head>${TEMPLATE_MARKERS.head}</head><body>${TEMPLATE_MARKERS.root}</body></html>`;
 
+/** How many times a text is in a page. */
+const count = (html: string, text: string): number => html.split(text).length - 1;
+
 const MOUNT: RestMount = {
   address: "/gh/acme/skills",
   repository: {
@@ -1126,6 +1129,43 @@ describe("the page of an address", () => {
     expect(bad.html).toContain(t.address.invalid);
   });
 
+  it("says that a private pack of the server's own is one, and that its AI app reads it with a token (ADR-0180)", () => {
+    for (const language of LANGUAGES) {
+      const t = messagesFor(language);
+      const { html, indexable } = renderAddressPage(TEMPLATE, {
+        language,
+        origin: "https://skills.example",
+        pathname: "/local/harbour/handbook",
+        search: "",
+        data: {
+          mount: {
+            ready: {
+              ...MOUNT,
+              address: "/local/harbour/handbook",
+              repository: {
+                ...MOUNT.repository,
+                host: "local",
+                owner: "harbour",
+                name: "handbook",
+                avatar: "",
+                visibility: "private",
+              },
+            },
+          },
+          browse: { ready: BROWSE },
+        },
+      });
+      expect(indexable).toBe(false);
+      expect(html).toContain(`title="${t.privatePack.hint}"`);
+      expect(html).not.toContain(t.mount.privateHint);
+      // Not the git host's sign-in: a token, which the account page makes.
+      expect(html).toContain(t.connect.privatePack.title);
+      expect(html).toContain('href="/account/tokens"');
+      expect(html).not.toContain(t.connect.private.title);
+      expect(html).not.toContain(t.connect.private.signIn.chatgpt);
+    }
+  });
+
   it("says that a private repository is one, and what its AI app has to do to read it", () => {
     for (const language of LANGUAGES) {
       const t = messagesFor(language);
@@ -1587,6 +1627,29 @@ describe("the page of a search across the packs", () => {
     expect(none.html).toContain(
       `<title data-head="">${t.meta.search.resultsTitle("release notes")}</title>`,
     );
+  });
+
+  it("marks a result in a private pack, which only whoever may read it is shown (ADR-0180)", () => {
+    const t = messagesFor("en");
+    const [first, ...rest] = found.items;
+    if (first === undefined) {
+      throw new Error("the fixture has a first result");
+    }
+    const mine = render({
+      ...found,
+      items: [
+        {
+          ...first,
+          address: "/local/harbour/handbook",
+          repository: "harbour/handbook",
+          pack: { kind: "skills", verified: true, skills: 2, visibility: "private" },
+        },
+        ...rest,
+      ],
+    });
+    expect(count(mine.html, `>${t.privatePack.mark}</span>`)).toBe(1);
+    expect(mine.html).toContain(`title="${t.privatePack.hint}"`);
+    expect(render(found).html).not.toContain(`>${t.privatePack.mark}</span>`);
   });
 
   it("is the page of the box alone without a term, and says what went wrong with the search", () => {

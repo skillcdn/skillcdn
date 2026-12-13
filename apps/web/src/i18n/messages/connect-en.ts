@@ -60,6 +60,12 @@ export const connectEn = {
    * On the page of a private repository: the app has to sign in, once, before it can read it.
    * One sentence per app says how that app starts it; the steps that differ are given whole.
    */
+  /** A pack of this server that not everyone reads (ADR-0180): read with a token, not by signing in. */
+  privatePack: {
+    title: "This pack is private",
+    body: "Your AI app reads it with a token made for it, given to the app as its bearer token. Where this pack was given to you, you make one on your account page.",
+    action: "Make a token",
+  },
   private: {
     title: "This repository is private",
     body: "Your AI app signs in as you before it can read it. A SkillCDN page opens in your browser: sign in with GitHub and allow the app. Only people who can see the repository on GitHub get in.",

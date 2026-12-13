@@ -1,4 +1,10 @@
-import { type Address, formatAddress, type RestMount, type RestSkill } from "@skillcdn/core";
+import {
+  type Address,
+  formatAddress,
+  LOCAL_HOST_KEY,
+  type RestMount,
+  type RestSkill,
+} from "@skillcdn/core";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { pageOfMount, track, useAnalyticsPage } from "../analytics.js";
 import { ApiError, api } from "../api/client.js";
@@ -184,7 +190,12 @@ function MountHeader(props: {
             {/* Said first: who else can open this page is what a person checks before sharing it. */}
             {mount.repository.visibility === "private" && (
               <li>
-                <Badge title={t.mount.privateHint}>{t.mount.private}</Badge>
+                {/* A pack of this server's own is private by its setting, not by a git host. */}
+                {mount.repository.host === LOCAL_HOST_KEY ? (
+                  <Badge title={t.privatePack.hint}>{t.privatePack.mark}</Badge>
+                ) : (
+                  <Badge title={t.mount.privateHint}>{t.mount.private}</Badge>
+                )}
               </li>
             )}
             {!mount.verified && (

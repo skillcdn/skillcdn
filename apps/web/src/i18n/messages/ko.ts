@@ -156,9 +156,9 @@ export const ko: Messages = {
       guide: "팩을 추가하는 방법",
     },
     token: {
-      title: "이곳의 팩은 토큰으로 읽습니다",
-      body: "AI 앱은 운영자가 발급한 토큰으로 이 서버의 팩을 읽습니다. 이 페이지에는 팩이 표시되지 않습니다.",
-      guide: "토큰으로 팩을 읽는 방법",
+      title: "이곳의 팩은 비공개입니다",
+      body: "비공개 팩은 그 팩을 위해 발급한 토큰을 가진 AI 앱과, 이 서버에서 권한을 받은 사람만 읽습니다. 이 페이지에는 표시되지 않습니다.",
+      guide: "비공개 팩을 읽는 방법",
       signIn: "이 서버의 구성원은 로그인하면 읽을 수 있는 팩을 볼 수 있습니다.",
     },
     member: {
@@ -175,6 +175,11 @@ export const ko: Messages = {
         body: "이 이름 아래에 팩이 없거나, 읽을 수 있는 팩이 없습니다.",
       },
     },
+  },
+
+  privatePack: {
+    mark: "비공개",
+    hint: "이 서버가 권한을 준 사람과 AI 앱만 이 팩을 읽을 수 있습니다.",
   },
 
   packKinds: {
@@ -203,7 +208,8 @@ export const ko: Messages = {
       lead: "이 서버에 있는 팩의 스킬과 문서를 단어와 의미로 찾습니다.",
       placeholder: "스킬과 문서 검색",
     },
-    found: (count: number, packs: number) => `공개 팩 ${packs}개에서 ${count}건`,
+    // The packs searched are the public ones and, for whoever may read them, private ones too.
+    found: (count: number, packs: number) => `팩 ${packs}개에서 ${count}건`,
     ranking: {
       words: "단어로 순위를 매김",
       meaning: "단어와 의미로 순위를 매김",

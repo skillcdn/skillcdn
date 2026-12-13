@@ -17,6 +17,7 @@ import glass from "../components/glass.module.css";
 import { SearchForm } from "../components/search-form.js";
 import {
   Avatar,
+  Badge,
   Button,
   Container,
   cx,
@@ -59,6 +60,10 @@ function PackLine(props: { readonly item: RestHubItem; readonly path: string }) 
       <PackKind pack={item.pack} />
       {item.pack?.verified === true && (
         <VerifiedMark label={t.search.verified} hint={t.mount.verifiedHint} />
+      )}
+      {/* A pack not everyone reads, found for whoever may read it (ADR-0180). */}
+      {item.pack?.visibility === "private" && (
+        <Badge title={t.privatePack.hint}>{t.privatePack.mark}</Badge>
       )}
       <span className={styles.path}>{props.path}</span>
     </p>

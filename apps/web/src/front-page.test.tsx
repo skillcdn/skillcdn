@@ -47,6 +47,12 @@ const pack = (owner: string, name: string): Card => ({
   skills: [],
 });
 
+/** A pack of the directory that not everyone reads (ADR-0180), as one who may read it is shown it. */
+const privatePack = (owner: string, name: string): Card => {
+  const card = pack(owner, name);
+  return { ...card, repository: { ...card.repository, visibility: "private" } };
+};
+
 const PEOPLE = pack("handbook", "people");
 const SECURITY = pack("handbook", "security");
 const DEVICE = pack("manuals", "device");
@@ -260,6 +266,49 @@ describe("the front page of a deployment", () => {
     expect(guarded).not.toContain(t.browse.empty.title);
   });
 
+  it("marks a private pack to whoever is shown it, and says why the page is empty where a pack may be private (ADR-0180)", () => {
+    // A visitor is shown what everyone reads: no pack is marked.
+    const visitor = pageAt(
+      "/",
+      { landingSections: [], gitHost: false, packs: "public" },
+      { featured: NOTHING_FEATURED, packs: { ...PACKS, restricted: true } },
+    ).html;
+    expect(visitor).toContain(`>${t.browse.own.title}</h2>`);
+    expect(visitor).not.toContain(`>${t.privatePack.mark}</span>`);
+    expect(visitor).not.toContain(t.browse.token.title);
+    // A member a grant covers a private pack for is shown it too, marked.
+    const member = pageAt(
+      "/",
+      { landingSections: [], gitHost: false, packs: "public" },
+      {
+        featured: NOTHING_FEATURED,
+        packs: {
+          items: [PEOPLE, privatePack("handbook", "security"), DEVICE],
+          nextCursor: null,
+          restricted: true,
+        },
+      },
+    ).html;
+    expect(count(member, `>${t.privatePack.mark}</span>`)).toBe(1);
+    expect(member).toContain(`title="${t.privatePack.hint}"`);
+    // Nothing to list where a pack may be private: the page says how a private pack is read,
+    // whatever the installation's default; where none may be, that the directory is empty.
+    const hidden = pageAt(
+      "/",
+      { landingSections: [], gitHost: false, packs: "public" },
+      { featured: NOTHING_FEATURED, packs: { ...NO_PACKS, restricted: true } },
+    ).html;
+    expect(hidden).toContain(t.browse.token.title);
+    expect(hidden).not.toContain(t.browse.empty.title);
+    const open = pageAt(
+      "/",
+      { landingSections: [], gitHost: false, packs: "token" },
+      { featured: NOTHING_FEATURED, packs: { ...NO_PACKS, restricted: false } },
+    ).html;
+    expect(open).toContain(t.browse.empty.title);
+    expect(open).not.toContain(t.browse.token.title);
+  });
+
   it("lists the deployment's own packs on the browse page beside a landing, which keeps its words", () => {
     const page = pageAt(
       "/explore",
@@ -320,14 +369,26 @@ describe("the page of an owner of the deployment's own packs", () => {
     expect(page.html).toContain(`>${t.browse.owner.all}</a>`);
     expect(page.html).not.toContain('href="/explore"');
 
-    // What a token reads is its holder's page, and nobody's to find.
-    const mine = pageAt(
+    // A page that shows a private pack is its reader's, and nobody's to find, whatever the
+    // installation's default (ADR-0180); the pack says that it is private.
+    for (const packs of ["token", "public"] as const) {
+      const mine = pageAt(
+        "/local/handbook",
+        { landingSections: [], gitHost: false, packs },
+        { packs: { items: [PEOPLE, privatePack("handbook", "security")], nextCursor: null } },
+      );
+      expect(mine.indexable, packs).toBe(false);
+      expect(mine.html).toContain(">handbook</h1>");
+      expect(count(mine.html, `>${t.privatePack.mark}</span>`)).toBe(1);
+    }
+    // Where a private pack is shown to nobody, the packs everyone reads are a page to find.
+    const everyones = pageAt(
       "/local/handbook",
       { landingSections: [], gitHost: false, packs: "token" },
       { packs: owned },
     );
-    expect(mine.indexable).toBe(false);
-    expect(mine.html).toContain(">handbook</h1>");
+    expect(everyones.indexable).toBe(true);
+    expect(everyones.html).not.toContain(`>${t.privatePack.mark}</span>`);
   });
 
   it("says that nothing is under a name that owns nothing the request may read", () => {
