@@ -151,7 +151,7 @@ export const NO_PACK = "holds no pack: no SKILLCDN.md at its root, no skill and 
  */
 export const WHAT_MAKES_A_PACK: readonly string[] = [
   "A skill is a folder with a SKILL.md, whose front matter gives its name and description.",
-  'A document is a Markdown or JSON file under docs/, or a directory a SKILLCDN.md names in "documents".',
+  'A document is Markdown or JSON under docs/, or under what "documents" in a SKILLCDN.md names.',
 ];
 
 /**

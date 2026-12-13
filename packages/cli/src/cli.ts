@@ -828,10 +828,10 @@ const PACK_TOPIC = `What a pack is made of, for whoever writes one: a directory 
 the rules skillcdn check applies, holding a SKILLCDN.md at its root, a skill or a document.
 ${WHAT_MAKES_A_PACK.join("\n")}
 
-SKILLCDN.md, the manifest, is optional. It begins with YAML front matter between two --- lines:
-description is required (who the pack is for, and for which tasks); name, documents (the
-directories documents are read from: docs unless it names others), language (the tag of the
-language it is written in) and exclude (files and folders left out) are the keys to know
+SKILLCDN.md, the manifest, is optional. It begins with YAML front matter between two ---
+lines: description is required (who the pack is for, and for which tasks); name, documents
+(the directories documents are read from: docs unless it names others), language (the tag of
+the language it is written in) and exclude (files and folders left out) are the keys to know
 first. Its Markdown body is the pack's rules: an agent is given them with every skill it
 loads. A first one, of invented names:
 
@@ -849,15 +849,16 @@ loads. A first one, of invented names:
 Documents: Markdown (.md, .markdown, .mdx) and small JSON, at any depth under the document
 directories of the SKILLCDN.md nearest above them, or under docs/ at the root where none is.
 Its title is title in its front matter, else its first # heading; its description is
-description there, else its first paragraph. Headings make a document's sections, which a search answers with
-and a read takes one at a time: a document without a heading is one section, found and read
-as a whole. Any other file there is listed and read, never searched. A name may hold spaces;
-skillcdn publish refuses one that not every file system holds.
+description there, else its first paragraph. Headings make its sections, which a search
+answers with and a read takes one at a time: a document without a heading is one section,
+found and read as a whole. Any other file there is listed and read, never searched. A name
+may hold spaces; skillcdn publish refuses one that not every file system holds.
 
-Skills: a folder with a SKILL.md, at any depth. Its front matter gives name (lowercase letters,
-digits and hyphens, the folder's name) and description (what it does and when to use it, in
-the words a user asks with); the instructions follow, from a # heading. Every file in the
-folder is served with it; skillcdn.include in the front matter names those every run needs.
+Skills: a folder with a SKILL.md, at any depth. Its front matter gives name (lowercase
+letters, digits and hyphens, the folder's name) and description (what it does and when to use
+it, in the words a user asks with); the instructions follow, from a # heading. Every file in
+the folder is served with it; skillcdn.include in its front matter names those every run
+needs.
 
 Never served: anything outside the skills and the document directories, but for a README that
 introduces a served folder and a Markdown file a served document links to; a name that begins
@@ -868,9 +869,10 @@ directory that holds no pack fails it. Then push it to a git host, or skillcdn p
 <directory> local/<owner>/<name> to an installation that takes packs. skillcdn pull <address>
 <directory> fetches what is served there, to change it and publish it again.
 
-In full, at an installation or at ${DEFAULT_ORIGIN}, each also as Markdown with .md at its end:
-/docs/write-a-repository, /docs/write-documents, /docs/write-skills, /docs/publish-a-pack and
-/docs/format, the SkillCDN Format; and the README.md of the installed package @skillcdn/cli.
+The full pages, at an installation or at ${DEFAULT_ORIGIN}, each also as Markdown with .md
+at its end: /docs/write-a-repository, /docs/write-documents, /docs/write-skills,
+/docs/publish-a-pack and /docs/format, the SkillCDN Format; and the README.md of the
+installed package @skillcdn/cli.
 `;
 
 /**

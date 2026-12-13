@@ -13,6 +13,8 @@ const COMMAND_HELP_MAX_BYTES = 1_900;
 // (ADR-0174): a topic of the help, held to what one read takes in.
 const PACK_TOPIC_MAX_LINES = 60;
 const PACK_TOPIC_MAX_BYTES = 3_500;
+// Its prose is wrapped as the rest of the help is, to be read in a terminal of the usual width.
+const PACK_TOPIC_MAX_COLUMNS = 95;
 
 async function run(args: string[], environment: Record<string, string | undefined> = {}) {
   let out = "";
@@ -194,6 +196,7 @@ describe("the skillcdn command", () => {
     expect(err).toBe("");
     expect(out.split("\n").length).toBeLessThanOrEqual(PACK_TOPIC_MAX_LINES);
     expect(Buffer.byteLength(out)).toBeLessThanOrEqual(PACK_TOPIC_MAX_BYTES);
+    expect(out.split("\n").filter((line) => line.length > PACK_TOPIC_MAX_COLUMNS)).toEqual([]);
     // The list names it, and it begins with what a directory that holds no pack is told.
     expect((await run(["help"])).out).toContain("skillcdn help <command>|pack");
     expect(out).toContain(WHAT_MAKES_A_PACK.join("\n"));
