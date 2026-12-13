@@ -12,8 +12,10 @@ import {
   type PasswordProblem,
   problemOf,
   problemText,
+  refusedForOrigin,
+  signsInElsewhere,
 } from "./local-sign-in.js";
-import { SignInDialogProvider } from "./sign-in-dialog.js";
+import { SignInDialogProvider, withDialogOpen } from "./sign-in-dialog.js";
 
 // Signing in where the installation keeps accounts of its own (ADR-0171): a real form a password
 // manager fills, the errors a person needs, and the password chosen after a first sign-in.
@@ -163,6 +165,59 @@ describe("the sign-in dialog of an installation that keeps accounts", () => {
       }
     },
   );
+});
+
+describe("the sign-in at another address than the installation's own", () => {
+  const PUBLIC = "http://127.0.0.1:11360";
+
+  it("tells another origin from the one people sign in at", () => {
+    expect(signsInElsewhere("http://localhost:11360", PUBLIC)).toBe(true);
+    expect(signsInElsewhere("http://10.0.0.7:11360", PUBLIC)).toBe(true);
+    expect(signsInElsewhere("https://127.0.0.1:11360", PUBLIC)).toBe(true);
+    expect(signsInElsewhere(PUBLIC, PUBLIC)).toBe(false);
+    expect(signsInElsewhere(PUBLIC, `${PUBLIC}/`)).toBe(false);
+    // An origin that is no URL compares with nothing: the form stays.
+    expect(signsInElsewhere(PUBLIC, "")).toBe(false);
+  });
+
+  it("takes the server's refusal for the origin as the same", () => {
+    expect(refusedForOrigin(new ApiError(403, "auth.forbidden_origin", "From the site."))).toBe(
+      true,
+    );
+    expect(refusedForOrigin(new ApiError(401, "sign_in.refused", "Wrong."))).toBe(false);
+    expect(refusedForOrigin(new Error("auth.forbidden_origin"))).toBe(false);
+  });
+
+  it.each(LANGUAGES)(
+    "says where people sign in, and links to this page there, in %s",
+    (language) => {
+      const t = messagesFor(language);
+      const html = providers(
+        language,
+        { status: "unknown" },
+        <LocalSignIn
+          initial={{ step: "elsewhere" }}
+          signInAt={{ origin: PUBLIC, path: "/local/harbour/handbook?sign_in=open" }}
+        />,
+      );
+      expect(html).toContain(t.auth.local.elsewhere.body("127.0.0.1:11360"));
+      expect(html).toContain(
+        `href="${PUBLIC}/local/harbour/handbook?sign_in=open">${t.auth.local.elsewhere.open("127.0.0.1:11360")}</a>`,
+      );
+      // No form to fill in where it would only be refused.
+      expect(inputs(html)).toEqual([]);
+      expect(html).not.toContain("<form");
+      // Without the origin there is nothing to lead to, and the form is shown.
+      const unknown = providers(language, { status: "unknown" }, <LocalSignIn />);
+      expect(unknown).toContain('autoComplete="current-password"');
+      expect(unknown).not.toContain(t.auth.local.elsewhere.body("127.0.0.1:11360"));
+    },
+  );
+
+  it("opens the dialog over the same page at the other origin", () => {
+    expect(withDialogOpen("/explore")).toBe("/explore?sign_in=open");
+    expect(withDialogOpen("/search/tides?lang=ko")).toBe("/search/tides?lang=ko&sign_in=open");
+  });
 });
 
 describe("what a refusal of the server stands for", () => {

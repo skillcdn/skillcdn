@@ -87,6 +87,14 @@ export const accountEn = {
       submitting: "Signing in…",
       /** Under the form: there is no way to reset a password alone, and nobody registers. */
       help: "Forgot your password, or have no account yet? Ask an administrator of this server.",
+      /**
+       * Where the page is open at another address than the one the installation signs people in
+       * at (its public origin, ADR-0171): the form would be refused there, so the way is to it.
+       */
+      elsewhere: {
+        body: (host: string) => `This server signs people in at ${host}.`,
+        open: (host: string) => `Open this page at ${host}`,
+      },
       /** The step a first sign-in with the password an administrator handed over leads to. */
       choose: {
         title: "Choose your own password",

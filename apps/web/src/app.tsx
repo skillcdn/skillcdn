@@ -271,7 +271,7 @@ function Routed(props: {
     <I18nContext.Provider value={i18n}>
       {/* The dialog a person signs in from lies over whatever page they are on, so it is held
           here, around all of them: the header and the pages only ask for it. */}
-      <SignInDialogProvider>
+      <SignInDialogProvider origin={props.origin}>
         <Layout wide={route.name === "docs" || sitePage?.wide === true}>
           {props.shell ? (
             placeholder

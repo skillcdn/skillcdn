@@ -64,6 +64,10 @@ export const accountKo: typeof accountEn = {
       submit: "로그인",
       submitting: "로그인하는 중…",
       help: "비밀번호를 잊었거나 아직 계정이 없나요? 이 서버의 관리자에게 문의해 주세요.",
+      elsewhere: {
+        body: (host: string) => `이 서버에는 ${host}에서 로그인할 수 있어요.`,
+        open: (host: string) => `${host}에서 이 페이지 열기`,
+      },
       choose: {
         title: "내 비밀번호 정하기",
         lead: "받은 비밀번호는 한 번만 쓸 수 있어요. 로그인을 마치려면 앞으로 쓸 비밀번호를 정해 주세요.",

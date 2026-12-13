@@ -180,7 +180,9 @@ export function ConnectPage(props: ConnectPageProps) {
           <h1 className={shared.title}>{k.signIn.title}</h1>
           <p className={shared.text}>{local ? k.local.signIn : k.signIn.body}</p>
           {local ? (
-            <LocalSignIn />
+            <LocalSignIn
+              signInAt={{ origin: props.origin, path: `${location.pathname}${location.search}` }}
+            />
           ) : (
             <SignIn returnTo={`${location.pathname}${location.search}`} from="connect" />
           )}

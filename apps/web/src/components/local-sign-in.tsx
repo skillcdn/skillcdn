@@ -1,11 +1,13 @@
 import { ACCOUNT_PASSWORD_MAX_LENGTH, ACCOUNT_PASSWORD_MIN_LENGTH } from "@skillcdn/core";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useState } from "react";
 import { ApiError, api } from "../api/client.js";
 import { useSession } from "../auth/session.js";
 import { useI18n } from "../i18n/index.js";
 import type { Messages } from "../i18n/messages/en.js";
+import { hostOf } from "../site.js";
 import styles from "./local-sign-in.module.css";
-import { Button, Callout } from "./ui.js";
+import { Button, Callout, cx } from "./ui.js";
+import ui from "./ui.module.css";
 
 // Signing in where the installation keeps accounts of its own (ADR-0171): an email and a
 // password in a real form, so that a password manager fills it and offers to keep what is
@@ -159,9 +161,30 @@ export function NewPasswordFields(props: {
   );
 }
 
-/** Where the form is: the email and the password, or the password chosen after a first sign-in. */
+/**
+ * Whether a page open at `here` is at another origin than the one the installation signs people
+ * in at: the server takes a sign-in from the pages of that origin alone (ADR-0171), so a page
+ * opened by an IP address or another name it answers under would only be refused.
+ */
+export function signsInElsewhere(here: string, origin: string): boolean {
+  try {
+    return new URL(origin).origin !== here;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the server refused a sign-in for coming from another origin than its own pages'. */
+export const refusedForOrigin = (error: unknown): boolean =>
+  error instanceof ApiError && error.code === "auth.forbidden_origin";
+
+/**
+ * Where the form is: the email and the password, the password chosen after a first sign-in, or
+ * the way to the origin the installation signs people in at, where this page is not.
+ */
 export type LocalSignInStep =
   | { readonly step: "credentials"; readonly problem?: PasswordProblem | undefined }
+  | { readonly step: "elsewhere" }
   | {
       readonly step: "choose";
       readonly email: string;
@@ -178,6 +201,11 @@ export type LocalSignInStep =
 export function LocalSignIn(props: {
   /** Where the form starts; a test starts it anywhere. */
   readonly initial?: LocalSignInStep;
+  /**
+   * The origin the installation signs people in at, its public origin, and the path of this
+   * page there: where the page is open at another, the form gives way to a link to it.
+   */
+  readonly signInAt?: { readonly origin: string; readonly path: string } | undefined;
 }) {
   const { t } = useI18n();
   const { refresh } = useSession();
@@ -189,6 +217,22 @@ export function LocalSignIn(props: {
   const [confirm, setConfirm] = useState("");
   const [working, setWorking] = useState(false);
   const words = t.auth.local;
+  const origin = props.signInAt?.origin;
+
+  // Where the page is open is the browser's to say, after the render the server made too.
+  useEffect(() => {
+    if (origin !== undefined && signsInElsewhere(window.location.origin, origin)) {
+      setStep({ step: "elsewhere" });
+    }
+  }, [origin]);
+  /** A refusal for the origin, which the look above may not see: the same way to the right one. */
+  const refusedHere = (error: unknown): boolean => {
+    if (origin === undefined || !refusedForOrigin(error)) {
+      return false;
+    }
+    setStep({ step: "elsewhere" });
+    return true;
+  };
 
   const signIn = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -208,7 +252,9 @@ export function LocalSignIn(props: {
       }
       setPassword("");
     } catch (error) {
-      setStep({ step: "credentials", problem: problemOf(error, "refused") });
+      if (!refusedHere(error)) {
+        setStep({ step: "credentials", problem: problemOf(error, "refused") });
+      }
     } finally {
       setWorking(false);
     }
@@ -228,6 +274,9 @@ export function LocalSignIn(props: {
       await api.setPassword({ email: step.email, current: step.current, password: next });
       refresh();
     } catch (error) {
+      if (refusedHere(error)) {
+        return;
+      }
       const problem = problemOf(error, "expired");
       // A password handed over that no longer opens anything, or an account disabled since,
       // leaves nothing to choose: back to signing in, with what happened.
@@ -240,6 +289,21 @@ export function LocalSignIn(props: {
       setWorking(false);
     }
   };
+
+  if (step.step === "elsewhere" && props.signInAt !== undefined) {
+    const host = hostOf(props.signInAt.origin);
+    return (
+      <div className={styles.signIn}>
+        <Callout>{words.elsewhere.body(host)}</Callout>
+        <a
+          className={cx(ui.button, ui.primary, styles.submit)}
+          href={`${props.signInAt.origin}${props.signInAt.path}`}
+        >
+          {words.elsewhere.open(host)}
+        </a>
+      </div>
+    );
+  }
 
   if (step.step === "choose") {
     return (
@@ -316,7 +380,7 @@ export function LocalSignIn(props: {
           onChange={setPassword}
           disabled={working}
         />
-        {step.problem !== undefined && (
+        {step.step === "credentials" && step.problem !== undefined && (
           <Callout tone="danger">{problemText(t, step.problem)}</Callout>
         )}
         <Button type="submit" variant="primary" className={styles.submit} disabled={working}>

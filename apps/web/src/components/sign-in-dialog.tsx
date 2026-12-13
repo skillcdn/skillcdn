@@ -48,9 +48,16 @@ export function useSignInDialog(): () => void {
   return useContext(SignInDialogContext);
 }
 
+/** The page as it is to be opened at another origin, with the dialog open over it there. */
+export function withDialogOpen(page: string): string {
+  return `${page}${page.includes("?") ? "&" : "?"}${SIGN_IN_PARAM}=open`;
+}
+
 function SignInDialog(props: {
   /** At the git host, or with an email and a password where the installation keeps accounts. */
   readonly way: SignInWay;
+  /** The origin the installation signs people in at, where it is known. */
+  readonly origin: string | undefined;
   readonly failure: "expired" | "failed" | undefined;
   readonly returnTo: string;
   readonly onClose: () => void;
@@ -100,7 +107,17 @@ function SignInDialog(props: {
             </Callout>
           </div>
         )}
-        {props.way === "local" ? <LocalSignIn /> : <SignIn returnTo={props.returnTo} />}
+        {props.way === "local" ? (
+          <LocalSignIn
+            signInAt={
+              props.origin === undefined
+                ? undefined
+                : { origin: props.origin, path: withDialogOpen(props.returnTo) }
+            }
+          />
+        ) : (
+          <SignIn returnTo={props.returnTo} />
+        )}
         {/* After the way in in the document, so that the dialog opens with the focus on that. */}
         <button
           type="button"
@@ -122,7 +139,14 @@ function SignInDialog(props: {
  * page, or the server, through the page's URL. The dialog exists only for someone the browser
  * knows is signed out, so the server renders none and nobody signed in is offered one.
  */
-export function SignInDialogProvider(props: { readonly children: ReactNode }) {
+export function SignInDialogProvider(props: {
+  readonly children: ReactNode;
+  /**
+   * The deployment's public origin, which accounts of the installation sign in at (ADR-0171):
+   * a page open at another is led there. Left out, nothing is compared.
+   */
+  readonly origin?: string;
+}) {
   const { session } = useSession();
   const location = useLocation();
   const asked = requestOf(location.search);
@@ -160,6 +184,7 @@ export function SignInDialogProvider(props: { readonly children: ReactNode }) {
       {session.status === "anonymous" && request !== undefined && (
         <SignInDialog
           way={session.signsInWith}
+          origin={props.origin}
           // Someone who said no at the git host knows that they did: the dialog is back, with
           // the way in, and says nothing about it. What they did not choose is explained.
           failure={request === "expired" || request === "failed" ? request : undefined}
