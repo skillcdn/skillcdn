@@ -34,6 +34,7 @@ import {
   type RestMyRepositories,
   type RestNewRepoToken,
   type RestOwner,
+  type RestPacks,
   type RestRepoTokenRequest,
   type RestRepoTokens,
   type RestRows,
@@ -67,6 +68,7 @@ import {
   restMyRepositoriesSchema,
   restNewRepoTokenSchema,
   restOwnerSchema,
+  restPacksSchema,
   restPath,
   restRepoTokensSchema,
   restRowsSchema,
@@ -228,6 +230,19 @@ export interface SkillCdnClient {
   /** What one URI of the listing names: a skill with its document, a file with its digest, or a directory. */
   listed(address: Address, uri: string, signal?: AbortSignal): Promise<RestListed>;
   featured(signal?: AbortSignal): Promise<RestFeatured>;
+  /**
+   * A page of the packs of the deployment's own directory that the request may read (ADR-0168),
+   * by owner and then by name, or one owner's alone: with the client's token, what the token
+   * reads. `cursor` is the `nextCursor` of the page before.
+   */
+  packs(
+    query?: {
+      readonly owner?: string | undefined;
+      readonly cursor?: string | undefined;
+      readonly limit?: number | undefined;
+    },
+    signal?: AbortSignal,
+  ): Promise<RestPacks>;
   /** A search across every pack the deployment serves (ADR-0070): at most `limit` results. */
   search(query: string, limit?: number, signal?: AbortSignal): Promise<RestSearch>;
   showcase(signal?: AbortSignal): Promise<RestShowcase>;
@@ -460,6 +475,12 @@ export function createClient(options: ClientOptions): SkillCdnClient {
     listed: (address, uri, signal) =>
       read(`${restPath("listing", address)}${queryOf({ uri })}`, restListedSchema, signal),
     featured: (signal) => read(REST_ROUTES.featured, restFeaturedSchema, signal),
+    packs: (query, signal) =>
+      read(
+        `${REST_ROUTES.packs}${queryOf({ owner: query?.owner, cursor: query?.cursor, limit: query?.limit })}`,
+        restPacksSchema,
+        signal,
+      ),
     search: (query, limit, signal) =>
       read(`${REST_ROUTES.search}${queryOf({ query, limit })}`, restSearchSchema, signal),
     showcase: (signal) => read(REST_ROUTES.showcase, restShowcaseSchema, signal),

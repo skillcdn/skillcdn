@@ -153,6 +153,23 @@ describe("createClient", () => {
     ]);
   });
 
+  it("lists the packs of the deployment's own directory in pages, with the token (ADR-0168)", async () => {
+    const answer = { items: [], nextCursor: null };
+    const { fetch, calls } = fakeFetch(() => json(answer));
+    const client = createClient({
+      baseUrl: "https://skillcdn.example",
+      fetch,
+      token: "scdn_pack_x",
+    });
+    expect(await client.packs()).toEqual(answer);
+    await client.packs({ owner: "handbook", cursor: "aGFuZGJvb2svcGVvcGxl", limit: 12 });
+    expect(calls.map((call) => call.url.slice("https://skillcdn.example".length))).toEqual([
+      "/api/v1/packs",
+      "/api/v1/packs?owner=handbook&cursor=aGFuZGJvb2svcGVvcGxl&limit=12",
+    ]);
+    expect(new Headers(calls[0]?.init.headers).get("authorization")).toBe("Bearer scdn_pack_x");
+  });
+
   it("turns an error answer into an ApiError with its code and what came with it", async () => {
     const { fetch } = fakeFetch((url) =>
       url.includes("/files/")
