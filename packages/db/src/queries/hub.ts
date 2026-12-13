@@ -1,5 +1,5 @@
 import { type LexemeFrequencies, type LicenseFact, serializeSearchQuery } from "@skillcdn/core";
-import { and, eq, type SQL, sql } from "drizzle-orm";
+import { and, eq, or, type SQL, sql } from "drizzle-orm";
 import { type Database, type Drizzle, drizzleOf } from "../client.js";
 import {
   accounts,
@@ -111,9 +111,14 @@ const SERVED = and(
   sql`${snapshots.commitSha} = case when exists (select 1 from ${snapshots} n where n.repo_id = ${repos.id} and n.commit_sha = ${repoRefs.commitSha} and n.index_version > 0) then ${repoRefs.commitSha} else ${repoRefs.previousCommitSha} end`,
   sql`${snapshots.indexVersion} > 0`,
 );
-/** A public repository whose root manifest does not keep it out (`search.hub: false`). */
+/**
+ * A public repository, or a private pack of the deployment's own directory, whose root manifest
+ * does not keep it out (`search.hub: false`). Who may read a private pack of the directory is
+ * decided for each search by its caller (ADR-0180), which leaves out what it may not read; a
+ * private repository of a git host is never searched.
+ */
 const SEARCHED = and(
-  eq(repos.visibility, "public"),
+  or(eq(repos.visibility, "public"), and(eq(repos.host, "local"), eq(repos.visibility, "private"))),
   sql`not exists (select 1 from ${indexEntries} m where m.snapshot_id = ${snapshots.id} and m.path = 'SKILLCDN.md' and m.kind = 'manifest' and (m.front_matter -> 'search' ->> 'hub') = 'false')`,
 );
 

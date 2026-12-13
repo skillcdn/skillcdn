@@ -735,7 +735,7 @@ describe("who may publish", () => {
     expect(cornerOf(h.root, "staging")).toEqual([]);
   });
 
-  it("has no such routes where publishing is off, and no tokens to make where nothing needs one", async () => {
+  it("has no such routes where publishing is off, and tokens to make for a pack made private", async () => {
     const root = directory();
     for (const [path, body] of Object.entries(pack("Charts", "The east quay floods first."))) {
       mkdirSync(join(root, "offshore", "charts", path, ".."), { recursive: true });
@@ -750,7 +750,6 @@ describe("who may publish", () => {
       await h.request(`/api/v1/packs${address}`, { headers: bearer("a-word") }),
       await h.request(`/api/v1/packs${address}/archive`, { headers: bearer("a-word") }),
       await h.request("/admin/v1/publications", { headers: bearer(ADMIN) }),
-      await h.request("/admin/v1/pack-tokens", { headers: bearer(ADMIN) }),
       await h.request(`/admin/v1/packs${address}`, { headers: bearer(ADMIN) }),
       await h.request(`/admin/v1/packs${address}`, { method: "DELETE", headers: bearer(ADMIN) }),
       await h.request(`/admin/v1/packs${address}/versions/20260501T000000000Z-00000000/restore`, {
@@ -762,6 +761,9 @@ describe("who may publish", () => {
     }
     expect(nothing.status).toBe(404);
     expect(existsSync(join(root, CORNER))).toBe(false);
+    // A pack of the directory may be made private wherever there is one, and read then with a
+    // token (ADR-0180): the operator makes tokens there.
+    expect((await h.request("/admin/v1/pack-tokens", { headers: bearer(ADMIN) })).status).toBe(200);
     // The packs of the directory are the operator's to list wherever there is a directory.
     const packs = await h.request("/admin/v1/packs", { headers: bearer(ADMIN) });
     expect(packs.status).toBe(200);
@@ -775,9 +777,11 @@ describe("who may publish", () => {
           published: null,
           versions: [],
           lastPublication: null,
+          visibility: { own: null, owner: null, effective: "public", from: "installation" },
         },
       ],
       truncated: false,
+      visibility: { default: "public", owners: [] },
     });
   });
 });
@@ -937,7 +941,16 @@ describe("the trees before, going back, and withdrawing", () => {
     expect(cornerOf(h.root, "versions", "harbour", "signals")).toEqual([versions[1], versions[2]]);
     // The operator reads the pack with its kept versions at the admin API, as its publisher
     // reads it back where it was published.
-    const back = restPackSchema.parse(await (await operator(h, `/packs${address}`)).json());
+    // The operator's read says besides who reads it (ADR-0180), which the publisher's does not.
+    const { visibility, ...back } = restPackSchema.parse(
+      await (await operator(h, `/packs${address}`)).json(),
+    );
+    expect(visibility).toEqual({
+      own: null,
+      owner: null,
+      effective: "public",
+      from: "installation",
+    });
     expect(back).toEqual(await readBack(h, address));
     expect(back.published?.id).toBe(versions[3]);
     expect(back.versions.map((version) => [version.id, version.commit])).toEqual([
@@ -1075,7 +1088,9 @@ describe("the trees before, going back, and withdrawing", () => {
     const again = await operator(h, `/packs${address}`, { method: "DELETE" });
     expect(again.status).toBe(404);
     expect(await again.json()).toMatchObject({ error: { code: "publish.not_found" } });
-    const back = restPackSchema.parse(await (await operator(h, `/packs${address}`)).json());
+    const { visibility: _, ...back } = restPackSchema.parse(
+      await (await operator(h, `/packs${address}`)).json(),
+    );
     expect(back).toMatchObject({ commit: null, published: null });
     expect(back.versions.map((version) => version.id)).toEqual([first.version]);
     expect(await readBack(h, address)).toEqual(back);
@@ -1373,6 +1388,7 @@ describe("what the operator reads of what was published", () => {
           outcome: "published",
           commitAfter: last?.commit,
         }),
+        visibility: { own: null, owner: null, effective: "public", from: "installation" },
       },
     ]);
     const one = await h.request("/admin/v1/packs?limit=1", { headers: bearer(ADMIN) });

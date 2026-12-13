@@ -1,17 +1,13 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  findMissingRepo,
-  findRepoByAlias,
-  type JobQueue,
-  markHostRepositoriesNotPublic,
-} from "@skillcdn/db";
+import { findMissingRepo, findRepoByAlias, type JobQueue } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PACK_TOKEN_PREFIX, PackTokens, PUBLISH_TOKEN_PREFIX } from "./auth/pack-tokens.js";
 import { listDirectoryPacks } from "./directory/directory-host.js";
+import { PackVisibility } from "./directory/pack-visibility.js";
 import { loadWebBundle, type WebBundle } from "./http/web.js";
 import { createIndexAhead } from "./jobs/index-ahead.js";
 import type { IndexJob } from "./jobs/queues.js";
@@ -481,19 +477,23 @@ describe("a deployment that reads the packs of its directory with a token only",
     expect(ledger?.repository.visibility).toBe("private");
 
     // A deployment that served its directory to everyone and then asks for a token: what it
-    // remembers as public is written down as public no longer, at start.
+    // remembers as public is written down as private, at start (ADR-0180).
     const open = createHarness(testDatabase, { packsRoot: root, adminToken: ADMIN });
     expect((await h200(open, `/api/v1/mounts${NOTICES}`)).status).toBe(200);
-    // No such routes where the directory is served to everyone.
+    // Where the directory is served to everyone the operator makes tokens all the same, for
+    // a pack made private (ADR-0180).
     expect((await open.request("/admin/v1/pack-tokens", { headers: bearer(ADMIN) })).status).toBe(
-      404,
+      200,
     );
     const known = () =>
       findRepoByAlias(testDatabase.database, { host: "local", owner: "harbour", repo: "notices" });
     expect((await known())?.repository.visibility).toBe("public");
-    expect(
-      await markHostRepositoriesNotPublic(testDatabase.database, "local", new Date()),
-    ).toBeGreaterThanOrEqual(1);
+    await new PackVisibility({
+      database: testDatabase.database,
+      clock,
+      logger,
+      fallback: "private",
+    }).reconcile();
     expect((await known())?.repository.visibility).toBe("private");
   });
 });

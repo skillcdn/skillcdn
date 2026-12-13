@@ -21,7 +21,6 @@ import {
   createJobQueue,
   type Database,
   type JobQueue,
-  markHostRepositoriesNotPublic,
   supportsSectionVectors,
   type VectorKey,
 } from "@skillcdn/db";
@@ -62,6 +61,7 @@ import {
 } from "../config/config.js";
 import { createDirectoryHost, openPackFile, routeGitHosts } from "../directory/directory-host.js";
 import { PackLocks, packLockKey } from "../directory/pack-locks.js";
+import { PackVisibility } from "../directory/pack-visibility.js";
 import { HostEvents } from "../events/host-events.js";
 import { type AppAccounts, type AppAuth, createApp, createOperatorApp } from "../http/app.js";
 import { createClientAddressResolver } from "../http/client-address.js";
@@ -245,13 +245,24 @@ export function createApi(
   // Where packs are published to the directory, a swap of this process and a read of the pack
   // take one lock in turn (ADR-0173).
   const packLocks = config.packs?.publish === undefined ? undefined : new PackLocks();
+  // Who reads each pack of the directory (ADR-0180): its own setting, its owner's, else the
+  // installation's default, read on every request that needs it.
+  const packVisibility =
+    config.packs === undefined
+      ? undefined
+      : new PackVisibility({
+          database,
+          clock,
+          logger,
+          fallback: config.packs.access === "token" ? "private" : "public",
+        });
   const directoryHost =
     config.packs === undefined
       ? undefined
       : createDirectoryHost({
           root: config.packs.root,
           limits,
-          visibility: config.packs.access === "token" ? "private" : "public",
+          visibility: (pack) => packVisibility?.of(pack) ?? Promise.resolve("private"),
           locks: packLocks,
         });
   const gitHost =
@@ -282,8 +293,10 @@ export function createApi(
         timeoutMs: hubConfig.timeoutMs,
         candidates: hubConfig.candidates,
         parts: hubConfig.parts,
-        // Asked when a result is to be shown, by when the mounts are made.
-        publicRepository: (name) => mounts.publicRepository(name),
+        // Asked when a result is to be shown, by when the mounts are made. A pack of the
+        // directory is asked whether it is there; who reads it is decided per request (ADR-0180).
+        publicRepository: (name) =>
+          name.host === LOCAL_HOST_KEY ? mounts.localStanding(name) : mounts.publicRepository(name),
         clock,
         logger,
       })
@@ -295,11 +308,11 @@ export function createApi(
       ? undefined
       : withSearchCache(
           {
-            packs: () => searched.packs(),
+            packs: (scope) => searched.packs(scope),
             forget: () => searched.forget(),
-            search: async (query, limit) => {
+            search: async (query, limit, scope) => {
               await rateLimits.admit("search");
-              return searched.search(query, limit);
+              return searched.search(query, limit, scope);
             },
           },
           {
@@ -502,7 +515,7 @@ export function createApi(
     permissions,
     servesGitHosts: remoteHost !== undefined,
     servesLocal: config.packs !== undefined,
-    localByToken: config.packs?.access === "token",
+    localVisibility: packVisibility === undefined ? undefined : (pack) => packVisibility.of(pack),
     publicUrl: config.web?.publicUrl,
     rateLimits,
   });
@@ -596,10 +609,10 @@ export function createApi(
     config.admin?.token !== undefined && config.admin.port !== undefined
       ? createOperatorApp({ logger, requests })
       : undefined;
-  // The operator makes tokens where the packs are read with one, or published with one
-  // (ADR-0088, ADR-0173).
+  // The operator makes tokens wherever there is a directory: any of its packs may be private, and
+  // is then read with one (ADR-0088, ADR-0180), and a pack is published with one (ADR-0173).
   const packTokens =
-    packs !== undefined && (packs.access === "token" || packs.publish !== undefined)
+    packs !== undefined
       ? new PackTokens({ database, clock, logger, accounts: accounts !== undefined })
       : undefined;
   const packStore =
@@ -684,11 +697,12 @@ export function createApi(
         ? undefined
         : { token: config.admin.token, embeddings, on: operator },
     openaiAppsChallenge: config.openaiAppsChallenge,
-    // Where the packs of the directory are read with a token only (ADR-0088).
-    packTokens: packs?.access === "token" ? packTokens : undefined,
+    // The tokens of the directory's packs, and who reads each of them (ADR-0088, ADR-0180).
+    packTokens,
+    packVisibility,
     publishing,
     packReads:
-      packs === undefined
+      packs === undefined || packVisibility === undefined
         ? undefined
         : new PublishReads({
             root: packs.root,
@@ -696,6 +710,7 @@ export function createApi(
             database,
             mounts,
             embeddingKey: ports.embedding?.vectors === true ? ports.embedding.key : undefined,
+            visibility: packVisibility,
           }),
     web: ports.web,
     social,
@@ -885,10 +900,16 @@ export async function startApi(config: Config, logger: Logger): Promise<RunningA
         ? undefined
         : createGitHubEvents({ secret: config.auth.github.webhookSecret });
   }
-  if (config.packs?.access === "token") {
-    // Packs that were served to everyone before the deployment asked for a token are written
-    // down as public no longer, before this process lists or searches anything (ADR-0088).
-    await markHostRepositoriesNotPublic(database, LOCAL_HOST_KEY, systemClock.now());
+  if (config.packs !== undefined) {
+    // Packs that were served to everyone before the deployment, an owner or the pack itself was
+    // made private are written down as public no longer, before this process lists or searches
+    // anything (ADR-0088, ADR-0180), and those made public since are written down as public.
+    await new PackVisibility({
+      database,
+      clock: systemClock,
+      logger,
+      fallback: config.packs.access === "token" ? "private" : "public",
+    }).reconcile();
   }
   // A deployment that takes published packs writes its directory (ADR-0173): it says so now
   // when it cannot, and mends what a process that stopped half-way left there.

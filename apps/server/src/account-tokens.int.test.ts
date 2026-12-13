@@ -624,10 +624,10 @@ describe("the tokens an account makes for its agents", () => {
     ).toEqual([]);
   });
 
-  it("is not there where the packs need no token and nothing is published", async () => {
+  it("is there where the packs are everyone's by default, for a pack made private (ADR-0180)", async () => {
     const h = installation({ packsAccess: "public", packsPublish: undefined });
     const member = await account(h, fresh("ines"));
-    expect((await mine(h, member.cookie)).status).toBe(404);
+    expect((await mine(h, member.cookie)).status).toBe(200);
     expect(
       (
         await h.request(CONNECT, {
@@ -636,7 +636,7 @@ describe("the tokens an account makes for its agents", () => {
           body: JSON.stringify({ address: RIVERS, agent: "a command" }),
         })
       ).status,
-    ).toBe(404);
+    ).not.toBe(404);
   });
 });
 
@@ -837,8 +837,9 @@ describe("connecting a command with a code an account approves", () => {
       for (const path of ["/connect", "/connect/ABCD-2345"]) {
         expect([path, (await h.request(path, { headers: browser })).status]).toEqual([path, 200]);
       }
-      const none = installation({ web, packsAccess: "public", packsPublish: undefined });
-      expect((await none.request("/connect/ABCD-2345", { headers: browser })).status).toBe(404);
+      // Where the packs are everyone's by default, a pack may still be made private (ADR-0180).
+      const open = installation({ web, packsAccess: "public", packsPublish: undefined });
+      expect((await open.request("/connect/ABCD-2345", { headers: browser })).status).toBe(200);
     } finally {
       build.remove();
     }

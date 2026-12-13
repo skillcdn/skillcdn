@@ -1,5 +1,5 @@
 import { type Clock, normalizeSearchTerm, RequestLimitedError } from "@skillcdn/core";
-import { answeredInFull, type HubSearch } from "./hub.js";
+import { answeredInFull, type HubSearch, type SearchScope } from "./hub.js";
 
 // What stands between the search across every pack and whoever asks for it (ADR-0075): the
 // answer to a question is kept for a while and given to the next who asks the same, a question
@@ -38,7 +38,9 @@ interface Kept<T> {
 
 /**
  * A search cached, coalesced and bounded. The same question is the same words, however they
- * were spaced, at the same limit. Only a search that answered in full is kept; one that failed,
+ * were spaced, at the same limit, over the same scope (ADR-0180): an answer is kept for the
+ * requests that cover the packs it covered, and given to no other; a scope without a key is
+ * one request's, whose search is neither kept nor shared. Only a search that answered in full is kept; one that failed,
  * or that answered without its words or without its meaning (ADR-0091, ADR-0096), or without a
  * result whose pack the git host was not asked about in time (ADR-0097), is asked again by the
  * next who asks. `packs()` goes through as it is: the search keeps its own count. `forget()`
@@ -54,8 +56,10 @@ export function withSearchCache(hub: HubSearch, options: SearchCacheOptions): Hu
   /** Counts the times this process was told to forget: an answer asked for before is not kept. */
   let generation = 0;
 
-  const keyOf = (query: string, limit: number): string =>
-    `${normalizeSearchTerm(query)}\u0000${limit}`;
+  const keyOf = (query: string, limit: number, scope: SearchScope): string | undefined =>
+    scope.key === undefined
+      ? undefined
+      : `${scope.key}\u0000${normalizeSearchTerm(query)}\u0000${limit}`;
 
   const remember = (key: string, value: Answer): void => {
     if (ttlMs <= 0 || entries <= 0 || !answeredInFull(value)) {
@@ -73,15 +77,26 @@ export function withSearchCache(hub: HubSearch, options: SearchCacheOptions): Hu
   };
 
   const cached: HubSearch = {
-    packs: () => hub.packs(),
+    packs: (scope) => hub.packs(scope),
     forget() {
       generation += 1;
       kept.clear();
       pending.clear();
       hub.forget();
     },
-    async search(query, limit) {
-      const key = keyOf(query, limit);
+    async search(query, limit, scope) {
+      const key = keyOf(query, limit, scope);
+      if (key === undefined) {
+        if (active >= concurrency) {
+          throw new SearchBusyError();
+        }
+        active += 1;
+        try {
+          return await hub.search(query, limit, scope);
+        } finally {
+          active -= 1;
+        }
+      }
       const found = kept.get(key);
       if (found !== undefined) {
         if (found.until > clock.now().getTime()) {
@@ -102,7 +117,7 @@ export function withSearchCache(hub: HubSearch, options: SearchCacheOptions): Hu
           if (!(error instanceof RequestLimitedError)) {
             throw error;
           }
-          return cached.search(query, limit);
+          return cached.search(query, limit, scope);
         }
       }
       if (active >= concurrency) {
@@ -110,7 +125,7 @@ export function withSearchCache(hub: HubSearch, options: SearchCacheOptions): Hu
       }
       active += 1;
       const asked = generation;
-      const answer = hub.search(query, limit).then(
+      const answer = hub.search(query, limit, scope).then(
         (value) => {
           if (asked === generation) {
             remember(key, value);

@@ -169,20 +169,23 @@ describe("the listing of a deployment's own packs", () => {
   it("is an empty list where the deployment has no directory, or the directory no pack", async () => {
     const without = createHarness(testDatabase);
     expect((await listOf(without)).body).toEqual({ items: [], nextCursor: null });
+    // A listing of every owner says whether a pack may be private here (ADR-0180): here none.
     const bare = createHarness(testDatabase, { packsRoot: empty });
-    expect((await listOf(bare)).body).toEqual({ items: [], nextCursor: null });
+    expect((await listOf(bare)).body).toEqual({ items: [], nextCursor: null, restricted: false });
   });
 
   it("names nothing to a request without a token where the packs are read with one", async () => {
     const h = guarded();
     const { response, body } = await listOf(h);
-    expect(body).toEqual({ items: [], nextCursor: null });
+    // That a pack may be private is the installation's configuration, which says nothing of a
+    // pack (ADR-0180).
+    expect(body).toEqual({ items: [], nextCursor: null, restricted: true });
     // An empty list and nothing else: no challenge, which would say that something is there.
     expect(response.headers.get("www-authenticate")).toBeNull();
     expect((await listOf(h, "?owner=atlas")).body.items).toEqual([]);
     // A credential that is no token of the directory reads nothing either, without an error.
     const wrong = await listOf(h, "", bearer("scdn_pack_not-a-token-anyone-made"));
-    expect(wrong.body).toEqual({ items: [], nextCursor: null });
+    expect(wrong.body).toEqual({ items: [], nextCursor: null, restricted: true });
     expect(wrong.response.headers.get("www-authenticate")).toBeNull();
     expect(wrong.response.headers.get("cache-control")).toBe("no-store");
   });
@@ -272,7 +275,11 @@ describe("the browse page and the page of an owner", () => {
     const h = guarded({ web: frontless, landing: false });
     const front = await h.request("/", { headers: BROWSER });
     expect(front.status).toBe(200);
-    expect((await inputOf(front)).data.packs?.ready).toEqual({ items: [], nextCursor: null });
+    expect((await inputOf(front)).data.packs?.ready).toEqual({
+      items: [],
+      nextCursor: null,
+      restricted: true,
+    });
     expect(front.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
 
     const token = await makeToken(h, "/local/ferry/timetable");

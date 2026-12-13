@@ -57,6 +57,11 @@ const GIVEN: readonly Given[] = [
     path: new RegExp(`^/packs/${LOCAL_HOST_KEY}/${NAME}/${NAME}/versions/[^/]+/restore$`),
   },
   { methods: ["GET"], path: /^\/publications$/ },
+  // Who reads an owner's packs, or one pack (ADR-0180).
+  {
+    methods: ["PUT"],
+    path: new RegExp(`^/packs/${LOCAL_HOST_KEY}/${NAME}(?:/${NAME})?/visibility$`),
+  },
   // A pack of the directory, read now and not at the worker's next look.
   {
     methods: ["POST"],

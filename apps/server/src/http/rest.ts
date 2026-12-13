@@ -47,7 +47,7 @@ import type { Logger } from "../logger.js";
 import type { Mount } from "../mounts/mount-service.js";
 import { OwnerNotFoundError, type OwnerService } from "../owners/owner-service.js";
 import { SearchBusyError } from "../search/cache.js";
-import { answeredInFull, type HubSearch } from "../search/hub.js";
+import { answeredInFull, type HubSearch, type SearchScope } from "../search/hub.js";
 import type { CrossOrigin } from "./browser-guard.js";
 import { limitedResponse } from "./limited.js";
 import { PacksCursorError, type PacksQuery } from "./pack-listing.js";
@@ -59,6 +59,9 @@ import type { AppEnv } from "./request-context.js";
  * nothing at all, where the deployment keeps nothing. Not stale while it asks again: a pack
  * made private or blocked leaves the answers within the time configured.
  */
+/** What everyone's answer of a search varies on where a request's credentials may widen it. */
+export const CREDENTIALS_VARY = "authorization, cookie";
+
 export function searchCacheControl(cacheMs: number): string {
   if (cacheMs <= 0) {
     return "no-store";
@@ -78,6 +81,12 @@ export interface RestDependencies {
   readonly mountOf: (address: Address) => Promise<Mount | undefined>;
   /** The addresses the operator features, as the lists say right now. */
   readonly featured: () => Promise<readonly Address[]>;
+  /**
+   * Which addresses everyone may be shown now, asked for each request a list kept for a while
+   * is given to: a pack of the directory made private since is left out of it at once
+   * (ADR-0180). Left out, every address the list holds.
+   */
+  readonly shownToEveryone?: (() => Promise<(address: string) => boolean>) | undefined;
   /** The landing showcase as the pages read it, as the operator wrote it right now (ADR-0028). */
   readonly showcase: () => Promise<RestShowcase>;
   /** A page of the deployment's own, when the operator wrote it (ADR-0029). */
@@ -91,6 +100,17 @@ export interface RestDependencies {
   readonly packs?: ((c: Context<AppEnv>, query: PacksQuery) => Promise<RestPacks>) | undefined;
   /** The search across every pack (ADR-0070). Left out, the route is not there. */
   readonly hub: HubSearch | undefined;
+  /**
+   * Which packs a request's search covers (ADR-0180); whether that is the request's own, not
+   * everyone's, whose answer no cache in front may then keep for anyone; and whether a request
+   * that presents a token or a session may be answered otherwise, which everyone's answer then
+   * tells a cache by what it varies on.
+   */
+  readonly searchScope: (c: Context<AppEnv>) => Promise<{
+    readonly scope: SearchScope;
+    readonly personal: boolean;
+    readonly varies?: boolean;
+  }>;
   /**
    * How long a cache in front of the deployment may keep the answer of a search (ADR-0075), in
    * milliseconds; 0 or left out, the answer is not to be kept.
@@ -324,7 +344,14 @@ export function registerRest(app: Hono<AppEnv>, dependencies: RestDependencies):
     return featuredCache.body;
   };
 
-  app.get(REST_ROUTES.featured, async (c) => c.json(await featuredNow()));
+  /** The featured list as a request is given it: what was kept, less what everyone may not be shown now. */
+  const featuredForNow = async (): Promise<RestFeatured> => {
+    const body = await featuredNow();
+    const shown = await dependencies.shownToEveryone?.();
+    return shown === undefined ? body : { items: body.items.filter((item) => shown(item.address)) };
+  };
+
+  app.get(REST_ROUTES.featured, async (c) => c.json(await featuredForNow()));
 
   // The packs of the deployment's own directory that the request may read (ADR-0168): a page
   // of cards, by owner and then by name. A request that may read none is answered an empty
@@ -381,13 +408,24 @@ export function registerRest(app: Hono<AppEnv>, dependencies: RestDependencies):
         return query;
       }
       try {
-        const result = await hub.search(query.query, query.limit ?? HUB_DEFAULT_LIMIT);
+        const { scope, personal, varies } = await dependencies.searchScope(c);
+        const result = await hub.search(query.query, query.limit ?? HUB_DEFAULT_LIMIT, scope);
         // An answer without its words, its meaning or a result the git host was not asked about
-        // in time is for whoever asked, and for no cache.
+        // in time is for whoever asked, and for no cache; so is one of what this request alone
+        // may read (ADR-0180).
         c.header(
           "cache-control",
-          answeredInFull(result) ? searchCacheControl(dependencies.searchCacheMs ?? 0) : "no-store",
+          personal
+            ? "private, no-store"
+            : answeredInFull(result)
+              ? searchCacheControl(dependencies.searchCacheMs ?? 0)
+              : "no-store",
         );
+        if (!personal && varies === true) {
+          // Everyone's answer is not the answer of one who signs in or presents a token: a cache,
+          // the browser's own included, keeps it for those who present neither.
+          c.header("vary", CREDENTIALS_VARY, { append: true });
+        }
         return c.json(hubBody(result));
       } catch (error) {
         // Only an answer is for a cache to keep: a search that was refused, ran out of time or
@@ -445,5 +483,5 @@ export function registerRest(app: Hono<AppEnv>, dependencies: RestDependencies):
       : c.json(document);
   });
 
-  return { featured: featuredNow };
+  return { featured: featuredForNow };
 }

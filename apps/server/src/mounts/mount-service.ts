@@ -217,13 +217,17 @@ export interface MountServiceOptions {
    */
   readonly servesLocal?: boolean | undefined;
   /**
-   * Whether the deployment reads the packs of that directory with a token only (ADR-0088). A
-   * `local` address is then nothing to everything here but {@link MountService.resolveGranted},
-   * which a request reaches only with a token of the pack: it is answered before anything is
-   * looked up, so that a route which takes no token reads nothing of the directory, writes
-   * nothing down and asks nobody, and a pack and a name that is nothing are one answer there.
+   * Who reads a pack of that directory now (ADR-0180): its own setting, else its owner's, else
+   * the installation's default, private where the settings cannot be read. A private pack is
+   * nothing to everything here but {@link MountService.resolveGranted}, which a request reaches
+   * only with a token, a grant or a role that reads it: it is answered before anything is looked
+   * up, so that a route which takes neither reads nothing of the directory, writes nothing down
+   * and asks nobody, and a private pack and a name that is nothing are one answer there. Left
+   * out, every pack of the directory is public.
    */
-  readonly localByToken?: boolean | undefined;
+  readonly localVisibility?:
+    | ((pack: { readonly owner: string; readonly name: string }) => Promise<"public" | "private">)
+    | undefined;
   /**
    * The origin visitors use, for the URLs a pack served from a directory names: its source is a
    * page of this deployment. Left out, those URLs are paths of it.
@@ -307,10 +311,10 @@ export class MountService {
    * Resolves an address for whoever `viewer` says is asking. A public repository is resolved
    * for anyone; one that is not public only for a person the git host lets see it. To everyone
    * else it does not exist, in the same words and after the same work as one that really does
-   * not. A pack that only a token of its own reads is resolved by {@link resolveGranted} alone.
+   * not. A private pack of the directory is resolved by {@link resolveGranted} alone.
    */
   async resolve(address: Address, viewer?: Viewer): Promise<Mount> {
-    if (!this.#serves(address) || this.#byTokenOnly(address)) {
+    if (!this.#serves(address) || (await this.#privateLocal(address))) {
       throw new MountError("repo_not_found", "The repository was not found.");
     }
     const name: RepoCoordinates = { host: address.host, owner: address.owner, repo: address.repo };
@@ -451,9 +455,17 @@ export class MountService {
     }
   }
 
-  /** Whether an address is a pack of the directory that only a token of the pack reads. */
-  #byTokenOnly(address: Pick<Address, "host">): boolean {
-    return address.host === LOCAL_HOST_KEY && this.#options.localByToken === true;
+  /**
+   * Whether an address is a private pack of the directory, or a name the directory's settings
+   * make private (ADR-0180): asked of the settings alone, before anything of the pack is.
+   */
+  async #privateLocal(address: Pick<Address, "host" | "owner" | "repo">): Promise<boolean> {
+    const { localVisibility } = this.#options;
+    return (
+      address.host === LOCAL_HOST_KEY &&
+      localVisibility !== undefined &&
+      (await localVisibility({ owner: address.owner, name: address.repo })) === "private"
+    );
   }
 
   /**
@@ -577,9 +589,10 @@ export class MountService {
    * nothing indexed. Rejects with a `MountError` when the git host could not be asked.
    */
   async asksForPermission(address: Address): Promise<boolean> {
-    // A pack read with a token only is not asked for through signing in: its challenge names
-    // no authorization server, and no document says where to ask.
-    if (this.#byTokenOnly(address)) {
+    // A pack of the directory is never asked for through signing in at a git host: a private
+    // one is read with a token, whose challenge names no authorization server, and no document
+    // says where to ask. Every `local` address answers so, a name that is nothing among them.
+    if (address.host === LOCAL_HOST_KEY && this.#serves(address)) {
       return false;
     }
     // Nothing by that name, as for any name that is nothing.
@@ -605,7 +618,7 @@ export class MountService {
    * the name to nobody, `unknown` where it could not be asked; neither is a yes.
    */
   async publicRepository(name: RepoCoordinates): Promise<PublicStanding> {
-    if (!this.#serves(name) || this.#byTokenOnly(name)) {
+    if (!this.#serves(name) || (await this.#privateLocal(name))) {
       return { status: "not public" };
     }
     try {
@@ -639,13 +652,49 @@ export class MountService {
   }
 
   /**
+   * Whether the deployment's directory holds a pack by a name, whoever may read it: for the
+   * search across packs, whose scope says per request who reads it (ADR-0180). Answered in the
+   * words of {@link publicRepository}, `public` for a pack that is there.
+   */
+  async localStanding(name: RepoCoordinates): Promise<PublicStanding> {
+    if (name.host !== LOCAL_HOST_KEY || !this.#serves(name)) {
+      return { status: "not public" };
+    }
+    try {
+      const coordinates = { host: name.host, owner: name.owner, repo: name.repo };
+      const record = await this.#singleFlight(`granted ${name.owner}/${name.repo}`, () =>
+        this.#resolveGranted(coordinates),
+      );
+      return {
+        status: "public",
+        repoId: record.id,
+        hostRepoId: record.repository.hostRepoId,
+        checkedAt:
+          "checkedAt" in record && record.checkedAt instanceof Date
+            ? record.checkedAt
+            : this.#options.clock.now(),
+      };
+    } catch (error) {
+      if (error instanceof MountError) {
+        return {
+          status:
+            error.reason === "rate_limited" || error.reason === "unavailable"
+              ? "unknown"
+              : "not public",
+        };
+      }
+      throw error;
+    }
+  }
+
+  /**
    * Whether the deployment knows a public repository by the name an address gives, from what it
    * holds and without asking the git host: one that somebody resolved before, public to everyone.
    * For a crawler's request, which starts nothing (ADR-0074). A repository that is not public is
    * answered like a name never seen, after the same one look at the database.
    */
   async knowsPublicly(address: Address): Promise<boolean> {
-    if (!this.#serves(address) || this.#byTokenOnly(address)) {
+    if (!this.#serves(address) || (await this.#privateLocal(address))) {
       return false;
     }
     const known = await findRepoByAlias(this.#options.database, {

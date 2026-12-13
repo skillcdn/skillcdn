@@ -6,14 +6,12 @@ import {
   type Embedder,
   type Entitlements,
   type GitHost,
-  LOCAL_HOST_KEY,
   type UsageSink,
 } from "@skillcdn/core";
 import {
   createBlobStore,
   type Database,
   type JobQueue,
-  markHostRepositoriesNotPublic,
   type QueuedJob,
   supportsSectionVectors,
 } from "@skillcdn/db";
@@ -26,6 +24,7 @@ import {
   listDirectoryPacks,
   routeGitHosts,
 } from "../directory/directory-host.js";
+import { PackVisibility } from "../directory/pack-visibility.js";
 import { SnapshotService } from "../indexer/snapshot-service.js";
 import type { Logger } from "../logger.js";
 import { MountService } from "../mounts/mount-service.js";
@@ -127,7 +126,18 @@ export function createWorker(config: WorkerConfig, ports: WorkerPorts): Worker {
     ports.gitHost === undefined ? undefined : pauseOnRateLimit(ports.gitHost, new LeftAlone(clock));
   // The same packs the api role serves from the deployment's directory (ADR-0071): the worker
   // indexes them when asked, as it indexes a repository. Without a git host (ADR-0168) there
-  // is no host under its key, as in the api role.
+  // is no host under its key, as in the api role. What it writes down of each is who reads it
+  // as its settings say (ADR-0180), which decides whether its text is embedded where only what
+  // is public is.
+  const packVisibility =
+    config.packs === undefined
+      ? undefined
+      : new PackVisibility({
+          database,
+          clock,
+          logger,
+          fallback: config.packs.access === "token" ? "private" : "public",
+        });
   const gitHost =
     remoteHost !== undefined && config.packs === undefined
       ? remoteHost
@@ -139,7 +149,7 @@ export function createWorker(config: WorkerConfig, ports: WorkerPorts): Worker {
                 local: createDirectoryHost({
                   root: config.packs.root,
                   limits: config.indexing.limits,
-                  visibility: config.packs.access === "token" ? "private" : "public",
+                  visibility: (pack) => packVisibility?.of(pack) ?? Promise.resolve("private"),
                 }),
               }),
         });
@@ -202,11 +212,10 @@ export function createWorker(config: WorkerConfig, ports: WorkerPorts): Worker {
     snapshots,
     async start() {
       await ensureJobQueues(jobs);
-      if (config.packs?.access === "token") {
-        // Packs that were served to everyone before the deployment asked for a token are
-        // written down as public no longer, before anything lists them (ADR-0088).
-        await markHostRepositoriesNotPublic(database, LOCAL_HOST_KEY, clock.now());
-      }
+      // Packs written down as public before they, their owner or the deployment's default
+      // were made private are written down as they are now, before anything lists them
+      // (ADR-0088, ADR-0180).
+      await packVisibility?.reconcile();
       const supported = embedder === undefined ? false : await supportsSectionVectors(database);
       if (embedder !== undefined && !supported) {
         logger.warn(

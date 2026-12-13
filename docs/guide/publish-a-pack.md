@@ -73,7 +73,7 @@ skillcdn skills local/acme/handbook
 skillcdn find local/acme/handbook when the east quay closes
 ```
 
-An agent connects to it as to any pack: `https://skills.example.com/local/acme/handbook` is its MCP server ([using a pack](use-skills.md)). Where the installation serves its packs with a token only, the token that publishes also reads; an agent that only reads gets a token of its own from the operator, or from your account page, or with `skillcdn login --url https://skills.example.com local/acme/handbook` without `--publish`.
+An agent connects to it as to any pack: `https://skills.example.com/local/acme/handbook` is its MCP server ([using a pack](use-skills.md)). Where the pack is private, the token that publishes also reads; an agent that only reads gets a token of its own from the operator, or from your account page, or with `skillcdn login --url https://skills.example.com local/acme/handbook` without `--publish`.
 
 ## Change it later
 

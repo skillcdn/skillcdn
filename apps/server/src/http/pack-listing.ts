@@ -13,13 +13,13 @@ import type { AppEnv } from "./request-context.js";
 // and the page of an owner show, and `GET /api/v1/packs` answers. It names a pack only to a
 // request that may read it, which the same guard decides that decides the reads, one pack at a
 // time; what the guard refuses is passed over without a trace, so that a request which reads
-// nothing is answered an empty list and learns nothing of what is there. Where the packs are
-// read with a token, the listing first asks which packs the request could read at all, by its
-// token or by the grants of the account its session is, and looks at no other: a request with
-// neither, or with a token nobody made, has nothing looked at for it, whatever the directory
-// holds. What it keeps of the directory, the names and the pages made of them, it keeps for a
-// time, and no longer than until a pack is published or withdrawn in this process (ADR-0173): a
-// pack is listed from its publish on.
+// nothing is answered an empty list and learns nothing of what is there. The listing first asks
+// which packs the request could read at all, the public ones and those its token or the grants
+// of the account its session is read besides (ADR-0180), and looks at no other: a request with
+// neither has no private pack looked at for it, whatever the directory holds. What it keeps of
+// the directory, the names and the pages made of them, it keeps for a time, and no longer than
+// until a pack is published or withdrawn in this process (ADR-0173), or, for a page, than the
+// settings of who reads what it was made under: a pack is listed from its publish on.
 
 /** How many packs of the directory a listing looks at; what the directory holds past it is not listed. */
 export const LISTED_PACKS_LIMIT = 2000;
@@ -75,10 +75,11 @@ export interface PackListingOptions {
    */
   readonly card: (c: Context<AppEnv>, address: Address) => Promise<RestRepositoryCard | undefined>;
   /**
-   * Whether every request is answered the same: true where everyone reads the packs. A page is
-   * then kept for a moment; what depends on who asks is kept for nobody.
+   * What a request's pages are kept under for a moment, where every request with the same key
+   * is answered the same: a visitor's, under the settings of who reads what. `undefined`: the
+   * page depends on who asks, and is kept for nobody. Left out, nothing is kept.
    */
-  readonly shared: boolean;
+  readonly keptFor?: ((c: Context<AppEnv>) => Promise<string | undefined>) | undefined;
   /**
    * Which packs the request could read at all, where that depends on the request: every pack,
    * those of one owner, one, those a test says, or none. Left out, every pack is asked about.
@@ -120,7 +121,7 @@ const isAfter = (pack: PackName, other: PackName): boolean =>
   pack.owner > other.owner || (pack.owner === other.owner && pack.name > other.name);
 
 export function createPackListing(options: PackListingOptions): PackListing {
-  const { root, namesTtlMs, card, shared, within, now } = options;
+  const { root, namesTtlMs, card, keptFor, within, now } = options;
   const revision = options.revision ?? (() => 0);
 
   // The names are the same for everyone, and reading them is two levels of directory entries;
@@ -199,16 +200,17 @@ export function createPackListing(options: PackListingOptions): PackListing {
   >();
 
   return {
-    page(c, query) {
-      if (!shared) {
+    async page(c, query) {
+      const kept = keptFor === undefined ? undefined : await keptFor(c);
+      if (kept === undefined) {
         return load(c, query);
       }
-      const key = JSON.stringify([query.owner ?? null, query.cursor ?? null, query.limit]);
+      const key = JSON.stringify([kept, query.owner ?? null, query.cursor ?? null, query.limit]);
       const at = revision();
-      const kept = pages.get(key);
+      const page = pages.get(key);
       // A page made before a pack was published or withdrawn is of a directory that is no more.
-      if (kept !== undefined && kept.until > now() && kept.revision === at) {
-        return kept.body;
+      if (page !== undefined && page.until > now() && page.revision === at) {
+        return page.body;
       }
       if (pages.size >= SHARED_PAGES) {
         pages.clear();

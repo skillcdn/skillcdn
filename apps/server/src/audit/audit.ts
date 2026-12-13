@@ -41,6 +41,8 @@ export const AUDIT_ACTIONS = [
   "pack_token.ended",
   "pack.restored",
   "pack.withdrawn",
+  /** Who reads an owner's packs or one pack, set or taken back to the level above (ADR-0180). */
+  "pack.visibility_set",
   /** An account of the installation signed in (ADR-0171). */
   "account.signed_in",
   /** A sign-in that was refused: a wrong email or password, or the right one of a disabled account. */

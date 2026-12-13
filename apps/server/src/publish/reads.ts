@@ -18,6 +18,7 @@ import {
   type VectorKey,
 } from "@skillcdn/db";
 import { listDirectoryPacks } from "../directory/directory-host.js";
+import type { PackVisibility } from "../directory/pack-visibility.js";
 import type { MountService } from "../mounts/mount-service.js";
 import { publishersShown, type StoredPublisher } from "./publishers.js";
 import type { PackManifest, PackStore } from "./store.js";
@@ -34,6 +35,8 @@ export interface PublishReadsOptions {
   readonly mounts: Pick<MountService, "lastLocal">;
   /** The key the deployment embeds under, where it embeds. */
   readonly embeddingKey: VectorKey | undefined;
+  /** Who reads each pack (ADR-0180), as the list shows it. */
+  readonly visibility: Pick<PackVisibility, "view">;
 }
 
 /** What a row of the record says of who published, as it is kept. */
@@ -126,6 +129,7 @@ export class PublishReads {
   /** The packs on disk, by name, at most `limit`: what the deployment knows of each. */
   async packs(limit: number): Promise<RestDirectoryPacks> {
     const { root, store, database, mounts, embeddingKey } = this.#options;
+    const view = await this.#options.visibility.view();
     const listed = await listDirectoryPacks(root, limit + 1);
     const packs = listed.slice(0, limit);
     const last = await lastPublications(
@@ -184,8 +188,16 @@ export class PublishReads {
             : versionOf(shown, manifest, commit),
         versions: kept.map((version) => versionOf(shown, version)),
         lastPublication: publication === undefined ? null : publicationBody(publication, shown),
+        visibility: { ...view.facts(pack) },
       });
     }
-    return { items, truncated: listed.length > limit };
+    return {
+      items,
+      truncated: listed.length > limit,
+      visibility: {
+        default: view.fallback,
+        owners: view.owners.map((entry) => ({ ...entry })),
+      },
+    };
   }
 }

@@ -47,10 +47,13 @@ export interface DirectoryHostOptions {
   /** What is read of a file: the indexer's limits, as a commit is read under them. */
   readonly limits: IndexLimits;
   /**
-   * What every pack of the directory is to everyone: public unless said. Private, a pack is
-   * served to nobody in particular, and read with a token the operator made (ADR-0088).
+   * What a pack of the directory is to everyone now, as its settings say (ADR-0180): public
+   * unless said. Private, a pack is served to nobody in particular, and read with a token, a
+   * grant or a role that reads it (ADR-0088, ADR-0172).
    */
-  readonly visibility?: "public" | "private" | undefined;
+  readonly visibility?:
+    | ((pack: { readonly owner: string; readonly name: string }) => Promise<"public" | "private">)
+    | undefined;
   /** The locks a publish of this process swaps a pack's tree under (ADR-0173); left out, reads take none. */
   readonly locks?: PackLocks | undefined;
 }
@@ -257,7 +260,10 @@ export function createDirectoryHost(options: DirectoryHostOptions): DirectoryHos
         name: coordinates.repo,
         defaultBranch: "working",
         description: undefined,
-        visibility: options.visibility ?? "public",
+        visibility:
+          options.visibility === undefined
+            ? "public"
+            : await options.visibility({ owner: coordinates.owner, name: coordinates.repo }),
       };
     },
     async resolveRef(coordinates, ref: AddressRef | undefined): Promise<string> {

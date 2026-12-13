@@ -1592,3 +1592,27 @@ export const accountGrants = pgTable(
     check("account_grants_scope_check", sql`${table.pack} is null or ${table.owner} is not null`),
   ],
 );
+
+/**
+ * Who reads a pack of the deployment's own directory, where the installation said so (ADR-0180):
+ * a row for one pack, or for every pack of an owner, those published later included, with an
+ * empty `name`. A pack without a row of its own takes its owner's, and an owner without one the
+ * installation's default, which is configuration and no row. Not tenant-scoped: the directory is
+ * the deployment's, and the rows are read before anything of a pack is.
+ */
+export const packVisibility = pgTable(
+  "pack_visibility",
+  {
+    /** The owner, as an address spells it. */
+    owner: text().notNull(),
+    /** The pack of that owner; empty for every pack of the owner. */
+    name: text().notNull().default(""),
+    visibility: text({ enum: ["public", "private"] }).notNull(),
+    createdAt: createdAt(),
+    updatedAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.owner, table.name] }),
+    check("pack_visibility_visibility_check", sql`${table.visibility} in ('public', 'private')`),
+  ],
+);

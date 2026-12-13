@@ -5,7 +5,9 @@ import {
   MAX_MEDIA_BYTES,
   packAddress,
   parseAddress,
+  type RestPackVisibilitySet,
   ROOT_PATH,
+  restPackVisibilityRequestSchema,
 } from "@skillcdn/core";
 import {
   type AuditEventRecord,
@@ -29,6 +31,7 @@ import {
   type PackTokenReach,
   type PackTokens,
 } from "../auth/pack-tokens.js";
+import type { PackVisibility } from "../directory/pack-visibility.js";
 import { DEFAULT_REPOSITORIES, type EmbeddingReads, MAX_REPOSITORIES } from "../jobs/reads.js";
 import { addressKey, type Limits } from "../limits/limits.js";
 import type { Logger } from "../logger.js";
@@ -93,6 +96,8 @@ export interface AdminDependencies {
     | undefined;
   /** The accounts of the installation, where it keeps its own (ADR-0171). */
   readonly accounts?: LocalAccounts | undefined;
+  /** Who reads each pack of the directory, where the deployment has one (ADR-0180). */
+  readonly packVisibility?: PackVisibility | undefined;
   readonly logger: Logger;
 }
 
@@ -683,6 +688,89 @@ export function registerAdminOperations(
       return c.json(await packs.reads.packs(limit.data));
     });
   }
+
+  // Who reads the packs of an owner, or one pack (ADR-0180): public, private, or `null` for
+  // what the level above says. Set by the operator here and by an administrator under
+  // `/api/v1/manage`, alike; it holds from the next request on.
+  const { packVisibility } = dependencies;
+  if (packVisibility !== undefined) {
+    /** The owner, or the pack, a request names: `undefined` for names the directory cannot hold. */
+    const scopeOf = (
+      c: Context<AppEnv>,
+    ): { readonly owner: string; readonly name: string | null } | undefined => {
+      const name = c.req.param("name");
+      const written = `/${LOCAL_HOST_KEY}/${c.req.param("owner") ?? ""}${name === undefined ? "" : `/${name}`}`;
+      const reach = reachOf(written);
+      return reach === "invalid" || reach === undefined
+        ? undefined
+        : { owner: reach.owner, name: reach.name ?? null };
+    };
+    const addressOfScope = (scope: { readonly owner: string; readonly name: string | null }) =>
+      scope.name === null
+        ? `/${LOCAL_HOST_KEY}/${scope.owner}`
+        : packAddress({ owner: scope.owner, name: scope.name });
+    const targetOf = (c: Context<AppEnv>) => {
+      const scope = scopeOf(c);
+      return scope === undefined ? undefined : addressOfScope(scope);
+    };
+    const setVisibility = async (c: Context<AppEnv>): Promise<Response> => {
+      const scope = scopeOf(c);
+      if (scope === undefined) {
+        return c.json(
+          errorBody(
+            "pack.invalid_address",
+            "Visibility is set for /local/<owner> or /local/<owner>/<name>: names of letters, digits, '.', '_' and '-'.",
+          ),
+          400,
+        );
+      }
+      let body: unknown;
+      try {
+        body = await c.req.json();
+      } catch {
+        return c.json(errorBody("request.invalid", "The body is not JSON."), 400);
+      }
+      const parsed = restPackVisibilityRequestSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json(
+          errorBody(
+            "request.invalid",
+            'The body is { "visibility": "public" }, { "visibility": "private" }, or { "visibility": null } to take it from above.',
+          ),
+          400,
+        );
+      }
+      const { visibility } = parsed.data;
+      // The scope is the event's target; the value is all it says besides.
+      noted(c, { details: { visibility } });
+      await packVisibility.set(scope, visibility);
+      const view = await packVisibility.view();
+      const answer: RestPackVisibilitySet = {
+        address: addressOfScope(scope),
+        visibility,
+        effective:
+          scope.name === null
+            ? (view.owners.find((entry) => entry.owner === scope.owner)?.visibility ??
+              view.fallback)
+            : view.effective({ owner: scope.owner, name: scope.name }),
+      };
+      logger.info(
+        { address: answer.address, visibility, requestId: c.get("requestId") },
+        "pack visibility set",
+      );
+      return c.json(answer);
+    };
+    app.put(
+      `${prefix}/packs/${LOCAL_HOST_KEY}/:owner/visibility`,
+      records("pack.visibility_set", targetOf),
+      setVisibility,
+    );
+    app.put(
+      `${prefix}/packs/${LOCAL_HOST_KEY}/:owner/:name/visibility`,
+      records("pack.visibility_set", targetOf),
+      setVisibility,
+    );
+  }
   if (packs?.publishing !== undefined) {
     const { publishing } = packs;
     app.get(`${prefix}/publications`, async (c) => {
@@ -746,7 +834,12 @@ export function registerAdminOperations(
         return notAPack(c);
       }
       const described = await publishing.describe(named);
-      return described === undefined ? packAnswer(c, { status: "not_found" }) : c.json(described);
+      if (described === undefined) {
+        return packAnswer(c, { status: "not_found" });
+      }
+      // Who reads it, as the list says it (ADR-0180).
+      const visibility = (await packVisibility?.view())?.facts(named);
+      return c.json(visibility === undefined ? described : { ...described, visibility });
     });
 
     app.post(

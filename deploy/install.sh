@@ -19,8 +19,9 @@
 #                  added to ALLOWED_HOSTS; with a git host, naming one keeps it to its names too
 #   --port PORT    the port of this host the server answers on (11188 unless said)
 #   --packs DIR    serve the packs of this directory at /local/<owner>/<name>
-#   --private      serve those packs only to a request that presents a token made for the pack
-#                  through the admin API (PACKS_ACCESS=token)
+#   --private      make those packs private (PACKS_ACCESS=token): read by a request with a token
+#                  made for the pack, a member a grant covers and an administrator; either way,
+#                  an administrator can still make an owner or a pack public or private
 #   --publish      take packs published to it over the REST API (PACKS_PUBLISH=on): the api role
 #                  writes the directory of --packs, which the user of the image has to be
 #                  allowed to write; with no directory named, a volume of the installation

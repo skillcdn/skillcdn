@@ -224,6 +224,15 @@ export {
   touchPackToken,
 } from "./queries/pack-tokens.js";
 export {
+  type LocalRepositoryRecord,
+  listLocalRepositories,
+  listPackVisibility,
+  type PackVisibilityRecord,
+  type PackVisibilityValue,
+  setLocalRepositoriesVisibility,
+  setPackVisibility,
+} from "./queries/pack-visibility.js";
+export {
   deleteRepoPermissionsOf,
   deleteStaleRepoPermissions,
   findReadableRepo,
@@ -279,7 +288,6 @@ export {
   listMovingRefs,
   listReposOfHostAccount,
   type MovingRef,
-  markHostRepositoriesNotPublic,
   markRepositoryNotPublic,
   PINNED_REF_PREFIX,
   type RepoAlias,

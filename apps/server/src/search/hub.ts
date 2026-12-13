@@ -73,11 +73,37 @@ export interface HubSearchOptions {
    * The public repository a name is right now, as the git host shows it to nobody in particular
    * (`MountService.publicRepository`). The index remembers a repository as it was when its
    * address was last asked for, and a result is shown to everyone: a pack the host was not
-   * asked about for a day is asked about before a result of it is shown (ADR-0097).
+   * asked about for a day is asked about before a result of it is shown (ADR-0097). For a pack
+   * of the deployment's own directory it says whether the directory still holds it: who may
+   * read it is the scope's to say, for each request (ADR-0180).
    */
   readonly publicRepository: (name: RepoCoordinates) => Promise<PublicStanding>;
   readonly clock: Clock;
   readonly logger: Logger;
+}
+
+/**
+ * Which packs one request's search covers (ADR-0180): every pack of a git host that is searched
+ * at all, the public packs of the deployment's directory, and the private ones the request may
+ * read. Requests whose scopes have one key are answered alike, so an answer is kept under it.
+ */
+export interface SearchScope {
+  /**
+   * The same for every request answered alike, and for no other; left out for a scope that is
+   * one request's own, whose answer is kept for nobody.
+   */
+  readonly key: string | undefined;
+  /** Whether a pack is searched for the request. */
+  admits(pack: SearchedPack): boolean;
+  /** Whether a pack it admits is one not everyone reads, which a result then says. */
+  isPrivate(pack: SearchedPack): boolean;
+}
+
+/** A pack as a scope is asked about it: where it is served from, and its names. */
+export interface SearchedPack {
+  readonly host: string;
+  readonly owner: string;
+  readonly name: string;
 }
 
 export interface HubSearch {
@@ -88,9 +114,9 @@ export interface HubSearch {
    * (`answeredInFull`), nor one that left out a result whose pack the git host was not asked
    * about in time. Throws when the database refused, or when nothing answered in time.
    */
-  search(query: string, limit: number): Promise<HubAnswer>;
-  /** How many packs a search covers right now. */
-  packs(): Promise<number>;
+  search(query: string, limit: number, scope: SearchScope): Promise<HubAnswer>;
+  /** How many packs a search of the scope covers right now. */
+  packs(scope: SearchScope): Promise<number>;
   /**
    * Forgets what this process keeps of the packs searched, and of the answers given, so that
    * the next search reads them again: a repository was just made private or removed (ADR-0161).
@@ -271,13 +297,13 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
   const keyOf = (snapshotId: string, path: string): string => `${snapshotId} ${path}`;
 
   return {
-    async packs() {
-      return (await packsOf()).length;
+    async packs(scope) {
+      return (await packsOf()).filter((pack) => scope.admits(pack)).length;
     },
     forget() {
       cached = undefined;
     },
-    async search(query, limit) {
+    async search(query, limit, scope) {
       const started = clock.now().getTime();
       /** How long each part of this search took, in milliseconds, for the log of a slow one. */
       const took: Record<string, number> = {};
@@ -289,7 +315,8 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
           took[name] = (took[name] ?? 0) + (clock.now().getTime() - from);
         }
       };
-      const packs = await part("packs", packsOf);
+      // What the request may not read is not searched for it at all (ADR-0180).
+      const packs = (await part("packs", packsOf)).filter((pack) => scope.admits(pack));
       const byId = new Map(packs.map((pack) => [pack.snapshotId, pack]));
       const ids = packs.map((pack) => pack.snapshotId);
       if (ids.length === 0) {
@@ -543,7 +570,7 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
           item: {
             address,
             repository: `${candidate.pack.owner}/${candidate.pack.name}`,
-            pack: packFactsOf(candidate.pack, isVerified),
+            pack: packFactsOf(candidate.pack, isVerified, scope.isPrivate(candidate.pack)),
             item,
           },
           candidate: candidateTextOf(item),
@@ -721,7 +748,7 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
  * manifest and skills are, a pack of documents where the manifest is and no skill, and a
  * repository read without a manifest otherwise.
  */
-function packFactsOf(pack: SearchablePack, verified: boolean): HubPack {
+function packFactsOf(pack: SearchablePack, verified: boolean, isPrivate: boolean): HubPack {
   return {
     kind: pack.hasManifest ? (pack.skillCount > 0 ? "skills" : "documents") : "repository",
     verified,
@@ -730,6 +757,7 @@ function packFactsOf(pack: SearchablePack, verified: boolean): HubPack {
     avatar: isGitHostKey(pack.host)
       ? accountAvatarUrl(pack.host, pack.hostAccountId, AVATAR_SIZE)
       : "",
+    ...(isPrivate ? { visibility: "private" } : {}),
   };
 }
 

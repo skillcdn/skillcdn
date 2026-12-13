@@ -82,6 +82,11 @@ import type { OAuthClients } from "../auth/oauth/clients.js";
 import type { PackTokens } from "../auth/pack-tokens.js";
 import type { RepoTokens } from "../auth/repo-tokens.js";
 import type { Sessions } from "../auth/sessions.js";
+import type {
+  PackOfDirectory,
+  PackVisibility,
+  PackVisibilityView,
+} from "../directory/pack-visibility.js";
 import type { HostEvents } from "../events/host-events.js";
 import type { SnapshotService } from "../indexer/snapshot-service.js";
 import type { EmbeddingReads } from "../jobs/reads.js";
@@ -97,7 +102,12 @@ import { OwnerNotFoundError, type OwnerService } from "../owners/owner-service.j
 import type { Publishing } from "../publish/publishing.js";
 import type { PublishReads } from "../publish/reads.js";
 import { SearchBusyError } from "../search/cache.js";
-import { answeredInFull, type HubSearch } from "../search/hub.js";
+import {
+  answeredInFull,
+  type HubSearch,
+  type SearchedPack,
+  type SearchScope,
+} from "../search/hub.js";
 import {
   type DrawnCard,
   namesSomething,
@@ -122,6 +132,7 @@ import { createPackListing, type PacksQuery } from "./pack-listing.js";
 import { registerPacks } from "./packs.js";
 import { type AppEnv, clientPlaceOf, requestContext } from "./request-context.js";
 import {
+  CREDENTIALS_VARY,
   hostFailure,
   mountBody,
   type RestDependencies,
@@ -239,10 +250,16 @@ export interface AppDependencies {
    */
   readonly openaiAppsChallenge?: string | undefined;
   /**
-   * The tokens that read the packs of the deployment's directory, where it reads them with a
-   * token only (ADR-0088). Left out, a pack of the directory is served to everyone.
+   * The tokens of the packs of the deployment's directory (ADR-0088, ADR-0173), which read a
+   * private pack among them. Left out, as without a directory, every pack of one is served to
+   * everyone and none is guarded.
    */
   readonly packTokens?: PackTokens | undefined;
+  /**
+   * Who reads each pack of the deployment's directory (ADR-0180): read on every request that
+   * needs it, once for the request. Left out, every pack is public.
+   */
+  readonly packVisibility?: PackVisibility | undefined;
   /**
    * The deployment's own directory of packs, for the listing of them (ADR-0168): where it is,
    * and for how long its names are kept. Left out, the deployment has none and lists nothing.
@@ -428,6 +445,12 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       next,
     );
   });
+  // Who reads which pack of the directory is read once a request, and anew for every request
+  // (ADR-0180): a change holds from the next request on, in every process.
+  const { packVisibility } = dependencies;
+  if (packVisibility !== undefined) {
+    app.use((_c, next) => packVisibility.run(next));
+  }
 
   // The MCP handler builds a server per request. The mount it serves is resolved by the route
   // below before the handler runs, for whoever the request is for, and handed over through this
@@ -706,15 +729,26 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
   };
 
   /**
-   * Resolves a pack of the deployment's directory where it is read with a token only
-   * (docs/specs/permissions.md, ADR-0088). The token decides before anything is looked up, so a
-   * pack that is there and a name that is nothing take the same steps to the same answer: the
-   * challenge over MCP, not-found over REST for a request that presents nothing, and that the
-   * credential is no good for one that presents anything else than a token for this pack. Where
-   * the installation keeps accounts, a page or a REST request that presents no token is read
-   * for the account its session is: an administrator, or a member a grant covers the pack for
-   * (ADR-0172). The grant decides as the token does, before anything is looked up, and an MCP
-   * request is never a session's.
+   * A pack of the directory as it is served to whoever the guard let read it: private, whatever
+   * was last written down of it, so that nothing between the deployment and the reader keeps
+   * the answer for anyone else (ADR-0180).
+   */
+  const asPrivate = (mount: Mount): Mount => ({
+    ...mount,
+    visibility: "private",
+    repo: { ...mount.repo, repository: { ...mount.repo.repository, visibility: "private" } },
+  });
+
+  /**
+   * Resolves a private pack of the deployment's directory, or a name that is nothing there
+   * (docs/specs/permissions.md, ADR-0088, ADR-0180). The token decides before anything is looked
+   * up, so a pack that is there and a name that is nothing take the same steps to the same
+   * answer: the challenge over MCP, not-found over REST for a request that presents nothing, and
+   * that the credential is no good for one that presents anything else than a token for this
+   * pack. Where the installation keeps accounts, a page or a REST request that presents no token
+   * is read for the account its session is: an administrator, or a member a grant covers the
+   * pack for (ADR-0172). The grant decides as the token does, before anything is looked up, and
+   * an MCP request is never a session's. What it serves is served as private.
    */
   const guardedPackAt = async (
     c: Context<AppEnv>,
@@ -744,7 +778,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
         readingCovers(await accountReading(c), { owner: address.owner, name: address.repo })
       ) {
         try {
-          const mount = await mounts.resolveGranted(address);
+          const mount = asPrivate(await mounts.resolveGranted(address));
           startIndexing(mount);
           return mount;
         } catch (error) {
@@ -770,12 +804,37 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       });
     }
     try {
-      const mount = await mounts.resolveGranted(address);
+      const mount = asPrivate(await mounts.resolveGranted(address));
       startIndexing(mount);
       return mount;
     } catch (error) {
       return resolutionFailure(c, address, error);
     }
+  };
+
+  /**
+   * Resolves a pack of the deployment's directory for a request (ADR-0180): a public pack as
+   * whatever is public is resolved, for anyone, whatever the request presents; a private pack,
+   * and a name the directory holds nothing under, through {@link guardedPackAt}, so that the two
+   * are one answer to whoever may not read the pack. Whether a pack is private is asked of its
+   * settings alone, before anything of the directory is read.
+   */
+  const localMountAt = async (
+    c: Context<AppEnv>,
+    tokens: PackTokens,
+    address: Address,
+    protocol: "mcp" | "rest",
+  ): Promise<Mount | Response> => {
+    try {
+      const mount = await mounts.resolve(address);
+      startIndexing(mount);
+      return mount;
+    } catch (error) {
+      if (!(error instanceof MountError) || error.reason !== "repo_not_found") {
+        return resolutionFailure(c, address, error);
+      }
+    }
+    return guardedPackAt(c, tokens, address, protocol);
   };
 
   /**
@@ -816,7 +875,14 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     }
     const address = parsed.value;
     if (dependencies.packTokens !== undefined && address.host === LOCAL_HOST_KEY) {
-      return guardedPackAt(c, dependencies.packTokens, address, "rest");
+      // Whoever presents nothing and carries no session, and calls itself a crawler, reads what
+      // everyone reads and starts nothing (ADR-0144): a private pack is not known publicly.
+      const nobody =
+        (c.req.header("authorization")?.trim() ?? "") === "" &&
+        dependencies.accounts?.sessions.carriedBy(c.req.header("cookie")) !== true;
+      return nobody && isCrawler(c.req.header("user-agent"))
+        ? crawlerMountAt(c, address)
+        : localMountAt(c, dependencies.packTokens, address, "rest");
     }
     const header = c.req.header("authorization");
     if (auth !== undefined && header !== undefined && header.trim() !== "") {
@@ -850,7 +916,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     }
     const address = parsed.value;
     if (dependencies.packTokens !== undefined && address.host === LOCAL_HOST_KEY) {
-      return guardedPackAt(c, dependencies.packTokens, address, "mcp");
+      return localMountAt(c, dependencies.packTokens, address, "mcp");
     }
     let user: UserRecord | undefined;
     try {
@@ -941,7 +1007,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
         mount = await mounts.resolve(address);
         startIndexing(mount);
       } else {
-        const guarded = await guardedPackAt(c, dependencies.packTokens, address, "rest");
+        const guarded = await localMountAt(c, dependencies.packTokens, address, "rest");
         if (guarded instanceof Response) {
           return undefined;
         }
@@ -957,29 +1023,104 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     }
   };
   const { packTokens } = dependencies;
+  /** Who reads which pack of the directory, as this request reads it; nothing where all are public. */
+  const visibilityNow = (): Promise<PackVisibilityView | undefined> =>
+    packVisibility === undefined ? Promise.resolve(undefined) : packVisibility.view();
+  /** Whether a request presents no token and carries no session: a visitor, answered as everyone. */
+  const isVisitor = (c: Context<AppEnv>): boolean =>
+    (c.req.header("authorization")?.trim() ?? "") === "" &&
+    sessions?.carriedBy(c.req.header("cookie")) !== true;
+  /**
+   * What a request reads of the directory's packs besides the public ones (ADR-0180): what the
+   * token it presents reaches, or, presenting none, what the account of its session reads;
+   * nothing for a visitor, or where the directory is not served.
+   */
+  const readsOf = async (
+    c: Context<AppEnv>,
+  ): Promise<"every" | ((pack: PackOfDirectory) => boolean) | undefined> => {
+    if (packTokens === undefined) {
+      return undefined;
+    }
+    const header = c.req.header("authorization")?.trim() ?? "";
+    if (header === "") {
+      const reading = await accountReading(c);
+      return reading === undefined || reading === "every"
+        ? reading
+        : (pack) => readingCovers(reading, pack);
+    }
+    const presented = /^Bearer\s+(\S+)$/i.exec(header)?.[1];
+    const reads = presented === undefined ? undefined : await packTokens.reads(presented);
+    if (reads === undefined || reads === "every" || typeof reads === "function") {
+      return reads;
+    }
+    return (pack) =>
+      pack.owner === reads.owner && (reads.name === undefined || pack.name === reads.name);
+  };
+  /**
+   * Which packs a search covers for a request (ADR-0180): every pack of a git host it covers,
+   * and of the directory the public ones and what the request reads besides; a private pack it
+   * covers is marked as one. A visitor's scope is everyone's, and its answers are kept for
+   * everyone under these settings; an administrator's is every administrator's; anyone else's
+   * is the request's own. Asked without a request, it is a visitor's.
+   */
+  const searchScopeOf = async (
+    c: Context<AppEnv> | undefined,
+  ): Promise<{
+    readonly scope: SearchScope;
+    readonly personal: boolean;
+    readonly varies: boolean;
+  }> => {
+    const view = await visibilityNow();
+    const isPrivate = (pack: SearchedPack): boolean =>
+      pack.host === LOCAL_HOST_KEY &&
+      view !== undefined &&
+      view.effective({ owner: pack.owner, name: pack.name }) === "private";
+    const reads = c === undefined || view === undefined ? undefined : await readsOf(c);
+    const revision = view?.revision ?? "";
+    return {
+      scope: {
+        key:
+          reads === undefined
+            ? `visitor ${revision}`
+            : reads === "every"
+              ? `every ${revision}`
+              : undefined,
+        admits: (pack) =>
+          !isPrivate(pack) ||
+          reads === "every" ||
+          reads?.({ owner: pack.owner, name: pack.name }) === true,
+        isPrivate,
+      },
+      personal: reads !== undefined,
+      varies: view?.restricted === true,
+    };
+  };
   const packListing =
     dependencies.packs === undefined
       ? undefined
       : createPackListing({
           ...dependencies.packs,
           card: packCard,
-          shared: packTokens === undefined,
-          // Which packs the token a request presents could read: looked up once, so that a
-          // request without one, or with one nobody made, has no pack looked at for it. A
-          // request that presents nothing is asked what the account of its session reads.
+          // A visitor's page is everyone's, kept for these settings of who reads what; a page of
+          // a token's or a session's is theirs alone, and kept for nobody.
+          keptFor: async (c) =>
+            isVisitor(c) ? `visitor ${(await visibilityNow())?.revision ?? ""}` : undefined,
+          // Which packs the request could read at all: the public ones, and what the token it
+          // presents or the account of its session reads besides, looked up once, so that no
+          // private pack is looked at for a request that may not read it (ADR-0180).
           within:
             packTokens === undefined
               ? undefined
               : async (c) => {
-                  const header = c.req.header("authorization")?.trim() ?? "";
-                  if (header === "") {
-                    const reading = await accountReading(c);
-                    return reading === undefined || reading === "every"
-                      ? reading
-                      : (pack) => readingCovers(reading, pack);
+                  const view = await visibilityNow();
+                  const reads = await readsOf(c);
+                  if (reads === "every") {
+                    return "every";
                   }
-                  const presented = /^Bearer\s+(\S+)$/i.exec(header)?.[1];
-                  return presented === undefined ? undefined : packTokens.reads(presented);
+                  return (pack) =>
+                    view === undefined ||
+                    view.effective(pack) === "public" ||
+                    reads?.(pack) === true;
                 },
           // A pack published here is listed from the next request on, and one withdrawn is not
           // (ADR-0173): what the listing keeps of the directory it keeps until then.
@@ -995,7 +1136,12 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       ? undefined
       : async (c: Context<AppEnv>, query: PacksQuery): Promise<RestPacks> => {
           try {
-            return await packListing.page(c, query);
+            const page = await packListing.page(c, query);
+            // A listing of every owner says whether a pack may be private here, so that a page
+            // can say that signing in may show more; an owner's says nothing of the owner.
+            return query.owner === undefined
+              ? { ...page, restricted: (await visibilityNow())?.restricted ?? false }
+              : page;
           } finally {
             // The guard answered for each pack as it answers a read of it. The listing is one
             // answer of its own: it challenges nobody, has nobody wait, and is kept as its
@@ -1006,6 +1152,26 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
               c.header("cache-control", undefined);
             }
           }
+        };
+
+  /**
+   * Which addresses everyone may be shown now (ADR-0180): every address of a git host, and of
+   * the directory the packs that are public; asked for each request a list kept for a while is
+   * given to, so that a pack made private since is left out of it at once.
+   */
+  const shownToEveryone =
+    packVisibility === undefined
+      ? undefined
+      : async (): Promise<(written: string) => boolean> => {
+          const view = await packVisibility.view();
+          return (written) => {
+            const parsed = parseAddress(written);
+            return (
+              !parsed.ok ||
+              parsed.value.host !== LOCAL_HOST_KEY ||
+              view.effective({ owner: parsed.value.owner, name: parsed.value.repo }) === "public"
+            );
+          };
         };
 
   const answers = registerRest(app, {
@@ -1033,6 +1199,8 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
         }
       }),
     featured: () => dependencies.lists.featured(),
+    shownToEveryone,
+    searchScope: (c) => searchScopeOf(c),
     packs: packsFor,
     showcase: () => dependencies.showcase.list(),
     legal: (kind) => dependencies.legal.get(kind),
@@ -1119,6 +1287,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
         dependencies.packReads === undefined
           ? undefined
           : { reads: dependencies.packReads, publishing: dependencies.publishing?.service },
+      packVisibility,
       logger,
     });
   }
@@ -1146,6 +1315,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
           ? undefined
           : { reads: dependencies.packReads, publishing: dependencies.publishing?.service },
       accounts: dependencies.accounts?.accounts,
+      packVisibility,
       logger,
     });
   }
@@ -1405,6 +1575,29 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       return response;
     }
   };
+  /**
+   * Resolves the address of a page. A private pack of the directory is read here for the
+   * account of the session, an administrator or a member a grant covers it for (ADR-0172,
+   * ADR-0180), and served as private; to anyone else it is a name that is nothing, as it is to
+   * `resolve`, which asks whether the pack is private before it reads anything of it.
+   */
+  const pageMountOf = async (c: Context<AppEnv>, address: Address): Promise<Mount> => {
+    if (dependencies.packTokens === undefined || address.host !== LOCAL_HOST_KEY) {
+      return resolveFor(address, sessionViewer(c));
+    }
+    try {
+      return await mounts.resolve(address);
+    } catch (error) {
+      if (
+        error instanceof MountError &&
+        error.reason === "repo_not_found" &&
+        readingCovers(await accountReading(c), { owner: address.owner, name: address.repo })
+      ) {
+        return asPrivate(await mounts.resolveGranted(address));
+      }
+      throw error;
+    }
+  };
   const renderedAddressPage = async (c: Context<AppEnv>, bundle: WebBundle): Promise<Response> => {
     const request = await pageRequestOf(c);
     // One segment short of a pack of the deployment's own directory is the page of its owner
@@ -1417,8 +1610,9 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
           ? { items: [], nextCursor: null }
           : await packsFor(c, { owner: localOwner, limit: REST_PACKS_DEFAULT_LIMIT });
       const found = first.items.length > 0;
+      // A page that shows a private pack is the request's alone (ADR-0180).
       return bundle.address(request, { packs: { ready: first } }, found ? 200 : 404, {
-        forOne: found && dependencies.packTokens !== undefined,
+        forOne: first.items.some((item) => item.repository.visibility === "private"),
       });
     }
     // One segment short of an address is the page of an account (ADR-0037): one document for
@@ -1483,22 +1677,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     }
     let mount: Mount;
     try {
-      // A pack of the directory that is read with a token only is read here for the account
-      // of the session, where a grant covers it (ADR-0172); to anyone else it is a name that
-      // is nothing, as it is to `resolve`.
-      const granted =
-        dependencies.packTokens !== undefined &&
-        parsed.value.host === LOCAL_HOST_KEY &&
-        readingCovers(await accountReading(c), {
-          owner: parsed.value.owner,
-          name: parsed.value.repo,
-        });
-      mount = mountFor(
-        granted
-          ? await mounts.resolveGranted(parsed.value)
-          : await resolveFor(parsed.value, sessionViewer(c)),
-        look,
-      );
+      mount = mountFor(await pageMountOf(c, parsed.value), look);
     } catch (error) {
       if (error instanceof MountError) {
         const status = STATUS_BY_REASON[error.reason];
@@ -1611,8 +1790,11 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       async (context) => {
         const request = context.requestInfo;
         return createHubServer({
-          search: (query, limit) => hub.search(query, limit),
-          packs: () => hub.packs(),
+          // The root is everyone's: it searches what everyone reads (ADR-0180), whatever the
+          // request presents; a token's own packs are searched at their own address.
+          search: async (query, limit) =>
+            hub.search(query, limit, (await searchScopeOf(undefined)).scope),
+          packs: async () => hub.packs((await searchScopeOf(undefined)).scope),
           server: { name: SERVER_NAME, version: dependencies.tools.version },
           logger,
           origin: request === undefined ? undefined : originOf(request.url),
@@ -1784,7 +1966,13 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
         listed = { until: now + SITEMAP_CACHE_MS, entries: listedEntries() };
       }
       const request = await pageRequestOf(c);
-      const { addresses, owners } = await listed.entries;
+      const entries = await listed.entries;
+      const shown = await shownToEveryone?.();
+      const { owners } = entries;
+      const addresses =
+        shown === undefined
+          ? entries.addresses
+          : entries.addresses.filter((written) => shown(written));
       // The pages of the terms the operator lists (ADR-0075), where the search is there.
       const terms = dependencies.hub === undefined ? [] : (dependencies.search?.sitemapTerms ?? []);
       const pages = [
@@ -1863,8 +2051,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
         },
         // What only this request may read is on the page: it is this request's alone.
         {
-          forOne:
-            dependencies.packTokens !== undefined && packs !== undefined && packs.items.length > 0,
+          forOne: packs?.items.some((item) => item.repository.visibility === "private") === true,
         },
       );
     };
@@ -1963,12 +2150,24 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
           return bundle.search(request, {});
         }
         try {
-          const result = await hub.search(term, HUB_MAX_LIMIT);
+          const { scope, personal, varies } = await searchScopeOf(c);
+          const result = await hub.search(term, HUB_MAX_LIMIT, scope);
           // An answer without its words, its meaning or a result the git host was not asked
-          // about in time is for whoever asked, and for no cache.
-          return bundle.search(request, { results: { ready: hubBody(result) } }, 200, {
-            "cache-control": answeredInFull(result) ? cacheControl : "no-store",
+          // about in time is for whoever asked, and for no cache; so is a page of what this
+          // request alone may read (ADR-0180).
+          const page = bundle.search(request, { results: { ready: hubBody(result) } }, 200, {
+            "cache-control": personal
+              ? "private, no-store"
+              : answeredInFull(result)
+                ? cacheControl
+                : "no-store",
           });
+          if (!personal && varies) {
+            // Everyone's page, which one who signs in is not shown: a cache, the browser's own
+            // included, keeps it for those who present no session and no token.
+            page.headers.append("vary", CREDENTIALS_VARY);
+          }
+          return page;
         } catch (error) {
           if (error instanceof SearchBusyError) {
             return bundle.search(
