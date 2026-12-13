@@ -1,6 +1,7 @@
 import {
   type Address,
   formatAddress,
+  type PackVisibility,
   parseAddress,
   type RestDirectoryPack,
   type RestPackVersion,
@@ -37,12 +38,22 @@ import {
   useManage,
   useManageWords,
 } from "./shared.js";
+import {
+  defaultOf,
+  fromText,
+  OwnerVisibility,
+  PackVisibilitySection,
+  packOf,
+  packQuestion,
+  VisibilityBadge,
+} from "./visibility.js";
 
 // Packs (ADR-0175): the directory's packs as rows, each with what is served, when it was
-// published and by whom, and how far it is indexed, with the record of publications under them
-// by day; and one pack's page: its facts in small tiles, its versions with the one in place
-// marked and a way to put another back, its own publications, and, apart at the end in the
-// colour of danger, the way to withdraw it.
+// published and by whom, how far it is indexed and who reads it (ADR-0180), with who reads each
+// owner's packs and the record of publications under them by day; and one pack's page: its
+// facts in small tiles, who reads it and the way to change that, its versions with the one in
+// place marked and a way to put another back, its own publications, and, apart at the end in
+// the colour of danger, the way to withdraw it.
 
 /** How many rows of the record of publications a page holds. */
 const PUBLICATIONS_PAGE = 25;
@@ -155,6 +166,7 @@ export function Packs() {
               ))}
             </Rows>
             {packs.value.truncated && <p className={account.hint}>{k.truncated}</p>}
+            <OwnerVisibility directory={packs.value} onChanged={packs.reload} />
           </>
         ))}
       <Publications />
@@ -181,10 +193,14 @@ function PackRow(props: { readonly pack: RestDirectoryPack }) {
             {name}
           </Link>
           <IndexBadge pack={pack} />
+          {pack.visibility !== undefined && <VisibilityBadge value={pack.visibility.effective} />}
         </>
       }
       lines={[
         <>
+          {pack.visibility !== undefined && (
+            <span>{fromText(w, pack.address, pack.visibility)}</span>
+          )}
           {pack.published !== null && <span>{filesText(w, pack.published)}</span>}
           {pack.commit === null ? (
             <span>{k.noCommit}</span>
@@ -321,7 +337,8 @@ function Publications(props: { readonly address?: string }) {
 /** A question asked before a version is put back or the pack withdrawn. */
 type Asked =
   | { readonly kind: "restore"; readonly version: RestPackVersion }
-  | { readonly kind: "withdraw" };
+  | { readonly kind: "withdraw" }
+  | { readonly kind: "visibility"; readonly setting: PackVisibility | null };
 
 /** One fact of a pack in a small tile: what it is, and its value. */
 function Fact(props: { readonly label: string; readonly children: ReactNode }) {
@@ -496,6 +513,21 @@ export function PackPage(props: { readonly pack: Address }) {
         </Fact>
       </dl>
 
+      {pack.visibility !== undefined && (
+        // Drawn again from what the server says once a change is read back.
+        <PackVisibilitySection
+          key={`${pack.visibility.own}`}
+          pack={pack}
+          visibility={pack.visibility}
+          fallback={defaultOf(packs.value)}
+          working={working}
+          onAsk={(setting) => {
+            setFailure(undefined);
+            setAsked({ kind: "visibility", setting });
+          }}
+        />
+      )}
+
       {published === null ? (
         <p className={account.hint}>{k.notPublished}</p>
       ) : (
@@ -557,7 +589,27 @@ export function PackPage(props: { readonly pack: Address }) {
         </section>
       )}
 
-      {asked !== undefined && (
+      {asked !== undefined && asked.kind === "visibility" && pack.visibility !== undefined && (
+        <VisibilityConfirm
+          question={packQuestion(
+            w,
+            address,
+            pack.visibility,
+            defaultOf(packs.value),
+            asked.setting,
+          )}
+          working={working}
+          failure={failure}
+          onClose={() => {
+            setAsked(undefined);
+            setFailure(undefined);
+          }}
+          onConfirm={(said) =>
+            run(() => manageApi.setPackVisibility(packOf(address), asked.setting), said)
+          }
+        />
+      )}
+      {asked !== undefined && asked.kind !== "visibility" && (
         <Confirm
           title={
             asked.kind === "restore" ? k.versions.confirmTitle(name) : k.withdraw.confirmTitle(name)
@@ -583,6 +635,29 @@ export function PackPage(props: { readonly pack: Address }) {
         />
       )}
     </>
+  );
+}
+
+/** The question before a pack's setting changes, as {@link packQuestion} puts it. */
+function VisibilityConfirm(props: {
+  readonly question: ReturnType<typeof packQuestion>;
+  readonly working: boolean;
+  readonly failure: ApiError | undefined;
+  readonly onConfirm: (said: string) => void;
+  readonly onClose: () => void;
+}) {
+  const { question } = props;
+  return (
+    <Confirm
+      title={question.title}
+      body={question.body}
+      confirm={question.confirm}
+      tone={question.tone}
+      working={props.working}
+      failure={props.failure}
+      onConfirm={() => props.onConfirm(question.said)}
+      onClose={props.onClose}
+    />
   );
 }
 

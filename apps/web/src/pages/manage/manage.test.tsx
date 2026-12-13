@@ -7,6 +7,7 @@ import type {
   RestPackToken,
   RestPackTokens,
   RestPackVersion,
+  RestPackVisibility,
   RestPublications,
   RestUser,
 } from "@skillcdn/core";
@@ -46,6 +47,7 @@ import {
   sentenceOf,
 } from "./shared.js";
 import { agentLines, endingOf, makerOf } from "./tokens.js";
+import { defaultOf, ownerQuestion, ownersOf, packQuestion } from "./visibility.js";
 
 // The pages of an installation's administrators (ADR-0175), as the browser draws them once it
 // has the server's answers: each section empty, with a few rows, and refused; a person's panel;
@@ -158,6 +160,23 @@ const PACKS: RestDirectoryPacks = {
     },
   ],
   truncated: false,
+};
+
+/** Who reads each pack (ADR-0180): tides by its owner's setting, rivers by its own. */
+const BY_OWNER: RestPackVisibility = {
+  own: null,
+  owner: "private",
+  effective: "private",
+  from: "owner",
+};
+const OWN: RestPackVisibility = { own: "public", owner: null, effective: "public", from: "pack" };
+const SEEN: RestDirectoryPacks = {
+  ...PACKS,
+  items: PACKS.items.map((pack) => ({
+    ...pack,
+    visibility: pack.address === "/local/harbour/tides" ? BY_OWNER : OWN,
+  })),
+  visibility: { default: "public", owners: [{ owner: "harbour", visibility: "private" }] },
 };
 
 const TOKENS: RestPackTokens = {
@@ -860,6 +879,134 @@ describe("Packs", () => {
     }
     expect(textOf(page(none.view))).toContain(manageEn.packs.pack.notFound.title);
   });
+
+  it.each(LANGUAGES)(
+    "says who reads each pack and where that comes from, and who reads each owner's, in %s",
+    (language) => {
+      const k = WORDS[language].packs.visibility;
+      const html = page(
+        { section: "packs" },
+        { language, data: answers({ [keyOf("packs")]: { ready: SEEN } }) },
+      );
+      const text = textOf(html);
+      expect(text).toContain(k.private);
+      expect(text).toContain(k.public);
+      expect(text).toContain(k.from.owner("harbour"));
+      expect(text).toContain(k.from.pack);
+      // Each owner a row: harbour by its own setting, atlas by the default with a pack apart.
+      expect(text).toContain(k.owners.title);
+      expect(text).toContain(k.owners.lead(k.state.public));
+      expect(text).toContain(k.owners.set);
+      expect(text).toContain(k.owners.fromDefault);
+      expect(text).toContain(k.owners.apart(1));
+      expect(html).toContain(`aria-label="${k.owners.changeLabel("harbour")}"`);
+      expect(html).toContain(`aria-label="${k.owners.changeLabel("atlas")}"`);
+    },
+  );
+
+  it("leaves who reads a pack out where the server does not say it", () => {
+    expect(textOf(page({ section: "packs" }))).not.toContain(
+      manageEn.packs.visibility.owners.title,
+    );
+    const pack = matchRoute("/manage/packs/harbour/tides", "");
+    if (pack.name !== "manage") {
+      throw new Error("not the page of a pack");
+    }
+    expect(textOf(page(pack.view))).not.toContain(manageEn.packs.visibility.lead);
+  });
+
+  it.each(LANGUAGES)(
+    "gives a pack's page who reads it, and a choice applied once it is another, in %s",
+    (language) => {
+      const k = WORDS[language].packs.visibility;
+      const data = answers({
+        [keyOf("packs")]: { ready: SEEN },
+        [keyOf("publications /local/atlas/rivers")]: { ready: PUBLICATIONS },
+      });
+      const tides = matchRoute("/manage/packs/harbour/tides", "");
+      const rivers = matchRoute("/manage/packs/atlas/rivers", "");
+      if (tides.name !== "manage" || rivers.name !== "manage") {
+        throw new Error("not the page of a pack");
+      }
+      const html = page(tides.view, { language, data });
+      const text = textOf(html);
+      expect(text).toContain(k.title);
+      expect(text).toContain(k.lead);
+      expect(text).toContain(k.from.owner("harbour"));
+      expect(text).toContain(k.follow.owner("harbour", k.state.private));
+      expect(html).toMatch(/checked="" value="follow"/);
+      expect(html).toContain(`<button disabled="" type="submit"`);
+      // A pack set apart under an owner with no setting follows the default when it follows.
+      const own = page(rivers.view, { language, data });
+      expect(textOf(own)).toContain(k.from.pack);
+      expect(textOf(own)).toContain(k.follow.installation(k.state.public));
+      expect(own).toMatch(/checked="" value="public"/);
+    },
+  );
+
+  it("asks before a pack's setting changes, saying who stops or starts reading it", () => {
+    const k = manageEn.packs.visibility;
+    const opened = packQuestion(manageEn, "/local/harbour/tides", BY_OWNER, "public", "public");
+    expect(opened).toEqual({
+      title: "Make harbour/tides public?",
+      body: k.confirm.becomesPublic,
+      confirm: "Make public",
+      tone: "danger",
+      said: "harbour/tides is public now.",
+    });
+    const kept = packQuestion(manageEn, "/local/harbour/tides", BY_OWNER, "public", "private");
+    expect(kept.body).toBe("It stays private: who reads it does not change.");
+    expect(kept.tone).toBe("change");
+    const following = packQuestion(manageKo, "/local/harbour/tides", BY_OWNER, "public", null);
+    expect(following.title).toBe("harbour/tides 팩이 harbour의 설정을 따르게 할까요?");
+    expect(following.body).toBe(
+      "지금처럼 비공개로 남아요. 읽는 사람은 바뀌지 않아요. 앞으로는 harbour의 설정을 따라요.",
+    );
+    const closed = packQuestion(manageEn, "/local/atlas/rivers", OWN, "private", null);
+    expect(closed.title).toBe("Let atlas/rivers follow the server's default?");
+    expect(closed.body).toBe(
+      `${k.confirm.becomesPrivate} From now on it follows the server's default.`,
+    );
+    expect(closed.tone).toBe("change");
+  });
+
+  it("asks before an owner's setting changes, counting the packs it changes and those apart", () => {
+    const o = manageEn.packs.visibility.owners;
+    const [tides, rivers] = SEEN.items;
+    if (tides === undefined || rivers === undefined) {
+      throw new Error("two packs");
+    }
+    const opened = ownerQuestion(manageEn, "harbour", [tides], "public", null);
+    expect(opened.title).toBe("Let the packs of harbour follow the server's default?");
+    expect(opened.body).toBe(o.becomesPublic(1));
+    expect(opened.tone).toBe("danger");
+    const apart = ownerQuestion(manageEn, "atlas", [rivers], "public", "private");
+    expect(apart.body).toBe(`${o.unchanged} ${o.kept(1)}`);
+    expect(apart.tone).toBe("change");
+    expect(apart.confirm).toBe("Make private");
+    expect(ownerQuestion(manageKo, "harbour", [tides], "public", "private").said).toBe(
+      manageKo.packs.visibility.owners.said.private("harbour"),
+    );
+  });
+
+  it("takes the default and the owners from the list, and from its packs where it says none", () => {
+    expect(defaultOf(SEEN)).toBe("public");
+    expect(defaultOf(PACKS)).toBe("public");
+    const closed: RestDirectoryPacks = {
+      items: SEEN.items.map((pack) => ({
+        ...pack,
+        visibility: { own: null, owner: null, effective: "private", from: "installation" },
+      })),
+      truncated: false,
+    };
+    expect(defaultOf(closed)).toBe("private");
+    expect(
+      ownersOf({
+        ...SEEN,
+        visibility: { default: "public", owners: [{ owner: "manuals", visibility: "private" }] },
+      }),
+    ).toEqual(["atlas", "harbour", "manuals"]);
+  });
 });
 
 describe("Record", () => {
@@ -1002,6 +1149,50 @@ describe("Record", () => {
     expect(eventSentence(manageKo, refused, LABELS)).toBe(
       "ada@example.test 님이 ben@example.test 님의 계정 사용을 중지하려 했어요",
     );
+  });
+
+  it("says who reads a pack or an owner's packs as it was set", () => {
+    const set: RestAuditEvent = {
+      id: "5",
+      createdAt: "2026-12-12T10:00:00.000Z",
+      actor: { kind: "account", id: ADA_ACCOUNT.id, label: "ada@example.test" },
+      client: { address: null, country: null },
+      action: "pack.visibility_set",
+      target: "/local/handbook/security",
+      outcome: "done",
+      details: { visibility: "private" },
+    };
+    expect(eventSentence(manageEn, set, LABELS)).toBe(
+      "ada@example.test made handbook/security private",
+    );
+    expect(eventSentence(manageKo, set, LABELS)).toBe(
+      "ada@example.test 님이 handbook/security 팩을 비공개로 바꿨어요",
+    );
+    const owner = { ...set, target: "/local/manuals", details: { visibility: "public" } };
+    expect(eventSentence(manageEn, owner, LABELS)).toBe(
+      "ada@example.test made every pack of manuals public",
+    );
+    expect(eventSentence(manageKo, owner, LABELS)).toBe(
+      "ada@example.test 님이 manuals의 모든 팩을 공개로 바꿨어요",
+    );
+    const unset = { ...owner, details: { visibility: null } };
+    expect(eventSentence(manageEn, unset, LABELS)).toBe(
+      "ada@example.test let every pack of manuals follow the server's default",
+    );
+    expect(eventSentence(manageKo, unset, LABELS)).toBe(
+      "ada@example.test 님이 manuals의 모든 팩이 서버 기본값을 따르게 했어요",
+    );
+    expect(eventSentence(manageEn, { ...set, details: { visibility: null } }, LABELS)).toBe(
+      "ada@example.test let handbook/security follow the setting above",
+    );
+    expect(eventSentence(manageEn, { ...set, outcome: "refused" }, LABELS)).toBe(
+      "ada@example.test tried to make handbook/security private",
+    );
+    // An event that kept no setting still says what it was about.
+    expect(eventSentence(manageEn, { ...set, details: {} }, LABELS)).toBe(
+      "ada@example.test changed who reads handbook/security",
+    );
+    expect(actionText(manageKo, "pack.visibility_set")).toBe("공개 범위 설정");
   });
 
   it("asks only for the filters chosen", () => {

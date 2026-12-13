@@ -7,12 +7,13 @@ import { useResource } from "../../api/use-resource.js";
 import { Badge, Button, cx, EmptyState, Skeleton } from "../../components/ui.js";
 import { When } from "../../components/when.js";
 import { useI18n } from "../../i18n/index.js";
-import type { ManageMessages, RecordWho } from "../../i18n/messages/manage-en.js";
+import type { ManageMessages, RecordEvent, RecordWho } from "../../i18n/messages/manage-en.js";
 import account from "../account.module.css";
 import {
   GrantIcon,
   IndexIcon,
   KeyIcon,
+  LockIcon,
   PackIcon,
   PeopleIcon,
   RecordIcon,
@@ -92,6 +93,8 @@ export interface EventTarget {
   readonly may: "read" | "publish" | null;
   /** The id of a token that is named nowhere any more: neither in the event nor in the list. */
   readonly gone: string | null;
+  /** For who reads packs: what it was set to, and whether for an owner or one pack. */
+  readonly visibility?: RecordEvent["visibility"];
 }
 
 const textOf = (value: unknown): string | null => (typeof value === "string" ? value : null);
@@ -106,6 +109,19 @@ export function targetOf(
   labels: ReadonlyMap<string, string>,
 ): EventTarget {
   const nothing = { on: null, reach: null, may: null, gone: null };
+  if (event.action === "pack.visibility_set") {
+    // The target is the scope: an owner, `/local/<owner>`, or a pack under it.
+    const [, , owner = null, name] = (event.target ?? "").split("/");
+    const to = event.details.visibility;
+    return {
+      ...nothing,
+      on: name === undefined ? owner : `${owner}/${name}`,
+      visibility:
+        to === "public" || to === "private" || to === null
+          ? { to: to ?? "unset", owner: name === undefined }
+          : null,
+    };
+  }
   const [kind] = event.action.split(".");
   switch (kind) {
     case "account":
@@ -152,6 +168,7 @@ export function eventSentence(
     on: target.on,
     reach: target.reach,
     may: target.may,
+    visibility: target.visibility ?? null,
     done: event.outcome === "done",
     named: actionText(w, event.action),
   });
@@ -165,6 +182,9 @@ function EventIcon(props: { readonly action: string }) {
   }
   if (action === "pack.restored") {
     return <VersionsIcon />;
+  }
+  if (action === "pack.visibility_set") {
+    return <LockIcon />;
   }
   const icons: Record<string, () => ReactNode> = {
     account: PeopleIcon,

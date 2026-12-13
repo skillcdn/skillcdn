@@ -105,6 +105,22 @@ const sentence = (event: RecordEvent): string => {
       return either(`${pack}을 내렸어요`, `${pack}을 내리려 했어요`);
     case "index.requested":
       return either(`${pack}의 색인을 요청했어요`, `${pack}의 색인을 요청하려 했어요`);
+    case "pack.visibility_set": {
+      const set = event.visibility ?? null;
+      const what = set?.owner === true ? `${on ?? "어떤 소유자"}의 모든 팩` : pack;
+      if (set === null) {
+        return either(`${what}의 공개 범위를 바꿨어요`, `${what}의 공개 범위를 바꾸려 했어요`);
+      }
+      if (set.to === "unset") {
+        const above = set.owner ? "서버 기본값" : "상위 설정";
+        return either(
+          `${what}이 ${above}을 따르게 했어요`,
+          `${what}이 ${above}을 따르게 하려 했어요`,
+        );
+      }
+      const to = set.to === "private" ? "비공개로" : "공개로";
+      return either(`${what}을 ${to} 바꿨어요`, `${what}을 ${to} 바꾸려 했어요`);
+    }
     case "operator.refused":
       return "관리 API로 온 요청을 거부했어요";
     default:
@@ -452,6 +468,88 @@ export const manageKo: ManageMessages = {
         body: "게시, 되돌리기, 내리기를 할 때마다 여기에 남아요.",
       },
     },
+    visibility: {
+      title: "공개 범위",
+      public: "공개",
+      private: "비공개",
+      state: { public: "공개", private: "비공개" },
+      from: {
+        pack: "이 팩에 정함",
+        owner: (owner: string) => `${owner}의 모든 팩 설정을 따름`,
+        installation: "서버 기본값을 따름",
+      },
+      lead: "공개 팩은 이 서버에 닿는 누구나 읽어요. 비공개 팩은 관리자, 이 팩을 허용받은 구성원, 이 팩에 닿는 토큰만 읽고, 그 밖의 사람에게는 없는 팩처럼 보여요.",
+      choices: "이 팩을 읽는 사람",
+      follow: {
+        owner: (owner: string, state: string) => `${owner}의 설정 따르기 (지금 ${state})`,
+        installation: (state: string) => `서버 기본값 따르기 (지금 ${state})`,
+      },
+      followHint: "위의 설정이 바뀌면 함께 바뀌어요.",
+      publicHint: "이 서버에 닿는 누구나 로그인 없이 읽어요.",
+      privateHint: "관리자, 이 팩을 허용받은 구성원, 이 팩에 닿는 토큰만 읽어요.",
+      apply: "적용",
+      applying: "적용하는 중…",
+      confirm: {
+        title: {
+          public: (name: string) => `${name} 팩을 공개로 바꿀까요?`,
+          private: (name: string) => `${name} 팩을 비공개로 바꿀까요?`,
+          follow: (name: string, above: string) => `${name} 팩이 ${above}을 따르게 할까요?`,
+        },
+        above: {
+          owner: (owner: string) => `${owner}의 설정`,
+          installation: "서버 기본값",
+        },
+        becomesPrivate:
+          "다음 요청부터 관리자, 이 팩을 허용받은 구성원, 이 팩에 닿는 토큰만 읽어요. 그 밖의 사람과 에이전트에게는 없는 팩처럼 보이고, 둘러보기와 검색에서도 빠져요.",
+        becomesPublic:
+          "다음 요청부터 이 서버에 닿는 누구나 로그인이나 토큰 없이 읽고, 둘러보기와 검색에도 나와요.",
+        stays: (state: string) => `지금처럼 ${state}로 남아요. 읽는 사람은 바뀌지 않아요.`,
+        follows: (above: string) => `앞으로는 ${above}을 따라요.`,
+        action: { public: "공개로 바꾸기", private: "비공개로 바꾸기", follow: "따르게 하기" },
+      },
+      said: {
+        public: (name: string) => `${name} 팩을 공개로 바꿨어요.`,
+        private: (name: string) => `${name} 팩을 비공개로 바꿨어요.`,
+        follow: (name: string, above: string) => `${name} 팩이 이제 ${above}을 따라요.`,
+      },
+      owners: {
+        title: "소유자별 공개 범위",
+        lead: (state: string) =>
+          `한 소유자의 팩을 한꺼번에 공개하거나 비공개로 정해요. 따로 정한 팩은 그 설정을 지켜요. 정하지 않은 소유자의 팩은 서버 기본값(지금 ${state})을 따르고, 서버 기본값은 서버를 실행하는 곳에서 정해요.`,
+        list: "이 서버 팩의 소유자",
+        packs: (count: number) => `팩 ${count}개`,
+        apart: (count: number) => `따로 정한 팩 ${count}개`,
+        set: "이 소유자에게 정함",
+        fromDefault: "서버 기본값을 따름",
+        change: "바꾸기",
+        changeLabel: (owner: string) => `${owner}의 공개 범위 바꾸기`,
+        dialog: (owner: string) => `${owner}의 팩을 읽는 사람`,
+        dialogLead: "따로 정한 팩은 그 설정을 지켜요.",
+        choices: "이 소유자의 팩을 읽는 사람",
+        follow: (state: string) => `서버 기본값 따르기 (지금 ${state})`,
+        followHint: "서버 기본값이 바뀌면 함께 바뀌어요.",
+        publicHint: "이 서버에 닿는 누구나 로그인 없이 읽어요.",
+        privateHint: "관리자, 허용받은 구성원, 이 팩들에 닿는 토큰만 읽어요.",
+        confirmTitle: {
+          public: (owner: string) => `${owner}의 모든 팩을 공개로 바꿀까요?`,
+          private: (owner: string) => `${owner}의 모든 팩을 비공개로 바꿀까요?`,
+          follow: (owner: string) => `${owner}의 팩이 서버 기본값을 따르게 할까요?`,
+        },
+        becomesPrivate: (count: number) =>
+          `따로 정하지 않은 팩 ${count}개는 다음 요청부터 관리자, 허용받은 구성원, 닿는 토큰만 읽어요. 그 밖의 사람과 에이전트에게는 없는 팩처럼 보여요.`,
+        becomesPublic: (count: number) =>
+          `따로 정하지 않은 팩 ${count}개는 다음 요청부터 이 서버에 닿는 누구나 로그인이나 토큰 없이 읽어요.`,
+        unchanged:
+          "지금 읽는 사람이 바뀌는 팩은 없어요. 앞으로 이 소유자에게 생기는 팩은 이 설정을 따라요.",
+        kept: (count: number) => `따로 정한 팩 ${count}개는 그대로예요.`,
+        said: {
+          public: (owner: string) => `${owner}의 모든 팩을 공개로 바꿨어요.`,
+          private: (owner: string) => `${owner}의 모든 팩을 비공개로 바꿨어요.`,
+          follow: (owner: string) => `${owner}의 팩이 이제 서버 기본값을 따라요.`,
+        },
+      },
+    },
+
     pack: {
       back: "모든 팩",
       openPage: "팩 페이지 열기",
@@ -540,6 +638,7 @@ export const manageKo: ManageMessages = {
       "pack_token.ended": "토큰 연결 끊기",
       "pack.restored": "팩 되돌리기",
       "pack.withdrawn": "팩 내리기",
+      "pack.visibility_set": "공개 범위 설정",
       "account.signed_in": "로그인",
       "account.sign_in_refused": "로그인 거부",
       "account.password_changed": "비밀번호 설정",

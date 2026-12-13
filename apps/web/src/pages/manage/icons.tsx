@@ -141,6 +141,26 @@ export function CloseIcon() {
   );
 }
 
+/** A closed lock: who reads a pack, which may be only those given it. */
+export function LockIcon() {
+  return (
+    <Drawing>
+      <rect x="5" y="10.5" width="14" height="9.5" rx="2" />
+      <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" />
+    </Drawing>
+  );
+}
+
+/** An open lock: packs everyone reads. */
+export function OpenLockIcon() {
+  return (
+    <Drawing>
+      <rect x="5" y="10.5" width="14" height="9.5" rx="2" />
+      <path d="M8 10.5V8a4 4 0 0 1 7.7-1.5" />
+    </Drawing>
+  );
+}
+
 /** A chevron to the right: what leads on to a page of its own. */
 export function ChevronIcon() {
   return (

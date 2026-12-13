@@ -42,6 +42,14 @@ export interface RecordEvent {
   readonly reach: string | null;
   /** For a grant, what it allows. */
   readonly may: "read" | "publish" | null;
+  /**
+   * For who reads packs (ADR-0180): what it was set to, `unset` where the setting was taken
+   * away, and whether it was an owner's, whose name is then `on`, or one pack's.
+   */
+  readonly visibility?: {
+    readonly to: "public" | "private" | "unset";
+    readonly owner: boolean;
+  } | null;
   /** Whether it was done; else it was tried and refused, or failed. */
   readonly done: boolean;
   /** The action in a word or two, for one the sentences do not know. */
@@ -105,6 +113,18 @@ const sentence = (event: RecordEvent): string => {
       return either(`withdrew ${pack}`, `withdraw ${pack}`);
     case "index.requested":
       return either(`asked to index ${pack}`, `ask to index ${pack}`);
+    case "pack.visibility_set": {
+      const set = event.visibility ?? null;
+      const what = set?.owner === true ? `every pack of ${on ?? "an owner"}` : pack;
+      if (set === null) {
+        return either(`changed who reads ${what}`, `change who reads ${what}`);
+      }
+      if (set.to === "unset") {
+        const above = set.owner ? "the server's default" : "the setting above";
+        return either(`let ${what} follow ${above}`, `let ${what} follow ${above}`);
+      }
+      return either(`made ${what} ${set.to}`, `make ${what} ${set.to}`);
+    }
     case "operator.refused":
       return "A request to the admin API was refused";
     default:
@@ -462,6 +482,94 @@ export const manageEn = {
         body: "Each publish, put-back and withdrawal shows here.",
       },
     },
+    /** Who reads a pack (ADR-0180), on its row, its page and for each owner. */
+    visibility: {
+      title: "Who reads it",
+      public: "Public",
+      private: "Private",
+      /** The same within a sentence. */
+      state: { public: "public", private: "private" },
+      /** Where what a pack is comes from. */
+      from: {
+        pack: "Set for this pack",
+        owner: (owner: string) => `As set for every pack of ${owner}`,
+        installation: "As the server's default",
+      },
+      lead: "A public pack is read by everyone who reaches this server. A private one is read by administrators, the members a grant gives it to and the tokens that reach it; to anyone else it is not there.",
+      choices: "Who reads this pack",
+      follow: {
+        owner: (owner: string, state: string) => `Follow the setting of ${owner} (now ${state})`,
+        installation: (state: string) => `Follow the server's default (now ${state})`,
+      },
+      followHint: "It changes when the setting above does.",
+      publicHint: "Everyone who reaches this server reads it, without signing in.",
+      privateHint:
+        "Only administrators, the members a grant gives it to and the tokens that reach it.",
+      apply: "Apply",
+      applying: "Applying…",
+      confirm: {
+        title: {
+          public: (name: string) => `Make ${name} public?`,
+          private: (name: string) => `Make ${name} private?`,
+          follow: (name: string, above: string) => `Let ${name} follow ${above}?`,
+        },
+        above: {
+          owner: (owner: string) => `the setting of ${owner}`,
+          installation: "the server's default",
+        },
+        becomesPrivate:
+          "From the next request only administrators, the members a grant gives it to and the tokens that reach it read it. To everyone else, people and agents, it is not there, and it leaves the browse page and the search.",
+        becomesPublic:
+          "From the next request everyone who reaches this server reads it, without signing in or a token, and it shows on the browse page and in the search.",
+        stays: (state: string) => `It stays ${state}: who reads it does not change.`,
+        follows: (above: string) => `From now on it follows ${above}.`,
+        action: { public: "Make public", private: "Make private", follow: "Follow it" },
+      },
+      said: {
+        public: (name: string) => `${name} is public now.`,
+        private: (name: string) => `${name} is private now.`,
+        follow: (name: string, above: string) => `${name} follows ${above} now.`,
+      },
+      owners: {
+        title: "Who reads each owner's packs",
+        lead: (state: string) =>
+          `Make every pack of an owner public or private at once. A pack set apart keeps its own setting; an owner set to nothing follows the server's default, now ${state}, which is set where the server runs.`,
+        list: "Owners of this server's packs",
+        packs: (count: number) => many(count, "pack", "packs"),
+        apart: (count: number) => `${many(count, "pack", "packs")} set apart`,
+        set: "Set for this owner",
+        fromDefault: "As the server's default",
+        change: "Change",
+        changeLabel: (owner: string) => `Change who reads the packs of ${owner}`,
+        dialog: (owner: string) => `Who reads the packs of ${owner}`,
+        dialogLead: "Packs set apart keep their own setting.",
+        choices: "Who reads its packs",
+        follow: (state: string) => `Follow the server's default (now ${state})`,
+        followHint: "They change when the server's default does.",
+        publicHint: "Everyone who reaches this server reads its packs, without signing in.",
+        privateHint:
+          "Only administrators, the members a grant gives them to and the tokens that reach them.",
+        confirmTitle: {
+          public: (owner: string) => `Make every pack of ${owner} public?`,
+          private: (owner: string) => `Make every pack of ${owner} private?`,
+          follow: (owner: string) => `Let the packs of ${owner} follow the server's default?`,
+        },
+        becomesPrivate: (count: number) =>
+          `From the next request only administrators, the members a grant gives them to and the tokens that reach them read ${many(count, "pack", "packs")} of it not set apart. To everyone else, people and agents, ${count === 1 ? "it is" : "they are"} not there.`,
+        becomesPublic: (count: number) =>
+          `From the next request everyone who reaches this server reads ${many(count, "pack", "packs")} of it not set apart, with no sign-in or token.`,
+        unchanged:
+          "Who reads its packs does not change now; a pack it gets later follows this setting.",
+        kept: (count: number) =>
+          `${many(count, "pack", "packs")} set apart ${count === 1 ? "keeps its" : "keep their"} own setting.`,
+        said: {
+          public: (owner: string) => `The packs of ${owner} are public now.`,
+          private: (owner: string) => `The packs of ${owner} are private now.`,
+          follow: (owner: string) => `The packs of ${owner} follow the server's default now.`,
+        },
+      },
+    },
+
     pack: {
       back: "All packs",
       openPage: "Open the pack's page",
@@ -551,6 +659,7 @@ export const manageEn = {
       "pack_token.ended": "Disconnected a token",
       "pack.restored": "Put a version back",
       "pack.withdrawn": "Withdrew a pack",
+      "pack.visibility_set": "Set who reads packs",
       "account.signed_in": "Signed in",
       "account.sign_in_refused": "Sign-in refused",
       "account.password_changed": "Chose a password",
