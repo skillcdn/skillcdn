@@ -231,7 +231,7 @@ export interface OwnerPath {
  * Parses `/gh/<owner>`: the path of the page of an account. It is one segment short of an
  * address, serves people and never MCP. `undefined` for anything else; an owner is written with
  * unreserved characters only, so nothing is percent-decoded. Only a git host has accounts: a
- * `local` owner is a name the command was given, and has no page.
+ * `local` owner is a folder, whose page is the one `localOwnerOfPath` reads.
  */
 export function parseOwnerPath(input: string): OwnerPath | undefined {
   if (input.length > MAX_ADDRESS_LENGTH) {
@@ -252,6 +252,28 @@ export function parseOwnerPath(input: string): OwnerPath | undefined {
 
 export function formatOwnerPath(owner: OwnerPath): string {
   return `/${owner.host}/${owner.owner}`;
+}
+
+/**
+ * The owner `/local/<owner>` names: the path of the page that lists an owner's packs of the
+ * deployment's own directory (ADR-0168), one segment short of an address like the page of an
+ * account. Such an owner is a folder, not an account: the page holds its packs and nothing
+ * else. `undefined` for anything else; the case is kept, as the directory spells it.
+ */
+export function localOwnerOfPath(input: string): string | undefined {
+  if (input.length > MAX_ADDRESS_LENGTH) {
+    return undefined;
+  }
+  const [empty, host, owner, ...rest] = input.split("/");
+  if (empty !== "" || host !== LOCAL_HOST_KEY || owner === undefined || rest.length > 0) {
+    return undefined;
+  }
+  return HOST_NAMING_RULES[LOCAL_HOST_KEY].owner.test(owner) ? owner : undefined;
+}
+
+/** The path of the page of an owner of the deployment's own packs, `/local/<owner>`. */
+export function localOwnerPath(owner: string): string {
+  return `/${LOCAL_HOST_KEY}/${owner}`;
 }
 
 /** Pinned addresses name a full commit hash, whose content never changes; everything else moves. */

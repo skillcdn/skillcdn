@@ -5,6 +5,8 @@ import {
   formatOwnerPath,
   isGitHostAddress,
   isPinnedAddress,
+  localOwnerOfPath,
+  localOwnerPath,
   MAX_ADDRESS_LENGTH,
   parseAddress,
   parseOwnerPath,
@@ -298,5 +300,35 @@ describe("parseOwnerPath", () => {
   it("leaves every address to the address parser", () => {
     expect(parseOwnerPath("/gh/acme/skills@main")).toBeUndefined();
     expect(parseAddress("/gh/acme").ok).toBe(false);
+  });
+});
+
+describe("localOwnerOfPath", () => {
+  it.each([
+    ["/local/handbook", "handbook"],
+    ["/local/Hand.Book_2", "Hand.Book_2"],
+    ["/local/_drafts", "_drafts"],
+  ])("reads %s as the page of an owner of the deployment's own packs", (input, expected) => {
+    expect(localOwnerOfPath(input)).toBe(expected);
+    expect(localOwnerPath(expected)).toBe(input);
+  });
+
+  it.each([
+    "",
+    "/local",
+    "/local/",
+    "local/handbook",
+    "/gh/acme",
+    "/local/handbook/",
+    "/local/handbook/people",
+    "/local/.hidden",
+    "/local/..",
+    "/local/hand%62ook",
+    "/local/handbook?x",
+    `/local/${RLO}handbook`,
+    `/local/${"a".repeat(101)}`,
+    `/local/${"a".repeat(MAX_ADDRESS_LENGTH)}`,
+  ])("is not the page of such an owner: %j", (input) => {
+    expect(localOwnerOfPath(input)).toBeUndefined();
   });
 });

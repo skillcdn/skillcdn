@@ -24,6 +24,8 @@ export const REST_ROUTES = {
   /** The fenced code blocks of a document, or of every document under a folder, as data (ADR-0080). */
   code: "/api/v1/code",
   featured: "/api/v1/featured",
+  /** The packs of the deployment's own directory the caller may read (ADR-0168). */
+  packs: "/api/v1/packs",
   showcase: "/api/v1/showcase",
   legal: "/api/v1/legal",
   /** The page of an account: `/api/v1/owners/gh/<owner>` (account.ts). */
@@ -41,6 +43,9 @@ export const REST_ROUTES = {
 export const REST_MOUNT_LIST_LIMIT = 200;
 /** How many skill names a featured address shows. */
 export const REST_FEATURED_SKILL_NAMES = 5;
+/** How many packs a page of the listing of the deployment's own packs holds: by default, and at most. */
+export const REST_PACKS_DEFAULT_LIMIT = 24;
+export const REST_PACKS_MAX_LIMIT = 100;
 
 /** The REST path of an operation on an address, without a query string. */
 export function restPath(
@@ -712,11 +717,23 @@ export const restRepositoryCardSchema = z.object({
   image: z.nullable(z.string()),
   status: z.enum(["ready", "indexing", "failed"]),
   skillCount: z.nullable(count),
+  /** How many documents it holds, once indexed; absent from an answer of a deployment older than it. */
+  documentCount: z.optional(z.nullable(count)),
   skills: z.array(z.string()),
 });
 
 export const restFeaturedSchema = z.object({
   items: z.array(restRepositoryCardSchema),
+});
+
+/**
+ * A page of the packs of the deployment's own directory that the caller may read (ADR-0168), by
+ * owner and then by name, as the cards of the featured list; `nextCursor` asks for the page
+ * after it, and is `null` on the last.
+ */
+export const restPacksSchema = z.object({
+  items: z.array(restRepositoryCardSchema),
+  nextCursor: z.nullable(z.string()),
 });
 
 export const restErrorSchema = z.object({
@@ -753,4 +770,5 @@ export type RestListedItem = z.infer<typeof restListedItemSchema>;
 export type RestListed = z.infer<typeof restListedSchema>;
 export type RestRepositoryCard = z.infer<typeof restRepositoryCardSchema>;
 export type RestFeatured = z.infer<typeof restFeaturedSchema>;
+export type RestPacks = z.infer<typeof restPacksSchema>;
 export type RestError = z.infer<typeof restErrorSchema>;

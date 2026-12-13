@@ -20,6 +20,8 @@ export {
   isGitHostKey,
   isPinnedAddress,
   LOCAL_HOST_KEY,
+  localOwnerOfPath,
+  localOwnerPath,
   MAX_ADDRESS_LENGTH,
   type OwnerPath,
   parseAddress,

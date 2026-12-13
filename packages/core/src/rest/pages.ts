@@ -11,6 +11,14 @@ import { cutWhole } from "../text-safety.js";
  */
 export const SEARCH_PAGE_PATH = "/search";
 
+/**
+ * The pages a deployment has beside its landing: where a person starts, and where the packs are
+ * browsed. A deployment without a landing has neither: its front page is the browse page, and
+ * both lead there (ADR-0168).
+ */
+export const START_PAGE_PATH = "/start";
+export const EXPLORE_PAGE_PATH = "/explore";
+
 /** The query parameter a search box submits, which the server turns into the page of the term. */
 export const SEARCH_QUERY_PARAM = "q";
 
@@ -70,7 +78,8 @@ export function searchTermOfPath(pathname: string): string | undefined {
  * (ADR-0129): what the skills make and the board they are worked on, then the packs, where the
  * search box stands, then the ways to start. An operator lists the ones a deployment shows
  * (`LANDING_SECTIONS` in the environment); the first screen, with what the page promises and the
- * way to start, is always there.
+ * way to start, is there wherever one of them is, and a deployment that shows none has no
+ * landing (ADR-0168).
  */
 export const LANDING_SECTIONS = [
   "agents",
@@ -91,8 +100,8 @@ export function isLandingSection(value: string): value is LandingSection {
 
 /**
  * The sections a comma-separated list names, in the page's own order, each once; `undefined`
- * when the list names something that is no section. An empty list is a front page of its first
- * screen alone.
+ * when the list names something that is no section. An empty list is a deployment without a
+ * landing, whose front page is the browse page (ADR-0168).
  */
 export function parseLandingSections(text: string): readonly LandingSection[] | undefined {
   const named = text
@@ -108,11 +117,15 @@ export function parseLandingSections(text: string): readonly LandingSection[] | 
 /**
  * How the server tells the pages what this deployment has, in the head of every page: the
  * sections of the front page, as a comma-separated list, whether the search across packs is
- * there, and where the console its builders work on is, when there is one (ADR-0047). The pages
- * take the defaults where a tag is missing: every section, the search, and no console.
+ * there, where the console its builders work on is, when there is one (ADR-0047), that it has
+ * no git host (`none`), and who reads the packs of its own directory, when it has one
+ * (`public` or `token`, ADR-0168). The pages take the defaults where a tag is missing: every
+ * section, the search, no console, a git host, and no directory of packs.
  */
 export const FEATURE_META_NAMES = {
   landingSections: "skillcdn-landing",
   search: "skillcdn-search",
   console: "skillcdn-console",
+  gitHosts: "skillcdn-git-hosts",
+  packs: "skillcdn-packs",
 } as const;

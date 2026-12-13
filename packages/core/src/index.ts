@@ -18,6 +18,8 @@ export {
   isGitHostKey,
   isPinnedAddress,
   LOCAL_HOST_KEY,
+  localOwnerOfPath,
+  localOwnerPath,
   MAX_ADDRESS_LENGTH,
   type OwnerPath,
   parseAddress,
@@ -351,6 +353,8 @@ export {
 export {
   REST_FEATURED_SKILL_NAMES,
   REST_MOUNT_LIST_LIMIT,
+  REST_PACKS_DEFAULT_LIMIT,
+  REST_PACKS_MAX_LIMIT,
   REST_ROUTES,
   type RestBrowse,
   type RestBrowseEntry,
@@ -381,6 +385,7 @@ export {
   type RestManifest,
   type RestMount,
   type RestOutlineHeading,
+  type RestPacks,
   type RestReference,
   type RestRepository,
   type RestRepositoryCard,
@@ -419,6 +424,7 @@ export {
   restMountSchema,
   restOutlineHeadingSchema,
   restPackReferenceSchema,
+  restPacksSchema,
   restPath,
   restReferenceSchema,
   restRepositoryCardSchema,
@@ -447,6 +453,7 @@ export {
   restLegalDocumentSchema,
 } from "./rest/legal.js";
 export {
+  EXPLORE_PAGE_PATH,
   FEATURE_META_NAMES,
   isLandingSection,
   LANDING_SECTIONS,
@@ -456,6 +463,7 @@ export {
   parseLandingSections,
   SEARCH_PAGE_PATH,
   SEARCH_QUERY_PARAM,
+  START_PAGE_PATH,
   searchPagePath,
   searchTermOfPath,
 } from "./rest/pages.js";
