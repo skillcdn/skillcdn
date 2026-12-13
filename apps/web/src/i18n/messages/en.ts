@@ -89,6 +89,8 @@ export const en = {
     copied: "Copied",
     /** Where the browser lets nothing copy (a page over plain HTTP, say): the text is selected. */
     copyWithKeys: (keys: string) => `Press ${keys} to copy`,
+    /** Under a list shown a page at a time: shows the next page, and says how many are not shown. */
+    showMore: (left: number) => `Show more (${left.toLocaleString("en")} left)`,
     loading: "Loading…",
     retry: "Try again",
     reload: "Reload from the beginning",

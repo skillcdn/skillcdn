@@ -41,7 +41,7 @@ import {
 // own: the kind of action, who acted, and a range of days.
 
 /** How many events a page holds. */
-const EVENTS_PAGE = 50;
+const EVENTS_PAGE = 20;
 
 /** The kinds of action the filter offers, by the start of their names; the first is all of them. */
 export const RECORD_KINDS = [

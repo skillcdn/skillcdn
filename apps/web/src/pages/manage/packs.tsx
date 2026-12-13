@@ -13,6 +13,7 @@ import { type ApiError, manageApi } from "../../api/client.js";
 import { resourceKeys } from "../../api/keys.js";
 import { useMorePages } from "../../api/use-more-pages.js";
 import { useResource } from "../../api/use-resource.js";
+import { useFirstShown } from "../../components/first-shown.js";
 import { ArrowIcon, Badge, Button, EmptyState, Skeleton } from "../../components/ui.js";
 import { useNow, When, whenText } from "../../components/when.js";
 import { useI18n } from "../../i18n/index.js";
@@ -56,7 +57,10 @@ import {
 // the colour of danger, the way to withdraw it.
 
 /** How many rows of the record of publications a page holds. */
-const PUBLICATIONS_PAGE = 25;
+const PUBLICATIONS_PAGE = 20;
+
+/** How many packs the list shows at first, and how many more each time it is asked for more. */
+export const PACKS_PAGE = 20;
 
 /** Who published, as the phrase after the moment: "by the operator", "with the token …". */
 export function publisherText(w: ManageMessages, by: RestPublisher | null): string {
@@ -141,6 +145,7 @@ export function Packs() {
   const w = useManageWords();
   const k = w.packs;
   const packs = useDirectoryPacks();
+  const page = useFirstShown(packs.state === "ready" ? packs.value.items : [], PACKS_PAGE);
 
   if (packs.state === "error" && isAbsent(packs.error)) {
     return (
@@ -161,10 +166,11 @@ export function Packs() {
         ) : (
           <>
             <Rows label={k.list}>
-              {packs.value.items.map((pack) => (
+              {page.shown.map((pack) => (
                 <PackRow key={pack.address} pack={pack} />
               ))}
             </Rows>
+            {page.more}
             {packs.value.truncated && <p className={account.hint}>{k.truncated}</p>}
             <OwnerVisibility directory={packs.value} onChanged={packs.reload} />
           </>

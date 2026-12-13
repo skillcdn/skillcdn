@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { manageApi } from "../../api/client.js";
 import { resourceKeys } from "../../api/keys.js";
 import { useResource } from "../../api/use-resource.js";
+import { useFirstShown } from "../../components/first-shown.js";
 import { Skeleton } from "../../components/ui.js";
 import { useNow, When } from "../../components/when.js";
 import { useI18n } from "../../i18n/index.js";
@@ -35,6 +36,9 @@ import { endingOf } from "./tokens.js";
 
 /** How many events of the record the overview shows. */
 const LATEST = 5;
+
+/** How many things that need a look are shown at first, and how many more each time. */
+export const ATTENTION_PAGE = 10;
 
 /** Something that needs a look: a person without a password, a token near its end, a pack that failed. */
 export type Attention =
@@ -189,6 +193,7 @@ export function Overview() {
 function Attentions(props: { readonly items: readonly Attention[] }) {
   const w = useManageWords();
   const a = w.overview.attention;
+  const page = useFirstShown(props.items, ATTENTION_PAGE);
   return (
     <section className={styles.section} aria-labelledby="manage-attention">
       <h3 id="manage-attention" className={account.subheading}>
@@ -205,11 +210,14 @@ function Attentions(props: { readonly items: readonly Attention[] }) {
           </div>
         </div>
       ) : (
-        <Rows label={a.label}>
-          {props.items.map((item) => (
-            <AttentionRow key={keyOf(item)} item={item} />
-          ))}
-        </Rows>
+        <>
+          <Rows label={a.label}>
+            {page.shown.map((item) => (
+              <AttentionRow key={keyOf(item)} item={item} />
+            ))}
+          </Rows>
+          {page.more}
+        </>
       )}
     </section>
   );

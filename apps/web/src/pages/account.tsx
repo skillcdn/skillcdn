@@ -8,6 +8,7 @@ import {
   REPO_TOKEN_DEFAULT_DAYS,
   REPO_TOKEN_LIFETIMES_DAYS,
   REPO_TOKEN_MAX_LABEL_LENGTH,
+  type RestMyRepositories,
   type RestNewAccountToken,
   type RestNewRepoToken,
   type RestSessions,
@@ -35,6 +36,7 @@ import { CodeBlock, CopyButton } from "../components/code-block.js";
 import { tokenSetup } from "../components/connect-clients.js";
 import { serverNameOf } from "../components/connect-guide.js";
 import { ErrorCallout } from "../components/error-callout.js";
+import { useFirstShown } from "../components/first-shown.js";
 import {
   NewPasswordFields,
   PasswordField,
@@ -83,6 +85,12 @@ interface SectionProps {
   /** The origin of the deployment: what an address is a path of. */
   readonly origin: string;
 }
+
+/**
+ * How many rows a list of these pages shows at first, and how many more each time it is asked
+ * for more. The server bounds each list (sessions, apps, tokens, a host account's repositories).
+ */
+export const ROWS_PAGE = 10;
 
 /** The page of the person's account at the git host; an account of the installation has none. */
 const profileHref = (user: RestUser): string | undefined =>
@@ -416,27 +424,42 @@ function Repositories({ user }: SectionProps) {
                     </a>
                   )}
                 </div>
-                <ul className={styles.rows}>
-                  {installation.repositories.map((repository) => (
-                    <li key={repository.address} className={styles.row}>
-                      <div className={styles.rowHead}>
-                        <Link className={styles.rowLink} href={repository.address}>
-                          {`${repository.owner}/${repository.name}`}
-                        </Link>
-                        <Badge>{r[repository.visibility]}</Badge>
-                      </div>
-                      {repository.description !== null && (
-                        <p className={styles.rowText}>{repository.description}</p>
-                      )}
-                    </li>
-                  ))}
-                </ul>
+                <InstalledRepositories repositories={installation.repositories} />
                 {installation.truncated && <p className={styles.hint}>{r.truncated}</p>}
               </li>
             ))}
             {listed.value.truncated && <li className={styles.hint}>{r.moreInstallations}</li>}
           </ul>
         ))}
+    </>
+  );
+}
+
+/** The repositories an installation of the app reaches, a page at a time. */
+function InstalledRepositories(props: {
+  readonly repositories: RestMyRepositories["installations"][number]["repositories"];
+}) {
+  const { t } = useI18n();
+  const r = t.account.repositories;
+  const page = useFirstShown(props.repositories, ROWS_PAGE);
+  return (
+    <>
+      <ul className={styles.rows}>
+        {page.shown.map((repository) => (
+          <li key={repository.address} className={styles.row}>
+            <div className={styles.rowHead}>
+              <Link className={styles.rowLink} href={repository.address}>
+                {`${repository.owner}/${repository.name}`}
+              </Link>
+              <Badge>{r[repository.visibility]}</Badge>
+            </div>
+            {repository.description !== null && (
+              <p className={styles.rowText}>{repository.description}</p>
+            )}
+          </li>
+        ))}
+      </ul>
+      {page.more}
     </>
   );
 }
@@ -450,6 +473,7 @@ function Apps({ user }: SectionProps) {
   const [removed, setRemoved] = useState(false);
   const [failure, setFailure] = useState<ApiError>();
   useEndedSession((grants.state === "error" && isRefusal(grants.error)) || isRefusal(failure));
+  const page = useFirstShown(grants.state === "ready" ? grants.value.items : [], ROWS_PAGE);
 
   const remove = (id: string) => {
     setRemoving(id);
@@ -483,40 +507,43 @@ function Apps({ user }: SectionProps) {
         (grants.value.items.length === 0 ? (
           <EmptyState title={a.none.title}>{a.none.body}</EmptyState>
         ) : (
-          <ul className={styles.rows}>
-            {grants.value.items.map((grant) => (
-              <li key={grant.id} className={cx(styles.row, styles.grant)}>
-                <div>
-                  <div className={styles.rowHead}>
-                    <strong>{grant.client.name}</strong>
-                    {/* The app's own word for where it lives: shown, never followed for it. */}
-                    {grant.client.uri !== null && (
-                      <span className={styles.selection}>{grant.client.uri}</span>
-                    )}
+          <>
+            <ul className={styles.rows}>
+              {page.shown.map((grant) => (
+                <li key={grant.id} className={cx(styles.row, styles.grant)}>
+                  <div>
+                    <div className={styles.rowHead}>
+                      <strong>{grant.client.name}</strong>
+                      {/* The app's own word for where it lives: shown, never followed for it. */}
+                      {grant.client.uri !== null && (
+                        <span className={styles.selection}>{grant.client.uri}</span>
+                      )}
+                    </div>
+                    <p className={styles.rowText}>
+                      <Link href={grant.address}>{grant.address.replace(/^\/gh\//, "")}</Link>
+                    </p>
+                    <p className={styles.rowMeta}>
+                      <When iso={grant.createdAt} show="day" say={a.connected} />
+                      {grant.lastUsedAt === null ? (
+                        <span>{a.neverUsed}</span>
+                      ) : (
+                        <When iso={grant.lastUsedAt} say={a.lastUsed} />
+                      )}
+                    </p>
                   </div>
-                  <p className={styles.rowText}>
-                    <Link href={grant.address}>{grant.address.replace(/^\/gh\//, "")}</Link>
-                  </p>
-                  <p className={styles.rowMeta}>
-                    <When iso={grant.createdAt} show="day" say={a.connected} />
-                    {grant.lastUsedAt === null ? (
-                      <span>{a.neverUsed}</span>
-                    ) : (
-                      <When iso={grant.lastUsedAt} say={a.lastUsed} />
-                    )}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  disabled={removing !== undefined}
-                  aria-label={a.removeLabel(grant.client.name, grant.address)}
-                  onClick={() => remove(grant.id)}
-                >
-                  {a.remove}
-                </Button>
-              </li>
-            ))}
-          </ul>
+                  <Button
+                    size="sm"
+                    disabled={removing !== undefined}
+                    aria-label={a.removeLabel(grant.client.name, grant.address)}
+                    onClick={() => remove(grant.id)}
+                  >
+                    {a.remove}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            {page.more}
+          </>
         ))}
     </>
   );
@@ -673,6 +700,8 @@ function Sessions({ user }: SectionProps) {
 
   const listed = sessions.state === "ready" ? sessions.value : undefined;
   const others = listed?.items.some((item) => !item.current) === true;
+  const livePage = useFirstShown(listed?.items ?? [], ROWS_PAGE);
+  const pastPage = useFirstShown(listed?.past ?? [], ROWS_PAGE);
 
   return (
     <>
@@ -700,7 +729,7 @@ function Sessions({ user }: SectionProps) {
       {listed !== undefined && (
         <>
           <ul className={styles.sessions}>
-            {listed.items.map((item) => {
+            {livePage.shown.map((item) => {
               const name = nameOf(item);
               const kind = s.devices[item.device ?? "unknown"];
               return (
@@ -736,6 +765,7 @@ function Sessions({ user }: SectionProps) {
               );
             })}
           </ul>
+          {livePage.more}
           {/* Where no past sign-in is kept, there is nothing to say of them. */}
           {(listed.past.length > 0 || listed.historyDays > 0) && (
             <>
@@ -743,29 +773,32 @@ function Sessions({ user }: SectionProps) {
               {listed.past.length === 0 ? (
                 <p className={styles.hint}>{s.past.none}</p>
               ) : (
-                <ul className={cx(styles.sessions, styles.pastSessions)}>
-                  {listed.past.map((past) => {
-                    const kind = s.devices[past.device ?? "unknown"];
-                    return (
-                      <li key={past.id} className={styles.session}>
-                        <span className={styles.sessionIcon} title={kind}>
-                          <DeviceIcon device={past.device} />
-                          <span className="visually-hidden">{kind}</span>
-                        </span>
-                        <SessionFacts
-                          session={past}
-                          name={nameOf(past)}
-                          latest={
-                            <When
-                              iso={past.endedAt}
-                              say={(when) => s.past.endedBy[past.endedBy](when, listed.idleDays)}
-                            />
-                          }
-                        />
-                      </li>
-                    );
-                  })}
-                </ul>
+                <>
+                  <ul className={cx(styles.sessions, styles.pastSessions)}>
+                    {pastPage.shown.map((past) => {
+                      const kind = s.devices[past.device ?? "unknown"];
+                      return (
+                        <li key={past.id} className={styles.session}>
+                          <span className={styles.sessionIcon} title={kind}>
+                            <DeviceIcon device={past.device} />
+                            <span className="visually-hidden">{kind}</span>
+                          </span>
+                          <SessionFacts
+                            session={past}
+                            name={nameOf(past)}
+                            latest={
+                              <When
+                                iso={past.endedAt}
+                                say={(when) => s.past.endedBy[past.endedBy](when, listed.idleDays)}
+                              />
+                            }
+                          />
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {pastPage.more}
+                </>
               )}
               {listed.historyDays > 0 && (
                 <p className={styles.hint}>{s.past.kept(listed.historyDays)}</p>
@@ -867,6 +900,7 @@ function LocalTokens({ user, origin }: SectionProps) {
   // decides whether this one does.
   const publishable =
     listed?.publishing === true && grants.some((grant) => grant.may === "publish");
+  const page = useFirstShown(listed?.items ?? [], ROWS_PAGE);
 
   const make = (event: FormEvent) => {
     event.preventDefault();
@@ -1100,47 +1134,50 @@ function LocalTokens({ user, origin }: SectionProps) {
           {listed.items.length === 0 ? (
             <EmptyState title={k.none.title}>{k.none.body}</EmptyState>
           ) : (
-            <ul className={styles.rows}>
-              {listed.items.map((token) => {
-                const reach = reachText(token.address, k.every);
-                return (
-                  <li key={token.id} className={cx(styles.row, styles.grant)}>
-                    <div>
-                      <div className={styles.rowHead}>
-                        <strong>{token.label}</strong>
-                        <Badge tone={token.may === "publish" ? "warning" : "neutral"}>
-                          {token.may === "publish" ? k.publishes : k.reads}
-                        </Badge>
+            <>
+              <ul className={styles.rows}>
+                {page.shown.map((token) => {
+                  const reach = reachText(token.address, k.every);
+                  return (
+                    <li key={token.id} className={cx(styles.row, styles.grant)}>
+                      <div>
+                        <div className={styles.rowHead}>
+                          <strong>{token.label}</strong>
+                          <Badge tone={token.may === "publish" ? "warning" : "neutral"}>
+                            {token.may === "publish" ? k.publishes : k.reads}
+                          </Badge>
+                        </div>
+                        <p className={styles.rowText}>
+                          <code>{reach}</code>
+                        </p>
+                        <p className={styles.rowMeta}>
+                          <When iso={token.createdAt} show="day" say={dates.madeAt} />
+                          {token.expiresAt === null ? (
+                            <span>{dates.noEnd}</span>
+                          ) : (
+                            <When iso={token.expiresAt} show="day" say={dates.expiresAt} />
+                          )}
+                          {token.lastUsedAt === null ? (
+                            <span>{dates.neverUsed}</span>
+                          ) : (
+                            <When iso={token.lastUsedAt} say={dates.lastUsed} />
+                          )}
+                        </p>
                       </div>
-                      <p className={styles.rowText}>
-                        <code>{reach}</code>
-                      </p>
-                      <p className={styles.rowMeta}>
-                        <When iso={token.createdAt} show="day" say={dates.madeAt} />
-                        {token.expiresAt === null ? (
-                          <span>{dates.noEnd}</span>
-                        ) : (
-                          <When iso={token.expiresAt} show="day" say={dates.expiresAt} />
-                        )}
-                        {token.lastUsedAt === null ? (
-                          <span>{dates.neverUsed}</span>
-                        ) : (
-                          <When iso={token.lastUsedAt} say={dates.lastUsed} />
-                        )}
-                      </p>
-                    </div>
-                    <Button
-                      size="sm"
-                      disabled={ending !== undefined}
-                      aria-label={k.endLabel(token.label, reach)}
-                      onClick={() => end(token.id)}
-                    >
-                      {k.end}
-                    </Button>
-                  </li>
-                );
-              })}
-            </ul>
+                      <Button
+                        size="sm"
+                        disabled={ending !== undefined}
+                        aria-label={k.endLabel(token.label, reach)}
+                        onClick={() => end(token.id)}
+                      >
+                        {k.end}
+                      </Button>
+                    </li>
+                  );
+                })}
+              </ul>
+              {page.more}
+            </>
           )}
         </>
       )}
@@ -1174,6 +1211,7 @@ function RepositoryTokens({ user, origin }: SectionProps) {
       (mine.state === "error" && isRefusal(mine.error)) ||
       isRefusal(failure),
   );
+  const page = useFirstShown(tokens.state === "ready" ? tokens.value.items : [], ROWS_PAGE);
 
   // The page of a private repository sends people here with its address, which is then the
   // first choice; the rest are the private repositories the app is installed on for them.
@@ -1390,41 +1428,44 @@ function RepositoryTokens({ user, origin }: SectionProps) {
         (tokens.value.items.length === 0 ? (
           <EmptyState title={k.none.title}>{k.none.body}</EmptyState>
         ) : (
-          <ul className={styles.rows}>
-            {tokens.value.items.map((token) => (
-              <li key={token.id} className={cx(styles.row, styles.grant)}>
-                <div>
-                  <div className={styles.rowHead}>
-                    <strong>{token.label}</strong>
+          <>
+            <ul className={styles.rows}>
+              {page.shown.map((token) => (
+                <li key={token.id} className={cx(styles.row, styles.grant)}>
+                  <div>
+                    <div className={styles.rowHead}>
+                      <strong>{token.label}</strong>
+                    </div>
+                    <p className={styles.rowText}>
+                      <Link href={token.address}>{shortName(token.address)}</Link>
+                    </p>
+                    <p className={styles.rowMeta}>
+                      <When iso={token.createdAt} show="day" say={k.madeAt} />
+                      {token.expiresAt === null ? (
+                        <span>{k.noEnd}</span>
+                      ) : (
+                        <When iso={token.expiresAt} show="day" say={k.expiresAt} />
+                      )}
+                      {token.lastUsedAt === null ? (
+                        <span>{k.neverUsed}</span>
+                      ) : (
+                        <When iso={token.lastUsedAt} say={k.lastUsed} />
+                      )}
+                    </p>
                   </div>
-                  <p className={styles.rowText}>
-                    <Link href={token.address}>{shortName(token.address)}</Link>
-                  </p>
-                  <p className={styles.rowMeta}>
-                    <When iso={token.createdAt} show="day" say={k.madeAt} />
-                    {token.expiresAt === null ? (
-                      <span>{k.noEnd}</span>
-                    ) : (
-                      <When iso={token.expiresAt} show="day" say={k.expiresAt} />
-                    )}
-                    {token.lastUsedAt === null ? (
-                      <span>{k.neverUsed}</span>
-                    ) : (
-                      <When iso={token.lastUsedAt} say={k.lastUsed} />
-                    )}
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  disabled={removing !== undefined}
-                  aria-label={k.removeLabel(token.label, shortName(token.address))}
-                  onClick={() => remove(token.id)}
-                >
-                  {k.remove}
-                </Button>
-              </li>
-            ))}
-          </ul>
+                  <Button
+                    size="sm"
+                    disabled={removing !== undefined}
+                    aria-label={k.removeLabel(token.label, shortName(token.address))}
+                    onClick={() => remove(token.id)}
+                  >
+                    {k.remove}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            {page.more}
+          </>
         ))}
     </>
   );

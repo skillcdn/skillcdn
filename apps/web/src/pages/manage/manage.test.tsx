@@ -32,6 +32,7 @@ import {
   lastAdministratorOf,
   matchesPerson,
   PEOPLE_FILTERED_FROM,
+  PEOPLE_PAGE,
   PersonPanel,
   readsOf,
 } from "./people.js";
@@ -535,6 +536,24 @@ describe("People", () => {
     expect(matchesPerson(CORA, "", "member")).toBe(false);
     expect(matchesPerson(CORA, "cora", "disabled")).toBe(true);
     expect(matchesPerson(ADA_ACCOUNT, "nobody", "all")).toBe(false);
+  });
+
+  it("shows a long list of people a page at a time, with how many are left", () => {
+    const many = Array.from({ length: PEOPLE_PAGE + 4 }, (_, index) => ({
+      ...BEN,
+      id: `b0000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+      email: `person${index}@example.test`,
+      name: `Person ${index}`,
+    }));
+    const html = page(
+      { section: "people" },
+      { data: answers({ [keyOf("accounts")]: { ready: { items: [ADA_ACCOUNT, ...many] } } }) },
+    );
+    const text = textOf(html);
+    expect(text).toContain(`person${PEOPLE_PAGE - 2}@example.test`);
+    expect(text).not.toContain(`person${PEOPLE_PAGE - 1}@example.test`);
+    expect(text).toContain(manageEn.people.shown(PEOPLE_PAGE + 5));
+    expect(text).toContain(messagesFor("en").common.showMore(5));
   });
 
   it("disables in a person's panel what would leave no enabled administrator, and says why beside it", () => {

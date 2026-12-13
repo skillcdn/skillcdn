@@ -7,6 +7,7 @@ import {
 } from "@skillcdn/core";
 import { type FormEvent, type ReactNode, useId, useReducer, useState } from "react";
 import { type ApiError, manageApi } from "../../api/client.js";
+import { useFirstShown } from "../../components/first-shown.js";
 import { Badge, Button, cx, EmptyState, SearchIcon, Skeleton } from "../../components/ui.js";
 import { When } from "../../components/when.js";
 import { useI18n } from "../../i18n/index.js";
@@ -48,6 +49,9 @@ const whoOf = (person: RestLocalAccount): string => person.name ?? person.email;
 
 /** From how many people on the list can be searched and narrowed. */
 export const PEOPLE_FILTERED_FROM = 6;
+
+/** How many people the list shows at first, and how many more each time it is asked for more. */
+export const PEOPLE_PAGE = 20;
 
 /** How many grants a row names before it says how many more there are. */
 const CHIPS_SHOWN = 3;
@@ -177,9 +181,11 @@ export function People() {
   const last = listed === undefined ? undefined : lastAdministratorOf(listed);
   const managed = listed?.items.find((person) => person.id === managing);
   const searchable = (listed?.items.length ?? 0) >= PEOPLE_FILTERED_FROM;
-  const shown =
+  const matching =
     listed?.items.filter((person) => (searchable ? matchesPerson(person, search, filter) : true)) ??
     [];
+  // Another search or filter is another list, shown again from its first page.
+  const page = useFirstShown(matching, PEOPLE_PAGE, searchable ? `${filter} ${search}` : "");
 
   const changed = (sentence: string) => {
     setSaid(sentence);
@@ -233,7 +239,7 @@ export function People() {
             ))}
           </fieldset>
           <p className="visually-hidden" role="status">
-            {p.shown(shown.length)}
+            {p.shown(matching.length)}
           </p>
         </div>
       )}
@@ -252,7 +258,7 @@ export function People() {
           >
             {p.none.body}
           </EmptyState>
-        ) : shown.length === 0 ? (
+        ) : matching.length === 0 ? (
           <EmptyState
             title={p.noMatch.title}
             action={
@@ -269,29 +275,32 @@ export function People() {
             {p.noMatch.body}
           </EmptyState>
         ) : (
-          <Rows label={p.list}>
-            {shown.map((person) => {
-              const who = whoOf(person);
-              const yours = person.email === user.login;
-              return (
-                <PersonRow
-                  key={person.id}
-                  person={person}
-                  yours={yours}
-                  action={
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={p.manageLabel(who)}
-                      onClick={() => setManaging(person.id)}
-                    >
-                      {p.manage}
-                    </Button>
-                  }
-                />
-              );
-            })}
-          </Rows>
+          <>
+            <Rows label={p.list}>
+              {page.shown.map((person) => {
+                const who = whoOf(person);
+                const yours = person.email === user.login;
+                return (
+                  <PersonRow
+                    key={person.id}
+                    person={person}
+                    yours={yours}
+                    action={
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={p.manageLabel(who)}
+                        onClick={() => setManaging(person.id)}
+                      >
+                        {p.manage}
+                      </Button>
+                    }
+                  />
+                );
+              })}
+            </Rows>
+            {page.more}
+          </>
         ))}
 
       {adding && <AddPerson reaches={reaches} onAdded={changed} onClose={() => setAdding(false)} />}

@@ -1,0 +1,5 @@
+/* The button under a list shown a page at a time. */
+.more {
+  display: flex;
+  justify-content: center;
+}

@@ -8,6 +8,7 @@ import { type ApiError, manageApi } from "../../api/client.js";
 import { AddServerMessage } from "../../components/add-server-message.js";
 import { CodeBlock } from "../../components/code-block.js";
 import { tokenSetup } from "../../components/connect-clients.js";
+import { useFirstShown } from "../../components/first-shown.js";
 import { Badge, Button, EmptyState, Skeleton } from "../../components/ui.js";
 import { useNow, When } from "../../components/when.js";
 import { useI18n } from "../../i18n/index.js";
@@ -44,6 +45,9 @@ import {
 
 /** The value of the reach list that asks for an address typed by hand. */
 const TYPED = "typed";
+
+/** How many tokens the list shows at first, and how many more each time it is asked for more. */
+export const TOKENS_PAGE = 20;
 
 /** How near an end is soon: a week. */
 const SOON_MS = 7 * 24 * 60 * 60 * 1000;
@@ -122,6 +126,7 @@ export function Tokens() {
     w,
     packs.state === "ready" ? packs.value.items.map((pack) => pack.address) : [],
   );
+  const page = useFirstShown(tokens.state === "ready" ? tokens.value.items : [], TOKENS_PAGE);
 
   if (tokens.state === "error" && isAbsent(tokens.error)) {
     return (
@@ -153,74 +158,77 @@ export function Tokens() {
             {k.none.body}
           </EmptyState>
         ) : (
-          <Rows label={k.list}>
-            {tokens.value.items.map((token) => {
-              const end = endingOf(token, now);
-              return (
-                <Row
-                  key={token.id}
-                  icon={<KeyIcon />}
-                  tone={end === "ended" ? "danger" : end === "soon" ? "warning" : undefined}
-                  title={
-                    <>
-                      <strong className={styles.clip}>{token.label}</strong>
-                      <Badge tone={token.may === "publish" ? "warning" : "neutral"}>
-                        {k.mays[token.may]}
-                      </Badge>
-                    </>
-                  }
-                  text={
-                    <span className={token.address.split("/").length === 4 ? styles.mono : ""}>
-                      {reachText(w, token.address)}
-                    </span>
-                  }
-                  lines={[
-                    <>
-                      <span className={styles.clip}>{k.madeBy(makerOf(w, token))}</span>
-                      <When iso={token.createdAt} show="day" say={k.madeAt} />
-                    </>,
-                    <>
-                      {token.lastUsedAt === null ? (
-                        <span>{k.neverUsed}</span>
-                      ) : (
-                        <When iso={token.lastUsedAt} say={k.lastUsed} />
-                      )}
-                      {token.expiresAt === null ? (
-                        <span>{k.noEnd}</span>
-                      ) : (
-                        <When
-                          iso={token.expiresAt}
-                          show="day"
-                          say={end === "ended" ? k.endedAt : k.ends}
-                          className={
-                            end === "ended"
-                              ? styles.textDanger
-                              : end === "soon"
-                                ? styles.textWarning
-                                : undefined
-                          }
-                        />
-                      )}
-                    </>,
-                  ]}
-                  action={
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={k.end.label(token.label)}
-                      disabled={working}
-                      onClick={() => {
-                        setFailure(undefined);
-                        setEnding(token);
-                      }}
-                    >
-                      {k.end.action}
-                    </Button>
-                  }
-                />
-              );
-            })}
-          </Rows>
+          <>
+            <Rows label={k.list}>
+              {page.shown.map((token) => {
+                const end = endingOf(token, now);
+                return (
+                  <Row
+                    key={token.id}
+                    icon={<KeyIcon />}
+                    tone={end === "ended" ? "danger" : end === "soon" ? "warning" : undefined}
+                    title={
+                      <>
+                        <strong className={styles.clip}>{token.label}</strong>
+                        <Badge tone={token.may === "publish" ? "warning" : "neutral"}>
+                          {k.mays[token.may]}
+                        </Badge>
+                      </>
+                    }
+                    text={
+                      <span className={token.address.split("/").length === 4 ? styles.mono : ""}>
+                        {reachText(w, token.address)}
+                      </span>
+                    }
+                    lines={[
+                      <>
+                        <span className={styles.clip}>{k.madeBy(makerOf(w, token))}</span>
+                        <When iso={token.createdAt} show="day" say={k.madeAt} />
+                      </>,
+                      <>
+                        {token.lastUsedAt === null ? (
+                          <span>{k.neverUsed}</span>
+                        ) : (
+                          <When iso={token.lastUsedAt} say={k.lastUsed} />
+                        )}
+                        {token.expiresAt === null ? (
+                          <span>{k.noEnd}</span>
+                        ) : (
+                          <When
+                            iso={token.expiresAt}
+                            show="day"
+                            say={end === "ended" ? k.endedAt : k.ends}
+                            className={
+                              end === "ended"
+                                ? styles.textDanger
+                                : end === "soon"
+                                  ? styles.textWarning
+                                  : undefined
+                            }
+                          />
+                        )}
+                      </>,
+                    ]}
+                    action={
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={k.end.label(token.label)}
+                        disabled={working}
+                        onClick={() => {
+                          setFailure(undefined);
+                          setEnding(token);
+                        }}
+                      >
+                        {k.end.action}
+                      </Button>
+                    }
+                  />
+                );
+              })}
+            </Rows>
+            {page.more}
+          </>
         ))}
 
       {making && (

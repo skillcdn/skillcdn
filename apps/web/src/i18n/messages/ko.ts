@@ -76,6 +76,7 @@ export const ko: Messages = {
     copy: "복사",
     copied: "복사됨",
     copyWithKeys: (keys: string) => `${keys}로 복사하세요`,
+    showMore: (left: number) => `더 보기 (${left.toLocaleString("ko")}개 남음)`,
     loading: "불러오는 중…",
     retry: "다시 시도",
     reload: "처음부터 다시 불러오기",
