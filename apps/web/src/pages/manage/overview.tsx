@@ -1,5 +1,5 @@
-import type { RestDirectoryPack, RestLocalAccount, RestPackToken } from "@skillcdn/core";
-import { parseAddress } from "@skillcdn/core";
+import type { RestLocalAccount, RestManageSummary, RestPackToken } from "@skillcdn/core";
+import { MANAGE_ATTENTION_MAX, parseAddress } from "@skillcdn/core";
 import type { ReactNode } from "react";
 import { manageApi } from "../../api/client.js";
 import { resourceKeys } from "../../api/keys.js";
@@ -13,7 +13,7 @@ import { manageHref } from "../../router.js";
 import account from "../account.module.css";
 import { CheckIcon, ChevronIcon, KeyIcon, PackIcon, PeopleIcon } from "./icons.js";
 import styles from "./manage.module.css";
-import { EventRow, useTokenLabels } from "./record.js";
+import { EventRow } from "./record.js";
 import {
   Failure,
   isAbsent,
@@ -21,18 +21,15 @@ import {
   packName,
   Row,
   Rows,
-  useAccounts,
-  useDirectoryPacks,
   useManage,
   useManageWords,
-  usePackTokens,
 } from "./shared.js";
 import { endingOf } from "./tokens.js";
 
 // Overview (ADR-0175): where the area opens. The server at a glance in three tiles, people,
-// tokens and packs, each a way to its section; what needs a look, from what the sections list
-// already; and the last few events of the record as sentences. Nothing here is asked of the
-// server that the sections do not ask too.
+// tokens and packs, each a way to its section; what needs a look; and the last few events of the
+// record as sentences. The tiles and what needs a look are the server's summary (ADR-0183):
+// nothing here reads a list.
 
 /** How many events of the record the overview shows. */
 const LATEST = 5;
@@ -40,37 +37,39 @@ const LATEST = 5;
 /** How many things that need a look are shown at first, and how many more each time. */
 export const ATTENTION_PAGE = 10;
 
+/** A pack whose index failed, as the summary names it. */
+type FailedPack = RestManageSummary["attention"]["failed"][number];
+
 /** Something that needs a look: a person without a password, a token near its end, a pack that failed. */
 export type Attention =
   | { readonly kind: "waiting"; readonly person: RestLocalAccount }
   | { readonly kind: "ending" | "ended"; readonly token: RestPackToken }
-  | { readonly kind: "failed"; readonly pack: RestDirectoryPack };
+  | { readonly kind: "failed"; readonly pack: FailedPack };
 
 /**
- * What needs a look, at a moment: the enabled people who have not chosen a password, the tokens
- * that ended or end within a week, soonest first, and the packs whose index failed.
+ * What needs a look, at a moment, from the server's summary: the enabled people who have not
+ * chosen a password, the tokens that end within a week or ended since, soonest first, and the
+ * packs whose index failed.
  */
-export function attentionOf(
-  people: readonly RestLocalAccount[],
-  tokens: readonly RestPackToken[],
-  packs: readonly RestDirectoryPack[],
-  now: Date,
-): readonly Attention[] {
-  const waiting = people
-    .filter((person) => person.disabledAt === null && person.passwordMustChange)
-    .map((person) => ({ kind: "waiting", person }) as const);
-  const ending = tokens
-    .flatMap((token) => {
-      const end = endingOf(token, now);
-      return end === undefined
-        ? []
-        : [{ kind: end === "soon" ? "ending" : "ended", token } as const];
-    })
-    .sort((a, b) => (a.token.expiresAt ?? "").localeCompare(b.token.expiresAt ?? ""));
-  const failed = packs
-    .filter((pack) => pack.index?.status === "failed")
-    .map((pack) => ({ kind: "failed", pack }) as const);
+export function attentionOf(summary: RestManageSummary, now: Date): readonly Attention[] {
+  const { attention } = summary;
+  const waiting = attention.waiting.map((person) => ({ kind: "waiting", person }) as const);
+  const ending = attention.ending.flatMap((token) => {
+    const end = endingOf(token, now);
+    return end === undefined ? [] : [{ kind: end === "soon" ? "ending" : "ended", token } as const];
+  });
+  const failed = attention.failed.map((pack) => ({ kind: "failed", pack }) as const);
   return [...waiting, ...ending, ...failed];
+}
+
+/** Whether the summary names fewer of a kind than there are, which the sections list whole. */
+export function attentionCut(summary: RestManageSummary): boolean {
+  const { attention } = summary;
+  return (
+    (summary.people?.waiting ?? 0) > attention.waiting.length ||
+    (summary.tokens?.ending ?? 0) > attention.ending.length ||
+    (summary.packs?.failed ?? 0) > attention.failed.length
+  );
 }
 
 /** A tile of the server at a glance: what it counts, how many, a line under it, and the way in. */
@@ -102,86 +101,68 @@ export function Overview() {
   const { t } = useI18n();
   const w = useManageWords();
   const o = w.overview;
-  const accounts = useAccounts();
-  const tokens = usePackTokens();
-  const packs = useDirectoryPacks();
+  const { user } = useManage();
+  const summary = useResource(resourceKeys.manage(user.login, "summary"), (signal) =>
+    manageApi.summary(signal),
+  );
   const now = useNow();
-
-  const people = accounts.state === "ready" ? accounts.value.items : undefined;
-  const agents = tokens.state === "ready" ? tokens.value.items : undefined;
-  const served = packs.state === "ready" ? packs.value.items : undefined;
-  // A part the server does not have, no tokens or no packs of its own, is left out.
-  const noTokens = tokens.state === "error" && isAbsent(tokens.error);
-  const noPacks = packs.state === "error" && isAbsent(packs.error);
-  const loading =
-    accounts.state === "loading" || tokens.state === "loading" || packs.state === "loading";
-
-  const ends = (agents ?? []).map((token) => endingOf(token, now));
-  const index = (served ?? []).map((pack) => pack.index?.status);
-  const count = (values: readonly unknown[], value: unknown) =>
-    values.filter((candidate) => candidate === value).length;
+  const summed = summary.state === "ready" ? summary.value : undefined;
+  const { people, tokens, packs } = summed ?? {};
+  // A token that ended since the summary was read is no longer one that ends soon.
+  const ended =
+    summed?.attention.ending.filter((token) => endingOf(token, now) === "ended").length ?? 0;
+  const soon = Math.max(0, (tokens?.ending ?? 0) - ended);
 
   return (
     <>
       <Lead>{o.lead}</Lead>
-      {accounts.state === "error" && <Failure error={accounts.error} onRetry={accounts.reload} />}
-      {loading ? (
-        <Skeleton lines={3} label={t.common.loading} />
-      ) : (
+      {summary.state === "error" && <Failure error={summary.error} onRetry={summary.reload} />}
+      {summary.state === "loading" && <Skeleton lines={3} label={t.common.loading} />}
+      {summed !== undefined && (
         <>
+          {/* A part the server does not have, no accounts, tokens or packs of its own, is left out. */}
           <nav className={styles.tiles} aria-label={o.tiles}>
-            {people !== undefined && (
+            {people != null && (
               <Tile
                 href={manageHref("people")}
                 icon={<PeopleIcon />}
                 title={w.sections.people}
-                count={o.people.count(people.length)}
+                count={o.people.count(people.total)}
                 facts={[
-                  o.people.admins(people.filter((person) => person.role === "admin").length),
-                  ...[people.filter((person) => person.disabledAt !== null).length]
-                    .filter((disabled) => disabled > 0)
-                    .map(o.people.disabled),
+                  o.people.admins(people.admins),
+                  ...(people.disabled > 0 ? [o.people.disabled(people.disabled)] : []),
                 ]}
               />
             )}
-            {agents !== undefined && (
+            {tokens != null && (
               <Tile
                 href={manageHref("tokens")}
                 icon={<KeyIcon />}
                 title={w.sections.tokens}
-                count={o.tokens.count(agents.length)}
+                count={o.tokens.count(tokens.total)}
                 facts={[
-                  o.tokens.publish(agents.filter((token) => token.may === "publish").length),
-                  ...(count(ends, "soon") > 0 ? [o.tokens.ending(count(ends, "soon"))] : []),
-                  ...(count(ends, "ended") > 0 ? [o.tokens.ended(count(ends, "ended"))] : []),
-                  ...(count(ends, "soon") + count(ends, "ended") === 0 ? [o.tokens.none] : []),
+                  o.tokens.publish(tokens.publish),
+                  ...(soon > 0 ? [o.tokens.ending(soon)] : []),
+                  ...(ended > 0 ? [o.tokens.ended(ended)] : []),
+                  ...(soon + ended === 0 ? [o.tokens.none] : []),
                 ]}
               />
             )}
-            {served !== undefined && (
+            {packs != null && (
               <Tile
                 href={manageHref("packs")}
                 icon={<PackIcon />}
                 title={w.sections.packs}
-                count={o.packs.count(served.length)}
+                count={o.packs.count(packs.total)}
                 facts={[
-                  o.packs.ready(count(index, "ready")),
-                  ...(count(index, "pending") + count(index, "indexing") > 0
-                    ? [o.packs.indexing(count(index, "pending") + count(index, "indexing"))]
-                    : []),
-                  ...(count(index, "failed") > 0 ? [o.packs.failed(count(index, "failed"))] : []),
+                  o.packs.ready(packs.ready),
+                  ...(packs.indexing > 0 ? [o.packs.indexing(packs.indexing)] : []),
+                  ...(packs.failed > 0 ? [o.packs.failed(packs.failed)] : []),
                 ]}
               />
             )}
           </nav>
-          <Attentions
-            items={attentionOf(
-              people ?? [],
-              noTokens ? [] : (agents ?? []),
-              noPacks ? [] : (served ?? []),
-              now,
-            )}
-          />
+          <Attentions items={attentionOf(summed, now)} cut={attentionCut(summed)} />
         </>
       )}
       <Latest />
@@ -190,7 +171,7 @@ export function Overview() {
 }
 
 /** What needs a look, as rows each with the way to it; a quiet line where there is nothing. */
-function Attentions(props: { readonly items: readonly Attention[] }) {
+function Attentions(props: { readonly items: readonly Attention[]; readonly cut: boolean }) {
   const w = useManageWords();
   const a = w.overview.attention;
   const page = useFirstShown(props.items, ATTENTION_PAGE);
@@ -217,6 +198,7 @@ function Attentions(props: { readonly items: readonly Attention[] }) {
             ))}
           </Rows>
           {page.more}
+          {props.cut && <p className={account.hint}>{a.notAll(MANAGE_ATTENTION_MAX)}</p>}
         </>
       )}
     </section>
@@ -292,8 +274,8 @@ function AttentionRow(props: { readonly item: Attention }) {
           tone="danger"
           title={<span className={styles.sentence}>{title}</span>}
           lines={[
-            item.pack.index?.errorCode == null ? null : (
-              <span key="code">{a.code(item.pack.index.errorCode)}</span>
+            item.pack.errorCode === null ? null : (
+              <span key="code">{a.code(item.pack.errorCode)}</span>
             ),
           ]}
           action={view(manageHref("packs", parsed.ok ? parsed.value : undefined), title)}
@@ -308,7 +290,6 @@ function Latest() {
   const w = useManageWords();
   const l = w.overview.latest;
   const { user } = useManage();
-  const labels = useTokenLabels();
   const latest = useResource(resourceKeys.manage(user.login, "audit latest"), (signal) =>
     manageApi.auditEvents({ limit: LATEST }, signal),
   );
@@ -334,7 +315,7 @@ function Latest() {
         ) : (
           <Rows label={l.title}>
             {latest.value.items.map((event) => (
-              <EventRow key={event.id} event={event} labels={labels} withDay />
+              <EventRow key={event.id} event={event} withDay />
             ))}
           </Rows>
         ))}

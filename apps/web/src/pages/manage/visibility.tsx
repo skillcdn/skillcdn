@@ -2,6 +2,7 @@ import type {
   PackVisibility,
   RestDirectoryPack,
   RestDirectoryPacks,
+  RestPackOwner,
   RestPackVisibility,
 } from "@skillcdn/core";
 import { type FormEvent, useId, useState } from "react";
@@ -11,14 +12,25 @@ import type { ManageMessages } from "../../i18n/messages/manage-en.js";
 import account from "../account.module.css";
 import { LockIcon, OpenLockIcon } from "./icons.js";
 import styles from "./manage.module.css";
-import { Confirm, Dialog, failureOf, first, Row, Rows, useManageWords } from "./shared.js";
+import {
+  Confirm,
+  Dialog,
+  Failure,
+  failureOf,
+  first,
+  Row,
+  Rows,
+  useManageWords,
+  usePackOwners,
+} from "./shared.js";
 
 // Who reads a pack of the directory (ADR-0180): public, read by everyone who reaches the server,
 // or private, read by administrators, the members a grant covers it for and the tokens that
 // reach it. What a pack is comes from its own setting, else its owner's, else the installation's
 // default, which is the server's configuration and not set here. The packs list says it for
 // each pack and where it comes from; a pack's page sets the pack, and the Packs section sets an
-// owner; each change is asked first, in words that say who stops or starts reading.
+// owner from the list of owners the server pages (ADR-0183); each change is asked first, in
+// words that say who stops or starts reading.
 
 /** A setting as it is chosen: one of the two, or none, which follows the level above. */
 export type Choice = PackVisibility | "follow";
@@ -43,23 +55,6 @@ export function defaultOf(directory: RestDirectoryPacks): PackVisibility {
     ?.effective === "private"
     ? "private"
     : "public";
-}
-
-/** An owner's own setting, where the list names one. */
-export function ownerSettingOf(directory: RestDirectoryPacks, owner: string): Setting {
-  return directory.visibility?.owners.find((entry) => entry.owner === owner)?.visibility ?? null;
-}
-
-/** Every owner the list knows, from its packs and from the settings, by name. */
-export function ownersOf(directory: RestDirectoryPacks): readonly string[] {
-  return [
-    ...new Set([
-      ...directory.items.map((pack) => ownerOf(pack.address)),
-      ...(directory.visibility?.owners ?? []).map((entry) => entry.owner),
-    ]),
-  ]
-    .filter((owner) => owner !== "")
-    .sort();
 }
 
 /** Public or private, as a badge: private in the colour that reads first, with its lock. */
@@ -132,20 +127,21 @@ export function packQuestion(
   };
 }
 
-/** The question before an owner's setting changes: how many of its packs it changes, and how. */
+/**
+ * The question before an owner's setting changes: how many of its packs it changes, and how. A
+ * pack with no setting of its own is what its owner is; one set apart stays as it is.
+ */
 export function ownerQuestion(
   w: ManageMessages,
-  owner: string,
-  packs: readonly RestDirectoryPack[],
+  entry: RestPackOwner,
   fallback: PackVisibility,
   setting: Setting,
 ): Question {
   const k = w.packs.visibility;
   const o = k.owners;
-  const unset = packs.filter((pack) => pack.visibility?.own === null);
-  const apart = packs.length - unset.length;
+  const { owner, apart } = entry;
   const after = setting ?? fallback;
-  const changing = unset.filter((pack) => pack.visibility?.effective !== after).length;
+  const changing = after === (entry.visibility ?? fallback) ? 0 : entry.packs - apart;
   const effect =
     changing === 0
       ? o.unchanged
@@ -279,8 +275,9 @@ export function OwnerVisibility(props: {
   const k = w.packs.visibility;
   const o = k.owners;
   const { directory } = props;
-  const fallback = defaultOf(directory);
-  const [open, setOpen] = useState<string>();
+  const owners = usePackOwners();
+  const fallback = owners.page?.default ?? defaultOf(directory);
+  const [open, setOpen] = useState<RestPackOwner>();
   const [said, setSaid] = useState("");
   if (directory.visibility === undefined) {
     return null;
@@ -297,13 +294,11 @@ export function OwnerVisibility(props: {
         {said}
       </p>
       {said !== "" && <p className={styles.said}>{said}</p>}
+      {owners.error !== undefined && <Failure error={owners.error} onRetry={owners.reload} />}
       <Rows label={o.list}>
-        {ownersOf(directory).map((owner) => {
-          const setting = ownerSettingOf(directory, owner);
-          const packs = directory.items.filter((pack) => ownerOf(pack.address) === owner);
-          const apart = packs.filter(
-            (pack) => pack.visibility !== undefined && pack.visibility.own !== null,
-          ).length;
+        {owners.items.map((entry) => {
+          const { owner, packs, apart } = entry;
+          const setting = entry.visibility;
           const now = setting ?? fallback;
           return (
             <Row
@@ -318,7 +313,7 @@ export function OwnerVisibility(props: {
               lines={[
                 <>
                   <span>{setting === null ? o.fromDefault : o.set}</span>
-                  <span>{o.packs(packs.length)}</span>
+                  <span>{o.packs(packs)}</span>
                   {apart > 0 && <span>{o.apart(apart)}</span>}
                 </>,
               ]}
@@ -329,7 +324,7 @@ export function OwnerVisibility(props: {
                   aria-label={o.changeLabel(owner)}
                   onClick={() => {
                     setSaid("");
-                    setOpen(owner);
+                    setOpen(entry);
                   }}
                 >
                   {o.change}
@@ -339,15 +334,15 @@ export function OwnerVisibility(props: {
           );
         })}
       </Rows>
+      {owners.more}
       {open !== undefined && (
         <OwnerDialog
           owner={open}
-          setting={ownerSettingOf(directory, open)}
-          packs={directory.items.filter((pack) => ownerOf(pack.address) === open)}
           fallback={fallback}
           onDone={(done) => {
             setOpen(undefined);
             setSaid(done);
+            owners.reload();
             props.onChanged();
           }}
           onClose={() => setOpen(undefined)}
@@ -359,9 +354,7 @@ export function OwnerVisibility(props: {
 
 /** An owner's setting, chosen in a dialog and applied after the question over it. */
 function OwnerDialog(props: {
-  readonly owner: string;
-  readonly setting: Setting;
-  readonly packs: readonly RestDirectoryPack[];
+  readonly owner: RestPackOwner;
   readonly fallback: PackVisibility;
   readonly onDone: (said: string) => void;
   readonly onClose: () => void;
@@ -369,16 +362,16 @@ function OwnerDialog(props: {
   const w = useManageWords();
   const k = w.packs.visibility;
   const o = k.owners;
-  const [choice, setChoice] = useState<Choice>(choiceOf(props.setting));
+  const [choice, setChoice] = useState<Choice>(choiceOf(props.owner.visibility));
   const [asking, setAsking] = useState(false);
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState<ApiError>();
   const setting = settingOf(choice);
-  const question = ownerQuestion(w, props.owner, props.packs, props.fallback, setting);
+  const question = ownerQuestion(w, props.owner, props.fallback, setting);
   const apply = () => {
     setWorking(true);
     setFailure(undefined);
-    manageApi.setPackVisibility({ owner: props.owner }, setting).then(
+    manageApi.setPackVisibility({ owner: props.owner.owner }, setting).then(
       () => {
         setWorking(false);
         props.onDone(question.said);
@@ -390,7 +383,7 @@ function OwnerDialog(props: {
     );
   };
   return (
-    <Dialog title={o.dialog(props.owner)} lead={o.dialogLead} onClose={props.onClose}>
+    <Dialog title={o.dialog(props.owner.owner)} lead={o.dialogLead} onClose={props.onClose}>
       <form
         className={styles.form}
         onSubmit={(event) => {
@@ -414,7 +407,7 @@ function OwnerDialog(props: {
           <Button onClick={(event) => event.currentTarget.closest("dialog")?.close()}>
             {w.cancel}
           </Button>
-          <Button type="submit" variant="primary" disabled={setting === props.setting}>
+          <Button type="submit" variant="primary" disabled={setting === props.owner.visibility}>
             {k.apply}
           </Button>
         </div>

@@ -13,7 +13,6 @@ import { type ApiError, manageApi } from "../../api/client.js";
 import { resourceKeys } from "../../api/keys.js";
 import { useMorePages } from "../../api/use-more-pages.js";
 import { useResource } from "../../api/use-resource.js";
-import { useFirstShown } from "../../components/first-shown.js";
 import { ArrowIcon, Badge, Button, EmptyState, Skeleton } from "../../components/ui.js";
 import { useNow, When, whenText } from "../../components/when.js";
 import { useI18n } from "../../i18n/index.js";
@@ -35,6 +34,7 @@ import {
   Rows,
   SECTION_HEADING,
   shortCommit,
+  useDirectoryPack,
   useDirectoryPacks,
   useManage,
   useManageWords,
@@ -58,9 +58,6 @@ import {
 
 /** How many rows of the record of publications a page holds. */
 const PUBLICATIONS_PAGE = 20;
-
-/** How many packs the list shows at first, and how many more each time it is asked for more. */
-export const PACKS_PAGE = 20;
 
 /** Who published, as the phrase after the moment: "by the operator", "with the token …". */
 export function publisherText(w: ManageMessages, by: RestPublisher | null): string {
@@ -145,9 +142,8 @@ export function Packs() {
   const w = useManageWords();
   const k = w.packs;
   const packs = useDirectoryPacks();
-  const page = useFirstShown(packs.state === "ready" ? packs.value.items : [], PACKS_PAGE);
 
-  if (packs.state === "error" && isAbsent(packs.error)) {
+  if (packs.error !== undefined && isAbsent(packs.error)) {
     return (
       <>
         <Lead>{k.lead}</Lead>
@@ -159,19 +155,19 @@ export function Packs() {
     <>
       <Lead>{k.lead}</Lead>
       {packs.state === "loading" && <Skeleton lines={4} label={t.common.loading} />}
-      {packs.state === "error" && <Failure error={packs.error} onRetry={packs.reload} />}
-      {packs.state === "ready" &&
-        (packs.value.items.length === 0 ? (
+      {packs.error !== undefined && <Failure error={packs.error} onRetry={packs.reload} />}
+      {packs.page !== undefined &&
+        (packs.items.length === 0 ? (
           <EmptyState title={k.none.title}>{k.none.body}</EmptyState>
         ) : (
           <>
             <Rows label={k.list}>
-              {page.shown.map((pack) => (
+              {packs.items.map((pack) => (
                 <PackRow key={pack.address} pack={pack} />
               ))}
             </Rows>
-            {page.more}
-            <OwnerVisibility directory={packs.value} onChanged={packs.reload} />
+            {packs.more}
+            <OwnerVisibility directory={packs.page} onChanged={packs.reload} />
           </>
         ))}
       <Publications />
@@ -363,9 +359,10 @@ export function PackPage(props: { readonly pack: Address }) {
   const { t, language } = useI18n();
   const w = useManageWords();
   const k = w.packs.pack;
-  const packs = useDirectoryPacks();
-  const now = useNow();
   const address = formatAddress(props.pack);
+  // The pack's own row, asked by its address: never the list (ADR-0183).
+  const packs = useDirectoryPack(address);
+  const now = useNow();
   const name = address.replace(/^\//, "");
   const [asked, setAsked] = useState<Asked>();
   const [working, setWorking] = useState(false);

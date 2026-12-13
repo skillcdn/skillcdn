@@ -151,6 +151,7 @@ export const manageKo: ManageMessages = {
     all: "모든 팩",
     owner: (owner: string) => `${owner}의 모든 팩`,
     pack: (owner: string, name: string) => `${owner}/${name}`,
+    search: "팩 찾기",
   },
   errors: {
     "account.exists": "이 이메일로 된 계정이 이미 있어요.",
@@ -205,6 +206,8 @@ export const manageKo: ManageMessages = {
       code: (code: string) => `이유: ${code}`,
       view: "보기",
       viewLabel: (what: string) => `보기: ${what}`,
+      notAll: (count: number) =>
+        `종류마다 처음 ${count.toLocaleString("ko")}개만 보여 드려요. 전부는 각 메뉴에서 볼 수 있어요.`,
     },
     latest: {
       title: "최근 기록",
@@ -610,6 +613,7 @@ export const manageKo: ManageMessages = {
         operator: "관리 API에서 거부된 요청",
       },
       who: "한 사람",
+      find: "사람이나 토큰 찾기",
       everyone: "모두",
       operator: "서버 관리자",
       nobody: "알 수 없는 사용자",

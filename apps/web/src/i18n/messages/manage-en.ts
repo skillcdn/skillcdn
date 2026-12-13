@@ -158,6 +158,7 @@ export const manageEn = {
     all: "Every pack",
     owner: (owner: string) => `Every pack of ${owner}`,
     pack: (owner: string, name: string) => `${owner}/${name}`,
+    search: "Find a pack",
   },
   /** What the server said, in our words, for the refusals a person here meets most. */
   errors: {
@@ -216,6 +217,8 @@ export const manageEn = {
       code: (code: string) => `Reason: ${code}`,
       view: "View",
       viewLabel: (what: string) => `View: ${what}`,
+      notAll: (count: number) =>
+        `Only the first ${count.toLocaleString("en")} of each are listed here; the sections list them all.`,
     },
     latest: {
       title: "Latest in the record",
@@ -631,6 +634,7 @@ export const manageEn = {
         operator: "Refused at the admin API",
       },
       who: "Who",
+      find: "Find a person or a token",
       everyone: "Everyone",
       operator: "The operator",
       nobody: "Someone unknown",

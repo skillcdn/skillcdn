@@ -3,7 +3,8 @@ import type {
   RestAuditEvents,
   RestDirectoryPacks,
   RestLocalAccount,
-  RestLocalAccounts,
+  RestManageSummary,
+  RestPackOwners,
   RestPackToken,
   RestPackTokens,
   RestPackVersion,
@@ -26,14 +27,13 @@ import { LocationProvider } from "../../navigation.js";
 import { type ManageView, matchRoute } from "../../router.js";
 import { ManageGate } from "../manage-gate.js";
 import { ManagePage } from "./manage.js";
-import { attentionOf } from "./overview.js";
+import { attentionCut, attentionOf } from "./overview.js";
 import { publicationSentence, publisherText } from "./packs.js";
 import {
   lastAdministratorOf,
-  matchesPerson,
   PEOPLE_FILTERED_FROM,
-  PEOPLE_PAGE,
   PersonPanel,
+  questionOf,
   readsOf,
 } from "./people.js";
 import { actionText, actorOf, eventSentence, queryOf, targetOf } from "./record.js";
@@ -48,7 +48,7 @@ import {
   sentenceOf,
 } from "./shared.js";
 import { agentLines, endingOf, makerOf } from "./tokens.js";
-import { defaultOf, ownerQuestion, ownersOf, packQuestion } from "./visibility.js";
+import { defaultOf, ownerQuestion, packQuestion } from "./visibility.js";
 
 // The pages of an installation's administrators (ADR-0175), as the browser draws them once it
 // has the server's answers: each section empty, with a few rows, and refused; a person's panel;
@@ -209,7 +209,6 @@ const TOKENS: RestPackTokens = {
   nextCursor: null,
   total: 2,
 };
-const LABELS = new Map(TOKENS.items.map((token) => [token.id, token.label]));
 
 const EVENTS: RestAuditEvents = {
   items: [
@@ -239,6 +238,36 @@ const EVENTS: RestAuditEvents = {
 
 const PUBLICATIONS: RestPublications = { items: [], nextCursor: null };
 
+/** The installation at a glance, as the server sums up the fixtures above (ADR-0183). */
+const SUMMARY: RestManageSummary = {
+  people: { total: 3, admins: 1, disabled: 1, waiting: 0 },
+  tokens: { total: 2, publish: 1, ending: 0 },
+  packs: { total: 2, ready: 1, indexing: 0, failed: 0 },
+  attention: { waiting: [], ending: [], failed: [] },
+};
+
+/** The owners of the packs as `SEEN` has them: harbour set private, rivers set apart. */
+const OWNERS: RestPackOwners = {
+  items: [
+    { owner: "atlas", visibility: null, packs: 1, apart: 1 },
+    { owner: "harbour", visibility: "private", packs: 1, apart: 0 },
+  ],
+  nextCursor: null,
+  total: 2,
+  default: "public",
+};
+
+/** A page of a list given whole in a test: every row, nothing after it. */
+const pageOf = <T,>(items: readonly T[]) => ({
+  items: [...items],
+  nextCursor: null,
+  total: items.length,
+});
+
+/** The key of a list asked with a question, as the pages ask it. */
+const asked = (what: string, question: object) => `${what} ${JSON.stringify(question)}`;
+const ADMINS = asked("accounts", { role: "admin", disabled: false, limit: 2 });
+
 const refusal = (status: number, code: string, message: string) => ({
   error: { status, code, message },
 });
@@ -247,8 +276,17 @@ const refusal = (status: number, code: string, message: string) => ({
 function answers(more: InitialData = {}): InitialData {
   const key = (what: string) => resourceKeys.manage(ADA.login, what);
   return {
-    [key("accounts")]: { ready: { items: [ADA_ACCOUNT, BEN, CORA] } },
+    [key("accounts")]: { ready: pageOf([ADA_ACCOUNT, BEN, CORA]) },
+    [key(ADMINS)]: { ready: pageOf([ADA_ACCOUNT]) },
     [key("packs")]: { ready: PACKS },
+    [key(asked("packs", { address: "/local/harbour/tides" }))]: {
+      ready: { ...PACKS, items: PACKS.items.slice(0, 1), total: 1 },
+    },
+    [key(asked("packs", { address: "/local/atlas/rivers" }))]: {
+      ready: { ...PACKS, items: PACKS.items.slice(1), total: 1 },
+    },
+    [key("pack-owners")]: { ready: OWNERS },
+    [key("summary")]: { ready: SUMMARY },
     [key("pack-tokens")]: { ready: TOKENS },
     [key("publications ")]: { ready: PUBLICATIONS },
     [key("publications /local/harbour/tides")]: { ready: PUBLICATIONS },
@@ -259,6 +297,13 @@ function answers(more: InitialData = {}): InitialData {
 }
 
 const keyOf = (what: string) => resourceKeys.manage(ADA.login, what);
+
+/** The answer to a pack's page, which asks the server for its own pack (ADR-0183). */
+const packAnswer = (list: RestDirectoryPacks, address: string) => ({
+  [keyOf(asked("packs", { address }))]: {
+    ready: { ...list, items: list.items.filter((pack) => pack.address === address), total: 1 },
+  },
+});
 
 function page(
   view: ManageView,
@@ -277,11 +322,11 @@ function page(
 }
 
 /** A part of the area by itself, as the browser draws it inside the area. */
-function inArea(node: ReactNode, language: Language = "en"): string {
+function inArea(node: ReactNode, language: Language = "en", data = answers()): string {
   return renderToStaticMarkup(
     <I18nContext value={{ language, t: messagesFor(language) }}>
       <LocationProvider initial={{ pathname: "/manage/people", search: "" }}>
-        <InitialDataContext value={answers()}>
+        <InitialDataContext value={data}>
           <ManageContext value={{ user: ADA, origin: ORIGIN, refuse: () => false }}>
             {node}
           </ManageContext>
@@ -399,7 +444,7 @@ describe("Overview", () => {
       // A disabled person who has not chosen a password needs no look: they cannot sign in.
       expect(text).toContain(w.overview.attention.none);
       expect(text).toContain(w.overview.latest.title);
-      expect(text).toContain(eventSentence(w, EVENTS.items[0] as RestAuditEvent, LABELS));
+      expect(text).toContain(eventSentence(w, EVENTS.items[0] as RestAuditEvent));
       // Each tile is the way to its section, and the latest events lead to the whole record.
       for (const section of ["people", "tokens", "packs", "record"]) {
         expect(html).toContain(`href="/manage/${section}"`);
@@ -428,31 +473,39 @@ describe("Overview", () => {
       label: "later",
       expiresAt: new Date(now.getTime() + 30 * DAY_MS).toISOString(),
     };
-    const failed = {
-      ...(PACKS.items[1] as RestDirectoryPacks["items"][number]),
-      index: { status: "failed" as const, errorCode: "index.too_large" },
+    const failed = { address: "/local/atlas/rivers", errorCode: "index.too_large" };
+    // The server names them (ADR-0183); a token that ended since it answered says so, and one
+    // that is not near its end, which the server would not name, is no look.
+    const summed: RestManageSummary = {
+      ...SUMMARY,
+      people: { total: 3, admins: 1, disabled: 0, waiting: 1 },
+      tokens: { total: 3, publish: 3, ending: 2 },
+      packs: { total: 2, ready: 1, indexing: 0, failed: 1 },
+      attention: { waiting: [EVE], ending: [gone, soon, later], failed: [failed] },
     };
-    const items = attentionOf([ADA_ACCOUNT, CORA, EVE], [later, soon, gone], [failed], now);
+    const items = attentionOf(summed, now);
     expect(items.map((item) => item.kind)).toEqual(["waiting", "ended", "ending", "failed"]);
-    expect(attentionOf([ADA_ACCOUNT, BEN], [later], PACKS.items, now)).toEqual([]);
+    expect(attentionOf(SUMMARY, now)).toEqual([]);
+    expect(attentionCut(summed)).toBe(false);
+    expect(
+      attentionCut({ ...summed, people: { total: 30, admins: 1, disabled: 0, waiting: 25 } }),
+    ).toBe(true);
 
     const text = textOf(
       page(
         { section: "overview" },
         {
           data: answers({
-            [keyOf("accounts")]: { ready: { items: [ADA_ACCOUNT, EVE] } },
-            [keyOf("pack-tokens")]: {
+            [keyOf("summary")]: {
               ready: {
-                items: [
-                  {
-                    ...soon,
-                    expiresAt: new Date(Date.now() + 2 * DAY_MS).toISOString(),
-                  },
-                ],
+                ...summed,
+                people: { total: 30, admins: 1, disabled: 0, waiting: 25 },
+                attention: {
+                  ...summed.attention,
+                  ending: [{ ...soon, expiresAt: new Date(Date.now() + 2 * DAY_MS).toISOString() }],
+                },
               },
             },
-            [keyOf("packs")]: { ready: { items: [failed], nextCursor: null, total: 1 } },
           }),
         },
       ),
@@ -462,6 +515,11 @@ describe("Overview", () => {
     expect(text).toContain(manageEn.overview.attention.failed("atlas/rivers"));
     expect(text).toContain(manageEn.overview.attention.code("index.too_large"));
     expect(text).not.toContain(manageEn.overview.attention.none);
+    // The tiles are the server's counts, and what was not named is said to be in the sections.
+    expect(text).toContain(manageEn.overview.people.count(30));
+    expect(text).toContain(manageEn.overview.tokens.ending(2));
+    expect(text).toContain(manageEn.overview.packs.failed(1));
+    expect(text).toContain(manageEn.overview.attention.notAll(20));
   });
 
   it("leaves out what the server does not have, and the record where it keeps none", () => {
@@ -470,7 +528,7 @@ describe("Overview", () => {
         { section: "overview" },
         {
           data: answers({
-            [keyOf("pack-tokens")]: refusal(404, "not_found", "There is nothing at this path."),
+            [keyOf("summary")]: { ready: { ...SUMMARY, tokens: null } },
             [keyOf("audit latest")]: refusal(404, "not_found", "There is nothing at this path."),
           }),
         },
@@ -526,23 +584,23 @@ describe("People", () => {
     const text = textOf(
       page(
         { section: "people" },
-        { data: answers({ [keyOf("accounts")]: { ready: { items: [ADA_ACCOUNT, ...many] } } }) },
+        { data: answers({ [keyOf("accounts")]: { ready: pageOf([ADA_ACCOUNT, ...many]) } }) },
       ),
     );
     expect(text).toContain(manageEn.people.filters.all);
     expect(text).toContain(manageEn.people.filters.admin);
 
-    expect(matchesPerson(BEN, "", "all")).toBe(true);
-    expect(matchesPerson(BEN, "BEN@", "all")).toBe(true);
-    expect(matchesPerson(BEN, "be", "member")).toBe(true);
-    expect(matchesPerson(BEN, "", "admin")).toBe(false);
-    expect(matchesPerson(CORA, "", "member")).toBe(false);
-    expect(matchesPerson(CORA, "cora", "disabled")).toBe(true);
-    expect(matchesPerson(ADA_ACCOUNT, "nobody", "all")).toBe(false);
+    // The server searches and narrows them (ADR-0183): the choices are its question.
+    expect(questionOf("", "all")).toEqual({});
+    expect(questionOf("  BEN@ ", "all")).toEqual({ query: "BEN@" });
+    expect(questionOf("be", "member")).toEqual({ query: "be", role: "member", disabled: false });
+    expect(questionOf("", "admin")).toEqual({ role: "admin", disabled: false });
+    expect(questionOf("cora", "disabled")).toEqual({ query: "cora", disabled: true });
   });
 
   it("shows a long list of people a page at a time, with how many are left", () => {
-    const many = Array.from({ length: PEOPLE_PAGE + 4 }, (_, index) => ({
+    // The server's first page of 24: twenty rows, and a cursor to the rest.
+    const many = Array.from({ length: 19 }, (_, index) => ({
       ...BEN,
       id: `b0000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
       email: `person${index}@example.test`,
@@ -550,27 +608,29 @@ describe("People", () => {
     }));
     const html = page(
       { section: "people" },
-      { data: answers({ [keyOf("accounts")]: { ready: { items: [ADA_ACCOUNT, ...many] } } }) },
+      {
+        data: answers({
+          [keyOf("accounts")]: {
+            ready: { items: [ADA_ACCOUNT, ...many], nextCursor: "cGVyc29uMTg", total: 24 },
+          },
+        }),
+      },
     );
     const text = textOf(html);
-    expect(text).toContain(`person${PEOPLE_PAGE - 2}@example.test`);
-    expect(text).not.toContain(`person${PEOPLE_PAGE - 1}@example.test`);
-    expect(text).toContain(manageEn.people.shown(PEOPLE_PAGE + 5));
-    expect(text).toContain(messagesFor("en").common.showMore(5));
+    expect(text).toContain("person18@example.test");
+    expect(text).toContain(manageEn.people.shown(24));
+    expect(text).toContain(messagesFor("en").common.showMore(4));
+    // The last enabled administrator comes from a question of its own, not from the page.
+    expect(lastAdministratorOf(pageOf([ADA_ACCOUNT]))).toBe(ADA_ACCOUNT.id);
+    expect(lastAdministratorOf(pageOf([ADA_ACCOUNT, DEV]))).toBeUndefined();
+    expect(lastAdministratorOf(undefined)).toBeUndefined();
   });
 
   it("disables in a person's panel what would leave no enabled administrator, and says why beside it", () => {
     // The signed-in administrator is the last one: nothing of theirs leaves the installation
     // without one, and the controls are there, disabled, with the reason beside them.
     const one = inArea(
-      <PersonPanel
-        person={ADA_ACCOUNT}
-        yours
-        isLast
-        reaches={[]}
-        onChanged={noop}
-        onClose={noop}
-      />,
+      <PersonPanel person={ADA_ACCOUNT} yours isLast onChanged={noop} onClose={noop} />,
     );
     expect(textOf(one)).toContain(manageEn.people.panel.lastAdmin);
     expect(one).toMatch(
@@ -580,29 +640,10 @@ describe("People", () => {
     // A person's own password is changed on their account page, not given here.
     expect(one).not.toContain('aria-label="Reset the password of Ada"');
     expect(textOf(one)).toContain(manageEn.people.panel.self);
-    expect(
-      lastAdministratorOf({ items: [ADA_ACCOUNT, BEN, CORA], nextCursor: null, total: 3 }),
-    ).toBe(ADA_ACCOUNT.id);
 
     // Where the other administrator is the last enabled one, theirs is the disabled control.
-    const lastIsDev: RestLocalAccounts = {
-      items: [{ ...ADA_ACCOUNT, disabledAt: "2026-12-11T09:00:00.000Z" }, DEV, BEN],
-      nextCursor: null,
-      total: 3,
-    };
-    expect(lastAdministratorOf(lastIsDev)).toBe(DEV.id);
-    expect(
-      lastAdministratorOf({ items: [ADA_ACCOUNT, DEV, BEN], nextCursor: null, total: 3 }),
-    ).toBeUndefined();
     const dev = inArea(
-      <PersonPanel
-        person={DEV}
-        yours={false}
-        isLast={false}
-        reaches={[]}
-        onChanged={noop}
-        onClose={noop}
-      />,
+      <PersonPanel person={DEV} yours={false} isLast={false} onChanged={noop} onClose={noop} />,
     );
     expect(dev).toMatch(/aria-label="Disable Dev"(?![^>]*disabled)/);
     expect(dev).toContain('aria-label="Reset the password of Dev"');
@@ -611,14 +652,7 @@ describe("People", () => {
 
   it("gives packs to read or to publish in a person's panel, and changes one from the other", () => {
     const html = inArea(
-      <PersonPanel
-        person={BEN}
-        yours={false}
-        isLast={false}
-        reaches={reachesOf(manageEn, ["/local/harbour/tides", "/local/atlas/rivers"])}
-        onChanged={noop}
-        onClose={noop}
-      />,
+      <PersonPanel person={BEN} yours={false} isLast={false} onChanged={noop} onClose={noop} />,
     );
     const text = textOf(html);
     expect(text).toContain(manageEn.people.panel.grants);
@@ -639,7 +673,6 @@ describe("People", () => {
             person={CORA}
             yours={false}
             isLast={false}
-            reaches={[]}
             onChanged={noop}
             onClose={noop}
           />,
@@ -649,11 +682,25 @@ describe("People", () => {
     ).toContain(manageKo.people.enable.action);
   });
 
+  it("offers to find a pack to give once the server holds more than a page of them", () => {
+    const panel = (data: ReturnType<typeof answers>) =>
+      inArea(
+        <PersonPanel person={BEN} yours={false} isLast={false} onChanged={noop} onClose={noop} />,
+        "en",
+        data,
+      );
+    expect(panel(answers())).not.toContain(`aria-label="${manageEn.reach.search}"`);
+    const more = answers({
+      [keyOf("packs")]: { ready: { ...PACKS, nextCursor: "aGFyYm91ci90aWRlcw", total: 60 } },
+    });
+    expect(panel(more)).toContain(`aria-label="${manageEn.reach.search}"`);
+  });
+
   it("says that there is nobody yet, and what the server refused, in its sentence", () => {
     const empty = textOf(
       page(
         { section: "people" },
-        { data: answers({ [keyOf("accounts")]: { ready: { items: [] } } }) },
+        { data: answers({ [keyOf("accounts")]: { ready: pageOf([]) } }) },
       ),
     );
     expect(empty).toContain(manageEn.people.none.title);
@@ -755,11 +802,24 @@ describe("Tokens", () => {
     expect(endingOf({ expiresAt: "2026-12-21T12:00:00.000Z" }, now)).toBeUndefined();
   });
 
+  it("shows a long list of tokens a page at a time, with how many the server has left", () => {
+    const html = page(
+      { section: "tokens" },
+      {
+        data: answers({
+          [keyOf("pack-tokens")]: { ready: { ...TOKENS, nextCursor: "next", total: 27 } },
+        }),
+      },
+    );
+    expect(textOf(html)).toContain(messagesFor("en").common.showMore(27 - TOKENS.items.length));
+    expect(textOf(page({ section: "tokens" }))).not.toContain(messagesFor("en").common.showMore(1));
+  });
+
   it("says that there are none, and that the server makes none where its route is nothing", () => {
     const empty = textOf(
       page(
         { section: "tokens" },
-        { data: answers({ [keyOf("pack-tokens")]: { ready: { items: [] } } }) },
+        { data: answers({ [keyOf("pack-tokens")]: { ready: pageOf([]) } }) },
       ),
     );
     expect(empty).toContain(manageEn.tokens.none.title);
@@ -851,6 +911,16 @@ describe("Packs", () => {
     );
   });
 
+  it("shows a long directory a page at a time, with how many the server has left", () => {
+    const html = page(
+      { section: "packs" },
+      {
+        data: answers({ [keyOf("packs")]: { ready: { ...PACKS, nextCursor: "next", total: 45 } } }),
+      },
+    );
+    expect(textOf(html)).toContain(messagesFor("en").common.showMore(45 - PACKS.items.length));
+  });
+
   it("says that there are none, and leaves the record of publications out where nothing is published", () => {
     const empty = textOf(
       page(
@@ -905,7 +975,12 @@ describe("Packs", () => {
     if (none.name !== "manage") {
       throw new Error("not the page of a pack");
     }
-    expect(textOf(page(none.view))).toContain(manageEn.packs.pack.notFound.title);
+    const nothing = {
+      [keyOf(asked("packs", { address: "/local/harbour/nothing" }))]: { ready: pageOf([]) },
+    };
+    expect(textOf(page(none.view, { data: answers(nothing) }))).toContain(
+      manageEn.packs.pack.notFound.title,
+    );
   });
 
   it.each(LANGUAGES)(
@@ -948,7 +1023,8 @@ describe("Packs", () => {
     (language) => {
       const k = WORDS[language].packs.visibility;
       const data = answers({
-        [keyOf("packs")]: { ready: SEEN },
+        ...packAnswer(SEEN, "/local/harbour/tides"),
+        ...packAnswer(SEEN, "/local/atlas/rivers"),
         [keyOf("publications /local/atlas/rivers")]: { ready: PUBLICATIONS },
       });
       const tides = matchRoute("/manage/packs/harbour/tides", "");
@@ -1000,24 +1076,25 @@ describe("Packs", () => {
 
   it("asks before an owner's setting changes, counting the packs it changes and those apart", () => {
     const o = manageEn.packs.visibility.owners;
-    const [tides, rivers] = SEEN.items;
-    if (tides === undefined || rivers === undefined) {
-      throw new Error("two packs");
-    }
-    const opened = ownerQuestion(manageEn, "harbour", [tides], "public", null);
+    // The server counts an owner's packs and those set apart (ADR-0183), so no page is read whole.
+    const harbour = { owner: "harbour", visibility: "private", packs: 1, apart: 0 } as const;
+    const atlas = { owner: "atlas", visibility: null, packs: 1, apart: 1 } as const;
+    const opened = ownerQuestion(manageEn, harbour, "public", null);
     expect(opened.title).toBe("Let the packs of harbour follow the server's default?");
     expect(opened.body).toBe(o.becomesPublic(1));
     expect(opened.tone).toBe("danger");
-    const apart = ownerQuestion(manageEn, "atlas", [rivers], "public", "private");
+    const apart = ownerQuestion(manageEn, atlas, "public", "private");
     expect(apart.body).toBe(`${o.unchanged} ${o.kept(1)}`);
     expect(apart.tone).toBe("change");
     expect(apart.confirm).toBe("Make private");
-    expect(ownerQuestion(manageKo, "harbour", [tides], "public", "private").said).toBe(
+    const many = ownerQuestion(manageEn, { ...atlas, packs: 40 }, "public", "private");
+    expect(many.body).toBe(`${o.becomesPrivate(39)} ${o.kept(1)}`);
+    expect(ownerQuestion(manageKo, harbour, "public", "private").said).toBe(
       manageKo.packs.visibility.owners.said.private("harbour"),
     );
   });
 
-  it("takes the default and the owners from the list, and from its packs where it says none", () => {
+  it("takes the default from the list, and from its packs where it says none", () => {
     expect(defaultOf(SEEN)).toBe("public");
     expect(defaultOf(PACKS)).toBe("public");
     const closed: RestDirectoryPacks = {
@@ -1029,12 +1106,6 @@ describe("Packs", () => {
       total: SEEN.items.length,
     };
     expect(defaultOf(closed)).toBe("private");
-    expect(
-      ownersOf({
-        ...SEEN,
-        visibility: { default: "public", owners: [{ owner: "manuals", visibility: "private" }] },
-      }),
-    ).toEqual(["atlas", "harbour", "manuals"]);
   });
 });
 
@@ -1110,7 +1181,22 @@ describe("Record", () => {
     expect(groupByDay([])).toEqual([]);
   });
 
-  it("names a token by the label the event kept, else by the list, else as one no longer here", () => {
+  it("offers to find a person or a token once the server holds more than a page of either", () => {
+    const find = `>${manageEn.record.filters.find}</label>`;
+    expect(page({ section: "record" })).not.toContain(find);
+    const people = answers({
+      [keyOf("accounts")]: {
+        ready: { ...pageOf([ADA_ACCOUNT, BEN]), nextCursor: "next", total: 80 },
+      },
+    });
+    expect(page({ section: "record" }, { data: people })).toContain(find);
+    const tokens = answers({
+      [keyOf("pack-tokens")]: { ready: { ...TOKENS, nextCursor: "next", total: 80 } },
+    });
+    expect(page({ section: "record" }, { data: tokens })).toContain(find);
+  });
+
+  it("names a token by the label the event kept, else by the first characters of its id", () => {
     const made: RestAuditEvent = {
       id: "3",
       createdAt: "2026-12-12T10:00:00.000Z",
@@ -1121,31 +1207,34 @@ describe("Record", () => {
       outcome: "done",
       details: { address: "/local/harbour", label: "the manual's helper", may: "read" },
     };
-    expect(eventSentence(manageEn, made, LABELS)).toBe(
+    expect(eventSentence(manageEn, made)).toBe(
       'ada@example.test made the token "the manual\'s helper"',
     );
-    expect(eventSentence(manageKo, made, LABELS)).toBe(
+    expect(eventSentence(manageKo, made)).toBe(
       "ada@example.test 님이 ‘the manual's helper’ 토큰을 만들었어요",
     );
-    const listed = {
+    const ended = {
       ...made,
       action: "pack_token.ended",
       target: TOKENS.items[0]?.id ?? null,
-      details: {},
+      details: { label: "the handbook's author" },
     };
-    expect(eventSentence(manageEn, listed, LABELS)).toBe(
+    expect(eventSentence(manageEn, ended)).toBe(
       'ada@example.test disconnected the token "the handbook\'s author"',
     );
-    expect(eventSentence(manageKo, listed, LABELS)).toBe(
+    expect(eventSentence(manageKo, ended)).toBe(
       "ada@example.test 님이 토큰 ‘the handbook's author’의 연결을 끊었어요",
     );
-    const gone = { ...listed, target: "f0000000-0000-4000-8000-000000000000" };
-    expect(targetOf(manageEn, gone, LABELS).gone).toBe("f0000000");
-    expect(eventSentence(manageEn, gone, LABELS)).toBe("ada@example.test disconnected a token");
-    // An event a token did names it by its label, or by the list where it kept none.
+    // No list of tokens is read to name one (ADR-0183): an event that kept no label says its id.
+    const gone = { ...ended, details: {} };
+    expect(targetOf(manageEn, gone).gone).toBe("f7777777");
+    expect(eventSentence(manageEn, gone)).toBe("ada@example.test disconnected a token");
     expect(
-      actorOf({ actor: { kind: "token", id: TOKENS.items[1]?.id ?? null, label: null } }, LABELS),
-    ).toEqual({ kind: "token", name: "the night reader" });
+      actorOf({ actor: { kind: "token", id: TOKENS.items[1]?.id ?? null, label: null } }),
+    ).toEqual({ kind: "token", name: "f8888888" });
+    expect(
+      actorOf({ actor: { kind: "token", id: TOKENS.items[1]?.id ?? null, label: "night" } }),
+    ).toEqual({ kind: "token", name: "night" });
   });
 
   it("says grants and refusals as sentences", () => {
@@ -1159,10 +1248,10 @@ describe("Record", () => {
       outcome: "done",
       details: { address: "/local/harbour", may: "publish" },
     };
-    expect(eventSentence(manageEn, grant, LABELS)).toBe(
+    expect(eventSentence(manageEn, grant)).toBe(
       "The operator let ben@example.test publish Every pack of harbour",
     );
-    expect(eventSentence(manageKo, grant, LABELS)).toBe(
+    expect(eventSentence(manageKo, grant)).toBe(
       "서버 관리자가 ben@example.test 님에게 harbour의 모든 팩 게시를 허용했어요",
     );
     const refused = {
@@ -1172,10 +1261,10 @@ describe("Record", () => {
       outcome: "refused" as const,
       details: {},
     };
-    expect(eventSentence(manageEn, refused, LABELS)).toBe(
+    expect(eventSentence(manageEn, refused)).toBe(
       "ada@example.test tried to disable ben@example.test",
     );
-    expect(eventSentence(manageKo, refused, LABELS)).toBe(
+    expect(eventSentence(manageKo, refused)).toBe(
       "ada@example.test 님이 ben@example.test 님의 계정 사용을 중지하려 했어요",
     );
   });
@@ -1191,34 +1280,32 @@ describe("Record", () => {
       outcome: "done",
       details: { visibility: "private" },
     };
-    expect(eventSentence(manageEn, set, LABELS)).toBe(
-      "ada@example.test made handbook/security private",
-    );
-    expect(eventSentence(manageKo, set, LABELS)).toBe(
+    expect(eventSentence(manageEn, set)).toBe("ada@example.test made handbook/security private");
+    expect(eventSentence(manageKo, set)).toBe(
       "ada@example.test 님이 handbook/security 팩을 비공개로 바꿨어요",
     );
     const owner = { ...set, target: "/local/manuals", details: { visibility: "public" } };
-    expect(eventSentence(manageEn, owner, LABELS)).toBe(
+    expect(eventSentence(manageEn, owner)).toBe(
       "ada@example.test made every pack of manuals public",
     );
-    expect(eventSentence(manageKo, owner, LABELS)).toBe(
+    expect(eventSentence(manageKo, owner)).toBe(
       "ada@example.test 님이 manuals의 모든 팩을 공개로 바꿨어요",
     );
     const unset = { ...owner, details: { visibility: null } };
-    expect(eventSentence(manageEn, unset, LABELS)).toBe(
+    expect(eventSentence(manageEn, unset)).toBe(
       "ada@example.test let every pack of manuals follow the server's default",
     );
-    expect(eventSentence(manageKo, unset, LABELS)).toBe(
+    expect(eventSentence(manageKo, unset)).toBe(
       "ada@example.test 님이 manuals의 모든 팩이 서버 기본값을 따르게 했어요",
     );
-    expect(eventSentence(manageEn, { ...set, details: { visibility: null } }, LABELS)).toBe(
+    expect(eventSentence(manageEn, { ...set, details: { visibility: null } })).toBe(
       "ada@example.test let handbook/security follow the setting above",
     );
-    expect(eventSentence(manageEn, { ...set, outcome: "refused" }, LABELS)).toBe(
+    expect(eventSentence(manageEn, { ...set, outcome: "refused" })).toBe(
       "ada@example.test tried to make handbook/security private",
     );
     // An event that kept no setting still says what it was about.
-    expect(eventSentence(manageEn, { ...set, details: {} }, LABELS)).toBe(
+    expect(eventSentence(manageEn, { ...set, details: {} })).toBe(
       "ada@example.test changed who reads handbook/security",
     );
     expect(actionText(manageKo, "pack.visibility_set")).toBe("공개 범위 설정");

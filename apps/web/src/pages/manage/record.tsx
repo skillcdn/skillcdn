@@ -1,5 +1,5 @@
 import type { RestAuditEvent, RestAuditQuery } from "@skillcdn/core";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import { manageApi } from "../../api/client.js";
 import { resourceKeys } from "../../api/keys.js";
 import { useMorePages } from "../../api/use-more-pages.js";
@@ -33,6 +33,7 @@ import {
   useManage,
   useManageWords,
   usePackTokens,
+  useSettled,
 } from "./shared.js";
 
 // Record (ADR-0175): the audit record, newest first, a page at a time, under a heading for each
@@ -63,11 +64,11 @@ export function actionText(w: ManageMessages, action: string): string {
 /** The first characters of an id, enough to tell one from another. */
 const shortId = (id: string): string => id.slice(0, 8);
 
-/** Who acted, as a sentence names them: an account by its email, a token by its label. */
-export function actorOf(
-  event: Pick<RestAuditEvent, "actor">,
-  labels: ReadonlyMap<string, string>,
-): RecordWho {
+/**
+ * Who acted, as a sentence names them: an account by its email, a token by the label the event
+ * kept, else by the first characters of its id.
+ */
+export function actorOf(event: Pick<RestAuditEvent, "actor">): RecordWho {
   const { actor } = event;
   switch (actor.kind) {
     case "operator":
@@ -77,10 +78,7 @@ export function actorOf(
     case "account":
       return actor.label === null ? { kind: "nobody" } : { kind: "account", name: actor.label };
     case "token": {
-      const name =
-        actor.label ??
-        (actor.id === null ? undefined : labels.get(actor.id)) ??
-        (actor.id === null ? undefined : shortId(actor.id));
+      const name = actor.label ?? (actor.id === null ? undefined : shortId(actor.id));
       return name === undefined ? { kind: "nobody" } : { kind: "token", name };
     }
   }
@@ -91,7 +89,7 @@ export interface EventTarget {
   readonly on: string | null;
   readonly reach: string | null;
   readonly may: "read" | "publish" | null;
-  /** The id of a token that is named nowhere any more: neither in the event nor in the list. */
+  /** The id of a token the event kept no label of. */
   readonly gone: string | null;
   /** For who reads packs: what it was set to, and whether for an owner or one pack. */
   readonly visibility?: RecordEvent["visibility"];
@@ -101,12 +99,11 @@ const textOf = (value: unknown): string | null => (typeof value === "string" ? v
 
 /**
  * What an event was done to: a person by their email, a pack by its name, a token by the label
- * the event kept, else the label in the list of tokens; a grant with what it reaches and allows.
+ * the event kept, else by its id; a grant with what it reaches and allows.
  */
 export function targetOf(
   w: ManageMessages,
   event: Pick<RestAuditEvent, "action" | "target" | "details">,
-  labels: ReadonlyMap<string, string>,
 ): EventTarget {
   const nothing = { on: null, reach: null, may: null, gone: null };
   if (event.action === "pack.visibility_set") {
@@ -137,10 +134,7 @@ export function targetOf(
       };
     }
     case "pack_token": {
-      const label =
-        textOf(event.details.label) ??
-        (event.target === null ? undefined : labels.get(event.target)) ??
-        null;
+      const label = textOf(event.details.label);
       return {
         ...nothing,
         on: label,
@@ -156,15 +150,11 @@ export function targetOf(
 }
 
 /** An event as one sentence, in the reader's language. */
-export function eventSentence(
-  w: ManageMessages,
-  event: RestAuditEvent,
-  labels: ReadonlyMap<string, string>,
-): string {
-  const target = targetOf(w, event, labels);
+export function eventSentence(w: ManageMessages, event: RestAuditEvent): string {
+  const target = targetOf(w, event);
   return w.record.sentence({
     action: event.action,
-    who: actorOf(event, labels),
+    who: actorOf(event),
     on: target.on,
     reach: target.reach,
     may: target.may,
@@ -200,12 +190,11 @@ function EventIcon(props: { readonly action: string }) {
 
 /**
  * One event as a row: its drawing, the sentence, and, quieter, when, from where and, for a
- * token no longer listed, the id it had. What was refused or failed is marked in the colour of
+ * token the event kept no label of, the id it had. What was refused or failed is marked in the colour of
  * danger; what was done is not marked at all.
  */
 export function EventRow(props: {
   readonly event: RestAuditEvent;
-  readonly labels: ReadonlyMap<string, string>;
   /** Whether the day is said with the time: in a list that has no heading for each day. */
   readonly withDay?: boolean;
 }) {
@@ -213,7 +202,7 @@ export function EventRow(props: {
   const r = w.record;
   const { event } = props;
   const failed = event.outcome !== "done";
-  const target = targetOf(w, event, props.labels);
+  const target = targetOf(w, event);
   const from = event.client.address;
   return (
     <Row
@@ -222,7 +211,7 @@ export function EventRow(props: {
       iconLabel={actionText(w, event.action)}
       title={
         <>
-          <span className={styles.sentence}>{eventSentence(w, event, props.labels)}</span>
+          <span className={styles.sentence}>{eventSentence(w, event)}</span>
           {event.outcome !== "done" && <Badge tone="danger">{r.outcomes[event.outcome]}</Badge>}
         </>
       }
@@ -238,14 +227,6 @@ export function EventRow(props: {
         </>,
       ]}
     />
-  );
-}
-
-/** The labels of the tokens listed now, by id: what an event that kept none is named by. */
-export function useTokenLabels(): ReadonlyMap<string, string> {
-  const tokens = usePackTokens();
-  return new Map(
-    tokens.state === "ready" ? tokens.value.items.map((token) => [token.id, token.label]) : [],
   );
 }
 
@@ -265,17 +246,32 @@ export function AuditRecord() {
   const r = w.record;
   const f = r.filters;
   const id = useId();
-  const accounts = useAccounts();
-  const tokens = usePackTokens();
-  const labels = useTokenLabels();
   const [kind, setKind] = useState<RecordKind>("all");
   const [who, setWho] = useState("");
+  // The name of who was chosen, which stays offered while a search finds others.
+  const [whoName, setWhoName] = useState("");
+  const [find, setFind] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const query = queryOf(kind, from, to, who);
   const filtered = Object.keys(query).length > 0;
-  const people = accounts.state === "ready" ? accounts.value.items : [];
-  const agents = tokens.state === "ready" ? tokens.value.items : [];
+  // The people and tokens to choose from, a page of each, which the server finds as the person
+  // types once there are more than a page.
+  const found = useSettled(find.trim());
+  const question = { query: found };
+  const accounts = useAccounts(question);
+  const tokens = usePackTokens(question);
+  const people = accounts.items;
+  const agents = tokens.error !== undefined && isAbsent(tokens.error) ? [] : tokens.items;
+  const wide = useRef(false);
+  if (found === "" && (accounts.total > people.length || tokens.total > tokens.items.length)) {
+    wide.current = true;
+  }
+  const chosenElsewhere =
+    who !== "" &&
+    !["operator", "nobody"].includes(who) &&
+    !people.some((person) => person.id === who) &&
+    !agents.some((token) => token.id === who);
 
   return (
     <>
@@ -301,16 +297,34 @@ export function AuditRecord() {
             ))}
           </select>
         </div>
+        {(wide.current || find !== "") && (
+          <div className={styles.filter}>
+            <label htmlFor={`${id}-find`}>{f.find}</label>
+            <input
+              id={`${id}-find`}
+              type="search"
+              className={styles.control}
+              autoComplete="off"
+              spellCheck={false}
+              value={find}
+              onChange={(event) => setFind(event.target.value)}
+            />
+          </div>
+        )}
         <div className={styles.filter}>
           <label htmlFor={`${id}-who`}>{f.who}</label>
           <select
             id={`${id}-who`}
             className={styles.control}
             value={who}
-            onChange={(event) => setWho(event.target.value)}
+            onChange={(event) => {
+              setWho(event.target.value);
+              setWhoName(event.target.selectedOptions[0]?.textContent ?? "");
+            }}
           >
             <option value="">{f.everyone}</option>
             <option value="operator">{f.operator}</option>
+            {chosenElsewhere && <option value={who}>{whoName}</option>}
             {people.length > 0 && (
               <optgroup label={f.people}>
                 {people.map((person) => (
@@ -367,6 +381,7 @@ export function AuditRecord() {
               onClick={() => {
                 setKind("all");
                 setWho("");
+                setFind("");
                 setFrom("");
                 setTo("");
               }}
@@ -377,16 +392,12 @@ export function AuditRecord() {
         </div>
       </form>
       {/* A list of its own for each choice of filters, read from its first page. */}
-      <Events key={JSON.stringify(query)} query={query} filtered={filtered} labels={labels} />
+      <Events key={JSON.stringify(query)} query={query} filtered={filtered} />
     </>
   );
 }
 
-function Events(props: {
-  readonly query: RestAuditQuery;
-  readonly filtered: boolean;
-  readonly labels: ReadonlyMap<string, string>;
-}) {
+function Events(props: { readonly query: RestAuditQuery; readonly filtered: boolean }) {
   const { t } = useI18n();
   const w = useManageWords();
   const r = w.record;
@@ -420,10 +431,7 @@ function Events(props: {
   }
   return (
     <>
-      <DayGroups
-        items={events}
-        row={(event) => <EventRow key={event.id} event={event} labels={props.labels} />}
-      />
+      <DayGroups items={events} row={(event) => <EventRow key={event.id} event={event} />} />
       {more.error !== undefined && <Failure error={more.error} />}
       {cursor !== null && (
         <div className={styles.more}>

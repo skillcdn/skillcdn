@@ -4,10 +4,10 @@ import {
   type RestAccountGrant,
   type RestLocalAccount,
   type RestLocalAccounts,
+  type RestLocalAccountsQuery,
 } from "@skillcdn/core";
-import { type FormEvent, type ReactNode, useId, useReducer, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useReducer, useRef, useState } from "react";
 import { type ApiError, manageApi } from "../../api/client.js";
-import { useFirstShown } from "../../components/first-shown.js";
 import { Badge, Button, cx, EmptyState, SearchIcon, Skeleton } from "../../components/ui.js";
 import { When } from "../../components/when.js";
 import { useI18n } from "../../i18n/index.js";
@@ -25,33 +25,32 @@ import {
   initialOf,
   Lead,
   type Reach,
+  ReachSearch,
   Row,
   Rows,
-  reachesOf,
   reachText,
   SecretBox,
   Status,
   secretReducer,
   useAccounts,
-  useDirectoryPacks,
   useManage,
   useManageWords,
+  usePackReaches,
+  useSettled,
 } from "./shared.js";
 
 // People (ADR-0175): the accounts of the installation as rows, the way the account pages list
 // sessions, each with one way in: "Manage" opens the person in a dialog, where they are renamed,
 // given another role, given packs to read or to publish, given a new one-time password, disabled
 // and enabled. What would leave no enabled administrator is disabled there, with the reason
-// beside it. A search and a choice of who to show come once the list is long enough to need them.
+// beside it. A search and a choice of who to show come once the list is long enough to need them,
+// and the server answers them, a page at a time (ADR-0183).
 
 /** What a person is called on these pages: their name, else their email. */
 const whoOf = (person: RestLocalAccount): string => person.name ?? person.email;
 
 /** From how many people on the list can be searched and narrowed. */
 export const PEOPLE_FILTERED_FROM = 6;
-
-/** How many people the list shows at first, and how many more each time it is asked for more. */
-export const PEOPLE_PAGE = 20;
 
 /** How many grants a row names before it says how many more there are. */
 const CHIPS_SHOWN = 3;
@@ -60,29 +59,32 @@ const CHIPS_SHOWN = 3;
 export const PEOPLE_FILTERS = ["all", "admin", "member", "disabled"] as const;
 export type PeopleFilter = (typeof PEOPLE_FILTERS)[number];
 
-/** Whether a person is shown for a search and a choice of who to show. */
-export function matchesPerson(person: RestLocalAccount, search: string, filter: PeopleFilter) {
-  const wanted = search.trim().toLowerCase();
-  const found =
-    wanted === "" ||
-    person.email.includes(wanted) ||
-    (person.name ?? "").toLowerCase().includes(wanted);
+/** What a search and a choice of who to show ask the server for. */
+export function questionOf(search: string, filter: PeopleFilter): RestLocalAccountsQuery {
+  const query = search.trim() === "" ? {} : { query: search.trim() };
   switch (filter) {
     case "all":
-      return found;
+      return query;
     case "disabled":
-      return found && person.disabledAt !== null;
+      return { ...query, disabled: true };
     default:
-      return found && person.role === filter && person.disabledAt === null;
+      return { ...query, role: filter, disabled: false };
   }
 }
 
-/** The enabled administrator no one else could stand in for, where there is exactly one. */
-export function lastAdministratorOf(accounts: RestLocalAccounts): string | undefined {
-  const enabled = accounts.items.filter(
-    (person) => person.role === "admin" && person.disabledAt === null,
-  );
-  return enabled.length === 1 ? enabled[0]?.id : undefined;
+/** What is asked to know the last enabled administrator: whether there is more than one. */
+export const ENABLED_ADMINISTRATORS: RestLocalAccountsQuery = {
+  role: "admin",
+  disabled: false,
+  limit: 2,
+};
+
+/**
+ * The enabled administrator no one else could stand in for, where there is exactly one: from
+ * the answer to {@link ENABLED_ADMINISTRATORS}.
+ */
+export function lastAdministratorOf(admins: RestLocalAccounts | undefined): string | undefined {
+  return admins?.total === 1 ? admins.items[0]?.id : undefined;
 }
 
 /** What an account reaches, in words. */
@@ -164,32 +166,40 @@ export function People() {
   const w = useManageWords();
   const p = w.people;
   const { user } = useManage();
-  const accounts = useAccounts();
-  const packs = useDirectoryPacks();
   const id = useId();
   const [adding, setAdding] = useState(false);
-  const [managing, setManaging] = useState<string>();
+  const [managed, setManaged] = useState<RestLocalAccount>();
   const [said, setSaid] = useState("");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<PeopleFilter>("all");
+  // Another search or filter is another list, read again from its first page.
+  const question = questionOf(useSettled(search), filter);
+  const filtered = Object.keys(question).length > 0;
+  const accounts = useAccounts(question);
+  const admins = useAccounts(ENABLED_ADMINISTRATORS);
+  const last = lastAdministratorOf(admins.page);
+  // Once the list is long enough to search, the search stays, while a search is read too.
+  const wide = useRef(false);
+  if (accounts.state === "ready" && !filtered && accounts.total >= PEOPLE_FILTERED_FROM) {
+    wide.current = true;
+  }
+  const searchable = wide.current || filtered || search !== "";
 
-  const reaches = reachesOf(
-    w,
-    packs.state === "ready" ? packs.value.items.map((pack) => pack.address) : [],
-  );
-  const listed = accounts.state === "ready" ? accounts.value : undefined;
-  const last = listed === undefined ? undefined : lastAdministratorOf(listed);
-  const managed = listed?.items.find((person) => person.id === managing);
-  const searchable = (listed?.items.length ?? 0) >= PEOPLE_FILTERED_FROM;
-  const matching =
-    listed?.items.filter((person) => (searchable ? matchesPerson(person, search, filter) : true)) ??
-    [];
-  // Another search or filter is another list, shown again from its first page.
-  const page = useFirstShown(matching, PEOPLE_PAGE, searchable ? `${filter} ${search}` : "");
-
-  const changed = (sentence: string) => {
+  /**
+   * Says what was done. A person changed is changed in place; under a search or a filter, which
+   * the change may take them out of, and for anything else, the list is read again.
+   */
+  const changed = (sentence: string, person?: RestLocalAccount) => {
     setSaid(sentence);
-    accounts.reload();
+    admins.reload();
+    if (person !== undefined) {
+      setManaged((current) => (current?.id === person.id ? person : current));
+    }
+    if (person === undefined || filtered) {
+      accounts.reload();
+      return;
+    }
+    accounts.edit((items) => items.map((item) => (item.id === person.id ? person : item)));
   };
 
   return (
@@ -239,15 +249,15 @@ export function People() {
             ))}
           </fieldset>
           <p className="visually-hidden" role="status">
-            {p.shown(matching.length)}
+            {accounts.state === "ready" ? p.shown(accounts.total) : ""}
           </p>
         </div>
       )}
 
       {accounts.state === "loading" && <Skeleton lines={4} label={t.common.loading} />}
-      {accounts.state === "error" && <Failure error={accounts.error} onRetry={accounts.reload} />}
-      {listed !== undefined &&
-        (listed.items.length === 0 ? (
+      {accounts.error !== undefined && <Failure error={accounts.error} onRetry={accounts.reload} />}
+      {accounts.state === "ready" &&
+        (accounts.items.length === 0 && !filtered ? (
           <EmptyState
             title={p.none.title}
             action={
@@ -258,7 +268,7 @@ export function People() {
           >
             {p.none.body}
           </EmptyState>
-        ) : matching.length === 0 ? (
+        ) : accounts.items.length === 0 ? (
           <EmptyState
             title={p.noMatch.title}
             action={
@@ -277,7 +287,7 @@ export function People() {
         ) : (
           <>
             <Rows label={p.list}>
-              {page.shown.map((person) => {
+              {accounts.items.map((person) => {
                 const who = whoOf(person);
                 const yours = person.email === user.login;
                 return (
@@ -290,7 +300,7 @@ export function People() {
                         size="sm"
                         variant="ghost"
                         aria-label={p.manageLabel(who)}
-                        onClick={() => setManaging(person.id)}
+                        onClick={() => setManaged(person)}
                       >
                         {p.manage}
                       </Button>
@@ -299,20 +309,19 @@ export function People() {
                 );
               })}
             </Rows>
-            {page.more}
+            {accounts.more}
           </>
         ))}
 
-      {adding && <AddPerson reaches={reaches} onAdded={changed} onClose={() => setAdding(false)} />}
+      {adding && <AddPerson onAdded={changed} onClose={() => setAdding(false)} />}
       {managed !== undefined && (
         <PersonPanel
           key={managed.id}
           person={managed}
           yours={managed.email === user.login}
           isLast={managed.id === last}
-          reaches={reaches}
           onChanged={changed}
-          onClose={() => setManaging(undefined)}
+          onClose={() => setManaged(undefined)}
         />
       )}
     </>
@@ -357,9 +366,16 @@ function PersonRow(props: {
   );
 }
 
-/** The packs to choose for a member: a box per reach the directory offers, and one typed. */
+/**
+ * The packs to choose for a member: a box per reach the directory offers, those chosen kept
+ * while a search offers others, a search where the directory holds more packs than a page, and
+ * an address typed.
+ */
 function ReachChoices(props: {
   readonly reaches: readonly Reach[];
+  readonly searchable: boolean;
+  readonly search: string;
+  readonly onSearch: (search: string) => void;
   readonly chosen: readonly string[];
   readonly typed: string;
   readonly disabled: boolean;
@@ -370,15 +386,25 @@ function ReachChoices(props: {
   const w = useManageWords();
   const hint = useId();
   const typedId = useId();
+  const offered = new Set(props.reaches.map((reach) => reach.address));
+  const shown = [
+    ...props.chosen
+      .filter((address) => !offered.has(address))
+      .map((address) => ({ address, label: reachText(w, address) })),
+    ...props.reaches,
+  ];
   return (
     <fieldset className={styles.fieldset} aria-describedby={hint}>
       <legend className={styles.legend}>{props.legend}</legend>
       <p id={hint} className={styles.hint}>
         {w.people.form.readsHint}
       </p>
-      {props.reaches.length > 0 && (
+      {props.searchable && (
+        <ReachSearch value={props.search} disabled={props.disabled} onChange={props.onSearch} />
+      )}
+      {shown.length > 0 && (
         <div className={styles.choices}>
-          {props.reaches.map((reach) => (
+          {shown.map((reach) => (
             <label key={reach.address} className={styles.option}>
               <input
                 type="checkbox"
@@ -457,7 +483,6 @@ const grantsOf = (chosen: readonly string[], typed: string): readonly string[] =
  * instead, and holds on to it until it is closed.
  */
 function AddPerson(props: {
-  readonly reaches: readonly Reach[];
   readonly onAdded: (said: string) => void;
   readonly onClose: () => void;
 }) {
@@ -465,6 +490,8 @@ function AddPerson(props: {
   const p = w.people;
   const f = p.form;
   const id = useId();
+  const [find, setFind] = useState("");
+  const { reaches, searchable } = usePackReaches(find);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [role, setRole] = useState<AccountRole>("member");
@@ -590,7 +617,10 @@ function AddPerson(props: {
             <>
               <ReachChoices
                 legend={f.reads}
-                reaches={props.reaches}
+                reaches={reaches}
+                searchable={searchable}
+                search={find}
+                onSearch={setFind}
                 chosen={chosen}
                 typed={typed}
                 disabled={working}
@@ -633,8 +663,8 @@ export function PersonPanel(props: {
   readonly person: RestLocalAccount;
   readonly yours: boolean;
   readonly isLast: boolean;
-  readonly reaches: readonly Reach[];
-  readonly onChanged: (said: string) => void;
+  /** Says what was done, with the person as the server answered them where it did. */
+  readonly onChanged: (said: string, person?: RestLocalAccount) => void;
   readonly onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -655,9 +685,11 @@ export function PersonPanel(props: {
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState<ApiError>();
   const [secret, show] = useReducer(secretReducer, undefined);
+  const [find, setFind] = useState("");
+  const { reaches, searchable } = usePackReaches(find);
 
   const held = new Set(person.grants.map((grant) => grant.address));
-  const offered = props.reaches.filter((reach) => !held.has(reach.address));
+  const offered = reaches.filter((reach) => !held.has(reach.address));
   const given = grantsOf(chosen, typed).filter((address) => !held.has(address));
 
   /** Runs one change; once it is done, says so and has the list read again. */
@@ -678,7 +710,8 @@ export function PersonPanel(props: {
       },
     );
   };
-  const saved = () => props.onChanged(p.said.saved(who));
+  const saved = (answer: { readonly item: RestLocalAccount }) =>
+    props.onChanged(p.said.saved(who), answer.item);
 
   return (
     <Dialog
@@ -849,14 +882,16 @@ export function PersonPanel(props: {
             }
             run(
               async () => {
+                let answer = { item: person };
                 for (const address of given) {
-                  await manageApi.addAccountGrant(person.id, { address, may });
+                  answer = await manageApi.addAccountGrant(person.id, { address, may });
                 }
+                return answer;
               },
-              () => {
+              (answer) => {
                 setChosen([]);
                 setTyped("");
-                saved();
+                saved(answer);
               },
             );
           }}
@@ -864,6 +899,9 @@ export function PersonPanel(props: {
           <ReachChoices
             legend={c.giveMore}
             reaches={offered}
+            searchable={searchable}
+            search={find}
+            onSearch={setFind}
             chosen={chosen}
             typed={typed}
             disabled={working}
@@ -932,7 +970,7 @@ export function PersonPanel(props: {
               onClick={() =>
                 run(
                   () => manageApi.enableAccount(person.id),
-                  () => props.onChanged(p.said.enabled(who)),
+                  (answer) => props.onChanged(p.said.enabled(who), answer.item),
                 )
               }
             >
@@ -959,7 +997,7 @@ export function PersonPanel(props: {
                   () => manageApi.resetAccountPassword(person.id),
                   (reset) => {
                     setAsked(undefined);
-                    props.onChanged(p.said.saved(who));
+                    props.onChanged(p.said.saved(who), reset.item);
                     show({
                       type: "shown",
                       shown: {
@@ -973,9 +1011,9 @@ export function PersonPanel(props: {
                 )
               : run(
                   () => manageApi.disableAccount(person.id),
-                  () => {
+                  (answer) => {
                     setAsked(undefined);
-                    props.onChanged(p.said.disabled(who));
+                    props.onChanged(p.said.disabled(who), answer.item);
                   },
                 )
           }

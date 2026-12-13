@@ -1,4 +1,5 @@
 import {
+  MANAGE_ENDING_SOON_DAYS,
   REPO_TOKEN_DEFAULT_DAYS,
   REPO_TOKEN_LIFETIMES_DAYS,
   type RestPackToken,
@@ -8,7 +9,6 @@ import { type ApiError, manageApi } from "../../api/client.js";
 import { AddServerMessage } from "../../components/add-server-message.js";
 import { CodeBlock } from "../../components/code-block.js";
 import { tokenSetup } from "../../components/connect-clients.js";
-import { useFirstShown } from "../../components/first-shown.js";
 import { Badge, Button, EmptyState, Skeleton } from "../../components/ui.js";
 import { useNow, When } from "../../components/when.js";
 import { useI18n } from "../../i18n/index.js";
@@ -24,16 +24,15 @@ import {
   first,
   isAbsent,
   Lead,
-  type Reach,
+  ReachSearch,
   Row,
   Rows,
-  reachesOf,
   reachText,
   SecretBox,
   secretReducer,
-  useDirectoryPacks,
   useManage,
   useManageWords,
+  usePackReaches,
   usePackTokens,
 } from "./shared.js";
 
@@ -46,11 +45,8 @@ import {
 /** The value of the reach list that asks for an address typed by hand. */
 const TYPED = "typed";
 
-/** How many tokens the list shows at first, and how many more each time it is asked for more. */
-export const TOKENS_PAGE = 20;
-
-/** How near an end is soon: a week. */
-const SOON_MS = 7 * 24 * 60 * 60 * 1000;
+/** How near an end is soon: a week, as the server's summary counts it. */
+const SOON_MS = MANAGE_ENDING_SOON_DAYS * 24 * 60 * 60 * 1000;
 
 /** Whether a token has ended, ends within a week, or neither, at a moment. */
 export function endingOf(
@@ -114,7 +110,6 @@ export function Tokens() {
   const w = useManageWords();
   const k = w.tokens;
   const tokens = usePackTokens();
-  const packs = useDirectoryPacks();
   const now = useNow();
   const [making, setMaking] = useState(false);
   const [ending, setEnding] = useState<RestPackToken>();
@@ -122,13 +117,7 @@ export function Tokens() {
   const [failure, setFailure] = useState<ApiError>();
   const [said, setSaid] = useState("");
 
-  const reaches = reachesOf(
-    w,
-    packs.state === "ready" ? packs.value.items.map((pack) => pack.address) : [],
-  );
-  const page = useFirstShown(tokens.state === "ready" ? tokens.value.items : [], TOKENS_PAGE);
-
-  if (tokens.state === "error" && isAbsent(tokens.error)) {
+  if (tokens.error !== undefined && isAbsent(tokens.error)) {
     return (
       <>
         <Lead>{k.lead}</Lead>
@@ -151,16 +140,16 @@ export function Tokens() {
       </p>
 
       {tokens.state === "loading" && <Skeleton lines={3} label={t.common.loading} />}
-      {tokens.state === "error" && <Failure error={tokens.error} onRetry={tokens.reload} />}
+      {tokens.error !== undefined && <Failure error={tokens.error} onRetry={tokens.reload} />}
       {tokens.state === "ready" &&
-        (tokens.value.items.length === 0 ? (
+        (tokens.total === 0 ? (
           <EmptyState title={k.none.title} action={make}>
             {k.none.body}
           </EmptyState>
         ) : (
           <>
             <Rows label={k.list}>
-              {page.shown.map((token) => {
+              {tokens.items.map((token) => {
                 const end = endingOf(token, now);
                 return (
                   <Row
@@ -227,13 +216,12 @@ export function Tokens() {
                 );
               })}
             </Rows>
-            {page.more}
+            {tokens.more}
           </>
         ))}
 
       {making && (
         <MakeToken
-          reaches={reaches}
           onMade={() => {
             setSaid(k.said.made);
             tokens.reload();
@@ -261,7 +249,8 @@ export function Tokens() {
                 setWorking(false);
                 setSaid(k.said.ended(ending.label));
                 setEnding(undefined);
-                tokens.reload();
+                // Gone from the rows read, which stay as they are otherwise.
+                tokens.edit((items) => items.filter((token) => token.id !== ending.id));
               },
               (error: unknown) => {
                 setWorking(false);
@@ -280,23 +269,26 @@ export function Tokens() {
  * Once made, the dialog shows the token and the lines its agent is given instead, and holds on
  * to them until it is closed: nothing else of the page keeps them.
  */
-function MakeToken(props: {
-  readonly reaches: readonly Reach[];
-  readonly onMade: () => void;
-  readonly onClose: () => void;
-}) {
+function MakeToken(props: { readonly onMade: () => void; readonly onClose: () => void }) {
   const w = useManageWords();
   const k = w.tokens;
   const f = k.form;
   const { origin } = useManage();
   const id = useId();
   const [label, setLabel] = useState("");
+  const [find, setFind] = useState("");
+  const { reaches: found, searchable } = usePackReaches(find);
   const [chosen, setReach] = useState<string>();
+  // What was chosen stays offered while a search offers other packs.
+  const reaches =
+    chosen === undefined || chosen === TYPED || found.some((choice) => choice.address === chosen)
+      ? found
+      : [{ address: chosen, label: reachText(w, chosen) }, ...found];
   // The narrowest reach offered, one pack, until another is chosen.
   const reach =
     chosen ??
-    props.reaches.find((choice) => choice.address.split("/").length === 4)?.address ??
-    props.reaches[0]?.address ??
+    reaches.find((choice) => choice.address.split("/").length === 4)?.address ??
+    reaches[0]?.address ??
     TYPED;
   const [typed, setTyped] = useState("");
   const [may, setMay] = useState<"read" | "publish">("read");
@@ -408,7 +400,7 @@ function MakeToken(props: {
                 disabled={working}
                 onChange={(event) => setReach(event.target.value)}
               >
-                {props.reaches.map((choice) => (
+                {reaches.map((choice) => (
                   <option key={choice.address} value={choice.address}>
                     {choice.label}
                   </option>
@@ -436,6 +428,7 @@ function MakeToken(props: {
               </select>
             </div>
           </div>
+          {searchable && <ReachSearch value={find} disabled={working} onChange={setFind} />}
           <p id={`${id}-reach-hint`} className={styles.hint}>
             {f.reachHint}
           </p>

@@ -1,10 +1,17 @@
-import {
-  type Address,
-  MANAGE_PAGE_MAX,
-  type RestDirectoryPacks,
-  type RestLocalAccounts,
-  type RestPackTokens,
-  type RestUser,
+import type {
+  Address,
+  RestDirectoryPack,
+  RestDirectoryPacks,
+  RestDirectoryPacksQuery,
+  RestLocalAccount,
+  RestLocalAccounts,
+  RestLocalAccountsQuery,
+  RestPackOwner,
+  RestPackOwners,
+  RestPackToken,
+  RestPackTokens,
+  RestPackTokensQuery,
+  RestUser,
 } from "@skillcdn/core";
 import {
   createContext,
@@ -14,13 +21,15 @@ import {
   useEffect,
   useId,
   useRef,
+  useState,
 } from "react";
 import { ApiError, manageApi } from "../../api/client.js";
 import { resourceKeys } from "../../api/keys.js";
+import { useMorePages } from "../../api/use-more-pages.js";
 import { useResource } from "../../api/use-resource.js";
 import { CodeBlock } from "../../components/code-block.js";
 import { ErrorCallout } from "../../components/error-callout.js";
-import { Button, Callout, cx } from "../../components/ui.js";
+import { Button, Callout, cx, SearchIcon } from "../../components/ui.js";
 import { dayHeading, dayKey, useNow } from "../../components/when.js";
 import { useI18n } from "../../i18n/index.js";
 import type { Language } from "../../i18n/languages.js";
@@ -325,41 +334,183 @@ export function Confirm(props: {
 /** The id of the heading of the section shown, where the focus goes when nothing else is left. */
 export const SECTION_HEADING = "manage-section";
 
-/** Every page of a list, read to its end: what the sections take whole until they page. */
-async function wholeList<
-  List extends { readonly items: readonly unknown[]; readonly nextCursor: string | null },
->(read: (cursor: string | undefined) => Promise<List>): Promise<List> {
-  let list = await read(undefined);
-  const items = [...list.items];
-  while (list.nextCursor !== null) {
-    list = await read(list.nextCursor);
-    items.push(...list.items);
+/** A page of a list the server pages (ADR-0183): its rows, where the next starts, how many in all. */
+export interface PageOf<T> {
+  readonly items: readonly T[];
+  readonly nextCursor: string | null;
+  readonly total: number;
+}
+
+/** A list read from the server a page at a time, with the rows read so far. */
+export interface PagedList<T, P extends PageOf<T>> {
+  readonly state: "loading" | "error" | "ready";
+  readonly error: ApiError | undefined;
+  /** The answer of the first page, for what it says beside the rows. */
+  readonly page: P | undefined;
+  /** The rows read so far, as the changes made since have left them. */
+  readonly items: readonly T[];
+  /** How many rows the list holds, less those removed since. */
+  readonly total: number;
+  /** The button that reads the next page and says how many rows are left, or nothing. */
+  readonly more: ReactNode;
+  /** Reads the list again from its first page. */
+  readonly reload: () => void;
+  /** Changes the rows read, a row replaced or removed, without reading them again. */
+  readonly edit: (change: (items: readonly T[]) => readonly T[]) => void;
+}
+
+/**
+ * A list the server pages: the first page as a resource of `key`, the pages after it read by
+ * the button under it, which says how many rows are left, as a list given whole says it. Where
+ * `key` changes (another search, another filter) it is another list, read from its first page.
+ */
+export function usePagedList<T, P extends PageOf<T>>(
+  key: string,
+  read: (cursor: string | undefined, signal: AbortSignal) => Promise<P>,
+): PagedList<T, P> {
+  const { t } = useI18n();
+  const first = useResource<P>(key, (signal) => read(undefined, signal));
+  const more = useMorePages<P>((cursor, signal) => read(cursor, signal));
+  const [changes, setChanges] = useState<{
+    readonly key: string;
+    readonly list: readonly ((items: readonly T[]) => readonly T[])[];
+  }>({ key, list: [] });
+  const { reset } = more;
+  // The pages after the first are those of the key they were read under, until they are let go.
+  const [readUnder, setReadUnder] = useState(key);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another key is another list
+  useEffect(() => {
+    reset();
+    setReadUnder(key);
+  }, [key]);
+  const after = readUnder === key ? more.pages : [];
+  const pages = first.state === "ready" ? [first.value, ...after] : [];
+  const loaded = pages.flatMap((page) => page.items);
+  const items = (changes.key === key ? changes.list : []).reduce(
+    (rows, change) => change(rows),
+    loaded as readonly T[],
+  );
+  const cursor = pages.at(-1)?.nextCursor ?? null;
+  const total = first.state === "ready" ? first.value.total - (loaded.length - items.length) : 0;
+  const left = Math.max(1, total - items.length);
+  return {
+    state: first.state,
+    error: first.state === "error" ? first.error : undefined,
+    page: first.state === "ready" ? first.value : undefined,
+    items,
+    total,
+    more:
+      cursor === null ? null : (
+        <>
+          {more.error !== undefined && <Failure error={more.error} />}
+          <div className={styles.more}>
+            <Button disabled={more.loading} onClick={() => more.loadMore(cursor)}>
+              {more.loading ? t.common.loading : t.common.showMore(left)}
+            </Button>
+          </div>
+        </>
+      ),
+    reload: () => {
+      reset();
+      setChanges({ key, list: [] });
+      first.reload();
+    },
+    edit: (change) =>
+      setChanges((current) => ({
+        key,
+        list: [...(current.key === key ? current.list : []), change],
+      })),
+  };
+}
+
+/** How long a search waits after the last key before it asks the server. */
+export const SEARCH_DELAY_MS = 250;
+
+/** A value once it has stopped changing for a moment: what a search asks the server for. */
+export function useSettled<T>(value: T, ms = SEARCH_DELAY_MS): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return settled;
+}
+
+/** The key of a list under a question: the list's own word alone where nothing is asked. */
+const listKey = (what: string, question: object): string => {
+  const asked = Object.fromEntries(
+    Object.entries(question).filter(([, value]) => value !== undefined && value !== ""),
+  );
+  return Object.keys(asked).length === 0 ? what : `${what} ${JSON.stringify(asked)}`;
+};
+
+/** The accounts of the installation, a page at a time, as a question narrows them. */
+export function useAccounts(question: RestLocalAccountsQuery = {}) {
+  const { user } = useManage();
+  return usePagedList<RestLocalAccount, RestLocalAccounts>(
+    resourceKeys.manage(user.login, listKey("accounts", question)),
+    (cursor, signal) => manageApi.accounts({ ...question, cursor }, signal),
+  );
+}
+
+/** The tokens of the directory's packs, where the server makes them, a page at a time. */
+export function usePackTokens(question: RestPackTokensQuery = {}) {
+  const { user } = useManage();
+  return usePagedList<RestPackToken, RestPackTokens>(
+    resourceKeys.manage(user.login, listKey("pack-tokens", question)),
+    (cursor, signal) => manageApi.packTokens({ ...question, cursor }, signal),
+  );
+}
+
+/** The packs of the directory, a page at a time, by owner and then by name. */
+export function useDirectoryPacks(question: RestDirectoryPacksQuery = {}) {
+  const { user } = useManage();
+  return usePagedList<RestDirectoryPack, RestDirectoryPacks>(
+    resourceKeys.manage(user.login, listKey("packs", question)),
+    (cursor, signal) => manageApi.directoryPacks({ ...question, cursor }, signal),
+  );
+}
+
+/** The owners of the directory's packs, a page at a time, for who reads each owner's packs. */
+export function usePackOwners() {
+  const { user } = useManage();
+  return usePagedList<RestPackOwner, RestPackOwners>(
+    resourceKeys.manage(user.login, "pack-owners"),
+    (cursor, signal) => manageApi.packOwners({ cursor }, signal),
+  );
+}
+
+/** One pack of the directory, as the list has it: a page of it alone. */
+export function useDirectoryPack(address: string) {
+  const { user } = useManage();
+  return useResource<RestDirectoryPacks>(
+    resourceKeys.manage(user.login, listKey("packs", { address })),
+    (signal) => manageApi.directoryPacks({ address }, signal),
+  );
+}
+
+/**
+ * What a grant or a token may be given to reach, as the person looks for it: every pack, and
+ * the owners and packs of the first page of the directory's packs that hold the search, which
+ * the server finds. `searchable` says whether a search is worth offering: the directory holds
+ * more packs than a page, or a search is under way.
+ */
+export function usePackReaches(search: string) {
+  const w = useManageWords();
+  const query = useSettled(search.trim());
+  const packs = useDirectoryPacks({ query });
+  // Once worth offering, the search stays, so that it does not leave while a page is read.
+  const wide = useRef(false);
+  if (packs.state === "ready" && query === "" && packs.total > packs.items.length) {
+    wide.current = true;
   }
-  return { ...list, items, nextCursor: null };
-}
-
-/** The packs of the directory, read once for the sections that list or choose from them. */
-export function useDirectoryPacks() {
-  const { user } = useManage();
-  return useResource<RestDirectoryPacks>(resourceKeys.manage(user.login, "packs"), (signal) =>
-    wholeList((cursor) => manageApi.directoryPacks({ limit: MANAGE_PAGE_MAX, cursor }, signal)),
-  );
-}
-
-/** The accounts of the installation, read once for every section that names them. */
-export function useAccounts() {
-  const { user } = useManage();
-  return useResource<RestLocalAccounts>(resourceKeys.manage(user.login, "accounts"), (signal) =>
-    wholeList((cursor) => manageApi.accounts({ limit: MANAGE_PAGE_MAX, cursor }, signal)),
-  );
-}
-
-/** The tokens of the directory's packs, where the server makes them. */
-export function usePackTokens() {
-  const { user } = useManage();
-  return useResource<RestPackTokens>(resourceKeys.manage(user.login, "pack-tokens"), (signal) =>
-    wholeList((cursor) => manageApi.packTokens({ limit: MANAGE_PAGE_MAX, cursor }, signal)),
-  );
+  return {
+    reaches: reachesOf(
+      w,
+      packs.items.map((pack) => pack.address),
+    ),
+    searchable: wide.current || query !== "" || search.trim() !== "",
+  };
 }
 
 /** What a grant or a token may reach, as the directory's packs offer it: every pack, an owner's, one. */
@@ -545,6 +696,39 @@ export function Lead(props: { readonly children: ReactNode; readonly action?: Re
     <div className={account.sessionsHead}>
       <p className={account.lead}>{props.children}</p>
       {props.action}
+    </div>
+  );
+}
+
+/**
+ * The search for a pack to give, where the directory holds more than a page of them: the server
+ * finds the packs as the person types. Enter does not send the form it stands in.
+ */
+export function ReachSearch(props: {
+  readonly value: string;
+  readonly disabled?: boolean;
+  readonly onChange: (value: string) => void;
+}) {
+  const w = useManageWords();
+  return (
+    <div className={styles.search}>
+      <SearchIcon />
+      <input
+        type="search"
+        className={styles.control}
+        aria-label={w.reach.search}
+        placeholder={w.reach.search}
+        autoComplete="off"
+        spellCheck={false}
+        value={props.value}
+        disabled={props.disabled}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+          }
+        }}
+        onChange={(event) => props.onChange(event.target.value)}
+      />
     </div>
   );
 }
