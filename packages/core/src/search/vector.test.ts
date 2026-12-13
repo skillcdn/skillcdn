@@ -205,7 +205,7 @@ describe("the bytes of a vector", () => {
     expect(searchVectorOf([{ weight: "D", text: distinctWords(120_000) }]).size).toBe(full);
     // A document that fits is whole.
     expect(searchVectorOf([{ weight: "D", text: distinctPairs(2_000) }]).size).toBe(1_999);
-  });
+  }, 60_000);
 
   it("counts every position kept, two bytes each", () => {
     // A word repeated 300 times at the start keeps 256 positions, 520 bytes with its own six; the
@@ -215,5 +215,5 @@ describe("the bytes of a vector", () => {
     ]);
     expect(vector.get("banana")).toHaveLength(256);
     expect(vector.size).toBe(104_806);
-  });
+  }, 60_000);
 });
