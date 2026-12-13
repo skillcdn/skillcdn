@@ -31,7 +31,7 @@
 #                  localhost, an IP address, the host of --url and the --allow-host names, this
 #                  host's own name unless one is given. It stays on at later runs: to undo it,
 #                  take compose.no-git-host.yaml out of COMPOSE_FILE in .env and run this again
-#   --meaning     the search by meaning: the embedding server beside the bundle
+#   --meaning      the search by meaning: the embedding server beside the bundle
 #   --rerank       the reranker as well; implies --meaning
 #   --gpu          both on an NVIDIA GPU; implies --rerank
 #   --offline      reach nothing outside this host: load the images kept beside this script,
@@ -102,7 +102,8 @@ while [ $# -gt 0 ]; do
     --with) [ $# -ge 2 ] || fail "--with takes a compose file"; with+=("$2"); shift 2 ;;
     --admin) [ $# -ge 2 ] || fail "--admin takes an email"; admin=$2; shift 2 ;;
     --no-start) start=false; shift ;;
-    -h | --help) sed -n '2,49p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    # The comment at the head of this file, from its second line to the first that is code.
+    -h | --help) sed -n '2,/^[^#]/p' "$0" | sed -n 's/^# \{0,1\}//p'; exit 0 ;;
     *) fail "unknown option: $1 (see --help)" ;;
   esac
 done
