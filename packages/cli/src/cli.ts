@@ -54,7 +54,14 @@ import {
   withLogin,
   withoutLogin,
 } from "./credentials.js";
-import { createMemoryDirectoryStore, DIRECTORY_FILE, type DirectoryStore } from "./directory.js";
+import {
+  type BindingRefusal,
+  boundDirectoryRefusal,
+  createMemoryDirectoryStore,
+  DIRECTORY_FILE,
+  type DirectorySettings,
+  type DirectoryStore,
+} from "./directory.js";
 import { lineWithout, readOnWithoutLine, shellLine } from "./line.js";
 import {
   type LocalMeaning,
@@ -614,12 +621,18 @@ a public repository whose file names a deployment of its own or a private pack l
 prints the sentence to put in the checkout's agreement (AGENTS.md, or CLAUDE.md where
 that is the file agents read), so that the agents working here run skillcdn status before their
 first step and read the pack.
+
+A directory outside the working directory is bound, and read through the file, only where it is
+a pack, with a SKILLCDN.md at its root: the file is committed, and a read that names no pack
+follows it. Any other directory is read by naming it to the command.
 `,
   status: `usage: skillcdn status
 
-What this directory reads, without reading anything: the pack it is bound to and where it is
+What this directory reads, without reading the pack: the pack it is bound to and where it is
 read, a directory on this machine or a deployment; whether a token is kept for that; and this
-command's version. For an agent that meets a checkout: run this first, then skillcdn skills.
+command's version. A bound directory that a read refuses is said to be not read, with the
+reason (skillcdn help use). For an agent that meets a checkout: run this first, then
+skillcdn skills.
 `,
 };
 
@@ -1046,6 +1059,22 @@ async function deploymentOf(
   };
 }
 
+/**
+ * Why the directory a binding names is not read, or nothing where it is (ADR-0163): held against
+ * the directory the file is in, which is the working directory where no file was read.
+ */
+function bindingRefusal(
+  bound: DirectorySettings,
+  directory: string,
+  io: CliIo,
+): Promise<BindingRefusal | undefined> {
+  const cwd = resolve(io.cwd ?? ".");
+  return boundDirectoryRefusal(
+    bound.file === undefined ? cwd : dirname(bound.file),
+    resolve(cwd, directory),
+  );
+}
+
 /** The pack a read command was given, opened. */
 async function openPack(
   given: string | undefined,
@@ -1058,6 +1087,15 @@ async function openPack(
   if (given !== undefined) {
     spec = await packSpecOf(given, io);
   } else if (bound?.directory !== undefined) {
+    // The file is the checkout's, and nobody typed the directory it names: one outside the
+    // file's own is read only where it is a pack (ADR-0163).
+    const refusal = await bindingRefusal(bound, bound.directory, io);
+    if (refusal !== undefined) {
+      throw new Unreadable(
+        `${bound.file ?? DIRECTORY_FILE} binds this directory to ${refusal.directory}, which is not read: ${refusal.reason}`,
+        EXIT_UNREADABLE,
+      );
+    }
     // Bound to a directory on this machine: read as the binding named it, with no deployment.
     spec = {
       kind: "directory",
@@ -1624,6 +1662,11 @@ async function useCommand(args: readonly string[], io: CliIo): Promise<number> {
     if ("error" in local) {
       throw new Misuse(local.error);
     }
+    // No binding is written that a read would refuse, and for the reason the read gives.
+    const refusal = await boundDirectoryRefusal(cwd, root);
+    if (refusal !== undefined) {
+      throw new Unreadable(`${given} is not bound: ${refusal.reason}`, EXIT_UNREADABLE);
+    }
     // Relative to the file and with forward slashes, so that the checkout carries it anywhere.
     const written = relative(cwd, root).split("\\").join("/") || ".";
     const path = await store.save({ pack: formatAddress(local.address), directory: written });
@@ -1664,9 +1707,16 @@ async function statusCommand(args: readonly string[], io: CliIo): Promise<number
   const bound = await io.directory?.load();
   const credentials = (await (io.store ?? createMemoryStore()).load()) ?? EMPTY_CREDENTIALS;
   const lines: string[] = [];
+  // What a read here would find of a bound directory, so that this says what is read (ADR-0163).
+  const refusal =
+    bound?.directory === undefined ? undefined : await bindingRefusal(bound, bound.directory, io);
   if (bound === undefined) {
     lines.push(
       `This directory is bound to no pack: no ${DIRECTORY_FILE} here or above. skillcdn use gh/<owner>/<repo> binds it to a pack at a deployment, skillcdn use <directory> to a directory on this machine; a read here then needs no pack argument.`,
+    );
+  } else if (refusal !== undefined) {
+    lines.push(
+      `This directory is bound to ${bound.pack} in ${refusal.directory}, a directory on this machine (${DIRECTORY_FILE}), which is not read: ${refusal.reason}`,
     );
   } else if (bound.directory !== undefined) {
     lines.push(
@@ -1698,7 +1748,7 @@ async function statusCommand(args: readonly string[], io: CliIo): Promise<number
       : `Tokens are kept for ${credentials.logins.length === 1 ? "one place" : `${credentials.logins.length} places`}; skillcdn logins names them.`,
   );
   lines.push(
-    `This is skillcdn ${version()}. Next: skillcdn skills${bound === undefined ? " <pack>" : ""}.`,
+    `This is skillcdn ${version()}. Next: skillcdn skills${bound === undefined || refusal !== undefined ? " <pack>" : ""}.`,
   );
   io.stdout(`${lines.join("\n")}\n`);
   return 0;
