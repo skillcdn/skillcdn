@@ -934,7 +934,11 @@ describe("publishing to the deployment's directory (ADR-0173)", () => {
         return new Response(null, { status: 204 });
       }
       if (path === "/admin/v1/packs") {
-        return json({ items: [], truncated: false });
+        return json({
+          items: [],
+          truncated: false,
+          visibility: { default: "public", owners: [{ owner: "acme", visibility: "private" }] },
+        });
       }
       if (path === "/admin/v1/publications") {
         return json({ items: [], nextCursor: null });
@@ -1083,6 +1087,38 @@ describe("what an administrator of the installation manages (ADR-0175)", () => {
     for (const call of calls) {
       expect((call.init.headers as Record<string, string>).authorization).toBeUndefined();
     }
+  });
+
+  it("sets who reads an owner's packs or one pack, at both doors (ADR-0180)", async () => {
+    const { fetch, calls } = fakeFetch((url, init) => {
+      const body = JSON.parse(String(init.body)) as { visibility: "public" | "private" | null };
+      const address = new URL(url, "http://127.0.0.1").pathname
+        .replace(/^.*\/packs/, "")
+        .replace(/\/visibility$/, "");
+      return json({ address, visibility: body.visibility, effective: body.visibility ?? "public" });
+    });
+    const page = createClient({ baseUrl: "", fetch });
+    expect(await page.manage.setPackVisibility({ owner: "harbour" }, "private")).toEqual({
+      address: "/local/harbour",
+      visibility: "private",
+      effective: "private",
+    });
+    expect(
+      (await page.manage.setPackVisibility({ owner: "harbour", name: "tides" }, null)).effective,
+    ).toBe("public");
+    const operator = createClient({ baseUrl: "http://127.0.0.1:11187", fetch, token: "admin" });
+    await operator.setPackVisibility({ owner: "harbour", name: "tides" }, "public");
+    expect(
+      calls.map((call) => [call.init.method, call.url, JSON.parse(String(call.init.body))]),
+    ).toEqual([
+      ["PUT", "/api/v1/manage/packs/local/harbour/visibility", { visibility: "private" }],
+      ["PUT", "/api/v1/manage/packs/local/harbour/tides/visibility", { visibility: null }],
+      [
+        "PUT",
+        "http://127.0.0.1:11187/admin/v1/packs/local/harbour/tides/visibility",
+        { visibility: "public" },
+      ],
+    ]);
   });
 
   it("has the same operations at the admin API, with the operator's token", async () => {

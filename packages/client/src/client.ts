@@ -1,4 +1,9 @@
-import { type Address, formatAddress, type OwnerPath } from "@skillcdn/core/address";
+import {
+  type Address,
+  formatAddress,
+  LOCAL_HOST_KEY,
+  type OwnerPath,
+} from "@skillcdn/core/address";
 import {
   AUTH_ROUTES,
   CONSENT_REQUEST_PARAM,
@@ -56,6 +61,7 @@ import {
   type RestPack,
   type RestPacks,
   type RestPackTokens,
+  type RestPackVisibilitySet,
   type RestPublications,
   type RestPublished,
   type RestRepoTokenRequest,
@@ -105,6 +111,7 @@ import {
   restPackSchema,
   restPacksSchema,
   restPackTokensSchema,
+  restPackVisibilitySetSchema,
   restPath,
   restPublicationsSchema,
   restPublishedSchema,
@@ -415,6 +422,14 @@ export interface AdminOperations {
   endPackToken(id: string): Promise<void>;
   /** The packs of the deployment's directory, with what is known of each. */
   directoryPacks(limit?: number, signal?: AbortSignal): Promise<RestDirectoryPacks>;
+  /**
+   * Sets who reads every pack of an owner (`name` left out) or one pack (ADR-0180): `public`,
+   * `private`, or `null` to take it from the level above.
+   */
+  setPackVisibility(
+    pack: { readonly owner: string; readonly name?: string | undefined },
+    visibility: "public" | "private" | null,
+  ): Promise<RestPackVisibilitySet>;
   /** The record of publications, newest first: a page. */
   publications(
     query: {
@@ -619,7 +634,7 @@ export function createClient(options: ClientOptions): SkillCdnClient {
   };
 
   const write = async <T>(
-    method: "POST" | "PATCH" | "DELETE",
+    method: "POST" | "PATCH" | "PUT" | "DELETE",
     path: string,
     body: unknown,
     schema: Schema<T> | undefined,
@@ -686,6 +701,15 @@ export function createClient(options: ClientOptions): SkillCdnClient {
       },
       directoryPacks: (limit, signal) =>
         read(`${prefix}/packs${queryOf({ limit })}`, restDirectoryPacksSchema, signal),
+      setPackVisibility: (pack, visibility) =>
+        answered(
+          write(
+            "PUT",
+            `${prefix}/packs/${LOCAL_HOST_KEY}/${encodeURIComponent(pack.owner)}${pack.name === undefined ? "" : `/${encodeURIComponent(pack.name)}`}/visibility`,
+            { visibility },
+            restPackVisibilitySetSchema,
+          ),
+        ),
       publications: (query, signal) =>
         read(
           `${prefix}/publications${queryOf({ address: query.address, limit: query.limit, before: query.before })}`,

@@ -173,6 +173,42 @@ export const restPackVersionSchema = z.object({
   bytes: count,
 });
 
+/**
+ * Who reads a pack of the directory (ADR-0180): everyone who reaches the deployment, or only an
+ * administrator, a member a grant covers it for, a pack token that reaches it and the operator.
+ */
+export const PACK_VISIBILITIES = ["public", "private"] as const;
+export type PackVisibility = (typeof PACK_VISIBILITIES)[number];
+export const restPackVisibilityValueSchema = z.enum(PACK_VISIBILITIES);
+
+/**
+ * A pack's visibility as an administrator reads it: the pack's own setting and its owner's, each
+ * null where none is set, what the pack is, and which decided it: the pack's own setting, else
+ * the owner's, else the installation's default (`installation`).
+ */
+export const restPackVisibilitySchema = z.object({
+  own: z.nullable(restPackVisibilityValueSchema),
+  owner: z.nullable(restPackVisibilityValueSchema),
+  effective: restPackVisibilityValueSchema,
+  from: z.enum(["pack", "owner", "installation"]),
+});
+
+/** What a pack's or an owner's visibility is set to: `null` removes the setting, which then comes from above. */
+export const restPackVisibilityRequestSchema = z.object({
+  visibility: z.nullable(restPackVisibilityValueSchema),
+});
+
+/**
+ * What setting a visibility answers: the owner (`/local/<owner>`) or the pack it was set for,
+ * the setting now (null where it was removed), and what that makes it: for a pack, what the pack
+ * is; for an owner, what each of its packs that has no setting of its own is.
+ */
+export const restPackVisibilitySetSchema = z.object({
+  address: z.string(),
+  visibility: z.nullable(restPackVisibilityValueSchema),
+  effective: restPackVisibilityValueSchema,
+});
+
 /** A pack of the directory as its publisher sees it, and as the operator reads one. */
 export const restPackSchema = z.object({
   address: z.string(),
@@ -183,6 +219,8 @@ export const restPackSchema = z.object({
   /** The trees before it, newest first. */
   versions: z.array(restPackVersionSchema),
   index: z.string(),
+  /** Who reads it (ADR-0180): in the operator's and an administrator's read, not the publisher's. */
+  visibility: z.optional(restPackVisibilitySchema),
 });
 
 /** What the operator's withdrawal of a pack answers. */
@@ -328,11 +366,24 @@ export const restDirectoryPackSchema = z.object({
   /** The trees kept before it, newest first. */
   versions: z.array(restPackVersionSchema),
   lastPublication: z.nullable(restPublicationSchema),
+  /** Who reads it (ADR-0180); absent from the answer of a server older than that. */
+  visibility: z.optional(restPackVisibilitySchema),
 });
 export const restDirectoryPacksSchema = z.object({
   items: z.array(restDirectoryPackSchema),
   /** True when the directory holds more packs than were listed. */
   truncated: z.boolean(),
+  /**
+   * Who reads the directory's packs above a pack's own setting (ADR-0180): the installation's
+   * default, and every owner given a setting of its own, by name, whether or not a pack of the
+   * owner is listed. Absent from the answer of a server older than that.
+   */
+  visibility: z.optional(
+    z.object({
+      default: restPackVisibilityValueSchema,
+      owners: z.array(z.object({ owner: z.string(), visibility: restPackVisibilityValueSchema })),
+    }),
+  ),
 });
 
 export type RestPublisher = z.infer<typeof restPublisherSchema>;
@@ -356,3 +407,6 @@ export type RestPublication = z.infer<typeof restPublicationSchema>;
 export type RestPublications = z.infer<typeof restPublicationsSchema>;
 export type RestDirectoryPack = z.infer<typeof restDirectoryPackSchema>;
 export type RestDirectoryPacks = z.infer<typeof restDirectoryPacksSchema>;
+export type RestPackVisibility = z.infer<typeof restPackVisibilitySchema>;
+export type RestPackVisibilityRequest = z.infer<typeof restPackVisibilityRequestSchema>;
+export type RestPackVisibilitySet = z.infer<typeof restPackVisibilitySetSchema>;

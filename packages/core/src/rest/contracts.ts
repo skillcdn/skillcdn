@@ -234,7 +234,9 @@ export const restRepositorySchema = z.object({
   avatar: z.string(),
   /**
    * Whether everyone can see the repository or only the people the host lets
-   * (specs/permissions.md). A `private` one is only ever answered to someone who signed in.
+   * (specs/permissions.md). A `private` one is only ever answered to someone who signed in, or
+   * who presents a token that reads it; a pack of the deployment's own directory is private
+   * where its settings make it so (ADR-0180).
    */
   visibility: z.optional(z.enum(["public", "private"])),
 });
@@ -464,6 +466,11 @@ export const restHubPackSchema = z.object({
   skills: count,
   /** The owner's picture as the git host serves it; empty for a pack at no git host. */
   avatar: z.optional(z.string()),
+  /**
+   * `private` for a pack of the deployment's own directory that not everyone reads (ADR-0180),
+   * found by a caller who may; absent for a pack everyone reads.
+   */
+  visibility: z.optional(z.literal("private")),
 });
 export type RestHubPack = z.infer<typeof restHubPackSchema>;
 
@@ -737,6 +744,13 @@ export const restFeaturedSchema = z.object({
 export const restPacksSchema = z.object({
   items: z.array(restRepositoryCardSchema),
   nextCursor: z.nullable(z.string()),
+  /**
+   * On a listing of every owner's packs: whether a pack of the directory may be private here,
+   * the installation's default being private or a pack or an owner being set so (ADR-0180),
+   * whether or not this caller reads it. It says what the installation is configured to,
+   * never whether such a pack is there. Absent from a listing of one owner's packs.
+   */
+  restricted: z.optional(z.boolean()),
 });
 
 export const restErrorSchema = z.object({

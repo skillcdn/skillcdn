@@ -334,6 +334,11 @@ export interface HubPack {
   readonly skills: number;
   /** The owner's picture as the git host serves it; empty for a pack at no git host. */
   readonly avatar?: string | undefined;
+  /**
+   * `private` for a pack of the deployment's own directory that not everyone reads, found by a
+   * caller who may (ADR-0180); left out for a pack everyone reads.
+   */
+  readonly visibility?: "private" | undefined;
 }
 
 export interface HubItem {
