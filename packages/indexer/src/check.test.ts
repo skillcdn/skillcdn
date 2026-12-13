@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { INDEX_VERSION } from "./build-index.js";
-import { checkDirectory, reviewDirectory } from "./check.js";
+import { checkDirectory, NO_PACK, reviewDirectory, WHAT_MAKES_A_PACK } from "./check.js";
 import { INDEX_LIMIT_DEFAULTS } from "./limits.js";
 
 async function check(directory: string, limits = INDEX_LIMIT_DEFAULTS) {
@@ -398,7 +398,7 @@ describe("checking a working tree", () => {
     const review = await reviewDirectory({ directory: root, limits: INDEX_LIMIT_DEFAULTS });
     if (review === undefined) throw new Error("the directory was not read");
     expect(code).toBe(1);
-    expect(review).toMatchObject({ manifest: true, skills: 1, documents: 2 });
+    expect(review).toMatchObject({ pack: true, manifest: true, skills: 1, documents: 2 });
     expect(review.diagnostics.map((diagnostic) => diagnostic.code).sort()).toEqual([
       "link_missing",
       "reference_limit",
@@ -408,6 +408,8 @@ describe("checking a working tree", () => {
       expect(report).toContain(`- ${path} (${name}): ${message}\n`);
     }
     expect(review.notes.map((note) => [note.subject, note.code])).toEqual([
+      ["documents", "no_headings"],
+      ["documents", "no_title"],
       ["docs/long.md", "section_large"],
     ]);
     for (const note of review.notes) {
@@ -416,5 +418,172 @@ describe("checking a working tree", () => {
     expect(
       await reviewDirectory({ directory: join(root, "nowhere"), limits: INDEX_LIMIT_DEFAULTS }),
     ).toBe(undefined);
+  });
+});
+
+/** A directory made of the files given, by their paths. */
+async function directoryOf(files: Record<string, string>): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "skillcdn-check-pack-"));
+  for (const [name, contents] of Object.entries(files)) {
+    const parts = name.split("/");
+    await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
+    await writeFile(join(root, ...parts), contents);
+  }
+  return root;
+}
+
+// What a pack is, judged once for a check and a publish, and what its author is told of what is
+// not served or found badly (ADR-0174).
+describe("what a check says a pack is", () => {
+  it("fails a directory that holds no pack, and says what makes one", async () => {
+    const root = await directoryOf({
+      "kiln log.md": "# Kiln log\n\nFired at cone six.\n",
+      "glazes.txt": "Celadon, tenmoku.\n",
+    });
+    let report = "";
+    const code = await checkDirectory({
+      directory: root,
+      limits: INDEX_LIMIT_DEFAULTS,
+      write: (text) => {
+        report += text;
+      },
+      packHelp: "Where the rest is said.",
+    });
+    expect(code).toBe(1);
+    expect(report).toContain(
+      `${root} ${NO_PACK}\n${WHAT_MAKES_A_PACK.join("\n")}\nWhere the rest is said.\nno pack: nothing would be served\n`,
+    );
+    expect(report).not.toContain("ok: no index diagnostics");
+    const review = await reviewDirectory({ directory: root, limits: INDEX_LIMIT_DEFAULTS });
+    expect(review).toMatchObject({ pack: false, manifest: false, skills: 0, documents: 0 });
+    // Without a line of the caller's, the report says what makes a pack and no more.
+    const plain = await check(root);
+    expect(plain.code).toBe(1);
+    expect(plain.report).toContain(
+      `${WHAT_MAKES_A_PACK.at(-1)}\nno pack: nothing would be served\n`,
+    );
+  });
+
+  it("takes a manifest alone for a pack, and notes that it serves nothing else", async () => {
+    const root = await directoryOf({
+      "SKILLCDN.md": "---\ndescription: The studio's notes.\ndocuments: [notes]\n---\n# Rules\n",
+      "docs/clay.md": "# Clay\n\nStoneware.\n",
+    });
+    const { code, report } = await check(root);
+    expect(code).toBe(0);
+    expect(report).toContain(
+      "- SKILLCDN.md (manifest_only): the pack is its manifest alone, with no skill and no document: a client is told its name, its description and its rules, and finds nothing to load or search. Not served, below, says what was left out and why\n",
+    );
+    expect(report).toContain(
+      '- Markdown or JSON outside the directories documents are read from (notes/ here, from "documents" in SKILLCDN.md, docs/ where it is left out): 1 file (docs/clay.md)\n',
+    );
+    expect(report).toContain("ok: no index diagnostics\n");
+    const review = await reviewDirectory({ directory: root, limits: INDEX_LIMIT_DEFAULTS });
+    expect(review).toMatchObject({ pack: true, manifest: true, skills: 0, documents: 0 });
+  });
+
+  it("notes a document without a heading or a title, and fails nothing for it", async () => {
+    const root = await directoryOf({
+      "docs/clay.md": "# Clay\n\nStoneware fires hot.\n\n## Bodies\n\nThree.\n",
+      "docs/glazes.md": "Celadon and tenmoku, mixed by weight.\n",
+      "docs/kiln.md": "---\ntitle: Kiln\n---\nFired at cone six.\n",
+      "docs/firing.md": "## Bisque\n\nSlow.\n",
+      "docs/cones.json": '{"six": 1222}',
+    });
+    const { code, report } = await check(root);
+    expect(code).toBe(0);
+    expect(report).toContain(
+      "Documents outside the skills: 5\n- docs/clay.md - Clay (2 sections)\n- docs/cones.json\n- docs/firing.md (no title; 1 section)\n- docs/glazes.md (no title; no heading)\n- docs/kiln.md - Kiln (no heading)\n",
+    );
+    expect(report).toContain(
+      "- documents (no_headings): 2 of 4 Markdown documents have no heading (docs/glazes.md, docs/kiln.md): such a document is one section",
+    );
+    expect(report).toContain(
+      "- documents (no_title): 2 of 4 Markdown documents have no title (docs/firing.md, docs/glazes.md): such a document is listed by its path alone",
+    );
+    expect(report).toContain("ok: no index diagnostics\n");
+  });
+
+  it("says why each file that is not served is not, a line a reason", async () => {
+    const root = await directoryOf({
+      "SKILLCDN.md":
+        "---\ndescription: The studio.\ndocuments: [docs]\nexclude: [docs/drafts]\n---\n",
+      "docs/clay.md": "# Clay\n\nStoneware.\n",
+      "docs/drafts/kiln.md": "# Kiln\n\nA draft.\n",
+      "docs/.cache/old.md": "# Old\n",
+      "kiln log.md": "# Kiln log\n",
+      "glazes.txt": "Celadon.\n",
+      "team/SKILLCDN.md": "---\nname: Team\n---\n",
+      "team/docs/rota.md": "# Rota\n",
+    });
+    const { code, report } = await check(root);
+    // The manifest of team/ has no description: a diagnostic, which closes its directory.
+    expect(code).toBe(1);
+    expect(report).toContain(
+      "Not served: 5 files\n" +
+        '- Markdown or JSON outside the directories documents are read from (docs/ here, from "documents" in SKILLCDN.md, docs/ where it is left out): 1 file (kiln log.md)\n' +
+        "- of other kinds and outside them too (under one, listed and read, never searched): 1 file (glazes.txt)\n" +
+        '- excluded by "exclude" in a SKILLCDN.md: 1 file (docs/drafts/kiln.md)\n' +
+        "- under a SKILLCDN.md that could not be read, which closes its directory: 1 file (team/docs/rota.md)\n" +
+        "- hidden: a name on the path begins with a dot, and nothing declares it: 1 file (docs/.cache/old.md)\n\n",
+    );
+  });
+
+  it("says which directories documents are read from where no manifest governs, or several do", async () => {
+    const alone = await directoryOf({ "docs/clay.md": "# Clay\n", "notes/kiln.md": "# Kiln\n" });
+    expect((await check(alone)).report).toContain(
+      '- Markdown or JSON outside the directories documents are read from (docs/ here: no SKILLCDN.md above them names others in "documents"): 1 file (notes/kiln.md)\n',
+    );
+    const several = await directoryOf({
+      "SKILLCDN.md": "---\ndescription: The studio.\n---\n",
+      "kiln.md": "# Kiln\n",
+      "team/SKILLCDN.md": "---\ndescription: The team.\ndocuments: [rota]\n---\n",
+      "team/notes.md": "# Notes\n",
+      "team/rota/week.md": "# Week\n",
+    });
+    expect((await check(several)).report).toContain(
+      '- Markdown or JSON outside the directories documents are read from (docs/ beside the SKILLCDN.md nearest above each file, or what its "documents" names): 2 files (kiln.md, team/notes.md)\n',
+    );
+    // The paths named stay within what the one line named before: twelve in all.
+    const many = await directoryOf(
+      Object.fromEntries([
+        ["docs/clay.md", "# Clay\n"],
+        ...Array.from({ length: 20 }, (_, at) => [`note-${at}.md`, "# Note\n"]),
+        ...Array.from({ length: 20 }, (_, at) => [`glaze-${at}.txt`, "Glaze.\n"]),
+      ]),
+    );
+    const lines = (await check(many)).report.split("Not served: 40 files\n")[1]?.split("\n\n")[0];
+    expect(lines?.split("\n").map((line) => line.slice(line.lastIndexOf(": ") + 2))).toEqual([
+      expect.stringMatching(/^20 files \((note-\d+\.md, ){5}note-\d+\.md, and 14 more\)$/),
+      expect.stringMatching(/^20 files \((glaze-\d+\.txt, ){5}glaze-\d+\.txt, and 14 more\)$/),
+    ]);
+  });
+
+  it("names the files served and never searched, and those over the read limit", async () => {
+    const limits = {
+      ...INDEX_LIMIT_DEFAULTS,
+      maxIndexedFileBytes: 1024,
+      maxReadableFileBytes: 2048,
+    };
+    const root = await directoryOf({
+      "docs/clay.md": "# Clay\n\nStoneware.\n",
+      "docs/log.txt": "Fired.\n",
+      "docs/images/kiln.svg": "<svg/>",
+      "docs/sources/kiln.pdf": "%PDF-1.7 pretend",
+      "docs/long.md": `# Long\n\n${"word ".repeat(300)}\n`,
+      "docs/huge.md": `# Huge\n\n${"word ".repeat(600)}\n`,
+    });
+    const { code, report } = await check(root, limits);
+    expect(code).toBe(0);
+    // A picture and an original are such files on purpose, and not named.
+    expect(report).toContain(
+      "Neither Markdown nor JSON, so listed and read, never searched: 1 file (docs/log.txt)\n",
+    );
+    expect(report).toMatch(
+      /Too large to search or summarize \(over 1024 bytes\), still listed and readable: 1 files \(docs\/long\.md \(\d+ bytes\)\)\n/,
+    );
+    expect(report).toMatch(
+      /Over the read limit \(2048 bytes\), listed and named with where the bytes are, never read: 1 file \(docs\/huge\.md \(\d+ bytes\)\)\n/,
+    );
   });
 });

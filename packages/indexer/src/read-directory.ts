@@ -18,7 +18,7 @@ import {
   type SnapshotIndex,
   type TreeEntry,
 } from "@skillcdn/core";
-import { buildSnapshotIndex } from "./build-index.js";
+import { buildSnapshotIndex, type UnservedReason } from "./build-index.js";
 import { gitBlobHash } from "./git-hash.js";
 
 // A directory read as the indexer reads a commit (ADR-0020, ADR-0053): the files of a working
@@ -51,6 +51,8 @@ export interface ReadDirectory {
   readonly skipped: number;
   /** The commit a working tree stands in for. */
   readonly commit: string;
+  /** Why each file the index knows and does not serve is not served, by its path (ADR-0174). */
+  readonly unserved: ReadonlyMap<string, UnservedReason>;
 }
 
 /** A file of a working tree: its tree entry, and its bytes where they were read. */
@@ -286,6 +288,7 @@ export async function readDirectory(options: ReadDirectoryOptions): Promise<Read
     },
   };
   const name = options.repository ?? { owner: "local", name: basename(root) };
+  const unserved = new Map<string, UnservedReason>();
   const index = await buildSnapshotIndex({
     gitHost,
     blobStore: blobs,
@@ -295,6 +298,9 @@ export async function readDirectory(options: ReadDirectoryOptions): Promise<Read
     commit: WORKING_TREE_COMMIT,
     limits,
     signal: new AbortController().signal,
+    unserved: (path, reason) => {
+      unserved.set(path, reason);
+    },
   });
   return {
     root,
@@ -304,5 +310,6 @@ export async function readDirectory(options: ReadDirectoryOptions): Promise<Read
     fileCount: files.length,
     skipped,
     commit: WORKING_TREE_COMMIT,
+    unserved,
   };
 }

@@ -40,7 +40,11 @@ describe("the check role", () => {
     expect(report).toContain(
       "Documents outside the skills: 1\n- docs/guide.md - Using the playbooks",
     );
-    expect(report).toContain("Not served: 2 files (notes/private.md, scripts/check.mjs)");
+    expect(report).toContain(
+      "Not served: 2 files\n" +
+        '- Markdown or JSON outside the directories documents are read from (docs/ here, from "documents" in SKILLCDN.md, docs/ where it is left out): 1 file (notes/private.md)\n' +
+        "- of other kinds and outside them too (under one, listed and read, never searched): 1 file (scripts/check.mjs)\n",
+    );
     expect(report).toContain("Optional overview files: 1 (README.md)");
     expect(report).toContain("Optional overview: read_repo_file README.md");
     expect(report).not.toContain("README.md: Acme playbooks.");
@@ -82,10 +86,15 @@ describe("the check role", () => {
 
   it("honors exclusion at a fixture root without publishing its own policy metadata", async () => {
     const { code, report } = await check(FIXTURES);
-    expect(code).toBe(0);
+    // A root that excludes itself serves nothing, so it is no pack (ADR-0174).
+    expect(code).toBe(1);
     expect(report).toContain("Skills: 0");
     expect(report).toContain("Documents outside the skills: 0");
+    expect(report).toContain('- excluded by "exclude" in a SKILLCDN.md: ');
     expect(report).toContain("Index diagnostics: 0");
+    expect(report).toContain(
+      " holds no pack: no SKILLCDN.md at its root, no skill and no document.\n",
+    );
     expect(report).toContain("Repository manifest: none.");
     expect(report).not.toContain("Internal repository fixtures used by the server test suites.");
     expect(report).not.toContain("missing_front_matter");

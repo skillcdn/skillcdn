@@ -13,6 +13,7 @@ import {
   blobFileUrl,
   classifyLicenseFile,
   classifyRepoFile,
+  DEFAULT_DOCUMENT_DIRECTORIES,
   DomainError,
   decodeText,
   describeListingProblem,
@@ -27,6 +28,7 @@ import {
   inspectMarkdownLinks,
   isBinaryPath,
   isExcludedPath,
+  isHiddenPath,
   isHiddenSkill,
   isLicenseFileName,
   isReadmePath,
@@ -36,6 +38,7 @@ import {
   joinRepoPath,
   type LicenseFact,
   MAX_LICENSE_TEXT_LENGTH,
+  nearestDirectoryAtOrAbove,
   type OmittedFile,
   outlineMarkdown,
   owningSkillDirectory,
@@ -158,7 +161,31 @@ export interface BuildIndexOptions {
    * in the process that answers its requests goes on answering them.
    */
   readonly pause?: (() => Promise<void>) | undefined;
+  /**
+   * Told of every file the tree has and the index does not serve, with why (ADR-0174): for
+   * whoever reports a working tree to its author. The index is the same with or without it.
+   */
+  readonly unserved?: ((path: RepoPath, reason: UnservedReason) => void) | undefined;
 }
+
+/**
+ * Why a file the tree has is not served, decided by the scope the index was built with, the
+ * first of these that holds:
+ * - `excluded`: a manifest's `exclude` names it or a directory above it, or its own manifest
+ *   was excluded;
+ * - `closed`: a manifest above it could not be read, which closes what that manifest governs;
+ * - `hidden`: a name on its path begins with a dot, and nothing declares it;
+ * - `outside`: it is in no skill and under none of the directories documents are read from
+ *   where it stands, which are `documents`, as paths from the root: those the manifest at
+ *   `manifest` declares, or the default where no manifest governs the file.
+ */
+export type UnservedReason =
+  | { readonly kind: "excluded" | "closed" | "hidden" }
+  | {
+      readonly kind: "outside";
+      readonly manifest: RepoPath | undefined;
+      readonly documents: readonly RepoPath[];
+    };
 
 /**
  * How much text the build reads, parses and makes a search vector of between two turns of the
@@ -1407,6 +1434,21 @@ export async function buildSnapshotIndex(options: BuildIndexOptions): Promise<Sn
     }
   }
 
+  const whyUnserved = (path: RepoPath): UnservedReason => {
+    if (isExcludedPath(path, { excludedPaths })) return { kind: "excluded" };
+    if (isExcludedPath(path, { brokenManifestDirectories })) return { kind: "closed" };
+    if (isHiddenPath(path)) return { kind: "hidden" };
+    const governing = nearestDirectoryAtOrAbove(parentDirectory(path), scope.manifestDirectories);
+    return {
+      kind: "outside",
+      manifest: governing === undefined ? undefined : repoManifestPath(governing),
+      documents:
+        governing === undefined
+          ? DEFAULT_DOCUMENT_DIRECTORIES
+          : (scope.documentDirectories.get(governing) ?? []),
+    };
+  };
+
   const entries: IndexEntry[] = [];
   const entryOf = (entry: TreeEntry): IndexEntry => {
     const skill = skills.get(parentDirectory(entry.path));
@@ -1463,6 +1505,9 @@ export async function buildSnapshotIndex(options: BuildIndexOptions): Promise<Sn
   for (const entry of files) {
     const indexed = entryOf(entry);
     entries.push(indexed);
+    if (!indexed.visible) {
+      options.unserved?.(entry.path, whyUnserved(entry.path));
+    }
     // A file with links reads the outlines of the files its fragments name.
     if ((indexed.frontMatter?.references?.length ?? 0) > 0) {
       await breathe(texts.get(entry.hash)?.length ?? 0);

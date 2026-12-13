@@ -18,6 +18,8 @@ import {
   INSTRUCTIONS_MAX_LENGTH,
   type IndexDiagnostic,
   type IndexLimits,
+  isBinaryPath,
+  isImagePath,
   isWithinRepoPath,
   KINDS_MAX_LENGTH,
   kindsOf,
@@ -34,7 +36,7 @@ import {
   skillUriPrefix,
   splitFrontMatter,
 } from "@skillcdn/core";
-import { INDEX_VERSION } from "./build-index.js";
+import { INDEX_VERSION, type UnservedReason } from "./build-index.js";
 import { readDirectory } from "./read-directory.js";
 
 // The `check` role: a working tree read by the same indexer that reads a commit, and a report
@@ -51,6 +53,12 @@ export interface CheckOptions {
    * names it beside the version of the reading rules, so that a report says what wrote it.
    */
   readonly command?: string | undefined;
+  /**
+   * The line that says where the rest of what a pack is made of is said, for a caller that has
+   * such a place: the command's `skillcdn help pack says the rest.` A directory that holds no
+   * pack is told what makes one, then this line (ADR-0174).
+   */
+  readonly packHelp?: string | undefined;
   /**
    * Asks whether the files of other packs the directory links to are there (ADR-0120), for a
    * caller that can reach a deployment: an answer per reference, in the order given, `found`
@@ -75,9 +83,12 @@ export interface PackReferenceVerdict {
 
 /** Something an author may want to know of a pack and nothing is wrong with: it never fails a check. */
 export interface CheckNote {
-  /** What the note is of: `skills`, or the path of a document. */
+  /** What the note is of: `skills`, `documents`, the manifest's path, or a document's. */
   readonly subject: string;
-  /** `skill_large`, `served_large`, `page_cut` or `section_large`. */
+  /**
+   * `skill_large`, `served_large`, `page_cut`, `manifest_only`, `no_headings`, `no_title` or
+   * `section_large`.
+   */
   readonly code: string;
   readonly message: string;
 }
@@ -97,6 +108,11 @@ export interface DirectoryReview {
   readonly diagnostics: readonly IndexDiagnostic[];
   readonly notes: readonly CheckNote[];
   readonly warnings: readonly CheckWarning[];
+  /**
+   * Whether the directory holds a pack: a manifest at its root, a skill or a document. One
+   * that holds none fails a check and is not published (ADR-0174); {@link NO_PACK} says so.
+   */
+  readonly pack: boolean;
   /** Whether the directory has a manifest at its root. */
   readonly manifest: boolean;
   readonly skills: number;
@@ -113,6 +129,80 @@ const NAMED_NOT_SERVED = 12;
 const NAMED_NOTES = 12;
 /** How many of the files a large skill includes the report names, the largest first. */
 const NAMED_INCLUDES = 8;
+/** How many documents a note of several names. */
+const NAMED_IN_NOTE = 5;
+
+const counted = (count: number, one: string, many = `${one}s`): string =>
+  `${count} ${count === 1 ? one : many}`;
+
+/** The first `named` of `paths`, and how many more there are. */
+const firstOf = (paths: readonly string[], named: number): string =>
+  `${paths.slice(0, named).join(", ")}${paths.length > named ? `, and ${paths.length - named} more` : ""}`;
+
+/**
+ * What is said of a directory that holds no pack, after its name (ADR-0174): by the report of a
+ * check, by the command where it does not publish one, and by a deployment that refuses one.
+ */
+export const NO_PACK = "holds no pack: no SKILLCDN.md at its root, no skill and no document.";
+
+/**
+ * What makes a directory a pack, a sentence a line, said after {@link NO_PACK} by the report of
+ * a check and by the command; the command's `help pack` begins with the same lines.
+ */
+export const WHAT_MAKES_A_PACK: readonly string[] = [
+  "A skill is a folder with a SKILL.md, whose front matter gives its name and description.",
+  'A document is a Markdown or JSON file under docs/, or a directory a SKILLCDN.md names in "documents".',
+];
+
+/**
+ * Why the files that are not served are not, a line a reason (ADR-0174): what their writer can
+ * act on first, then what was withheld on purpose. Together the lines name as many paths as
+ * the one line they replaced did.
+ */
+function notServedLines(reasons: ReadonlyMap<string, UnservedReason>): string[] {
+  const documents: string[] = [];
+  const otherKinds: string[] = [];
+  const excluded: string[] = [];
+  const closed: string[] = [];
+  const hidden: string[] = [];
+  // The scopes the files outside stand in, by their manifests: what each reads documents from.
+  const scopes = new Map<string, Extract<UnservedReason, { kind: "outside" }>>();
+  for (const [path, reason] of [...reasons].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    if (reason.kind === "outside") {
+      scopes.set(reason.manifest ?? "", reason);
+      (classifyRepoFile(pathOf(path)) === "other" ? otherKinds : documents).push(path);
+    } else {
+      ({ excluded, closed, hidden })[reason.kind].push(path);
+    }
+  }
+  const [scope, ...others] = [...scopes.values()];
+  const directories = (scope?.documents ?? [])
+    .map((directory) => (directory === "" ? "./" : `${directory}/`))
+    .join(", ");
+  const where =
+    scope === undefined || others.length > 0
+      ? 'docs/ beside the SKILLCDN.md nearest above each file, or what its "documents" names'
+      : scope.manifest === undefined
+        ? `${directories || "none"} here: no SKILLCDN.md above them names others in "documents"`
+        : `${directories || "none"} here, from "documents" in ${scope.manifest}, docs/ where it is left out`;
+  const groups = [
+    [`Markdown or JSON outside the directories documents are read from (${where})`, documents],
+    [
+      documents.length > 0
+        ? "of other kinds and outside them too (under one, listed and read, never searched)"
+        : `of other kinds and outside the directories documents are read from (${where}; under one, listed and read, never searched)`,
+      otherKinds,
+    ],
+    ['excluded by "exclude" in a SKILLCDN.md', excluded],
+    ["under a SKILLCDN.md that could not be read, which closes its directory", closed],
+    ["hidden: a name on the path begins with a dot, and nothing declares it", hidden],
+  ] as const;
+  const said = groups.filter(([, paths]) => paths.length > 0);
+  const named = Math.max(1, Math.floor(NAMED_NOT_SERVED / said.length));
+  return said.map(
+    ([why, paths]) => `- ${why}: ${counted(paths.length, "file")} (${firstOf(paths, named)})\n`,
+  );
+}
 
 function pathOf(text: string): RepoPath {
   const parsed = parseRepoPath(text);
@@ -133,8 +223,8 @@ function translationsLine(entry: IndexEntry, indent: string): string {
 
 /**
  * Reads `directory` as the indexer would read a commit and reports what an agent would get.
- * Returns the exit code: 0 when there are no index diagnostics, 1 when there are, 2 when the
- * directory cannot be read at all.
+ * Returns the exit code: 0 for a pack without index diagnostics, 1 when there are some or the
+ * directory holds no pack, 2 when the directory cannot be read at all.
  */
 export async function checkDirectory(options: CheckOptions): Promise<number> {
   const root = resolve(options.directory);
@@ -168,7 +258,7 @@ async function report(
 ): Promise<{ readonly exit: number; readonly review: DirectoryReview }> {
   const { limits, write } = options;
   const read = await readDirectory({ directory: root, limits });
-  const { index, blobs, fileCount, skipped, commit } = read;
+  const { index, blobs, fileCount, skipped, commit, unserved } = read;
 
   const byPath = (a: IndexEntry, b: IndexEntry): number => (a.path < b.path ? -1 : 1);
   const manifest = index.entries.find(
@@ -186,7 +276,6 @@ async function report(
         entry.skillDir === undefined,
     )
     .sort(byPath);
-  const notServed = index.entries.filter((entry) => !entry.visible).sort(byPath);
   const diagnostics: IndexDiagnostic[] = index.diagnostics.map((diagnostic) => ({
     path: pathOf(diagnostic.path),
     code: diagnostic.code,
@@ -426,25 +515,70 @@ async function report(
       message: `${cutPages} ${cutPages === 1 ? "page" : "pages"} of ${cutSkills} ${cutSkills === 1 ? "skill ends" : "skills end"} inside a code block or a line; each says where under its name. A page ends before a code block of no more than ${CONTEXT_BLOCK_REACH} bytes, the line that announces it counted, and before a line of no more than ${SKILL_PAGE_BYTES}: a longer one is read in two pieces wherever a page ends in it, and where that is moves with everything above it`,
     });
   }
+  // What a Markdown document is found by (ADR-0174): its title where it is listed, its headings
+  // where it is searched and read. One without them is served all the same, and said.
+  const untitled: string[] = [];
+  const unheaded: string[] = [];
+  let markdown = 0;
+  const sectionNotes: CheckNote[] = [];
   for (const document of documents) {
     const text = document.kind === "markdown" ? await blobs.read(document.blobSha) : undefined;
     const outline = text === undefined ? undefined : outlineMarkdown(text);
     const sections = outline?.headings.length ?? 0;
+    const said: string[] = [];
+    if (text !== undefined) {
+      markdown += 1;
+      if (document.title === undefined) {
+        untitled.push(document.path);
+        said.push("no title");
+      }
+      if (sections === 0) {
+        unheaded.push(document.path);
+        said.push("no heading");
+      }
+    }
+    if (sections > 0) {
+      said.push(counted(sections, "section"));
+    }
     write(
-      `- ${document.path}${document.title === undefined ? "" : ` - ${document.title}`}${sections === 0 ? "" : ` (${sections} ${sections === 1 ? "section" : "sections"})`}\n`,
+      `- ${document.path}${document.title === undefined ? "" : ` - ${document.title}`}${said.length === 0 ? "" : ` (${said.join("; ")})`}\n`,
     );
     // A section is what an agent reads at once: one longer than a read carries is read in
     // several calls, and a search that names it names more than was asked for.
     for (const section of text === undefined ? [] : sectionsOf(text, outline)) {
       if (section.length > READ_FILE_DEFAULT_LIMIT) {
         const heading = section.heading.at(-1);
-        notes.push({
+        sectionNotes.push({
           subject: document.path,
           code: "section_large",
           message: `${heading === undefined ? "the text before the first heading" : `the section ${JSON.stringify(heading)}`} is ${section.length} characters, more than one read carries (${READ_FILE_DEFAULT_LIMIT}); a long table stands in sections of a few dozen rows, a long text under more headings, a long code block in blocks of a few hundred lines under headings that name what each holds`,
         });
       }
     }
+  }
+  if (unheaded.length > 0) {
+    notes.push({
+      subject: "documents",
+      code: "no_headings",
+      message: `${unheaded.length} of ${markdown} Markdown documents ${unheaded.length === 1 ? "has" : "have"} no heading (${firstOf(unheaded, NAMED_IN_NOTE)}): such a document is one section, so a search answers with all of it and its outline is empty. Headings that name its parts make the sections a search answers with and a read takes`,
+    });
+  }
+  if (untitled.length > 0) {
+    notes.push({
+      subject: "documents",
+      code: "no_title",
+      message: `${untitled.length} of ${markdown} Markdown documents ${untitled.length === 1 ? "has" : "have"} no title (${firstOf(untitled, NAMED_IN_NOTE)}): such a document is listed by its path alone, and no title weighs in a search for it. A title is title in the front matter, or the first level-one heading`,
+    });
+  }
+  notes.push(...sectionNotes);
+  // A manifest makes a pack on its own (ADR-0174), since it is what a client is told; the
+  // author of one that has nothing beside it learns so, and is published all the same.
+  if (manifest !== undefined && skills.length === 0 && documents.length === 0) {
+    notes.push({
+      subject: manifest.path,
+      code: "manifest_only",
+      message: `the pack is its manifest alone, with no skill and no document: a client is told its name, its description and its rules, and finds nothing to load or search${unserved.size > 0 ? ". Not served, below, says what was left out and why" : ""}`,
+    });
   }
   write("\n");
   if (notes.length > 0) {
@@ -466,9 +600,32 @@ async function report(
         entry.visible &&
         entry.kind === "other" &&
         entry.size > limits.maxIndexedFileBytes &&
+        entry.size <= limits.maxReadableFileBytes &&
         ["markdown", "json"].includes(classifyRepoFile(pathOf(entry.path))),
     )
     .sort(byPath);
+  // A file of another kind under a document directory is served and never searched: a writer
+  // who meant a document learns it here. Pictures and originals are such files on purpose.
+  const otherKinds = index.entries
+    .filter(
+      (entry) =>
+        entry.visible &&
+        entry.skillDir === undefined &&
+        entry.kind === "other" &&
+        entry.size <= limits.maxReadableFileBytes &&
+        classifyRepoFile(pathOf(entry.path)) === "other" &&
+        !isBinaryPath(pathOf(entry.path)) &&
+        !isImagePath(pathOf(entry.path)),
+    )
+    .sort(byPath);
+  if (otherKinds.length > 0) {
+    write(
+      `Neither Markdown nor JSON, so listed and read, never searched: ${counted(otherKinds.length, "file")} (${firstOf(
+        otherKinds.map((entry) => entry.path),
+        NAMED_NOT_SERVED,
+      )})\n\n`,
+    );
+  }
   if (unsearched.length > 0) {
     const named = unsearched
       .slice(0, NAMED_NOT_SERVED)
@@ -482,13 +639,28 @@ async function report(
     );
   }
 
-  if (notServed.length > 0) {
-    const named = notServed.slice(0, NAMED_NOT_SERVED).map((entry) => entry.path);
-    const rest =
-      notServed.length > NAMED_NOT_SERVED
-        ? `, and ${notServed.length - NAMED_NOT_SERVED} more`
-        : "";
-    write(`Not served: ${notServed.length} files (${named.join(", ")}${rest})\n\n`);
+  // A file over the read limit is listed and never read: a read names it with where its bytes
+  // are. A skill says its own under its name; a picture or an original is a link at any size.
+  const unread = index.entries
+    .filter(
+      (entry) =>
+        entry.visible &&
+        entry.skillDir === undefined &&
+        entry.size > limits.maxReadableFileBytes &&
+        !isBinaryPath(pathOf(entry.path)),
+    )
+    .sort(byPath);
+  if (unread.length > 0) {
+    write(
+      `Over the read limit (${limits.maxReadableFileBytes} bytes), listed and named with where the bytes are, never read: ${counted(unread.length, "file")} (${firstOf(
+        unread.map((entry) => `${entry.path} (${entry.size} bytes)`),
+        NAMED_NOT_SERVED,
+      )})\n\n`,
+    );
+  }
+
+  if (unserved.size > 0) {
+    write(`Not served: ${counted(unserved.size, "file")}\n${notServedLines(unserved).join("")}\n`);
   }
 
   const linked = index.entries.filter(
@@ -616,20 +788,31 @@ async function report(
         .join("\n")}\n\n`,
   );
 
+  // The one judgement of what is a pack (ADR-0174): what fails a check here is what a publish
+  // refuses, by the command and by a deployment, which read `pack` of the review.
+  const pack = manifest !== undefined || skills.length > 0 || documents.length > 0;
+  if (!pack) {
+    write(
+      `${root} ${NO_PACK}\n${WHAT_MAKES_A_PACK.join("\n")}\n${options.packHelp === undefined ? "" : `${options.packHelp}\n`}`,
+    );
+  }
   if (absent > 0) {
     write(`${absent} reference(s) to other packs name a file that is not there\n`);
   }
   write(
-    diagnostics.length === 0
-      ? "ok: no index diagnostics\n"
-      : `${diagnostics.length} index issue(s) found\n`,
+    diagnostics.length > 0
+      ? `${diagnostics.length} index issue(s) found\n`
+      : pack
+        ? "ok: no index diagnostics\n"
+        : "no pack: nothing would be served\n",
   );
   return {
-    exit: diagnostics.length === 0 && absent === 0 ? 0 : 1,
+    exit: diagnostics.length === 0 && absent === 0 && pack ? 0 : 1,
     review: {
       diagnostics,
       notes,
       warnings,
+      pack,
       manifest: manifest !== undefined,
       skills: skills.length,
       documents: documents.length,

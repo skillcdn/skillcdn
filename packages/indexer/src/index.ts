@@ -5,6 +5,7 @@ export {
   buildSnapshotIndex,
   INDEX_VERSION,
   MIN_SERVABLE_INDEX_VERSION,
+  type UnservedReason,
 } from "./build-index.js";
 export {
   type CheckNote,
@@ -12,9 +13,11 @@ export {
   type CheckWarning,
   checkDirectory,
   type DirectoryReview,
+  NO_PACK,
   type PackReferenceAsked,
   type PackReferenceVerdict,
   reviewDirectory,
+  WHAT_MAKES_A_PACK,
 } from "./check.js";
 export { gitBlobHash, sha256Hex } from "./git-hash.js";
 export {

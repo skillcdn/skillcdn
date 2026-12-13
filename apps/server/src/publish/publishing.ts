@@ -22,11 +22,13 @@ import { type Database, recordPublication } from "@skillcdn/db";
 import {
   type DirectoryReview,
   listPackedFiles,
+  NO_PACK,
   type PackedFile,
   reviewDirectory,
   TAR_NAMED_FAILURES,
   type TarLimits,
   unpackTar,
+  WHAT_MAKES_A_PACK,
 } from "@skillcdn/indexer";
 import type { PublishConfig } from "../config/config.js";
 import type { DirectoryHost } from "../directory/directory-host.js";
@@ -304,15 +306,11 @@ export class Publishing {
       }
   > {
     const review = await reviewDirectory({ directory: tree, limits: this.#options.limits });
-    if (
-      review === undefined ||
-      (!review.manifest && review.skills === 0 && review.documents === 0)
-    ) {
+    if (review === undefined || !review.pack) {
       return {
         ok: false,
         code: "publish.no_pack",
-        message:
-          "The tree holds no pack: no SKILLCDN.md at its root, no skill and no document. Send the directory of the pack itself.",
+        message: `The tree ${NO_PACK} ${WHAT_MAKES_A_PACK.join(" ")} Send the directory of the pack itself.`,
         failures: [],
         total: 0,
       };

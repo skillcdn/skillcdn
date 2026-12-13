@@ -1,6 +1,7 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { WHAT_MAKES_A_PACK } from "@skillcdn/indexer";
 import { describe, expect, it } from "vitest";
 import { EXIT_CONFIG, EXIT_USAGE, isLaterRelease, runCli } from "./cli.js";
 
@@ -8,6 +9,10 @@ import { EXIT_CONFIG, EXIT_USAGE, isLaterRelease, runCli } from "./cli.js";
 // command, and one command's page. A command or a paragraph added past them makes room first.
 const HELP_MAX_BYTES = 2_600;
 const COMMAND_HELP_MAX_BYTES = 1_900;
+// What a pack is made of is read whole by whoever writes one with no other page at hand
+// (ADR-0174): a topic of the help, held to what one read takes in.
+const PACK_TOPIC_MAX_LINES = 60;
+const PACK_TOPIC_MAX_BYTES = 3_500;
 
 async function run(args: string[], environment: Record<string, string | undefined> = {}) {
   let out = "";
@@ -109,15 +114,20 @@ describe("the skillcdn command", () => {
     expect(bare.err).toContain("usage: skillcdn <command> [arguments]");
     // A word that is no command is answered with the names, and not with the list and its lines:
     // an agent that mistypes one pays for a sentence.
-    for (const args of [["--bogus"], ["lint", "."], ["help", "lint"]]) {
+    for (const args of [["--bogus"], ["lint", "."], ["help", "lint"], ["pack"]]) {
       const { code, out, err } = await run(args);
       expect(code).toBe(EXIT_USAGE);
       expect(out).toBe("");
+      // After help, the word is neither a command nor a topic; the topics are named either way.
       expect(err).toMatch(
-        /^Not a command: \S+\. The commands are status, skills, find, .+; skillcdn help says what each is for\.\n$/,
+        new RegExp(
+          `^Not a command${args[0] === "help" ? " or a topic" : ""}: \\S+\\. The commands are status, skills, find, .+; skillcdn help says what each is for, and skillcdn help pack what a pack is made of\\.\\n$`,
+        ),
       );
       expect(Buffer.byteLength(err)).toBeLessThan(400);
     }
+    // A name every object has is no topic either.
+    expect((await run(["help", "constructor"])).code).toBe(EXIT_USAGE);
     // A misuse says what was wrong, how the command is written and where the rest is: the usage
     // lines of its page, and not the page.
     const misuse = await run(["check", "a", "b"]);
@@ -176,6 +186,60 @@ describe("the skillcdn command", () => {
         expect({ name, option, code: asked.code }).toEqual({ name, option, code: 0 });
       }
     }
+  });
+
+  it("says what a pack is made of in a topic of its help, true to the commands, pages and format it names (ADR-0174)", async () => {
+    const { code, out, err } = await run(["help", "pack"]);
+    expect(code).toBe(0);
+    expect(err).toBe("");
+    expect(out.split("\n").length).toBeLessThanOrEqual(PACK_TOPIC_MAX_LINES);
+    expect(Buffer.byteLength(out)).toBeLessThanOrEqual(PACK_TOPIC_MAX_BYTES);
+    // The list names it, and it begins with what a directory that holds no pack is told.
+    expect((await run(["help"])).out).toContain("skillcdn help <command>|pack");
+    expect(out).toContain(WHAT_MAKES_A_PACK.join("\n"));
+    // A topic shares the words of help with the commands, and takes none of their names.
+    const names =
+      /The commands are (.+); skillcdn help/.exec((await run(["nope"])).err)?.[1]?.split(", ") ??
+      [];
+    expect(names).not.toContain("pack");
+    for (const [, word] of out.matchAll(/skillcdn ([a-z]+)/g)) {
+      expect([...names, "help"]).toContain(word);
+    }
+    // Every page it names is one the documentation publishes.
+    const nav: unknown = JSON.parse(
+      await readFile(new URL("../../../docs/nav.json", import.meta.url), "utf8"),
+    );
+    const slugs = JSON.stringify(nav).match(/"slug":\s*"[^"]+"/g) ?? [];
+    const named = [...out.matchAll(/\/docs\/([a-z-]+)/g)].map((match) => match[1]);
+    expect(named.length).toBeGreaterThanOrEqual(5);
+    for (const slug of named) {
+      expect(slugs).toContain(`"slug":"${slug}"`);
+    }
+    // The first manifest it shows is one the reading rules take, beside a document under docs/.
+    const example = /\n {2}---\n([\s\S]+?\n) {2}---\n([\s\S]+?)\n\n(?! )/.exec(out);
+    const unindented = (text: string) => text.replaceAll(/^ {2}/gm, "");
+    const root = await repository({
+      "SKILLCDN.md": `---\n${unindented(example?.[1] ?? "")}---\n${unindented(example?.[2] ?? "")}\n`,
+      "docs/berths.md": "# Berths\n\nBerth nine takes the deepest draught.\n",
+    });
+    const checked = await run(["check", root, "--offline"]);
+    expect(checked.out).toContain("  name: Harbour office\n");
+    expect(checked.out).toContain("  rules: ");
+    expect(checked.out).not.toContain("  rules: none");
+    expect(checked.out).toContain("warnings: none");
+    expect(checked.code).toBe(0);
+  });
+
+  it("fails check on a directory that holds no pack, and sends it to the topic (ADR-0174)", async () => {
+    const root = await repository({ "kiln log.md": "# Kiln log\n", "glazes.txt": "Celadon.\n" });
+    const { code, out } = await run(["check", root, "--offline"]);
+    expect(code).toBe(1);
+    expect(out).toContain(
+      `${root} holds no pack: no SKILLCDN.md at its root, no skill and no document.\n${WHAT_MAKES_A_PACK.join("\n")}\nskillcdn help pack says what a pack is made of.\nno pack: nothing would be served\n`,
+    );
+    expect(out).toContain(
+      '- Markdown or JSON outside the directories documents are read from (docs/ here: no SKILLCDN.md above them names others in "documents"): 1 file (kiln log.md)\n',
+    );
   });
 
   it("says beside the report of check that a later version is published, and asks nothing when told not to", async () => {

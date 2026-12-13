@@ -43,6 +43,7 @@ import {
 import {
   checkDirectory,
   listPackedFiles,
+  NO_PACK,
   openWorkingTreeFile,
   type PackReferenceAsked,
   type PackReferenceVerdict,
@@ -52,6 +53,7 @@ import {
   reviewDirectory,
   type TarLimits,
   unpackTar,
+  WHAT_MAKES_A_PACK,
 } from "@skillcdn/indexer";
 import {
   createEmbeddingsApi,
@@ -236,7 +238,7 @@ const TABLE = {
   status: {
     group: "read",
     takes: "",
-    summary: "What this directory reads, and the read to run next.",
+    summary: "What this directory reads, and what to run next.",
     options: [],
   },
   skills: {
@@ -260,7 +262,7 @@ const TABLE = {
   skill: {
     group: "read",
     takes: "[<pack>] <path>",
-    summary: "A skill whole: rules, instructions, included files.",
+    summary: "A skill whole: rules, instructions and includes.",
     options: ["as", "url", "json", "cursor"],
   },
   file: {
@@ -290,7 +292,7 @@ const TABLE = {
   check: {
     group: "write",
     takes: "[<directory>]",
-    summary: "What an agent would get from it, before pushing.",
+    summary: "What an agent would get from it.",
     options: ["references", "offline", "url"],
   },
   catalog: {
@@ -320,7 +322,7 @@ const TABLE = {
   mcp: {
     group: "serve",
     takes: "<directory>",
-    summary: "To the MCP client that started the command.",
+    summary: "To the MCP client that started it.",
     options: ["as"],
   },
   serve: {
@@ -413,19 +415,19 @@ const COMMAND_LIST = GROUPS.map(({ key, title }) => {
  * needs alone is on its own page, so that this one stays short for whoever reads it first.
  */
 export const USAGE = `usage: skillcdn <command> [arguments]
-       skillcdn help <command>    One command in full.
+       skillcdn help <command>|pack   One command in full, or what a pack is made of.
 
-Reads a pack as SkillCDN serves one, at a deployment or in a directory on this machine in the
-SkillCDN Format. Nothing in a directory is executed.
+Reads a pack as SkillCDN serves one, at a deployment or in a directory on this machine.
+Nothing in a directory is executed.
 
 ${COMMAND_LIST}
 
-A <pack> is an address, gh/<owner>/<repo>[@<ref>][/<path>], the URL of a pack at a deployment, a
-skill:// URI, or a directory. Left out, it is the pack this directory is bound to (${DIRECTORY_FILE}),
-and a directory is then written as a path, ./<name>: a bare word there is a folder of the pack.
-Paths start at the pack's root, as marketing/ads/SKILL.md. A read prints what an MCP client's
-model is given, at most ${COMMAND_OUTPUT_MAX_BYTES} bytes, and says how to read on where it ends early;
---json prints the REST API's JSON.
+A <pack> is an address, gh/<owner>/<repo>[@<ref>][/<path>] or local/<owner>/<name>, the URL
+of a pack at a deployment, a skill:// URI, or a directory. Left out, it is the pack this
+directory is bound to (${DIRECTORY_FILE}), and a directory is then written ./<name>, since a bare
+word there is a folder of the pack. Paths start at the pack's root, as marketing/ads/SKILL.md.
+A read prints what an MCP client's model is given, at most ${COMMAND_OUTPUT_MAX_BYTES} bytes, with how to read on
+where it ends early; --json prints the REST API's JSON.
 
 Exit codes: 0 done; 1 the pack does not have it, or refuses it; 2 the pack cannot be read;
 64 a usage error; 78 a variable that cannot be read; 70 a failure. -v prints the version.
@@ -454,8 +456,9 @@ const HELP: Readonly<Record<Command, string>> = {
 
 Reads a directory as SkillCDN would index it and prints what an agent would get: the manifest,
 the license, every skill with its files, its warnings and the pages it is read in, the
-documents, what is not served, the index diagnostics, and what a client is told on connect.
-Nothing in the directory is executed.
+documents, with a note for one found badly, what is not served and why, the index
+diagnostics, and what a client is told on connect. Nothing in the directory is executed.
+skillcdn help pack says what a pack is made of.
 
 The first line names this command's version and the version of the reading rules it applied.
 A command run from a cache or installed long ago applies the rules it was built with: when the
@@ -468,9 +471,10 @@ another pack. The report lists such links. With --references, each is read once 
 SKILLCDN_URL, else ${DEFAULT_ORIGIN}, as skillcdn file reads it: a file that pack does not have
 fails the check, and one that could not be asked about is said to be not known.
 
-Exit codes: 0 when there are no index diagnostics, 1 when there are, or when a file --references
-asked about is not there, 2 when the directory cannot
-be read. The INDEX_* and READ_MAX_FILE_BYTES variables set the limits a deployment would apply.
+Exit codes: 0 for a pack without index diagnostics; 1 when there are some, when a file
+--references asked about is not there, or when the directory holds no pack, which skillcdn
+publish refuses as well; 2 when the directory cannot be read. A note fails nothing. The
+INDEX_* and READ_MAX_FILE_BYTES variables set the limits a deployment would apply.
 `,
   skills: `usage: skillcdn skills [<pack>] [--cursor <cursor>] [--url <origin>] [--as <address>] [--json]
        skillcdn skills [<pack>] --kinds [--url <origin>] [--as <address>] [--json]
@@ -720,9 +724,10 @@ follows it. Any other directory is read by naming it to the command.
 
 Publishes a directory in the SkillCDN Format to a deployment that takes packs into its own
 directory, at local/<owner>/<name>: what a push is where there is no git host. The directory
-is read as skillcdn check reads it, and an index diagnostic stops the publish. Then every
-file a reader of it reads is sent as one archive (.git and node_modules are left out); the
-deployment checks it again and puts it in place whole, or refuses it and changes nothing.
+is read as skillcdn check reads it, and what fails the check stops the publish: an index
+diagnostic, or a directory that holds no pack (skillcdn help pack). Then every file a reader
+of it reads is sent as one archive (.git and node_modules are left out); the deployment
+checks it again and puts it in place whole, or refuses it and changes nothing.
 
 Prints the commit, what changes for the agents that read the pack (rule files, skills,
 scripts), the notes, and the line that reads it. The pack is served once it is indexed,
@@ -813,6 +818,71 @@ skillcdn skills.
 `,
 };
 
+/**
+ * What `skillcdn help pack` prints (ADR-0174): what a pack is made of, for whoever writes one
+ * with no other page at hand, read whole. Every rule it says is one the reading rules apply,
+ * and it begins with the lines a directory that holds no pack is told.
+ */
+const PACK_TOPIC = `What a pack is made of, for whoever writes one: a directory in the SkillCDN Format, read by
+the rules skillcdn check applies, holding a SKILLCDN.md at its root, a skill or a document.
+${WHAT_MAKES_A_PACK.join("\n")}
+
+SKILLCDN.md, the manifest, is optional. It begins with YAML front matter between two --- lines:
+description is required (who the pack is for, and for which tasks); name, documents (the
+directories documents are read from: docs unless it names others), language (the tag of the
+language it is written in) and exclude (files and folders left out) are the keys to know
+first. Its Markdown body is the pack's rules: an agent is given them with every skill it
+loads. A first one, of invented names:
+
+  ---
+  name: Harbour office
+  description: The harbour office's notes on berths and tides. Use before a ship comes in.
+  documents:
+    - docs
+  language: en
+  ---
+  # Rules for every skill here
+
+  Quote the note you answer from, and never guess a depth or a time.
+
+Documents: Markdown (.md, .markdown, .mdx) and small JSON, at any depth under the document
+directories of the SKILLCDN.md nearest above them, or under docs/ at the root where none is.
+Its title is title in its front matter, else its first # heading; its description is
+description there, else its first paragraph. Headings make a document's sections, which a search answers with
+and a read takes one at a time: a document without a heading is one section, found and read
+as a whole. Any other file there is listed and read, never searched. A name may hold spaces;
+skillcdn publish refuses one that not every file system holds.
+
+Skills: a folder with a SKILL.md, at any depth. Its front matter gives name (lowercase letters,
+digits and hyphens, the folder's name) and description (what it does and when to use it, in
+the words a user asks with); the instructions follow, from a # heading. Every file in the
+folder is served with it; skillcdn.include in the front matter names those every run needs.
+
+Never served: anything outside the skills and the document directories, but for a README that
+introduces a served folder and a Markdown file a served document links to; a name that begins
+with a dot, unless declared; what exclude names; .git, node_modules and symbolic links.
+
+skillcdn check <directory> says what an agent would get, and why a file is not served; a
+directory that holds no pack fails it. Then push it to a git host, or skillcdn publish
+<directory> local/<owner>/<name> to an installation that takes packs. skillcdn pull <address>
+<directory> fetches what is served there, to change it and publish it again.
+
+In full, at an installation or at ${DEFAULT_ORIGIN}, each also as Markdown with .md at its end:
+/docs/write-a-repository, /docs/write-documents, /docs/write-skills, /docs/publish-a-pack and
+/docs/format, the SkillCDN Format; and the README.md of the installed package @skillcdn/cli.
+`;
+
+/**
+ * The topics of the help: what is not one command's. A topic is asked for as a command's page
+ * is, `skillcdn help <topic>`, and never takes a command's name, which a test holds.
+ */
+const TOPICS: Readonly<Record<string, { readonly text: string; readonly says: string }>> = {
+  pack: { text: PACK_TOPIC, says: "what a pack is made of" },
+};
+
+/** The line that sends a directory that holds no pack to what says what one is made of. */
+const PACK_HELP_LINE = "skillcdn help pack says what a pack is made of.";
+
 /** The version from the package's own manifest, which ships next to `dist/`. */
 function version(): string {
   const manifest: unknown = JSON.parse(
@@ -890,9 +960,16 @@ const usageOf = (name: Command): string => HELP[name].split("\n\n", 1)[0] ?? "";
 const misused = (name: Command, message: string): string =>
   `${message}\n\n${usageOf(name)}\n\nskillcdn help ${name} says the rest.\n`;
 
-/** What a word that is no command is answered with: the names, and not the list with its lines. */
-const notACommand = (name: string): string =>
-  `Not a command: ${name}. The commands are ${COMMANDS.join(", ")}; skillcdn help says what each is for.\n`;
+/**
+ * What a word that is no command is answered with: the names, and not the list with its lines;
+ * after help, a word that is no topic either.
+ */
+const notACommand = (name: string, after: "run" | "help"): string =>
+  `Not a command${after === "help" ? " or a topic" : ""}: ${name}. The commands are ${COMMANDS.join(", ")}; skillcdn help says what each is for, and ${Object.entries(
+    TOPICS,
+  )
+    .map(([topic, { says }]) => `skillcdn help ${topic} ${says}`)
+    .join(", ")}.\n`;
 
 const count = (value: string | undefined, name: string, max: number): number | undefined =>
   readNumber(value, name, max);
@@ -2138,9 +2215,9 @@ async function publishCommand(args: readonly string[], io: CliIo): Promise<numbe
     );
     return EXIT_MISSING;
   }
-  if (!review.manifest && review.skills === 0 && review.documents === 0) {
+  if (!review.pack) {
     io.stderr(
-      `Not published: ${directory} holds no pack, no manifest, no skill and no document.\n`,
+      `Not published: ${directory} ${NO_PACK}\n${WHAT_MAKES_A_PACK.join("\n")}\n${PACK_HELP_LINE}\n`,
     );
     return EXIT_MISSING;
   }
@@ -2633,8 +2710,14 @@ export async function runCli(args: readonly string[], given: CliIo): Promise<num
       io.stdout(HELP[wanted]);
       return 0;
     }
+    const topic =
+      wanted === undefined || !Object.hasOwn(TOPICS, wanted) ? undefined : TOPICS[wanted];
+    if (topic !== undefined) {
+      io.stdout(topic.text);
+      return 0;
+    }
     if (wanted !== undefined) {
-      io.stderr(notACommand(wanted));
+      io.stderr(notACommand(wanted, "help"));
       return EXIT_USAGE;
     }
     if (name === undefined) {
@@ -2645,7 +2728,7 @@ export async function runCli(args: readonly string[], given: CliIo): Promise<num
     return 0;
   }
   if (!isCommand(name)) {
-    io.stderr(notACommand(name));
+    io.stderr(notACommand(name, "run"));
     return EXIT_USAGE;
   }
   try {
@@ -2937,6 +3020,7 @@ async function checkCommand(args: readonly string[], io: CliIo): Promise<number>
     limits: limitsOf(io),
     write: io.stdout,
     command: `skillcdn ${current}`,
+    packHelp: PACK_HELP_LINE,
     ...(parsed.values.references === true
       ? { verifyPackReferences: packReferenceVerifier(io, parsed.values.url) }
       : {}),

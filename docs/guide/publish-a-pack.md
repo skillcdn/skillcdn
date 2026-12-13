@@ -11,13 +11,13 @@ An installation without a git host, on one machine or in a closed network, serve
 
 ## Make the pack, and check it
 
-A pack is a directory in the SkillCDN Format: a manifest, skills, documents, or all three ([writing a pack](write-a-repository.md), [its skills](write-skills.md), [its documents](write-documents.md)). Read it as the installation will:
+A pack is a directory in the SkillCDN Format: a manifest, skills, documents, or all three ([writing a pack](write-a-repository.md), [its skills](write-skills.md), [its documents](write-documents.md)). Where no page is at hand, `skillcdn help pack` says what a pack is made of. Read it as the installation will:
 
 ```sh
 skillcdn check ./handbook
 ```
 
-It prints what an agent would get and a diagnostic for everything that would not be served as you meant it. A pack with a diagnostic is not published, by the command or by the installation, so mend what it names first.
+It prints what an agent would get, a diagnostic for everything that would not be served as you meant it, why each file it does not serve is not, and a note for a document an agent will find badly, one without a heading or a title. A pack with a diagnostic is not published, by the command or by the installation, and neither is a directory that holds no pack, no `SKILLCDN.md` at its root, no skill and no document: `check` fails on both, so mend what it names first. A note fails nothing.
 
 ## Publish it
 
@@ -47,6 +47,7 @@ Two other ways to hand the token over, where the environment is not the place:
 | The command says | What to do |
 |---|---|
 | `Not published:` with diagnostics | Mend what `skillcdn check` names in the directory. Nothing was sent. |
+| `Not published:` *holds no pack* | The directory has no `SKILLCDN.md` at its root, no skill and no document: `skillcdn check` says why each file is not served, and `skillcdn help pack` what a pack is made of. Nothing was sent. |
 | `publish.archive_refused`, `publish.check_failed` or `publish.no_pack` | The installation refused what arrived, entry by entry: a file over its sizes, a link, a name not every file system holds. Nothing changed there. |
 | `auth.invalid_token` | The token does not reach this address, only reads, or has ended; or it is the installation's admin token, which publishes nothing. Ask the operator; the answer is the same whether or not a pack is there. |
 | `takes no published packs` | Publishing is not turned on at that origin, or the installation runs a version without it. Ask the operator. |

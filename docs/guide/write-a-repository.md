@@ -67,7 +67,7 @@ npx @skillcdn/cli@latest check
 
 Write `@latest`: without it `npx` runs the version it fetched before, which reads by the rules of its day. The first line of the report names the command's version and the version of the rules, and a line on standard error says when a later version is published (`--offline` asks nothing).
 
-It exits with `1` when something could not be read as intended, so it can gate a push from a script or a CI job:
+It says why each file it does not serve is not, and notes a document an agent will find badly, one without a heading, which a search answers with whole, or without a title. It exits with `1` when something could not be read as intended, or when the directory holds no pack, no `SKILLCDN.md` at its root, no skill and no document, so it can gate a push from a script or a CI job; a note fails nothing. `skillcdn help pack` says what a pack is made of, in one page of the command's own:
 
 ```yaml
 - run: npx @skillcdn/cli@latest check

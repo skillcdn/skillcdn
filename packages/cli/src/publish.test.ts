@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FetchLike } from "@skillcdn/client";
 import type { RestPublished } from "@skillcdn/core";
-import { listPackedFiles, packFiles, unpackTar } from "@skillcdn/indexer";
+import { listPackedFiles, packFiles, unpackTar, WHAT_MAKES_A_PACK } from "@skillcdn/indexer";
 import { describe, expect, it } from "vitest";
 import { EXIT_CONFIG, EXIT_MISSING, EXIT_UNREADABLE, EXIT_USAGE, runCli } from "./cli.js";
 import { createMemoryStore } from "./credentials.js";
@@ -516,7 +516,10 @@ describe("skillcdn publish", () => {
       environment: AUTHOR,
     });
     expect(none.code).toBe(EXIT_MISSING);
-    expect(none.err).toContain("holds no pack, no manifest, no skill and no document");
+    // As check says it, by the same judgement, with what makes a pack and where the rest is.
+    expect(none.err).toBe(
+      `Not published: ${empty} holds no pack: no SKILLCDN.md at its root, no skill and no document.\n${WHAT_MAKES_A_PACK.join("\n")}\nskillcdn help pack says what a pack is made of.\n`,
+    );
     const missing = await run(["publish", join(empty, "gone"), "local/harbour/handbook"], at, {
       environment: AUTHOR,
     });
