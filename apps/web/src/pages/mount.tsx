@@ -67,7 +67,18 @@ function Fact(props: {
  */
 function IndexNow(props: { readonly address: Address; readonly onAsked: () => void }) {
   const user = useUser();
-  return user === undefined ? null : <IndexNowFor {...props} login={user.login} />;
+  return user === undefined || !offersIndexNow(props.address) ? null : (
+    <IndexNowFor {...props} login={user.login} />
+  );
+}
+
+/**
+ * Whether the page asks the server who may have the address indexed now: a repository of a git
+ * host, whose administrators the host names. A pack of the deployment's own directory has none
+ * there; it is the installation's, read now by its administrators from their own pages.
+ */
+export function offersIndexNow(address: Address): boolean {
+  return address.host !== LOCAL_HOST_KEY;
 }
 
 function IndexNowFor(props: {
