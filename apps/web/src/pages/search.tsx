@@ -78,13 +78,15 @@ function PackLine(props: { readonly item: RestHubItem; readonly path: string }) 
  */
 function Result(props: { readonly found: RestHubItem; readonly term: string }) {
   const { t, language } = useI18n();
+  const { gitHost } = useFeatures();
   const { found, term } = props;
   const address = parseAddress(found.address);
   if (!address.ok) {
     return null;
   }
-  // A pack an older deployment says nothing of is a repository, as its pill says.
-  const repository = (found.pack?.kind ?? "repository") === "repository";
+  // A pack an older deployment says nothing of is a repository, as its pill says; without a
+  // git host every result is in a pack, as its pill says there.
+  const repository = gitHost && (found.pack?.kind ?? "repository") === "repository";
   const onOpen = (kind: "skill" | "document" | "section" | "pack") =>
     track("search_result_click", { kind, pack: found.pack?.kind ?? "repository" });
   /** The ways on: into the result first, then into the pack, then a search within the pack alone. */

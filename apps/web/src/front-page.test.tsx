@@ -1,4 +1,4 @@
-import type { RestFeatured, RestMount, RestPacks } from "@skillcdn/core";
+import type { RestFeatured, RestMount, RestPacks, RestSearch } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
 import {
   renderAddressPage,
@@ -451,6 +451,51 @@ describe("the other pages of a deployment without a landing or a git host", () =
     expect(usual).toContain(t.landing.search.chips[0]);
     expect(usual).toContain(t.search.aside.address.title);
     expect(usual).toContain(`<dd>${t.packKinds.legend.repository}</dd>`);
+  });
+
+  it("calls a result's pack read without a manifest a pack, and leads into it as one", () => {
+    const results: RestSearch = {
+      status: "ready",
+      query: "handover",
+      packs: 1,
+      items: [
+        {
+          address: "/local/notes/shifts",
+          repository: "notes/shifts",
+          pack: { kind: "repository", verified: true, skills: 0 },
+          item: {
+            kind: "document",
+            path: "docs/handover.md",
+            title: "Handover",
+            summary: null,
+            skillDirectory: null,
+            sections: [
+              { heading: ["Handover"], offset: 0, length: 80, excerpt: "What to hand over." },
+            ],
+          },
+        },
+      ],
+      ranking: { meaning: false, reranked: false },
+    };
+    const searched = (features: FeaturesInput | undefined) =>
+      renderSearchPage(TEMPLATE, {
+        language: "en",
+        origin: ORIGIN,
+        pathname: "/search/handover",
+        search: "",
+        ...(features === undefined ? {} : { features }),
+        data: { results: { ready: results } },
+      }).html;
+    const html = searched(BARE);
+    expect(html).toContain(`>${t.packKindsPlain.repository}</span>`);
+    expect(html).toContain(`>${t.search.actions.pack}</a>`);
+    expect(html).toContain(`>${t.search.actions.more}</a>`);
+    expect(html).not.toContain(t.search.actions.repository);
+    expect(html).not.toContain(t.search.actions.moreRepository);
+    // With a git host such a result is a repository, as before.
+    const usual = searched(undefined);
+    expect(usual).toContain(`>${t.search.actions.repository}</a>`);
+    expect(usual).toContain(`>${t.packKinds.repository}</span>`);
   });
 
   it("calls a pack read without a manifest a pack on its card", () => {
