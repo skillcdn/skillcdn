@@ -2,6 +2,7 @@ import {
   type Address,
   type Clock,
   formatAddress,
+  isGitHostAddress,
   parseAddress,
   REFERENCE_REPOSITORY_ADDRESS,
 } from "@skillcdn/core";
@@ -45,13 +46,29 @@ export class OperatorListError extends Error {
 export class OperatorLists {
   readonly #database: Database;
   readonly #clock: Clock;
+  readonly #gitHosts: boolean;
   #loaded:
     | { readonly until: number; readonly entries: Promise<readonly OperatorRepository[]> }
     | undefined;
 
-  constructor(options: { readonly database: Database; readonly clock: Clock }) {
+  constructor(options: {
+    readonly database: Database;
+    readonly clock: Clock;
+    /**
+     * Whether the deployment has a git host; left out, it has. Without one (ADR-0168) nothing
+     * is featured by default, and an entry that names a repository of a git host is given out
+     * by neither list: there, such a name is nothing.
+     */
+    readonly gitHosts?: boolean | undefined;
+  }) {
     this.#database = options.database;
     this.#clock = options.clock;
+    this.#gitHosts = options.gitHosts !== false;
+  }
+
+  /** Whether the deployment may serve what an address names, as far as its host goes. */
+  #served(address: Address): boolean {
+    return this.#gitHosts || !isGitHostAddress(address);
   }
 
   /** The address an entry of `kind` is stored under, or why the text is not one. */
@@ -89,7 +106,9 @@ export class OperatorLists {
       const address = listedAddress(entry.address);
       return address === undefined ? [] : [address];
     });
-    return listed.length > 0 ? listed : DEFAULT_FEATURED;
+    return (listed.length > 0 ? listed : DEFAULT_FEATURED).filter((address) =>
+      this.#served(address),
+    );
   }
 
   /**
@@ -113,7 +132,7 @@ export class OperatorLists {
     const addresses: Address[] = [];
     for (const address of candidates) {
       const written = formatAddress(address);
-      if (blocked.has(repositoryKey(address)) || seen.has(written)) {
+      if (blocked.has(repositoryKey(address)) || seen.has(written) || !this.#served(address)) {
         continue;
       }
       seen.add(written);

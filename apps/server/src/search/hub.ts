@@ -45,7 +45,7 @@ import {
 } from "@skillcdn/db";
 import { HEADED_CANDIDATES } from "@skillcdn/reader";
 import type { Logger } from "../logger.js";
-import { type PublicStanding, repositoryKey } from "../mounts/mount-service.js";
+import { isVouchedFor, type PublicStanding, repositoryKey } from "../mounts/mount-service.js";
 import type { MountMeaning } from "../mounts/reader.js";
 import type { OperatorLists } from "../operator/lists.js";
 
@@ -450,7 +450,7 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
       const vouchedFor = (pack: SearchablePack, address: Address): Promise<boolean> => {
         let vouched = verified.get(pack.snapshotId);
         if (vouched === undefined) {
-          vouched = lists.isVerified(repositoryKey(address));
+          vouched = isVouchedFor(address, (key) => lists.isVerified(key));
           verified.set(pack.snapshotId, vouched);
         }
         return vouched;

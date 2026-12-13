@@ -20,6 +20,7 @@ Process contract: `GET /healthz` reports liveness, `GET /readyz` reports readine
 
 - Configuration comes from environment variables only, parsed and validated once at boot in `apps/server/src/config/`. Invalid configuration stops the process with a clear message.
 - Every secret `NAME` may also be supplied as `NAME_FILE`, so container secret mounts work.
+- A deployment without a git host (`GIT_HOSTS=none`) constructs no connection to one in any role: what would ask a host has nothing to ask with, and an address of one is a name that is nothing ([ADR-0168](../adr/0168-a-deployment-may-have-no-git-host-and-its-front-page-is-its-landing-or-its-browse-page.md)). Settings that contradict it stop the process at boot.
 - Nothing secret is baked into an image, passed as a build argument or committed. Hosted deployments inject values from the platform's secret store at runtime.
 - [`.env.example`](../../.env.example) is the contract and is updated with the code.
 

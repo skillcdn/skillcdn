@@ -633,6 +633,7 @@ describe("GET /api/v1/featured", () => {
           image: null,
           status: "ready",
           skillCount: 2,
+          documentCount: 1,
           skills: ["incident-review", "release-notes"],
         },
       ],

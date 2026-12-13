@@ -91,7 +91,11 @@ const JANITOR_INTERVAL_MS = 15 * 60_000;
 
 export interface ApiPorts {
   readonly database: Database;
-  readonly gitHost: GitHost;
+  /**
+   * The git host repositories are read from. Left out, the deployment has none (ADR-0168): no
+   * address of one is served, nothing is featured by default, and nothing here can ask one.
+   */
+  readonly gitHost?: GitHost | undefined;
   /** Who the accounts of the git host are, for their pages. Left out, there are no such pages. */
   readonly directory?: GitHostDirectory | undefined;
   /** How people sign in through the git host. Needed, with `auth` configured, for anyone to. */
@@ -146,7 +150,10 @@ export interface ApiPorts {
 export type ApiConfig = Pick<Config, "mounts" | "indexing"> & {
   /** The release the deployment was built as; left out, that of a build that was told none. */
   readonly version?: string | undefined;
-  readonly web?: Partial<Pick<Config["web"], "publicUrl" | "socialConcurrency">>;
+  readonly web?: Partial<Pick<Config["web"], "publicUrl" | "socialConcurrency">> & {
+    /** The sections of the landing, where the deployment names them: none, and it has no landing (ADR-0168). */
+    readonly tags?: Pick<Config["web"]["tags"], "landingSections">;
+  };
   /** The search across every pack (ADR-0070); left out, on with its defaults. */
   readonly hub?: Config["hub"] | undefined;
   /** The directory of packs served at `local` addresses (ADR-0071); left out, there is none. */
@@ -200,23 +207,29 @@ export function createApi(
   // What one client may ask of this process in a time (ADR-0165): counted where a request is
   // received and where it turns into a question to the git host, an indexing or a search.
   const rateLimits = new Limits({ clock, limits: config.rateLimits });
-  const remoteHost = pauseOnRateLimit(ports.gitHost, paused);
+  const remoteHost =
+    ports.gitHost === undefined ? undefined : pauseOnRateLimit(ports.gitHost, paused);
   // The packs of the deployment's own directory are read through the same port as a git host's
-  // repositories, by the host key of the address (ADR-0071).
+  // repositories, by the host key of the address (ADR-0071). A deployment without a git host
+  // (ADR-0168) has no host under that key: whatever asks for one is told there is nothing.
   const gitHost =
-    config.packs === undefined
+    remoteHost !== undefined && config.packs === undefined
       ? remoteHost
       : routeGitHosts({
-          gh: remoteHost,
-          local: createDirectoryHost({
-            root: config.packs.root,
-            limits,
-            visibility: config.packs.access === "token" ? "private" : "public",
-          }),
+          ...(remoteHost === undefined ? {} : { gh: remoteHost }),
+          ...(config.packs === undefined
+            ? {}
+            : {
+                local: createDirectoryHost({
+                  root: config.packs.root,
+                  limits,
+                  visibility: config.packs.access === "token" ? "private" : "public",
+                }),
+              }),
         });
 
   // The operator's deny list decides first; whatever the port was given decides the rest.
-  const lists = new OperatorLists({ database, clock });
+  const lists = new OperatorLists({ database, clock, gitHosts: remoteHost !== undefined });
   const showcase = new Showcase({ database, clock, logger });
   const images = new OperatorImages({ database, clock });
   const legal = new LegalDocuments({ database, clock });
@@ -409,6 +422,7 @@ export function createApi(
     isVerified: (key) => lists.isVerified(key),
     imageOf: (address) => images.imageFor(address),
     permissions,
+    servesGitHosts: remoteHost !== undefined,
     servesLocal: config.packs !== undefined,
     localByToken: config.packs?.access === "token",
     publicUrl: config.web?.publicUrl,
@@ -522,6 +536,10 @@ export function createApi(
     showcase,
     images,
     legal,
+    // The listing of the directory's packs (ADR-0168): its names are kept as long as a ref is.
+    packs:
+      packs === undefined ? undefined : { root: packs.root, namesTtlMs: config.mounts.refTtlMs },
+    landing: (config.web?.tags?.landingSections?.length ?? 1) > 0,
     admin:
       config.admin?.token === undefined ? undefined : { token: config.admin.token, embeddings },
     openaiAppsChallenge: config.openaiAppsChallenge,
@@ -581,6 +599,9 @@ export async function runApi(config: Config, logger: Logger): Promise<void> {
           ...config.web.tags,
           signIn: config.auth === undefined ? undefined : LOGIN_HOST,
           search: (config.hub ?? HUB_DEFAULTS).enabled,
+          // Whether there is a git host, and who reads the packs of the directory (ADR-0168).
+          gitHost: config.gitHosts.length > 0,
+          packs: config.packs?.access,
         },
       });
     } catch (error) {
@@ -611,33 +632,43 @@ export async function runApi(config: Config, logger: Logger): Promise<void> {
   recorder?.start(config.stats.flushMs);
 
   // One connection to the git host for everything: reading repositories, as the deployment or
-  // through the app's installations, and signing people in through the same app.
-  const github: GitHubHostOptions = {
-    baseUrl: config.github.apiUrl,
-    userAgent: userAgentOf(config.version),
-    token: async () => config.github.token,
-    ...(config.auth === undefined
-      ? {}
-      : {
-          app: { appId: config.auth.github.appId, privateKey: config.auth.github.privateKey },
-        }),
-  };
-  const connection = connectGitHub(github);
-  const gitHost = createGitHubHost(github, connection);
-  const login =
-    config.auth === undefined
-      ? undefined
-      : createGitHubLogin(
-          {
-            ...github,
-            clientId: config.auth.github.clientId,
-            clientSecret: config.auth.github.clientSecret,
-            ...(config.auth.github.webUrl === undefined
-              ? {}
-              : { webUrl: config.auth.github.webUrl }),
-          },
-          connection,
-        );
+  // through the app's installations, and signing people in through the same app. A deployment
+  // without a git host (ADR-0168) makes none of it: there is then no client that could ask one.
+  let gitHost: ReturnType<typeof createGitHubHost> | undefined;
+  let login: ReturnType<typeof createGitHubLogin> | undefined;
+  let events: ReturnType<typeof createGitHubEvents> | undefined;
+  if (config.gitHosts.length > 0) {
+    const github: GitHubHostOptions = {
+      baseUrl: config.github.apiUrl,
+      userAgent: userAgentOf(config.version),
+      token: async () => config.github.token,
+      ...(config.auth === undefined
+        ? {}
+        : {
+            app: { appId: config.auth.github.appId, privateKey: config.auth.github.privateKey },
+          }),
+    };
+    const connection = connectGitHub(github);
+    gitHost = createGitHubHost(github, connection);
+    login =
+      config.auth === undefined
+        ? undefined
+        : createGitHubLogin(
+            {
+              ...github,
+              clientId: config.auth.github.clientId,
+              clientSecret: config.auth.github.clientSecret,
+              ...(config.auth.github.webUrl === undefined
+                ? {}
+                : { webUrl: config.auth.github.webUrl }),
+            },
+            connection,
+          );
+    events =
+      config.auth?.github.webhookSecret === undefined
+        ? undefined
+        : createGitHubEvents({ secret: config.auth.github.webhookSecret });
+  }
   if (config.packs?.access === "token") {
     // Packs that were served to everyone before the deployment asked for a token are written
     // down as public no longer, before this process lists or searches anything (ADR-0088).
@@ -721,10 +752,7 @@ export async function runApi(config: Config, logger: Logger): Promise<void> {
     gitHost,
     directory: gitHost,
     login,
-    events:
-      config.auth?.github.webhookSecret === undefined
-        ? undefined
-        : createGitHubEvents({ secret: config.auth.github.webhookSecret }),
+    events,
     clock: systemClock,
     // Ports with a default implementation. A build that layers its own packages on top of this
     // image replaces them here; nothing else in the codebase knows about plans or billing.

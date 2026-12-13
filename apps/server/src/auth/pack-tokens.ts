@@ -108,4 +108,21 @@ export class PackTokens {
     }
     return true;
   }
+
+  /**
+   * Which packs a token could read, for whoever lists them (ADR-0168): `every` pack, the one
+   * it was made for as `owner/name`, or nothing for whatever is no token that still holds.
+   * One look, which decides no read: each pack is still read through `verify`.
+   */
+  async reads(presented: string): Promise<"every" | { readonly pack: string } | undefined> {
+    const { database, clock } = this.#options;
+    if (!presented.startsWith(PACK_TOKEN_PREFIX)) {
+      return undefined;
+    }
+    const record = await findPackToken(database, hashToken(presented), clock.now());
+    if (record === undefined) {
+      return undefined;
+    }
+    return record.pack === null ? "every" : { pack: record.pack };
+  }
 }

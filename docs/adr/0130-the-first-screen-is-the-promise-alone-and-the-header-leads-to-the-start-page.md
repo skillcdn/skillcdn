@@ -1,6 +1,6 @@
 # ADR-0130: The first screen is the promise alone, and the header leads to the start page
 
-- Status: Accepted
+- Status: Accepted; [ADR-0168](0168-a-deployment-may-have-no-git-host-and-its-front-page-is-its-landing-or-its-browse-page.md) gives a deployment without a landing a header without the start page
 - Date: 2026-11-28
 - Supersedes point 1 of [ADR-0129](0129-the-front-page-leads-with-one-action-and-a-start-page-says-how-to-begin.md) (the way to start and the search on the first screen) and the first screen among the ways in of its point 5. The rest of ADR-0129 stands.
 

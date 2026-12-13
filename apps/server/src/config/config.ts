@@ -1,7 +1,10 @@
 import { createPrivateKey } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
+  GIT_HOST_KEYS,
+  type GitHostKey,
   type IndexLimits,
+  LANDING_SECTIONS,
   type LandingSection,
   normalizeSearchTerm,
   parseLandingSections,
@@ -158,7 +161,7 @@ const searchTerms = z
     [...new Set(value.split(",").map(normalizeSearchTerm))].filter((term) => term !== ""),
   );
 
-/** The sections of the front page, named; unset, every section; `none` for the first screen alone. */
+/** The sections of the landing, named; unset, every section; `none` for no landing (ADR-0168). */
 const landingSections = z
   .string()
   .optional()
@@ -170,8 +173,7 @@ const landingSections = z
     if (parsed === undefined) {
       context.addIssue({
         code: "custom",
-        message:
-          "must be none or a list of sections: organizations, showcase, console, steps, packs, builders, faq, cta",
+        message: `must be none or a list of sections: ${LANDING_SECTIONS.join(", ")}`,
       });
       return z.NEVER;
     }
@@ -206,6 +208,7 @@ const environmentSchema = z.object({
   DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//, "must be a postgres:// connection string"),
   DATABASE_POOL_MAX: integer(10, 1, 200),
 
+  GIT_HOSTS: z.enum([...GIT_HOST_KEYS, "none"]).default("gh"),
   GITHUB_API_URL: z.url({ protocol: /^https?$/ }).default("https://api.github.com"),
   GITHUB_TOKEN: z.string().min(1).optional(),
   GITHUB_WEB_URL: z
@@ -355,8 +358,9 @@ export interface WebTags {
   /** Whom to write to about content, takedown requests included; shown only when set. */
   readonly contactEmail: string | undefined;
   /**
-   * The sections the front page shows after its first screen (ADR-0075), in the page's order;
-   * unset, every section. The pages read it from the head of every page.
+   * The sections the landing shows after its first screen (ADR-0075), in the page's order;
+   * unset, every section; none, and there is no landing: the browse page is the front page
+   * (ADR-0168). The pages read it from the head of every page.
    */
   readonly landingSections: readonly LandingSection[] | undefined;
   /**
@@ -501,6 +505,12 @@ export interface Config {
     readonly url: string;
     readonly poolMax: number;
   };
+  /**
+   * The git hosts the deployment reads repositories from (ADR-0168): the one there is, or none,
+   * for an installation whose packs are all in a directory of its own. With none, nothing is
+   * ever asked of a git host, nobody signs in at one, and `github` below is read by nothing.
+   */
+  readonly gitHosts: readonly GitHostKey[];
   readonly github: {
     readonly apiUrl: string;
     readonly token: string | undefined;
@@ -688,6 +698,33 @@ function withBuiltVersion(
 }
 
 /**
+ * What a deployment without a git host (`GIT_HOSTS=none`, ADR-0168) cannot be configured with:
+ * its packs are those of its directory, so it needs one; people sign in at a git host and its
+ * events come from one, so the app's settings mean nothing; and the landing presents packs read
+ * from a git host, so it shows no section of it.
+ */
+function withoutGitHost(env: z.infer<typeof environmentSchema>, problems: string[]): void {
+  if (env.PACKS_DIR === undefined) {
+    problems.push(
+      "PACKS_DIR: required when GIT_HOSTS is none: without a git host, the packs of a directory are all the deployment serves",
+    );
+  }
+  const app = ([...SIGN_IN_NAMES, "GITHUB_APP_WEBHOOK_SECRET"] as const).filter(
+    (name) => env[name] !== undefined,
+  );
+  if (app.length > 0) {
+    problems.push(
+      `${app.join(", ")}: cannot be set when GIT_HOSTS is none: people sign in at a git host, and its events come from one`,
+    );
+  }
+  if (env.LANDING_SECTIONS !== undefined && env.LANDING_SECTIONS.length > 0) {
+    problems.push(
+      "LANDING_SECTIONS: must be none or unset when GIT_HOSTS is none: the landing presents the reference packs, which are read from a git host",
+    );
+  }
+}
+
+/**
  * What signing in is configured with, or `undefined` when it is not. It takes all of the app's
  * credentials and the secret, and an origin that does not change with the request: the git host
  * sends people back to it, and clients are issued tokens in its name.
@@ -871,7 +908,11 @@ export function loadConfig(
   }
 
   const env = parsed.data;
-  const auth = authOf(env, problems);
+  const gitHosts: readonly GitHostKey[] = env.GIT_HOSTS === "none" ? [] : [env.GIT_HOSTS];
+  if (gitHosts.length === 0) {
+    withoutGitHost(env, problems);
+  }
+  const auth = gitHosts.length === 0 ? undefined : authOf(env, problems);
   const meaning = meaningOf(env, problems);
   if (problems.length > 0) {
     throw new ConfigError(problems);
@@ -896,6 +937,7 @@ export function loadConfig(
     },
     rateLimits: env.RATE_LIMITS,
     database: { url: env.DATABASE_URL, poolMax: env.DATABASE_POOL_MAX },
+    gitHosts,
     github: { apiUrl: env.GITHUB_API_URL, token: env.GITHUB_TOKEN },
     auth,
     web: {
@@ -910,7 +952,8 @@ export function loadConfig(
         termsUrl: env.TERMS_URL,
         privacyUrl: env.PRIVACY_URL,
         contactEmail: env.CONTACT_EMAIL,
-        landingSections: env.LANDING_SECTIONS,
+        // Without a git host there is no landing, whatever else (ADR-0168).
+        landingSections: gitHosts.length === 0 ? [] : env.LANDING_SECTIONS,
         consoleUrl: env.CONSOLE_URL,
       },
       socialConcurrency: env.SOCIAL_CARD_CONCURRENCY,

@@ -10,6 +10,7 @@ import {
   type IndexLimits,
   isAnonymouslyReadable,
   isGitHostAddress,
+  isGitHostKey,
   LOCAL_HOST_KEY,
   lfsFileUrl,
   REST_ROUTES,
@@ -128,6 +129,22 @@ export function repositoryKey(address: Address): string {
 }
 
 /**
+ * Whether someone vouches for what an address names: the one rule the page of an address, its
+ * reads and the results of the search across packs share (ADR-0168). A pack of the deployment's
+ * own directory is vouched for by whoever put it there (ADR-0071); a repository of a git host
+ * by the operator's list, which vouches for its default branch (ADR-0026).
+ */
+export async function isVouchedFor(
+  address: Address,
+  isVerified: (key: string) => Promise<boolean>,
+): Promise<boolean> {
+  return (
+    address.host === LOCAL_HOST_KEY ||
+    (address.ref === undefined && (await isVerified(repositoryKey(address))))
+  );
+}
+
+/**
  * What a name is to everyone, as the git host last said (`MountService.publicRepository`): the
  * repository it is, by its id here and at the host, and when the host said so; or no public
  * repository; or nobody knows, because the host could not be asked.
@@ -183,6 +200,12 @@ export interface MountServiceOptions {
    * public repositories exist as far as it is concerned.
    */
   readonly permissions?: RepoPermissions | undefined;
+  /**
+   * Whether the deployment has a git host; left out, it has. Without one (ADR-0168) an address
+   * of a git host is a name that is nothing, answered before anything is looked up, written
+   * down or asked, whatever the deployment remembers of the name from a time it had one.
+   */
+  readonly servesGitHosts?: boolean | undefined;
   /**
    * Whether the deployment serves `local` addresses, from the directory it is configured to
    * read packs from through its git host (ADR-0071). Left out, such an address is a name that
@@ -367,15 +390,14 @@ export class MountService {
 
   /**
    * Whether an address names something this deployment may serve: a repository of a git host,
-   * or a pack of the directory it serves `local` addresses from, when it has one (ADR-0071). A
-   * pack served from a machine by the command (ADR-0053) is otherwise a name that is nothing,
-   * in the same words as any other.
+   * where it has one (ADR-0168), or a pack of the directory it serves `local` addresses from,
+   * when it has one (ADR-0071). A pack served from a machine by the command (ADR-0053) is
+   * otherwise a name that is nothing, in the same words as any other.
    */
-  #serves(address: Address): boolean {
-    return (
-      isGitHostAddress(address) ||
-      (address.host === LOCAL_HOST_KEY && this.#options.servesLocal === true)
-    );
+  #serves(address: Pick<Address, "host">): boolean {
+    return isGitHostKey(address.host)
+      ? this.#options.servesGitHosts !== false
+      : address.host === LOCAL_HOST_KEY && this.#options.servesLocal === true;
   }
 
   /** The mount of a repository the address names, once the repository is known: its commit, and what is known of it. */
@@ -429,11 +451,7 @@ export class MountService {
       commit: resolved.commit,
       previousCommit: resolved.previous,
       limits: decision.limits ?? {},
-      // Whoever vouched for the repository vouched for its default branch (ADR-0026). A pack of
-      // the deployment's own directory is vouched for by whoever put it there (ADR-0071).
-      verified:
-        address.host === LOCAL_HOST_KEY ||
-        (address.ref === undefined && (await this.#options.isVerified(repositoryKey(address)))),
+      verified: await isVouchedFor(address, this.#options.isVerified),
       image: await this.#options.imageOf(address),
       trustedUntil: resolved.trustedUntil,
       ...(resolved.borrowed === true ? { borrowed: true } : {}),
@@ -519,7 +537,7 @@ export class MountService {
    * the name to nobody, `unknown` where it could not be asked; neither is a yes.
    */
   async publicRepository(name: RepoCoordinates): Promise<PublicStanding> {
-    if (this.#byTokenOnly(name)) {
+    if (!this.#serves(name) || this.#byTokenOnly(name)) {
       return { status: "not public" };
     }
     try {

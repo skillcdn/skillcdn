@@ -141,6 +141,16 @@ export interface PageTags {
   readonly search?: boolean | undefined;
   /** Where the console of this deployment's builders is, when there is one; the front page links it. */
   readonly consoleUrl?: string | undefined;
+  /**
+   * Whether the deployment has a git host (ADR-0168); left out, it has. Without one the pages
+   * leave out what only a git host gives: the box that opens a repository, and the links to it.
+   */
+  readonly gitHost?: boolean | undefined;
+  /**
+   * Who reads the packs of the deployment's own directory, where it has one (ADR-0168); left
+   * out, it has none. The browse page lists them, or says how they are read.
+   */
+  readonly packs?: "public" | "token" | undefined;
 }
 
 /** What the pages are told of the deployment, as the render module takes it with every page. */
@@ -148,6 +158,8 @@ export interface RenderFeatures {
   readonly landingSections?: readonly string[] | undefined;
   readonly search?: boolean | undefined;
   readonly consoleUrl?: string | undefined;
+  readonly gitHost?: boolean | undefined;
+  readonly packs?: "public" | "token" | undefined;
 }
 
 /** How the legal surface travels into a page: standard link types, and one meta for the contact. */
@@ -238,6 +250,12 @@ function headTags(tags: PageTags): { readonly html: string; readonly inlineScrip
     elements.push(
       `<meta name="${FEATURE_META_NAMES.console}" content="${escapeAttribute(tags.consoleUrl)}">`,
     );
+  }
+  if (tags.gitHost === false) {
+    elements.push(`<meta name="${FEATURE_META_NAMES.gitHosts}" content="none">`);
+  }
+  if (tags.packs !== undefined) {
+    elements.push(`<meta name="${FEATURE_META_NAMES.packs}" content="${tags.packs}">`);
   }
   if (tags.googleAnalyticsId !== undefined) {
     // Consent mode first (ADR-0051): analytics storage is denied by default in the regions that
@@ -376,6 +394,13 @@ export interface AddressData {
   readonly skill?: PageAnswer;
   /** For the page of an account: its first page, or why there is none. */
   readonly owner?: PageAnswer;
+  /** For the browse page: the featured list, as the REST API answers it. */
+  readonly featured?: PageAnswer;
+  /**
+   * For the browse page and the page of an owner of the deployment's own packs (ADR-0168): the
+   * first page of the listing, as the REST API answers this request.
+   */
+  readonly packs?: PageAnswer;
 }
 
 /** What every render of a page is given: where it is, in which language, and what the deployment has. */
@@ -415,7 +440,13 @@ interface RenderModule {
     template: string,
     input: RenderInput,
   ): { readonly html: string; readonly indexable: boolean };
-  renderLlmsTxt?(language: string, showcase: unknown): string;
+  /** `features` is what the deployment has, which a build older than it does not read. */
+  renderLlmsTxt?(language: string, showcase: unknown, features?: RenderFeatures): string;
+  /**
+   * The words of the social preview of the site itself, for a deployment without a landing
+   * (ADR-0168), whose pages do not unfurl with the landing's picture. An older build has none.
+   */
+  siteSocialCard?(language: string, origin: string): unknown;
   /** The words of the social preview of an address (ADR-0032). An older build has no such thing. */
   socialCard?(
     language: string,
@@ -460,6 +491,16 @@ export interface WebBundle {
    * the build cannot render it: the prerendered page, with the build's own showcase, answers then.
    */
   landing(request: WebRequest, showcase: PageAnswer | undefined): Response | undefined;
+  /**
+   * The front page of a deployment without a landing (ADR-0168): the browse page, rendered with
+   * the lists it shows when the build can render, else the frame. A page rendered `forOne`
+   * person, with what only they may read, is theirs alone.
+   */
+  front(
+    request: WebRequest,
+    data: Pick<AddressData, "featured" | "packs">,
+    options?: { readonly forOne?: boolean },
+  ): Response;
   /**
    * The page of a search across the packs (ADR-0075): with its results, or with nothing for
    * the page of the box alone, as the build renders it; the frame when it cannot. `extra`
@@ -508,6 +549,16 @@ export interface WebBundle {
     request: WebRequest,
     slug: string,
   ): { readonly card: SocialCard; readonly language: string; readonly forced: boolean } | undefined;
+  /**
+   * The words of the social preview of the site itself in a language of the build (ADR-0168);
+   * `undefined` for a language it does not have, or when the build cannot say.
+   */
+  siteSocial(
+    request: WebRequest,
+    language: string,
+  ): { readonly card: SocialCard; readonly language: string; readonly forced: boolean } | undefined;
+  /** The languages the build has pages in. */
+  readonly languages: readonly string[];
   /** The font files the build ships for drawing (ADR-0032); none in an older build. */
   readonly fonts: readonly string[];
 }
@@ -731,11 +782,15 @@ export async function loadWebBundle(
     landingSections: options.tags?.landingSections,
     search: options.tags?.search,
     consoleUrl: options.tags?.consoleUrl,
+    gitHost: options.tags?.gitHost,
+    packs: options.tags?.packs,
   };
   const customized =
     features.landingSections !== undefined ||
     features.search === false ||
-    features.consoleUrl !== undefined;
+    features.consoleUrl !== undefined ||
+    features.gitHost === false ||
+    features.packs !== undefined;
   let manifest: z.infer<typeof manifestSchema>;
   try {
     manifest = manifestSchema.parse(JSON.parse(await readFile(join(root, MANIFEST_FILE), "utf8")));
@@ -1048,8 +1103,66 @@ export async function loadWebBundle(
   // On an address the response depends on the Accept header: a page here, MCP otherwise.
   const ADDRESS_HEADERS = { vary: "accept" };
 
+  /**
+   * A page the render module renders by its path, with the data the server has for it: the view
+   * of an address, the page of an owner, the browse page. `pathname` is the request's unless
+   * the page stands for another.
+   */
+  const renderedPage = (
+    request: WebRequest,
+    data: AddressData,
+    pathname = request.url.pathname,
+  ): { readonly body: string; readonly language: string; readonly forced: boolean } | undefined => {
+    if (renderer === undefined) {
+      return undefined;
+    }
+    const origin = originOf(request);
+    const { language, forced } = languageOf(request);
+    const rendered = renderer.module.renderAddressPage(renderer.template, {
+      language,
+      origin,
+      pathname,
+      search: request.url.search,
+      features,
+      data,
+    });
+    if (typeof rendered !== "object" || rendered === null || typeof rendered.html !== "string") {
+      throw new WebBundleError("the render module did not return a page");
+    }
+    return { body: withOrigin(rendered.html, origin), language, forced };
+  };
+  /** What a page is rendered at when the URL is nothing: a path no build has a page for. */
+  const NOT_FOUND_PATH = "/this-page-does-not-exist";
+
   return {
     fonts,
+    languages,
+    siteSocial(request, language) {
+      const render = renderer?.module.siteSocialCard;
+      if (renderer === undefined || render === undefined || !languages.includes(language)) {
+        return undefined;
+      }
+      const parsed = socialCardSchema.safeParse(
+        render.call(renderer.module, language, originOf(request)),
+      );
+      if (!parsed.success) {
+        throw new WebBundleError("the render module did not return a social card");
+      }
+      return { card: parsed.data, language, forced: true };
+    },
+    front(request, data, options = {}) {
+      // Rendered with what one person may read: private to them, and kept by nobody.
+      const keep: Record<string, string> =
+        options.forOne === true ? { "cache-control": "private, no-store" } : {};
+      const rendered = renderedPage(request, data);
+      if (rendered === undefined) {
+        return page(request, manifest.shell, HTML, 200, keep);
+      }
+      return html(request, rendered.body, rendered.language, 200, {
+        ...varyOn(rendered.forced, undefined),
+        ...keep,
+      });
+    },
     social(request, data) {
       const render = renderer?.module.socialCard;
       if (renderer === undefined || render === undefined) {
@@ -1132,52 +1245,28 @@ export async function loadWebBundle(
       // Rendered with what one person may see: private to them, and kept by nobody.
       const keep: Record<string, string> =
         options.forOne === true ? { "cache-control": "private, no-store" } : {};
-      if (renderer === undefined) {
+      const rendered = renderedPage(request, data);
+      if (rendered === undefined) {
         return page(request, manifest.shell, HTML, status, { ...ADDRESS_HEADERS, ...keep });
       }
-      const origin = originOf(request);
-      const { language, forced } = languageOf(request);
-      const rendered = renderer.module.renderAddressPage(renderer.template, {
-        language,
-        origin,
-        pathname: request.url.pathname,
-        search: request.url.search,
-        features,
-        data,
-      });
-      if (typeof rendered !== "object" || rendered === null || typeof rendered.html !== "string") {
-        throw new WebBundleError("the render module did not return a page");
-      }
-      return html(request, withOrigin(rendered.html, origin), language, status, {
-        ...varyOn(forced, ADDRESS_HEADERS.vary),
+      return html(request, rendered.body, rendered.language, status, {
+        ...varyOn(rendered.forced, ADDRESS_HEADERS.vary),
         ...keep,
       });
     },
     view(request) {
-      if (renderer === undefined) {
-        return page(request, manifest.shell, HTML);
-      }
-      const origin = originOf(request);
-      const { language, forced } = languageOf(request);
       // The module renders whatever page the path names; without data it is the page's frame,
       // its head, and the place the browser fills in.
-      const rendered = renderer.module.renderAddressPage(renderer.template, {
-        language,
-        origin,
-        pathname: request.url.pathname,
-        search: request.url.search,
-        features,
-        data: {},
-      });
-      if (typeof rendered !== "object" || rendered === null || typeof rendered.html !== "string") {
-        throw new WebBundleError("the render module did not return a page");
+      const rendered = renderedPage(request, {});
+      if (rendered === undefined) {
+        return page(request, manifest.shell, HTML);
       }
       return html(
         request,
-        withOrigin(rendered.html, origin),
-        language,
+        rendered.body,
+        rendered.language,
         200,
-        varyOn(forced, undefined),
+        varyOn(rendered.forced, undefined),
       );
     },
     landing(request, showcase) {
@@ -1262,7 +1351,7 @@ export async function loadWebBundle(
       }
       const origin = originOf(request);
       const { language, forced } = languageOf(request);
-      const rendered = render.call(renderer.module, language, showcase);
+      const rendered = render.call(renderer.module, language, showcase, features);
       if (typeof rendered !== "string") {
         throw new WebBundleError("the render module did not return llms.txt");
       }
@@ -1274,6 +1363,20 @@ export async function loadWebBundle(
       });
     },
     sitemap,
-    notFound: (request) => page(request, manifest.notFound, HTML, 404),
+    notFound(request) {
+      // The prerendered page is the build's own: where the deployment differs from what the
+      // build assumed, the frame around "nothing here" is rendered as every other page's is.
+      const rendered = customized ? renderedPage(request, {}, NOT_FOUND_PATH) : undefined;
+      if (rendered === undefined) {
+        return page(request, manifest.notFound, HTML, 404);
+      }
+      return html(
+        request,
+        rendered.body,
+        rendered.language,
+        404,
+        varyOn(rendered.forced, undefined),
+      );
+    },
   };
 }

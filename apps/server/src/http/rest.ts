@@ -9,18 +9,24 @@ import {
   isGitHostKey,
   isLegalDocumentKind,
   type LegalDocumentKind,
+  localOwnerOfPath,
+  localOwnerPath,
   MAX_QUERY_LENGTH,
   type MountOverview,
   parseOwnerPath,
   parseRepoPath,
   REST_FEATURED_SKILL_NAMES,
+  REST_PACKS_DEFAULT_LIMIT,
+  REST_PACKS_MAX_LIMIT,
   REST_ROUTES,
   type RepoPath,
   RequestLimitedError,
   type RestFeatured,
   type RestLegalDocument,
   type RestMount,
+  type RestPacks,
   type RestRepository,
+  type RestRepositoryCard,
   type RestShowcase,
   rawFileUrl,
   mountBody as restMountBody,
@@ -43,6 +49,7 @@ import { OwnerNotFoundError, type OwnerService } from "../owners/owner-service.j
 import { SearchBusyError } from "../search/cache.js";
 import { answeredInFull, type HubSearch } from "../search/hub.js";
 import { limitedResponse } from "./limited.js";
+import { PacksCursorError, type PacksQuery } from "./pack-listing.js";
 import type { AppEnv } from "./request-context.js";
 
 /**
@@ -74,6 +81,11 @@ export interface RestDependencies {
   readonly legal: (kind: LegalDocumentKind) => Promise<RestLegalDocument | undefined>;
   /** The pages of accounts (ADR-0037). Left out, there are none. */
   readonly owners: OwnerService | undefined;
+  /**
+   * A page of the packs of the deployment's own directory that the request may read (ADR-0168).
+   * Left out, the deployment has no such directory, and the listing is empty.
+   */
+  readonly packs?: ((c: Context<AppEnv>, query: PacksQuery) => Promise<RestPacks>) | undefined;
   /** The search across every pack (ADR-0070). Left out, the route is not there. */
   readonly hub: HubSearch | undefined;
   /**
@@ -169,10 +181,45 @@ export function mountBody(
   );
 }
 
+/**
+ * A repository on a card, as the featured list and the listing of the deployment's own packs
+ * show it: what it calls itself once indexed, what stands for it, and how much it holds.
+ */
+export function repositoryCard(
+  mount: Mount,
+  answer: IndexNotReady | { readonly status: "ready"; readonly overview: MountOverview },
+): RestRepositoryCard {
+  const ready = answer.status === "ready" ? answer.overview : undefined;
+  return {
+    address: formatAddress(mount.address),
+    repository: repositoryOf(mount),
+    manifest:
+      ready?.manifest === undefined
+        ? null
+        : {
+            name: ready.manifest.name ?? null,
+            description: ready.manifest.description,
+            translations: restRepoTranslations(ready.manifest.translations),
+          },
+    verified: mount.verified,
+    image: imageOf(mount, ready?.manifest),
+    status: answer.status,
+    skillCount: ready?.skillCount ?? null,
+    documentCount: ready?.documentCount ?? null,
+    skills: ready?.skills.map((skill) => skill.name) ?? [],
+  };
+}
+
 export { CORS_MAX_AGE_SECONDS, errorBody, hostFailure } from "@skillcdn/serve";
 
+/** What the pages render with, as the routes answer it. */
+export interface RestAnswers {
+  /** The featured list, kept for a moment as the route keeps it. */
+  featured(): Promise<RestFeatured>;
+}
+
 /** Registers the REST API of docs/specs/rest.md on the app. */
-export function registerRest(app: Hono<AppEnv>, dependencies: RestDependencies): void {
+export function registerRest(app: Hono<AppEnv>, dependencies: RestDependencies): RestAnswers {
   const { reader, logger, mountAt, mountOf, featured, showcase, legal, now } = dependencies;
 
   /** Parses the query string, or answers 400 without repeating what was sent. */
@@ -239,29 +286,7 @@ export function registerRest(app: Hono<AppEnv>, dependencies: RestDependencies):
             );
             return [];
           }
-          return [
-            {
-              address: formatAddress(address),
-              repository: repositoryOf(mount),
-              manifest:
-                answer.status === "ready" && answer.overview.manifest !== undefined
-                  ? {
-                      name: answer.overview.manifest.name ?? null,
-                      description: answer.overview.manifest.description,
-                      translations: restRepoTranslations(answer.overview.manifest.translations),
-                    }
-                  : null,
-              verified: mount.verified,
-              image: imageOf(
-                mount,
-                answer.status === "ready" ? answer.overview.manifest : undefined,
-              ),
-              status: answer.status,
-              skillCount: answer.status === "ready" ? answer.overview.skillCount : null,
-              skills:
-                answer.status === "ready" ? answer.overview.skills.map((skill) => skill.name) : [],
-            },
-          ];
+          return [repositoryCard(mount, answer)];
         } catch (error) {
           logger.warn({ err: error, address: formatAddress(address) }, "featured address failed");
           return [];
@@ -271,7 +296,7 @@ export function registerRest(app: Hono<AppEnv>, dependencies: RestDependencies):
     return { items: items.flat() };
   };
 
-  app.get(REST_ROUTES.featured, async (c) => {
+  const featuredNow = (): Promise<RestFeatured> => {
     if (featuredCache === undefined || featuredCache.until <= now()) {
       const body = loadFeatured();
       featuredCache = { until: now() + FEATURED_CACHE_MS, body };
@@ -279,7 +304,44 @@ export function registerRest(app: Hono<AppEnv>, dependencies: RestDependencies):
         featuredCache = undefined;
       });
     }
-    return c.json(await featuredCache.body);
+    return featuredCache.body;
+  };
+
+  app.get(REST_ROUTES.featured, async (c) => c.json(await featuredNow()));
+
+  // The packs of the deployment's own directory that the request may read (ADR-0168): a page
+  // of cards, by owner and then by name. A request that may read none is answered an empty
+  // list, as a deployment without such a directory answers everyone.
+  const packsQuery = z.object({
+    owner: z
+      .string()
+      .refine((value) => localOwnerOfPath(localOwnerPath(value)) !== undefined)
+      .optional(),
+    cursor: z.string().min(1).max(512).optional(),
+    limit: z.coerce.number().int().min(1).max(REST_PACKS_MAX_LIMIT).optional(),
+  });
+  app.get(REST_ROUTES.packs, async (c) => {
+    const query = queryOf(c, packsQuery);
+    if (query instanceof Response) {
+      return query;
+    }
+    if (dependencies.packs === undefined) {
+      return c.json({ items: [], nextCursor: null } satisfies RestPacks);
+    }
+    try {
+      return c.json(
+        await dependencies.packs(c, {
+          owner: query.owner,
+          cursor: query.cursor,
+          limit: query.limit ?? REST_PACKS_DEFAULT_LIMIT,
+        }),
+      );
+    } catch (error) {
+      if (error instanceof PacksCursorError) {
+        return c.json(errorBody("request.invalid", error.message), 400);
+      }
+      return failure(c, error);
+    }
   });
 
   // Empty when the operator wrote nothing: the pages then show the build's own showcase.
@@ -365,4 +427,6 @@ export function registerRest(app: Hono<AppEnv>, dependencies: RestDependencies):
       ? c.json(errorBody("legal.not_found", "This page has not been written."), 404)
       : c.json(document);
   });
+
+  return { featured: featuredNow };
 }

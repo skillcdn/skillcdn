@@ -90,7 +90,8 @@ export type WorkerConfig = Pick<Config, "mounts" | "indexing"> & {
 export interface WorkerPorts {
   readonly database: Database;
   readonly jobs: JobQueue;
-  readonly gitHost: GitHost;
+  /** Left out, the deployment has no git host (ADR-0168) and indexes only its directory's packs. */
+  readonly gitHost?: GitHost | undefined;
   /** Left out, the worker indexes on request and embeds nothing. */
   readonly embedder: Embedder | undefined;
   /** Who may have what embedded, and within which bounds; everything, when left out. */
@@ -122,22 +123,28 @@ export function createWorker(config: WorkerConfig, ports: WorkerPorts): Worker {
   const { database, jobs, embedder, clock, logger } = ports;
   // Asked nothing more with a credential the host said is spent, until the time it named
   // (ADR-0156).
-  const remoteHost = pauseOnRateLimit(ports.gitHost, new LeftAlone(clock));
+  const remoteHost =
+    ports.gitHost === undefined ? undefined : pauseOnRateLimit(ports.gitHost, new LeftAlone(clock));
   // The same packs the api role serves from the deployment's directory (ADR-0071): the worker
-  // indexes them when asked, as it indexes a repository.
+  // indexes them when asked, as it indexes a repository. Without a git host (ADR-0168) there
+  // is no host under its key, as in the api role.
   const gitHost =
-    config.packs === undefined
+    remoteHost !== undefined && config.packs === undefined
       ? remoteHost
       : routeGitHosts({
-          gh: remoteHost,
-          local: createDirectoryHost({
-            root: config.packs.root,
-            limits: config.indexing.limits,
-            visibility: config.packs.access === "token" ? "private" : "public",
-          }),
+          ...(remoteHost === undefined ? {} : { gh: remoteHost }),
+          ...(config.packs === undefined
+            ? {}
+            : {
+                local: createDirectoryHost({
+                  root: config.packs.root,
+                  limits: config.indexing.limits,
+                  visibility: config.packs.access === "token" ? "private" : "public",
+                }),
+              }),
         });
   const blobs = createBlobStore(database);
-  const lists = new OperatorLists({ database, clock });
+  const lists = new OperatorLists({ database, clock, gitHosts: remoteHost !== undefined });
   // The operator's deny list decides first; whatever the port was given decides the rest.
   const entitlements = createOperatorEntitlements(lists, ports.entitlements ?? allowEverything);
   const usage = ports.usage ?? discardUsage;
@@ -152,6 +159,7 @@ export function createWorker(config: WorkerConfig, ports: WorkerPorts): Worker {
     // Neither decides what is indexed; both are the pages' and the results' business.
     isVerified: async () => false,
     imageOf: async () => undefined,
+    servesGitHosts: remoteHost !== undefined,
     servesLocal: config.packs !== undefined,
   });
   const snapshots = new SnapshotService({

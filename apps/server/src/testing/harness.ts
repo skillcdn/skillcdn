@@ -101,6 +101,13 @@ export interface HarnessOptions {
   readonly packsAccess?: "public" | "token";
   readonly entitlements?: Entitlements;
   readonly host?: FixtureHost;
+  /**
+   * `none` for a deployment without a git host (ADR-0168): the fixture host is handed to
+   * nothing, and a test sees on it that nothing was asked.
+   */
+  readonly gitHosts?: "none";
+  /** False for a deployment without a landing (ADR-0168), whose front page is the browse page. */
+  readonly landing?: boolean;
   readonly trustedProxies?: readonly string[];
   readonly clientIpHeader?: string;
   /** Where a trusted proxy names the visitor's country; left out, no visitor is placed. */
@@ -179,6 +186,7 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
       web: {
         ...(options.login === undefined ? {} : { publicUrl: origin }),
         socialConcurrency: options.socialConcurrency,
+        ...(options.landing === false ? { tags: { landingSections: [] } } : {}),
       },
       ...(options.login === undefined
         ? {}
@@ -225,8 +233,8 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
     },
     {
       database: testDatabase.database,
-      gitHost: host,
-      directory: host,
+      gitHost: options.gitHosts === "none" ? undefined : host,
+      directory: options.gitHosts === "none" ? undefined : host,
       login: options.login,
       events: options.events,
       clock: options.clock ?? { now: () => new Date() },

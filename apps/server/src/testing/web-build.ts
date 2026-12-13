@@ -60,7 +60,8 @@ export const TEMPLATE_FILE = "template.html";
 /**
  * A render module as the UI would build it, reduced to what a test can read back: the page
  * repeats the input it was rendered with, and says it is indexable when the index was there.
- * The front page and llms.txt repeat the showcase they were rendered with.
+ * The front page and llms.txt repeat the showcase they were rendered with, and llms.txt without
+ * a showcase what it was told of the deployment.
  */
 const RENDER_MODULE_SOURCE = `
 export function renderAddressPage(template, input) {
@@ -80,8 +81,21 @@ export function renderLandingPage(template, input) {
     .replace("<!--app-head-->", "<title>Rendered front page</title>");
   return { html, indexable: true };
 }
-export function renderLlmsTxt(language, showcase) {
-  return "# Site in " + language + "\\n\\n" + JSON.stringify(showcase) + "\\n";
+export function renderLlmsTxt(language, showcase, features) {
+  const said = showcase === undefined ? { features } : showcase;
+  return "# Site in " + language + "\\n\\n" + JSON.stringify(said) + "\\n";
+}
+export function siteSocialCard(language, origin) {
+  return {
+    kicker: "SkillCDN",
+    title: "Packs",
+    subtitle: origin.replace(/^https?:\\/\\//, "") + " (" + language + ")",
+    description: "The packs of this server.",
+    badges: [],
+    verified: false,
+    avatar: "",
+    siteName: "SkillCDN",
+  };
 }
 export function renderSearchPage(template, input) {
   const json = JSON.stringify(input).replaceAll("<", "\\\\u003c");

@@ -1,4 +1,5 @@
 import process from "node:process";
+import type { GitHost } from "@skillcdn/core";
 import { createDatabase, createJobQueue } from "@skillcdn/db";
 import { connectGitHub, createGitHubHost, type GitHubHostOptions } from "@skillcdn/github";
 import { createEmbedderOf } from "../adapters/meaning.js";
@@ -26,18 +27,22 @@ export async function runWorker(config: Config, logger: Logger): Promise<void> {
     onWarning: (message) => logger.warn({ message }, "the job queue warns"),
   });
 
-  // The same connection to the git host the api role reads repositories with.
-  const github: GitHubHostOptions = {
-    baseUrl: config.github.apiUrl,
-    userAgent: userAgentOf(config.version),
-    token: async () => config.github.token,
-    ...(config.auth === undefined
-      ? {}
-      : {
-          app: { appId: config.auth.github.appId, privateKey: config.auth.github.privateKey },
-        }),
-  };
-  const gitHost = createGitHubHost(github, connectGitHub(github));
+  // The same connection to the git host the api role reads repositories with; a deployment
+  // without a git host (ADR-0168) makes none.
+  let gitHost: GitHost | undefined;
+  if (config.gitHosts.length > 0) {
+    const github: GitHubHostOptions = {
+      baseUrl: config.github.apiUrl,
+      userAgent: userAgentOf(config.version),
+      token: async () => config.github.token,
+      ...(config.auth === undefined
+        ? {}
+        : {
+            app: { appId: config.auth.github.appId, privateKey: config.auth.github.privateKey },
+          }),
+    };
+    gitHost = createGitHubHost(github, connectGitHub(github));
+  }
   const embedder =
     config.meaning.embeddings === undefined
       ? undefined

@@ -160,8 +160,9 @@ describe("a deployment with a directory of packs", () => {
         },
       },
     });
-    // The owner of a directory has no page (ADR-0071): one segment is an address short of one.
-    expect((await h.request("/local/acme", { headers: BROWSER })).status).toBe(404);
+    // One segment short of a pack is the page of its owner (ADR-0168), where it owns one.
+    expect((await h.request("/local/acme", { headers: BROWSER })).status).toBe(200);
+    expect((await h.request("/local/nobody", { headers: BROWSER })).status).toBe(404);
   });
 
   it("knows no ref of a working tree, and nothing by another name, in the words of any name that is nothing", async () => {
@@ -288,6 +289,9 @@ describe("a deployment with a directory of packs", () => {
     const response = await h.request("/api/v1/search?query=invoicing");
     expect(response.status).toBe(200);
     const search = restSearchSchema.parse(await response.json());
-    expect(search.items.some((item) => item.address.startsWith(HANDBOOK))).toBe(true);
+    const found = search.items.find((item) => item.address.startsWith(HANDBOOK));
+    expect(found).toBeDefined();
+    // Vouched for by whoever put it there, in a result as on its page (ADR-0168).
+    expect(found?.pack?.verified).toBe(true);
   });
 });

@@ -10,6 +10,7 @@ import {
   CONNECT_PAGE_PATH,
   CONSENT_PAGE_PATH,
   DOCS_PAGE_PATH,
+  EXPLORE_PAGE_PATH,
   findBody,
   formatAddress,
   formatOwnerPath,
@@ -25,6 +26,7 @@ import {
   LEGAL_PAGE_PATHS,
   type LegalDocumentKind,
   LOCAL_HOST_KEY,
+  localOwnerOfPath,
   MAX_QUERY_LENGTH,
   MAX_REPO_PATH_LENGTH,
   MEDIA_ROUTE,
@@ -32,10 +34,14 @@ import {
   parseAddress,
   parseOwnerPath,
   REPO_TOKEN_PREFIX,
+  REST_FEATURED_SKILL_NAMES,
   REST_MOUNT_LIST_LIMIT,
+  REST_PACKS_DEFAULT_LIMIT,
   type RepoCoordinates,
   RequestLimitedError,
   type RestMount,
+  type RestPacks,
+  type RestRepositoryCard,
   type RestShowcase,
   type RestSkill,
   renderBrandBadge,
@@ -43,6 +49,7 @@ import {
   SEARCH_QUERY_PARAM,
   SOCIAL_ROUTE,
   type SocialCard,
+  START_PAGE_PATH,
   searchPagePath,
   searchTermOfPath,
   skillOutcome,
@@ -101,6 +108,7 @@ import { registerAuth } from "./auth.js";
 import type { ClientAddressResolver } from "./client-address.js";
 import { isCrawler } from "./crawlers.js";
 import { limitedResponse } from "./limited.js";
+import { createPackListing, type PacksQuery } from "./pack-listing.js";
 import { type AppEnv, clientPlaceOf, requestContext } from "./request-context.js";
 import {
   CORS_MAX_AGE_SECONDS,
@@ -108,6 +116,7 @@ import {
   mountBody,
   type RestDependencies,
   registerRest,
+  repositoryCard,
   searchCacheControl,
 } from "./rest.js";
 import {
@@ -192,6 +201,16 @@ export interface AppDependencies {
    * token only (ADR-0088). Left out, a pack of the directory is served to everyone.
    */
   readonly packTokens?: PackTokens | undefined;
+  /**
+   * The deployment's own directory of packs, for the listing of them (ADR-0168): where it is,
+   * and for how long its names are kept. Left out, the deployment has none and lists nothing.
+   */
+  readonly packs?: { readonly root: string; readonly namesTtlMs: number } | undefined;
+  /**
+   * Whether the deployment has a landing (ADR-0168); left out, it has. Without one the browse
+   * page is the front page, and the pages that stand beside a landing lead there.
+   */
+  readonly landing?: boolean | undefined;
   /** A build of the web UI to serve. Left out, the server is MCP and REST only. */
   readonly web: WebBundle | undefined;
   /** Draws the social previews of addresses (ADR-0032); nothing to draw without the web UI. */
@@ -778,7 +797,82 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     }
   };
 
-  registerRest(app, {
+  /**
+   * The card of a pack of the deployment's own directory for this request, or nothing where the
+   * request may not read the pack (ADR-0168): the guard of the reads decides, so that a listing
+   * names what a read would serve and nothing else.
+   */
+  const packCard = async (
+    c: Context<AppEnv>,
+    address: Address,
+  ): Promise<RestRepositoryCard | undefined> => {
+    try {
+      let mount: Mount;
+      if (dependencies.packTokens === undefined) {
+        mount = await mounts.resolve(address);
+        startIndexing(mount);
+      } else {
+        const guarded = await guardedPackAt(c, dependencies.packTokens, address, "rest");
+        if (guarded instanceof Response) {
+          return undefined;
+        }
+        mount = guarded;
+      }
+      return repositoryCard(mount, await reader.overview(mount, REST_FEATURED_SKILL_NAMES));
+    } catch (error) {
+      // A folder that is no pack any more is passed over; anything else is ours to look at.
+      if (!(error instanceof MountError)) {
+        logger.warn({ err: error, address: formatAddress(address) }, "a listed pack failed");
+      }
+      return undefined;
+    }
+  };
+  const { packTokens } = dependencies;
+  const packListing =
+    dependencies.packs === undefined
+      ? undefined
+      : createPackListing({
+          ...dependencies.packs,
+          card: packCard,
+          shared: packTokens === undefined,
+          // Which packs the token a request presents could read: looked up once, so that a
+          // request without one, or with one nobody made, has no pack looked at for it.
+          within:
+            packTokens === undefined
+              ? undefined
+              : async (c) => {
+                  const header = c.req.header("authorization")?.trim() ?? "";
+                  const presented = /^Bearer\s+(\S+)$/i.exec(header)?.[1];
+                  const reads =
+                    presented === undefined ? undefined : await packTokens.reads(presented);
+                  if (reads === undefined || reads === "every") {
+                    return reads;
+                  }
+                  const [owner = "", name = ""] = reads.pack.split("/");
+                  return { owner, name };
+                },
+          now: dependencies.requests.now,
+        });
+  /** A page of that listing for a request; `undefined` on a deployment without the directory. */
+  const packsFor =
+    packListing === undefined
+      ? undefined
+      : async (c: Context<AppEnv>, query: PacksQuery): Promise<RestPacks> => {
+          try {
+            return await packListing.page(c, query);
+          } finally {
+            // The guard answered for each pack as it answers a read of it. The listing is one
+            // answer of its own: it challenges nobody, has nobody wait, and is kept as its
+            // route says, whatever the guard said of a pack.
+            if (packTokens !== undefined) {
+              c.header("www-authenticate", undefined);
+              c.header("retry-after", undefined);
+              c.header("cache-control", undefined);
+            }
+          }
+        };
+
+  const answers = registerRest(app, {
     reader,
     logger,
     mountAt,
@@ -802,6 +896,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
         }
       }),
     featured: () => dependencies.lists.featured(),
+    packs: packsFor,
     showcase: () => dependencies.showcase.list(),
     legal: (kind) => dependencies.legal.get(kind),
     owners: dependencies.owners,
@@ -1110,6 +1205,20 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
   };
   const renderedAddressPage = async (c: Context<AppEnv>, bundle: WebBundle): Promise<Response> => {
     const request = await pageRequestOf(c);
+    // One segment short of a pack of the deployment's own directory is the page of its owner
+    // (ADR-0168): the owner's packs the request may read. An owner none of whose packs it may
+    // read is answered as a name that owns nothing, which is what a name nobody has is.
+    const localOwner = localOwnerOfPath(request.url.pathname);
+    if (localOwner !== undefined) {
+      const first: RestPacks =
+        packsFor === undefined
+          ? { items: [], nextCursor: null }
+          : await packsFor(c, { owner: localOwner, limit: REST_PACKS_DEFAULT_LIMIT });
+      const found = first.items.length > 0;
+      return bundle.address(request, { packs: { ready: first } }, found ? 200 : 404, {
+        forOne: found && dependencies.packTokens !== undefined,
+      });
+    }
     // One segment short of an address is the page of an account (ADR-0037): one document for
     // everyone, rendered with what the git host shows everyone, so that a crawler reads what a
     // person sees. Looking at it indexes nothing.
@@ -1423,6 +1532,9 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       readonly owners: readonly string[];
     }
     let listed: { readonly until: number; readonly entries: Promise<Listed> } | undefined;
+    const hasLanding = dependencies.landing !== false;
+    /** The pages that stand beside a landing; without one they lead to the front page. */
+    const BESIDE_LANDING = [START_PAGE_PATH, EXPLORE_PAGE_PATH];
 
     /**
      * What the sitemap lists besides the build's own pages: the featured addresses and the
@@ -1466,7 +1578,10 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
         ...terms.map(searchPagePath),
       ];
       return bundle.sitemap(request, addresses, pages, {
-        without: dependencies.hub === undefined ? [SEARCH_PAGE_PATH] : [],
+        without: [
+          ...(dependencies.hub === undefined ? [SEARCH_PAGE_PATH] : []),
+          ...(hasLanding ? [] : BESIDE_LANDING),
+        ],
       });
     });
 
@@ -1506,15 +1621,91 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
         return undefined;
       }
     };
-    // The front page is rendered per request with what the deployment has, so that it shows
-    // the operator's showcase, their organizations and their sections; a build that cannot
-    // render answers with the prerendered page, which shows the build's own.
-    app.on(["GET", "HEAD"], "/", async (c) => {
+    /**
+     * The browse page (ADR-0168), rendered with the lists it shows: what the operator features,
+     * and the first page of the deployment's own packs that the request may read. A list that
+     * cannot be read is left to the browser, which asks for it again.
+     */
+    const browsePage = async (c: Context<AppEnv>): Promise<Response> => {
       const request = await pageRequestOf(c);
-      return (
-        bundle.landing(request, await showcaseAnswer()) ?? bundle.respond(request) ?? c.notFound()
+      const [featured, packs] = await Promise.all([
+        answers.featured().catch((error: unknown) => {
+          logger.warn({ err: error }, "the featured list could not be read for the browse page");
+          return undefined;
+        }),
+        packsFor === undefined
+          ? undefined
+          : packsFor(c, { limit: REST_PACKS_DEFAULT_LIMIT }).catch((error: unknown) => {
+              logger.warn({ err: error }, "the packs could not be listed for the browse page");
+              return undefined;
+            }),
+      ]);
+      return bundle.front(
+        request,
+        {
+          ...(featured === undefined ? {} : { featured: { ready: featured } }),
+          ...(packs === undefined ? {} : { packs: { ready: packs } }),
+        },
+        // What only this request may read is on the page: it is this request's alone.
+        {
+          forOne:
+            dependencies.packTokens !== undefined && packs !== undefined && packs.items.length > 0,
+        },
       );
-    });
+    };
+    if (hasLanding) {
+      // The front page is rendered per request with what the deployment has, so that it shows
+      // the operator's showcase, their organizations and their sections; a build that cannot
+      // render answers with the prerendered page, which shows the build's own.
+      app.on(["GET", "HEAD"], "/", async (c) => {
+        const request = await pageRequestOf(c);
+        return (
+          bundle.landing(request, await showcaseAnswer()) ?? bundle.respond(request) ?? c.notFound()
+        );
+      });
+      // Beside a landing the browse page has its own address, and is rendered with the
+      // deployment's own packs where it has a directory of them; else it is the build's page.
+      if (packsFor !== undefined) {
+        app.on(["GET", "HEAD"], EXPLORE_PAGE_PATH, browsePage);
+      }
+    } else {
+      // Without a landing the browse page is the front page (ADR-0168), and the pages that
+      // stand beside a landing lead to it. Not for good: the next configuration may have one.
+      app.on(["GET", "HEAD"], "/", browsePage);
+      for (const path of BESIDE_LANDING) {
+        app.on(["GET", "HEAD"], path, (c) => c.redirect(`/${new URL(c.req.url).search}`, 302));
+      }
+      // The picture a link to the site unfurls with: the build's is the landing's, so one is
+      // drawn from the words the build writes for a site without a landing, in its language.
+      const cards = dependencies.social;
+      if (cards !== undefined) {
+        for (const language of bundle.languages) {
+          app.on(["GET", "HEAD"], `/og/og-${language}.png`, async (c) => {
+            const request = await pageRequestOf(c);
+            const drawn = bundle.siteSocial(request, language);
+            if (drawn === undefined) {
+              return bundle.respond(request) ?? c.notFound();
+            }
+            try {
+              const picture = await cards.picture(drawn.card, "");
+              return bytesResponse(request, {
+                bytes: picture.bytes,
+                contentType: "image/png",
+                etag: picture.etag,
+                cacheControl: "public, max-age=3600",
+              });
+            } catch (error) {
+              if (!(error instanceof SocialCardBusyError)) {
+                throw error;
+              }
+              c.header("cache-control", "no-store");
+              c.header("retry-after", String(error.retryAfterSeconds));
+              return c.json(errorBody(error.code, error.message), 503);
+            }
+          });
+        }
+      }
+    }
     const withShowcase = async (
       c: Context<AppEnv>,
       render: (
@@ -1621,9 +1812,15 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
         app.on(["GET", "HEAD"], path, async (c) => bundle.view(await pageRequestOf(c)));
       }
     }
-    app.on(["GET", "HEAD"], "/llms.txt", (c) =>
-      withShowcase(c, (request, showcase) => bundle.llmsTxt(request, showcase.ready)),
-    );
+    // llms.txt presents the showcase with the landing; without a landing it says what the
+    // deployment is and where its packs are found, which the build writes from what it is told.
+    app.on(["GET", "HEAD"], "/llms.txt", async (c) => {
+      if (hasLanding) {
+        return withShowcase(c, (request, showcase) => bundle.llmsTxt(request, showcase.ready));
+      }
+      const request = await pageRequestOf(c);
+      return bundle.llmsTxt(request, undefined) ?? bundle.respond(request) ?? c.notFound();
+    });
 
     app.on(
       ["GET", "HEAD"],

@@ -268,6 +268,43 @@ describe("loadConfig", () => {
     ).toThrow(ConfigError);
   });
 
+  it("reads repositories from the git host unless told there is none, which takes a directory of packs and no landing (ADR-0168)", () => {
+    expect(loadConfig({ DATABASE_URL }, noFiles).gitHosts).toEqual(["gh"]);
+    expect(loadConfig({ DATABASE_URL, GIT_HOSTS: "gh" }, noFiles).gitHosts).toEqual(["gh"]);
+    const without = loadConfig(
+      { DATABASE_URL, GIT_HOSTS: "none", PACKS_DIR: "/srv/packs" },
+      noFiles,
+    );
+    expect(without.gitHosts).toEqual([]);
+    expect(without.auth).toBeUndefined();
+    // No landing, said or not: the browse page is the front page.
+    expect(without.web.tags.landingSections).toEqual([]);
+    expect(
+      loadConfig(
+        { DATABASE_URL, GIT_HOSTS: "none", PACKS_DIR: "/srv/packs", LANDING_SECTIONS: "none" },
+        noFiles,
+      ).web.tags.landingSections,
+    ).toEqual([]);
+    expect(problemsOf({ DATABASE_URL, GIT_HOSTS: "none" }).problems).toEqual([
+      "PACKS_DIR: required when GIT_HOSTS is none: without a git host, the packs of a directory are all the deployment serves",
+    ]);
+    expect(
+      problemsOf({
+        DATABASE_URL,
+        GIT_HOSTS: "none",
+        PACKS_DIR: "/srv/packs",
+        LANDING_SECTIONS: "packs,faq",
+      }).problems,
+    ).toEqual([
+      "LANDING_SECTIONS: must be none or unset when GIT_HOSTS is none: the landing presents the reference packs, which are read from a git host",
+    ]);
+    expect(
+      problemsOf({ DATABASE_URL, GIT_HOSTS: "gitlab" }).problems.map(
+        (problem) => problem.split(":")[0],
+      ),
+    ).toEqual(["GIT_HOSTS"]);
+  });
+
   it("looks ahead of requests at what the operator lists, and keeps an unread index a month, unless told otherwise", () => {
     const { ahead, retentionMs } = loadConfig({ DATABASE_URL }, noFiles).indexing;
     expect(ahead).toEqual({ scope: "listed", intervalMs: 15 * 60_000, limit: 50 });
@@ -408,11 +445,10 @@ describe("loadConfig", () => {
     expect(
       loadConfig({ DATABASE_URL, LANDING_SECTIONS: "none" }, noFiles).web.tags.landingSections,
     ).toEqual([]);
-    expect(
-      problemsOf({ DATABASE_URL, LANDING_SECTIONS: "packs,hero" }).problems.map(
-        (problem) => problem.split(":")[0],
-      ),
-    ).toEqual(["LANDING_SECTIONS"]);
+    // The rule names every section there is, so that it cannot fall behind the list.
+    expect(problemsOf({ DATABASE_URL, LANDING_SECTIONS: "packs,hero" }).problems).toEqual([
+      "LANDING_SECTIONS: must be none or a list of sections: agents, organizations, showcase, console, packs, steps, builders, faq, cta",
+    ]);
     expect(() => loadConfig({ DATABASE_URL, SEARCH_CONCURRENCY: "0" }, noFiles)).toThrow(
       ConfigError,
     );
@@ -639,6 +675,31 @@ describe("signing in", () => {
     const short = problemsOf({ ...signIn, GITHUB_APP_WEBHOOK_SECRET: "hunter2" });
     expect(short.problems).toEqual(["GITHUB_APP_WEBHOOK_SECRET: must be at least 32 characters"]);
     expect(short.message).not.toContain("hunter2");
+  });
+
+  it("is not configured where there is no git host to sign in at (ADR-0168)", () => {
+    const secret = "a-webhook-secret-of-at-least-32-characters";
+    const refused = problemsOf({
+      ...signIn,
+      GITHUB_APP_WEBHOOK_SECRET: secret,
+      GIT_HOSTS: "none",
+      PACKS_DIR: "/srv/packs",
+    });
+    expect(refused.problems).toEqual([
+      "GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET, AUTH_SECRET, GITHUB_APP_WEBHOOK_SECRET: cannot be set when GIT_HOSTS is none: people sign in at a git host, and its events come from one",
+    ]);
+    expect(refused.message).not.toContain(signIn.AUTH_SECRET);
+    // One setting of it is as much of a mistake as all of them.
+    expect(
+      problemsOf({
+        DATABASE_URL,
+        GIT_HOSTS: "none",
+        PACKS_DIR: "/srv/packs",
+        GITHUB_APP_ID: "123456",
+      }).problems,
+    ).toEqual([
+      "GITHUB_APP_ID: cannot be set when GIT_HOSTS is none: people sign in at a git host, and its events come from one",
+    ]);
   });
 
   it("wants all of it or none of it, and names what is missing", () => {
