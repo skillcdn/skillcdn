@@ -8,7 +8,9 @@ name: Release
 # from the same commit and pushed to this repository's own container registry with the token of
 # its job (ADR-0087): no stored secret there either, and nothing of any deployment. Each platform
 # is built on a runner of its own, and a release the registry has no image of is given it by the
-# next run (ADR-0116).
+# next run (ADR-0116). The image is attested as built by this workflow, signed with the
+# short-lived identity of its job, so that whoever installs it can check where it came from
+# (ADR-0162).
 
 on:
   push:
@@ -250,7 +252,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      packages: write # the names of the image, in this repository's own container registry
+      packages: write # the names of the image and its attestation, in this repository's own container registry
+      id-token: write # the identity the attestation is signed as: this workflow, on this ref
+      attestations: write # the attestation, kept with this repository
     env:
       IMAGE: ghcr.io/${{ github.repository }}
     steps:
@@ -272,3 +276,40 @@ jobs:
           [[ "$ARM64" =~ ^sha256:[0-9a-f]{64}$ ]]
           docker buildx imagetools create --tag "$IMAGE:$VERSION" --tag "$IMAGE:latest" "$IMAGE@$AMD64" "$IMAGE@$ARM64"
           docker buildx imagetools inspect "$IMAGE:$VERSION"
+      # What the names mean is one index, and its digest is what an installation pulls and what
+      # is attested below (ADR-0162). This run attests only what it built: the index is taken
+      # by its digest, and every manifest it lists has to be one of the two builds'.
+      - name: The digest the names mean
+        id: named
+        env:
+          VERSION: ${{ needs.image-plan.outputs.version }}
+          AMD64: ${{ needs.image-build.outputs.amd64 }}
+          ARM64: ${{ needs.image-build.outputs.arm64 }}
+        run: |
+          digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE:$VERSION")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          manifests() {
+            docker buildx imagetools inspect --format '{{range .Manifest.Manifests}}{{println .Digest}}{{end}}' "$IMAGE@$1"
+          }
+          named=$(manifests "$digest" | sort)
+          built=$({ manifests "$AMD64"; manifests "$ARM64"; } | sort)
+          if [ -z "$named" ] || [ "$named" != "$built" ]; then
+            echo "The index $digest is not made of the two builds of this run, and is not attested."
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      # A signed statement that this workflow built the image of that digest, kept with the
+      # repository and beside the image in the registry: `gh attestation verify` and `cosign`
+      # check it, and so does `install.sh --verify`. It is signed with the short-lived identity
+      # of this job and no key of anybody's. The names are made before it, so a release whose
+      # attestation failed has its image and no attestation: running this job again, from the
+      # same run, attests what that run built, and no later run does (ADR-0162).
+      - name: Attest that this workflow built it
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.named.outputs.digest }}
+          push-to-registry: true
+          # The record of where the image is kept, for the artifact pages of an organization,
+          # would need a permission more, and nothing here reads it.
+          create-storage-record: false
