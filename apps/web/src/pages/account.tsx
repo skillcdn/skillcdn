@@ -5,8 +5,10 @@ import {
   REPO_TOKEN_LIFETIMES_DAYS,
   REPO_TOKEN_MAX_LABEL_LENGTH,
   type RestNewRepoToken,
+  type RestSessions,
   type RestUser,
   ROOT_PATH,
+  type SessionDevice,
 } from "@skillcdn/core";
 import { type ComponentType, type FormEvent, useEffect, useState } from "react";
 import { track } from "../analytics.js";
@@ -14,6 +16,7 @@ import { ApiError, api } from "../api/client.js";
 import { resourceKeys } from "../api/keys.js";
 import { useResource } from "../api/use-resource.js";
 import { useSession } from "../auth/session.js";
+import { placeText, samePlace } from "../components/client-place.js";
 import { CodeBlock, CopyButton } from "../components/code-block.js";
 import { tokenSetup } from "../components/connect-clients.js";
 import { serverNameOf } from "../components/connect-guide.js";
@@ -94,6 +97,12 @@ function Overview({ user }: SectionProps) {
       body: o.appsBody,
       href: accountHref("apps"),
       action: o.appsAction,
+    },
+    {
+      title: t.account.sections.sessions,
+      body: o.sessionsBody,
+      href: accountHref("sessions"),
+      action: o.sessionsAction,
     },
     {
       title: t.account.sections.tokens,
@@ -303,6 +312,256 @@ function Apps({ user }: SectionProps) {
             ))}
           </ul>
         ))}
+    </>
+  );
+}
+
+type ListedSessions = RestSessions;
+type LiveSession = ListedSessions["items"][number];
+type PastSession = ListedSessions["past"][number];
+
+/**
+ * The kind of device a browser said it runs on, drawn: a screen on a stand, a phone, a tablet,
+ * and the window of a browser for one that did not say.
+ */
+function DeviceIcon({ device }: { readonly device: SessionDevice | null }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {device === "desktop" && (
+        <>
+          <rect x="3" y="4" width="18" height="12" rx="2" />
+          <path d="M8.5 20h7M12 16v4" />
+        </>
+      )}
+      {device === "phone" && (
+        <>
+          <rect x="7" y="2.5" width="10" height="19" rx="2.5" />
+          <path d="M11 18.25h2" />
+        </>
+      )}
+      {device === "tablet" && (
+        <>
+          <rect x="4.5" y="2.5" width="15" height="19" rx="2.5" />
+          <path d="M11 18.25h2" />
+        </>
+      )}
+      {device === null && (
+        <>
+          <rect x="3" y="4.5" width="18" height="15" rx="2" />
+          <path d="M3 9h18M6 6.75h.01M8.5 6.75h.01" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+/**
+ * One session, living or past, by what its browser said of itself and where it was: the name
+ * line, and under it what happened last and where, then the sign-in. A fact that is not known
+ * is left out; nothing is put in its place.
+ */
+function SessionFacts(props: {
+  readonly session: LiveSession | PastSession;
+  /** The first line under the name: that it is in use, when it last was, or how it ended. */
+  readonly latest: string;
+  readonly name: string;
+  readonly current?: boolean;
+}) {
+  const { t, language } = useI18n();
+  const s = t.account.sessions;
+  const { session } = props;
+  const seen = session.lastSeenFrom;
+  const from = session.signedInFrom;
+  const placeOf = (place: typeof seen) => placeText(place, language, t.clientPlace.where);
+  const seenPlace = placeOf(seen);
+  // Where it signed in is said again only when it was seen somewhere else since.
+  const moved = !samePlace(seen, from);
+  const fromPlace = moved ? placeOf(from) : undefined;
+  const host = session.signedInWith === null ? undefined : s.hosts[session.signedInWith];
+  return (
+    <div className={styles.sessionFacts}>
+      <div className={styles.rowHead}>
+        <strong className={styles.sessionName}>{props.name}</strong>
+        {props.current === true && <Badge tone="success">{s.current}</Badge>}
+      </div>
+      <p className={cx(styles.rowMeta, styles.sessionMeta)}>
+        <span>{props.latest}</span>
+        {seenPlace !== undefined && <span>{seenPlace}</span>}
+        {seen.address !== null && <span>{t.clientPlace.address(seen.address)}</span>}
+      </p>
+      <p className={cx(styles.rowMeta, styles.sessionMeta)}>
+        <span>
+          {host === undefined
+            ? s.signedIn(session.createdAt)
+            : s.signedInWith(session.createdAt, host)}
+        </span>
+        {fromPlace !== undefined && <span>{s.signedInFrom(fromPlace)}</span>}
+        {moved && from.address !== null && <span>{t.clientPlace.address(from.address)}</span>}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * The browsers the person is signed in on, and their past sign-ins (ADR-0166): which one this
+ * is, what each said it is and where it was, and the way to sign any other out. A session has
+ * no fixed end; it lasts while it is used, so this list is where a person finds one they do not
+ * know and ends it.
+ */
+function Sessions({ user }: SectionProps) {
+  const { t } = useI18n();
+  const s = t.account.sessions;
+  const sessions = useResource(resourceKeys.mySessions(user.login), (signal) =>
+    api.mySessions(signal),
+  );
+  const [working, setWorking] = useState(false);
+  const [said, setSaid] = useState("");
+  const [failure, setFailure] = useState<ApiError>();
+  useEndedSession((sessions.state === "error" && isRefusal(sessions.error)) || isRefusal(failure));
+
+  /** Ends sessions; once they ended, says so and reads the list again. No question is asked first. */
+  const end = (work: () => Promise<unknown>, done: string) => {
+    if (working) {
+      return;
+    }
+    setWorking(true);
+    setFailure(undefined);
+    setSaid("");
+    work().then(
+      () => {
+        setWorking(false);
+        setSaid(done);
+        sessions.reload();
+      },
+      (error: unknown) => {
+        setWorking(false);
+        const problem = failureOf(error);
+        // One that ended meanwhile, here or elsewhere, is what was asked for: the list says so.
+        if (problem.code !== "session.not_found") {
+          setFailure(problem);
+        }
+        sessions.reload();
+      },
+    );
+  };
+
+  const nameOf = (session: LiveSession | PastSession): string =>
+    [
+      session.browser === null
+        ? s.unknownBrowser
+        : [session.browser, session.browserVersion].filter((part) => part !== null).join(" "),
+      session.platform === null
+        ? null
+        : [session.platform, session.platformVersion].filter((part) => part !== null).join(" "),
+      session.model,
+    ]
+      .filter((part) => part !== null)
+      .join(" · ");
+
+  const listed = sessions.state === "ready" ? sessions.value : undefined;
+  const others = listed?.items.some((item) => !item.current) === true;
+
+  return (
+    <>
+      <div className={styles.sessionsHead}>
+        <p className={styles.lead}>{listed === undefined ? "" : s.lead(listed.idleDays)}</p>
+        {others && (
+          <Button
+            size="sm"
+            disabled={working}
+            onClick={() => end(() => api.endOtherSessions(), s.endedOthers)}
+          >
+            {s.endOthers}
+          </Button>
+        )}
+      </div>
+      {/* Said to whoever cannot see the row go, too. */}
+      <p className="visually-hidden" role="status">
+        {said}
+      </p>
+      {failure !== undefined && <ErrorCallout error={failure} />}
+      {sessions.state === "loading" && <Skeleton lines={4} label={t.common.loading} />}
+      {sessions.state === "error" && (
+        <ErrorCallout error={sessions.error} onRetry={sessions.reload} />
+      )}
+      {listed !== undefined && (
+        <>
+          <ul className={styles.sessions}>
+            {listed.items.map((item) => {
+              const name = nameOf(item);
+              const kind = s.devices[item.device ?? "unknown"];
+              return (
+                <li key={item.id} className={styles.session}>
+                  <span
+                    className={cx(styles.sessionIcon, item.current && styles.sessionIconCurrent)}
+                    title={kind}
+                  >
+                    <DeviceIcon device={item.device} />
+                    <span className="visually-hidden">{kind}</span>
+                  </span>
+                  <SessionFacts
+                    session={item}
+                    name={name}
+                    current={item.current}
+                    latest={item.current ? s.activeNow : s.lastActive(item.lastSeenAt)}
+                  />
+                  {!item.current && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className={styles.sessionEnd}
+                      disabled={working}
+                      aria-label={s.endLabel(name)}
+                      onClick={() => end(() => api.endSession(item.id), s.ended)}
+                    >
+                      {s.end}
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {/* Where no past sign-in is kept, there is nothing to say of them. */}
+          {(listed.past.length > 0 || listed.historyDays > 0) && (
+            <>
+              <h3 className={styles.subheading}>{s.past.title}</h3>
+              {listed.past.length === 0 ? (
+                <p className={styles.hint}>{s.past.none}</p>
+              ) : (
+                <ul className={cx(styles.sessions, styles.pastSessions)}>
+                  {listed.past.map((past) => {
+                    const kind = s.devices[past.device ?? "unknown"];
+                    return (
+                      <li key={past.id} className={styles.session}>
+                        <span className={styles.sessionIcon} title={kind}>
+                          <DeviceIcon device={past.device} />
+                          <span className="visually-hidden">{kind}</span>
+                        </span>
+                        <SessionFacts
+                          session={past}
+                          name={nameOf(past)}
+                          latest={s.past.endedBy[past.endedBy](past.endedAt, listed.idleDays)}
+                        />
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {listed.historyDays > 0 && (
+                <p className={styles.hint}>{s.past.kept(listed.historyDays)}</p>
+              )}
+            </>
+          )}
+        </>
+      )}
     </>
   );
 }
@@ -946,6 +1205,7 @@ const SECTION_PAGES: Record<AccountSection, ComponentType<SectionProps>> = {
   overview: Overview,
   repositories: Repositories,
   apps: Apps,
+  sessions: Sessions,
   tokens: Tokens,
   "auto-connect": AutoConnect,
 };

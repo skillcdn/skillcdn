@@ -19,6 +19,10 @@ export const api = {
   myRepositories: (signal: AbortSignal) => client.myRepositories(signal),
   myGrants: (signal: AbortSignal) => client.myGrants(signal),
   removeGrant: (id: string) => client.removeGrant(id),
+  /** The browsers the person is signed in on, and their past sign-ins (ADR-0166). */
+  mySessions: (signal: AbortSignal) => client.mySessions(signal),
+  endSession: (id: string) => client.endSession(id),
+  endOtherSessions: () => client.endOtherSessions(),
   myTokens: (signal: AbortSignal) => client.myTokens(signal),
   /** Makes a token and answers with its secret, which the server shows this once. */
   makeToken: (request: Parameters<typeof client.makeToken>[0]) => client.makeToken(request),

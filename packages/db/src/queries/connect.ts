@@ -1,6 +1,7 @@
 import { and, count, eq, gt, isNotNull, isNull, lte } from "drizzle-orm";
 import { type Database, drizzleOf } from "../client.js";
 import { connectRequests } from "../schema.js";
+import type { ClientPlace } from "./users.js";
 
 // A command connecting with a code a person approves (docs/specs/permissions.md, ADR-0059).
 // Identity data: a row is named by its code, for the person, or by the hash of the secret, for
@@ -23,6 +24,10 @@ export interface ConnectRequestRecord {
   readonly address: string;
   /** What the command calls itself. */
   readonly agent: string;
+  /** Where the request came from: the client address, and the place a trusted proxy named. */
+  readonly from: ClientPlace;
+  /** The `user-agent` the request carried, as the caller cut it. */
+  readonly userAgent: string | undefined;
   readonly createdAt: Date;
   readonly expiresAt: Date;
   /** `undefined` while nobody has approved. */
@@ -35,6 +40,8 @@ export interface ConnectRequestInput {
   readonly secretHash: string;
   readonly address: string;
   readonly agent: string;
+  readonly from?: ClientPlace | undefined;
+  readonly userAgent?: string | undefined;
   readonly expiresAt: Date;
   readonly now: Date;
 }
@@ -44,6 +51,11 @@ const recordColumns = {
   code: connectRequests.code,
   address: connectRequests.address,
   agent: connectRequests.agent,
+  fromAddress: connectRequests.fromAddress,
+  fromCountry: connectRequests.fromCountry,
+  fromRegion: connectRequests.fromRegion,
+  fromCity: connectRequests.fromCity,
+  userAgent: connectRequests.userAgent,
   createdAt: connectRequests.createdAt,
   expiresAt: connectRequests.expiresAt,
   approvedBy: connectRequests.approvedBy,
@@ -57,6 +69,11 @@ type RecordRow = {
   readonly code: string;
   readonly address: string;
   readonly agent: string;
+  readonly fromAddress: string | null;
+  readonly fromCountry: string | null;
+  readonly fromRegion: string | null;
+  readonly fromCity: string | null;
+  readonly userAgent: string | null;
   readonly createdAt: Date;
   readonly expiresAt: Date;
   readonly approvedBy: string | null;
@@ -70,6 +87,13 @@ const toRecord = (row: RecordRow): ConnectRequestRecord => ({
   code: row.code,
   address: row.address,
   agent: row.agent,
+  from: {
+    address: row.fromAddress ?? undefined,
+    country: row.fromCountry ?? undefined,
+    region: row.fromRegion ?? undefined,
+    city: row.fromCity ?? undefined,
+  },
+  userAgent: row.userAgent ?? undefined,
   createdAt: row.createdAt,
   expiresAt: row.expiresAt,
   approval:
@@ -108,6 +132,11 @@ export async function createConnectRequest(
         secretHash: input.secretHash,
         address: input.address,
         agent: input.agent,
+        fromAddress: input.from?.address ?? null,
+        fromCountry: input.from?.country ?? null,
+        fromRegion: input.from?.region ?? null,
+        fromCity: input.from?.city ?? null,
+        userAgent: input.userAgent ?? null,
         expiresAt: input.expiresAt,
         createdAt: input.now,
       })

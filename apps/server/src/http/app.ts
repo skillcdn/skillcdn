@@ -101,7 +101,7 @@ import { registerAuth } from "./auth.js";
 import type { ClientAddressResolver } from "./client-address.js";
 import { isCrawler } from "./crawlers.js";
 import { limitedResponse } from "./limited.js";
-import { type AppEnv, requestContext } from "./request-context.js";
+import { type AppEnv, clientPlaceOf, requestContext } from "./request-context.js";
 import {
   CORS_MAX_AGE_SECONDS,
   hostFailure,
@@ -204,6 +204,9 @@ export interface AppDependencies {
     readonly requestIdHeader: string;
     /** Where a trusted proxy names the visitor's country; left out, no visitor is placed. */
     readonly clientCountryHeader?: string | undefined;
+    /** Where a trusted proxy names the visitor's region and city, as text. */
+    readonly clientRegionHeader?: string | undefined;
+    readonly clientCityHeader?: string | undefined;
     readonly accessLog: boolean;
     readonly newRequestId: () => string;
     readonly now: () => number;
@@ -442,7 +445,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
   const sessionViewer = (c: Context<AppEnv>): Viewer | undefined => {
     const cookie = c.req.header("cookie");
     return auth?.sessions.carriedBy(cookie) === true
-      ? () => auth.sessions.resolve(cookie)
+      ? () => auth.sessions.resolve(cookie, clientPlaceOf(c))
       : undefined;
   };
 

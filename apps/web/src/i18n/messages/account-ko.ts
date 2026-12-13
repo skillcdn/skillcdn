@@ -9,6 +9,16 @@ const day = (iso: string): string =>
     timeZone: "UTC",
   });
 
+/** A day and a time of it, in the reader's own time zone. Drawn in the browser alone. */
+const dayTime = (iso: string): string =>
+  new Date(iso).toLocaleString("ko", {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+
 export const accountKo: typeof accountEn = {
   auth: {
     signIn: "로그인",
@@ -88,6 +98,7 @@ export const accountKo: typeof accountEn = {
       overview: "한눈에 보기",
       repositories: "비공개 저장소",
       apps: "연결된 앱",
+      sessions: "로그인 세션",
       tokens: "토큰",
       "auto-connect": "자동 연결",
     },
@@ -100,6 +111,8 @@ export const accountKo: typeof accountEn = {
       repositoriesAction: "비공개 저장소 설정하기",
       appsBody: "내 이름으로 비공개 저장소를 읽도록 허용한 AI 앱이에요.",
       appsAction: "연결된 앱 보기",
+      sessionsBody: "내 계정에 로그인된 브라우저와 지난 로그인 기록이에요.",
+      sessionsAction: "로그인 세션 보기",
       tokensBody: "예약 작업이나 서버처럼 로그인할 수 없는 에이전트에 쓰는 토큰이에요.",
       tokensAction: "토큰 관리하기",
       autoConnectBody:
@@ -141,6 +154,36 @@ export const accountKo: typeof accountEn = {
       remove: "삭제",
       removeLabel: (client: string, address: string) => `${address}에서 ${client} 삭제`,
       removed: "삭제했어요. 앱이 다시 요청해야 해요.",
+    },
+    sessions: {
+      lead: (days: number) =>
+        `내 계정에 로그인된 브라우저예요. 모르는 브라우저나 더 이상 쓰지 않는 브라우저는 로그아웃하세요. ${days}일 동안 쓰지 않은 세션은 자동으로 끝나요.`,
+      endOthers: "다른 세션 모두 로그아웃",
+      devices: { desktop: "데스크톱", phone: "휴대폰", tablet: "태블릿", unknown: "기기" },
+      unknownBrowser: "알 수 없는 브라우저",
+      current: "현재 세션",
+      activeNow: "지금 사용 중",
+      lastActive: (iso: string) => `마지막 사용 ${dayTime(iso)}`,
+      signedIn: (iso: string) => `${dayTime(iso)} 로그인`,
+      signedInWith: (iso: string, host: string) => `${dayTime(iso)} ${host}로 로그인`,
+      signedInFrom: (place: string) => `로그인한 곳 ${place}`,
+      hosts: { gh: "GitHub" },
+      end: "로그아웃",
+      endLabel: (name: string) => `${name} 로그아웃`,
+      ended: "로그아웃했어요. 그 브라우저는 다시 로그인해야 해요.",
+      endedOthers: "다른 세션을 모두 로그아웃했어요.",
+      past: {
+        title: "지난 로그인",
+        kept: (days: number) => `지난 로그인은 ${days}일 동안 보관해요.`,
+        none: "아직 지난 로그인이 없어요.",
+        endedBy: {
+          sign_out: (iso: string, _days: number) => `${dayTime(iso)} 로그아웃함`,
+          ended: (iso: string, _days: number) => `${dayTime(iso)} 다른 세션에서 종료함`,
+          expired: (iso: string, days: number) => `${days}일 동안 쓰지 않아 ${dayTime(iso)} 종료됨`,
+          access: (iso: string, _days: number) =>
+            `GitHub 로그인이 더 이상 유효하지 않아 ${dayTime(iso)} 종료됨`,
+        },
+      },
     },
     tokens: {
       lead: "토큰이 있으면 예약 작업이나 서버처럼 로그인할 사람이 없는 에이전트도 비공개 저장소 하나를 내 이름으로 읽을 수 있어요. 토큰을 가진 사람은 누구나 그 저장소를 읽을 수 있으니 비밀번호처럼 보관하세요. 직접 쓰는 AI 앱에는 토큰이 필요 없어요. 앱이 로그인하니까요.",
@@ -258,6 +301,12 @@ export const accountKo: typeof accountEn = {
       removed: "삭제했어요. 구성원은 더 이상 이 연결로 읽지 못해요.",
       changed: "바꿨어요.",
     },
+  },
+
+  clientPlace: {
+    // From the largest to the smallest: the country, the region, the city.
+    where: (parts: readonly string[]) => [...parts].reverse().join(" "),
+    address: (address: string) => `IP ${address}`,
   },
 
   authorize: {

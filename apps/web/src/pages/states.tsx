@@ -99,6 +99,10 @@ const PAGES: readonly (readonly [string, string])[] = [
   ["/account/repositories", "Your private repositories, by where the GitHub app is installed"],
   ["/account/apps", "The apps you allowed; removing one lasts until the server restarts"],
   [
+    "/account/sessions",
+    "Your sessions and past sign-ins; a session you end stays ended until the server restarts",
+  ],
+  [
     "/account/tokens",
     "Your tokens: making one shows its secret once; what you make and remove lasts until the server restarts",
   ],

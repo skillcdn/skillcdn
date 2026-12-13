@@ -10,18 +10,21 @@ import {
   createSession,
   type Database,
   deleteConnectRequest,
+  deleteEndedSessions,
   deleteExpiredConnectRequests,
   deleteExpiredOAuth,
   deleteExpiredRepoTokens,
-  deleteExpiredSessions,
   deleteOAuthGrant,
   deleteRepoPermissionsOf,
   deleteRepoToken,
-  deleteSession,
   deleteStaleRepoPermissions,
   deleteUnusedOAuthClients,
   deleteUserCredentials,
+  endOtherSessions,
+  endSession,
+  endSessionOf,
   ensureSnapshot,
+  expireSessions,
   findConnectRequestByCode,
   findConnectRequestBySecret,
   findOAuthAccess,
@@ -37,6 +40,7 @@ import {
   listIndexedRepositories,
   listOAuthGrants,
   listRepoTokens,
+  listSessions,
   markRepositoryNotPublic,
   type OAuthTokenPair,
   revokeOAuthToken,
@@ -224,46 +228,259 @@ describe("people", () => {
 });
 
 describe("sessions", () => {
-  it("name their user until they expire or are ended", async () => {
+  /** A user's sessions as they are listed: every one that lives, and every past one kept. */
+  const listed = (userId: string, now: Date, current?: string) =>
+    listSessions(database, userId, {
+      now,
+      current,
+      pastSince: new Date(0),
+      liveLimit: 100,
+      pastLimit: 50,
+    });
+  const signOut = (now: Date) => ({ now, by: "sign_out", keep: true }) as const;
+
+  it("name their user until they expire or are ended, and an ended one opens nothing again", async () => {
     const user = await signedIn("session-person");
-    await createSession(database, {
+    const id = await createSession(database, {
       userId: user.id,
       tokenHash: "session-hash-1",
       expiresAt: minutes(60),
       now: T0,
     });
     const found = await findSession(database, "session-hash-1", minutes(59));
-    expect(found).toMatchObject({ user: { id: user.id, login: "session-person" } });
+    expect(found).toMatchObject({ id, user: { id: user.id, login: "session-person" } });
     expect(found?.lastSeenAt).toEqual(T0);
     expect(await findSession(database, "session-hash-1", minutes(60))).toBeUndefined();
     expect(await findSession(database, "another-hash", T0)).toBeUndefined();
 
     // Used again, it lives on.
-    await touchSession(database, found?.id ?? "", { now: minutes(30), expiresAt: minutes(90) });
+    await touchSession(database, id, { now: minutes(30), expiresAt: minutes(90) });
     expect((await findSession(database, "session-hash-1", minutes(61)))?.lastSeenAt).toEqual(
       minutes(30),
     );
-    expect(await deleteSession(database, "session-hash-1")).toBe(true);
-    expect(await deleteSession(database, "session-hash-1")).toBe(false);
-    expect(await findSession(database, "session-hash-1", T0)).toBeUndefined();
-  });
-
-  it("are removed once they have expired, and only then", async () => {
-    const user = await signedIn();
+    expect(await endSession(database, "session-hash-1", signOut(minutes(62)))).toBe(true);
+    expect(await endSession(database, "session-hash-1", signOut(minutes(63)))).toBe(false);
+    expect(await findSession(database, "session-hash-1", minutes(62))).toBeUndefined();
+    // It stays as a past sign-in, and a note that it was used does not bring it back.
+    await touchSession(database, id, { now: minutes(64), expiresAt: minutes(200) });
+    expect(await findSession(database, "session-hash-1", minutes(65))).toBeUndefined();
+    const { live, past } = await listed(user.id, minutes(65));
+    expect(live).toEqual([]);
+    expect(past).toMatchObject([{ id, ended: { at: minutes(62), by: "sign_out" } }]);
+    // The hash is free again: nothing of an ended session names a cookie.
     await createSession(database, {
       userId: user.id,
-      tokenHash: "expiring-1",
+      tokenHash: "session-hash-1",
+      expiresAt: minutes(120),
+      now: minutes(66),
+    });
+    expect((await findSession(database, "session-hash-1", minutes(67)))?.id).not.toBe(id);
+  });
+
+  it("keep what the browser said and where it was seen, and list the current one first", async () => {
+    const user = await signedIn();
+    const browser = {
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0.0.0",
+      brands: '"Chromium";v="130", "Google Chrome";v="130"',
+      mobile: false,
+      platform: '"Windows"',
+    };
+    const seoul = { address: "203.0.113.7", country: "KR", region: "Seoul", city: "Seoul" };
+    const first = await createSession(database, {
+      userId: user.id,
+      tokenHash: `listed-${unique()}`,
+      expiresAt: minutes(600),
+      now: T0,
+      signedInWith: "gh",
+      browser,
+      from: seoul,
+    });
+    // A session from before any of this was kept says nothing of its browser.
+    const second = await createSession(database, {
+      userId: user.id,
+      tokenHash: `listed-${unique()}`,
+      expiresAt: minutes(600),
+      now: minutes(5),
+    });
+    const nowhere = { address: undefined, country: undefined, region: undefined, city: undefined };
+    expect((await listed(user.id, minutes(6))).live).toEqual([
+      {
+        id: second,
+        createdAt: minutes(5),
+        lastSeenAt: minutes(5),
+        expiresAt: minutes(600),
+        signedInWith: undefined,
+        browser: {
+          userAgent: undefined,
+          brands: undefined,
+          mobile: undefined,
+          platform: undefined,
+        },
+        signedInFrom: nowhere,
+        lastSeenFrom: nowhere,
+        ended: undefined,
+      },
+      {
+        id: first,
+        createdAt: T0,
+        lastSeenAt: T0,
+        expiresAt: minutes(600),
+        signedInWith: "gh",
+        browser,
+        signedInFrom: seoul,
+        lastSeenFrom: seoul,
+        ended: undefined,
+      },
+    ]);
+    // The current one comes first however long ago it was used.
+    expect((await listed(user.id, minutes(6), first)).live.map((session) => session.id)).toEqual([
+      first,
+      second,
+    ]);
+    // Where it was last seen moves with the note that it was used; where it signed in stays.
+    const busan = { address: "198.51.100.4", country: "KR", region: undefined, city: "Busan" };
+    await touchSession(database, first, { now: minutes(70), expiresAt: minutes(700), from: busan });
+    expect((await listed(user.id, minutes(71))).live[0]).toMatchObject({
+      id: first,
+      lastSeenAt: minutes(70),
+      signedInFrom: seoul,
+      lastSeenFrom: busan,
+    });
+    expect((await listed(user.id, minutes(71))).past).toEqual([]);
+    // A list is cut at its limit.
+    const cut = await listSessions(database, user.id, {
+      now: minutes(71),
+      pastSince: undefined,
+      liveLimit: 1,
+      pastLimit: 50,
+    });
+    expect(cut.live.map((session) => session.id)).toEqual([first]);
+  });
+
+  it("are ended by their id for their owner only, and all the others at once", async () => {
+    const [owner, stranger] = [await signedIn(), await signedIn()];
+    const start = (userId: string, at: number) =>
+      createSession(database, {
+        userId,
+        tokenHash: `ending-${unique()}`,
+        expiresAt: minutes(600),
+        now: minutes(at),
+      });
+    const [mine, other, third] = [
+      await start(owner.id, 0),
+      await start(owner.id, 1),
+      await start(owner.id, 2),
+    ];
+    const theirs = await start(stranger.id, 0);
+    const ended = (now: Date) => ({ now, by: "ended", keep: true }) as const;
+    // Somebody else's session, one that is no session and one that ended are the same no.
+    expect(
+      await endSessionOf(database, { userId: owner.id, sessionId: theirs }, ended(minutes(3))),
+    ).toBe(false);
+    expect(
+      await endSessionOf(database, { userId: owner.id, sessionId: owner.id }, ended(minutes(3))),
+    ).toBe(false);
+    expect(
+      await endSessionOf(database, { userId: owner.id, sessionId: other }, ended(minutes(3))),
+    ).toBe(true);
+    expect(
+      await endSessionOf(database, { userId: owner.id, sessionId: other }, ended(minutes(4))),
+    ).toBe(false);
+    expect((await listed(stranger.id, minutes(5))).live.map((session) => session.id)).toEqual([
+      theirs,
+    ]);
+    // Every other one, and never the one kept or anybody else's.
+    expect(
+      await endOtherSessions(
+        database,
+        { userId: owner.id, exceptSessionId: mine },
+        ended(minutes(6)),
+      ),
+    ).toBe(1);
+    expect(
+      await endOtherSessions(
+        database,
+        { userId: owner.id, exceptSessionId: mine },
+        ended(minutes(7)),
+      ),
+    ).toBe(0);
+    const { live, past } = await listed(owner.id, minutes(8));
+    expect(live.map((session) => session.id)).toEqual([mine]);
+    // Newest first, each with when and how it ended.
+    expect(past.map((session) => [session.id, session.ended])).toEqual([
+      [third, { at: minutes(6), by: "ended" }],
+      [other, { at: minutes(3), by: "ended" }],
+    ]);
+    expect((await listed(stranger.id, minutes(8))).live).toHaveLength(1);
+  });
+
+  it("end when their idle time is up, stay for the history time, and are removed after it", async () => {
+    const user = await signedIn();
+    const hash = `expiring-${unique()}`;
+    const brief = await createSession(database, {
+      userId: user.id,
+      tokenHash: hash,
       expiresAt: minutes(10),
       now: T0,
     });
-    await createSession(database, {
+    const lasting = await createSession(database, {
       userId: user.id,
-      tokenHash: "expiring-2",
+      tokenHash: `expiring-${unique()}`,
       expiresAt: minutes(20),
       now: T0,
     });
-    expect(await deleteExpiredSessions(database, minutes(10))).toBeGreaterThanOrEqual(1);
-    expect(await findSession(database, "expiring-2", minutes(15))).toBeDefined();
+    // Past its time it is a past sign-in already, before any sweep wrote that down.
+    const before = await listed(user.id, minutes(12));
+    expect(before.live.map((session) => session.id)).toEqual([lasting]);
+    expect(before.past).toMatchObject([{ id: brief, ended: { at: minutes(10), by: "expired" } }]);
+    expect(await expireSessions(database, minutes(12), { keep: true })).toBeGreaterThanOrEqual(1);
+    expect(await expireSessions(database, minutes(12), { keep: true })).toBe(0);
+    const after = await listed(user.id, minutes(12));
+    expect(after.live.map((session) => session.id)).toEqual([lasting]);
+    expect(after.past).toMatchObject([{ id: brief, ended: { at: minutes(10), by: "expired" } }]);
+    expect(await findSession(database, hash, minutes(5))).toBeUndefined();
+    // Only what ended after the history began is listed, and at most so many.
+    const since = (pastSince: Date | undefined, pastLimit = 50) =>
+      listSessions(database, user.id, { now: minutes(30), pastSince, liveLimit: 100, pastLimit });
+    expect((await since(minutes(15))).past.map((session) => session.id)).toEqual([lasting]);
+    expect((await since(minutes(5))).past.map((session) => session.id)).toEqual([lasting, brief]);
+    expect((await since(minutes(5), 1)).past.map((session) => session.id)).toEqual([lasting]);
+    expect((await since(undefined)).past).toEqual([]);
+    // A past sign-in goes once it ended longer ago than is kept; one that lives never does.
+    await expireSessions(database, minutes(30), { keep: true });
+    expect(await deleteEndedSessions(database, minutes(10))).toBeGreaterThanOrEqual(1);
+    expect((await since(new Date(0))).past.map((session) => session.id)).toEqual([lasting]);
+  });
+
+  it("go at once where no past sign-in is kept", async () => {
+    const user = await signedIn();
+    const start = (expiresAt: Date) => {
+      const tokenHash = `unkept-${unique()}`;
+      return createSession(database, { userId: user.id, tokenHash, expiresAt, now: T0 }).then(
+        (id) => ({ id, tokenHash }),
+      );
+    };
+    const [one, two, three, brief] = [
+      await start(minutes(600)),
+      await start(minutes(600)),
+      await start(minutes(600)),
+      await start(minutes(10)),
+    ];
+    const gone = { now: minutes(1), by: "sign_out", keep: false } as const;
+    expect(await endSession(database, one.tokenHash, gone)).toBe(true);
+    expect(await endSession(database, one.tokenHash, gone)).toBe(false);
+    expect(
+      await endSessionOf(
+        database,
+        { userId: user.id, sessionId: two.id },
+        { ...gone, by: "ended" },
+      ),
+    ).toBe(true);
+    expect(await expireSessions(database, minutes(11), { keep: false })).toBeGreaterThanOrEqual(1);
+    const { live, past } = await listed(user.id, minutes(12));
+    expect(live.map((session) => session.id)).toEqual([three.id]);
+    expect(past).toEqual([]);
+    expect(await findSession(database, brief.tokenHash, minutes(5))).toBeUndefined();
   });
 });
 
@@ -608,15 +825,46 @@ describe("grants and their tokens", () => {
 
   it("go with everything else a user had when the git host stops vouching for them", async () => {
     const { user, tokens } = await granted();
-    await createSession(database, {
+    const tokenHash = `session-${unique()}`;
+    const session = await createSession(database, {
       userId: user.id,
-      tokenHash: `session-${unique()}`,
+      tokenHash,
       expiresAt: minutes(60),
       now: T0,
     });
-    await forgetUserAccess(database, user.id);
+    await forgetUserAccess(database, user.id, { now: minutes(1), keepSessions: true });
     expect(await findOAuthAccess(database, tokens.accessHash, T0)).toBeUndefined();
     expect(await listOAuthGrants(database, user.id, T0)).toEqual([]);
+    // Their session ended with the rest, and says how.
+    expect(await findSession(database, tokenHash, minutes(2))).toBeUndefined();
+    const kept = await listSessions(database, user.id, {
+      now: minutes(2),
+      pastSince: T0,
+      liveLimit: 10,
+      pastLimit: 10,
+    });
+    expect(kept.live).toEqual([]);
+    expect(kept.past).toMatchObject([{ id: session, ended: { at: minutes(1), by: "access" } }]);
+    // Where no past sign-in is kept, a session goes with the rest and leaves nothing.
+    const unkept = `session-${unique()}`;
+    await createSession(database, {
+      userId: user.id,
+      tokenHash: unkept,
+      expiresAt: minutes(60),
+      now: minutes(3),
+    });
+    await forgetUserAccess(database, user.id, { now: minutes(4), keepSessions: false });
+    expect(await findSession(database, unkept, minutes(5))).toBeUndefined();
+    expect(
+      (
+        await listSessions(database, user.id, {
+          now: minutes(5),
+          pastSince: T0,
+          liveLimit: 10,
+          pastLimit: 10,
+        })
+      ).past.map((past) => past.id),
+    ).toEqual([session]);
     // The user is still who they are, for the next time they sign in.
     expect(await findUser(database, user.id)).toBeDefined();
   });
@@ -799,7 +1047,7 @@ describe("repository tokens", () => {
     expect(await deleteExpiredRepoTokens(database, minutes(5))).toBeGreaterThanOrEqual(1);
     expect(await findRepoTokenAccess(database, lasting.tokenHash, minutes(6))).toBeDefined();
 
-    await forgetUserAccess(database, user.id);
+    await forgetUserAccess(database, user.id, { now: minutes(6), keepSessions: true });
     expect(await findRepoTokenAccess(database, lasting.tokenHash, minutes(6))).toBeUndefined();
     expect(await listRepoTokens(database, user.id, minutes(6))).toEqual([]);
   });
@@ -1059,10 +1307,23 @@ describe("connect requests", () => {
       code: made.code,
       address: "/gh/acme/secret",
       agent: "Claude Code on a laptop",
+      from: { address: undefined, country: undefined, region: undefined, city: undefined },
+      userAgent: undefined,
       createdAt: T0,
       expiresAt: minutes(10),
       approval: undefined,
     });
+    // Where a request came from is kept with it, for the person who approves.
+    const from = { address: "203.0.113.7", country: "KR", region: undefined, city: "Seoul" };
+    const placed = await createConnectRequest(
+      database,
+      { ...request(), from, userAgent: "skillcdn-cli/0.7.0 (node 24.1.0; linux)" },
+      100,
+    );
+    expect(placed).toMatchObject({ from, userAgent: "skillcdn-cli/0.7.0 (node 24.1.0; linux)" });
+    expect(await findConnectRequestByCode(database, placed?.code ?? "", minutes(1))).toEqual(
+      placed,
+    );
     expect(await findConnectRequestByCode(database, made.code, minutes(9))).toEqual(record);
     expect(await findConnectRequestBySecret(database, made.secretHash, minutes(9))).toEqual(record);
     expect(await findConnectRequestByCode(database, made.code, minutes(10))).toBeUndefined();

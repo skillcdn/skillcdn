@@ -400,6 +400,64 @@ describe("a command connecting with a code", () => {
   });
 });
 
+describe("the sessions of whoever is signed in", () => {
+  const session = {
+    id: "55555555-5555-4555-8555-555555555555",
+    createdAt: "2026-12-01T00:00:00.000Z",
+    lastSeenAt: "2026-12-12T00:00:00.000Z",
+    device: "desktop",
+    browser: "Chrome",
+    browserVersion: "131",
+    platform: "Windows",
+    platformVersion: null,
+    model: null,
+    signedInWith: "gh",
+    signedInFrom: { address: "203.0.113.7", country: "KR", region: null, city: "Seoul" },
+    lastSeenFrom: { address: "203.0.113.7", country: "KR", region: null, city: "Seoul" },
+  };
+
+  it("lists them, ends one and ends the others at the routes of the API", async () => {
+    const { fetch, calls } = fakeFetch((url, init) => {
+      if (init.method === "GET") {
+        return json({
+          items: [{ ...session, current: true, expiresAt: "2027-01-11T00:00:00.000Z" }],
+          past: [{ ...session, endedAt: "2026-12-10T00:00:00.000Z", endedBy: "sign_out" }],
+          idleDays: 30,
+          historyDays: 90,
+        });
+      }
+      return url.endsWith("/others") ? json({ ended: 2 }) : json({ id: session.id, ended: true });
+    });
+    const client = createClient({ baseUrl: "https://skillcdn.example", fetch });
+    const listed = await client.mySessions();
+    expect(listed.items[0]).toMatchObject({ current: true, browser: "Chrome" });
+    expect(listed.past[0]?.endedBy).toBe("sign_out");
+    await client.endSession(session.id);
+    expect(await client.endOtherSessions()).toEqual({ ended: 2 });
+    expect(
+      calls.map((call) => [call.init.method, call.url.slice("https://skillcdn.example".length)]),
+    ).toEqual([
+      ["GET", "/api/v1/me/sessions"],
+      ["DELETE", `/api/v1/me/sessions/${session.id}`],
+      ["DELETE", "/api/v1/me/sessions/others"],
+    ]);
+  });
+
+  it("says what the server refused, and when it answered unexpectedly", async () => {
+    const { fetch } = fakeFetch((url) =>
+      url.endsWith("/others")
+        ? json({ removed: true })
+        : json({ error: { code: "session.not_found", message: "No such session." } }, 404),
+    );
+    const client = createClient({ baseUrl: "https://skillcdn.example", fetch });
+    await expect(client.endSession(session.id)).rejects.toMatchObject({
+      status: 404,
+      code: "session.not_found",
+    });
+    await expect(client.endOtherSessions()).rejects.toMatchObject({ code: "invalid_response" });
+  });
+});
+
 describe("the listing routes", () => {
   it("asks for a page of the listing, and for one URI of it", async () => {
     const { fetch, calls } = fakeFetch(() => json({ status: "indexing" }));

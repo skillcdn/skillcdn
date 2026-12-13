@@ -28,6 +28,7 @@ export const resourceKeys = {
   /** What is the signed-in person's: asked again whenever someone else signs in. */
   myRepositories: (login: string): string => `me ${login} repositories`,
   myGrants: (login: string): string => `me ${login} grants`,
+  mySessions: (login: string): string => `me ${login} sessions`,
   myTokens: (login: string): string => `me ${login} tokens`,
   myAutoConnect: (login: string): string => `me ${login} auto-connect`,
   /** What the person may ask of a repository's index. */

@@ -74,9 +74,13 @@ export interface Harness {
   ): Promise<Response>;
   /**
    * Signs a person of the fixture login in as their browser would, and answers with the Cookie
-   * header that carries the session.
+   * header that carries the session. The browser sends `headers` and connects from `peer` when
+   * they are given.
    */
-  signIn(person: string): Promise<string>;
+  signIn(
+    person: string,
+    browser?: { readonly headers?: Record<string, string>; readonly peer?: string },
+  ): Promise<string>;
 }
 
 export interface HarnessOptions {
@@ -103,6 +107,13 @@ export interface HarnessOptions {
   readonly clientCountryHeader?: string;
   /** What one client may ask in a time (ADR-0165); left out, the defaults. */
   readonly rateLimits?: RateLimits;
+  /** Where a trusted proxy names the visitor's region and city; left out, neither is known. */
+  readonly clientRegionHeader?: string;
+  readonly clientCityHeader?: string;
+  /** How long a session lasts without being used; thirty days when left out. */
+  readonly sessionTtlMs?: number;
+  /** How long a session that ended stays as a past sign-in; ninety days when left out. */
+  readonly sessionHistoryMs?: number;
   /** The admin API's bearer token. Left out, there is no admin API. */
   readonly adminToken?: string;
   /** A loaded web build. Left out, the server has no UI. */
@@ -174,7 +185,8 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
         : {
             auth: {
               secret: "a secret for tests, long enough to be one",
-              sessionTtlMs: 30 * 86_400_000,
+              sessionTtlMs: options.sessionTtlMs ?? 30 * 86_400_000,
+              sessionHistoryMs: options.sessionHistoryMs ?? 90 * 86_400_000,
               accessTokenTtlMs: options.accessTokenTtlMs ?? 3_600_000,
               refreshTokenTtlMs: options.refreshTokenTtlMs ?? 30 * 86_400_000,
               permissionTtlMs: options.permissionTtlMs ?? 60_000,
@@ -187,6 +199,8 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
         trustedProxies: (options.trustedProxies ?? []).flatMap((text) => parseCidr(text) ?? []),
         clientIpHeader: options.clientIpHeader ?? "x-forwarded-for",
         clientCountryHeader: options.clientCountryHeader,
+        clientRegionHeader: options.clientRegionHeader,
+        clientCityHeader: options.clientCityHeader,
         requestIdHeader: "x-request-id",
         accessLog: true,
       },
@@ -277,16 +291,21 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
       );
       return client;
     },
-    async signIn(person) {
+    async signIn(person, browser = {}) {
       const { login } = options;
       if (login === undefined) {
         throw new Error("nobody can sign in on this harness");
       }
-      const begun = await request(AUTH_ROUTES.login);
+      const begun = await request(
+        AUTH_ROUTES.login,
+        { headers: browser.headers ?? {} },
+        browser.peer === undefined ? undefined : { peer: browser.peer },
+      );
       const state = new URL(begun.headers.get("location") ?? "").searchParams.get("state") ?? "";
       const done = await request(
         `${AUTH_ROUTES.callback}?code=${login.codeFor(person, state)}&state=${state}`,
-        { headers: { cookie: cookieOf(begun, "skillcdn_login") } },
+        { headers: { ...browser.headers, cookie: cookieOf(begun, "skillcdn_login") } },
+        browser.peer === undefined ? undefined : { peer: browser.peer },
       );
       return cookieOf(done, "skillcdn_session");
     },

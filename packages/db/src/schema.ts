@@ -983,7 +983,13 @@ export const userCredentials = pgTable(
   (table) => [uniqueIndex("user_credentials_user_key").on(table.userId)],
 );
 
-/** A browser a user is signed in on. The cookie holds the token; the row holds its hash. */
+/**
+ * A browser a user is signed in on, and once it ended, a past sign-in of theirs (ADR-0166). The
+ * cookie holds the token; the row holds its hash while the session lives, and none once it
+ * ended. What the browser said of itself when it signed in, where it signed in from and where it
+ * was last seen are kept as they were sent or as a trusted proxy named them, for the person to
+ * recognize the session by; nothing here is read to decide anything.
+ */
 export const sessions = pgTable(
   "sessions",
   {
@@ -991,15 +997,41 @@ export const sessions = pgTable(
     userId: uuid()
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    tokenHash: text().notNull(),
+    /** Null once the session ended: no token opens an ended session. */
+    tokenHash: text(),
     expiresAt: instant().notNull(),
     lastSeenAt: instant().notNull(),
+    /** How the person signed in: the key of the git host they signed in through. */
+    signedInWith: text(),
+    /** The browser's `user-agent` at sign-in, cut. */
+    userAgent: text(),
+    /** Its low-entropy client hints at sign-in: `sec-ch-ua` and `sec-ch-ua-platform` as sent, cut. */
+    uaBrands: text(),
+    uaMobile: boolean(),
+    uaPlatform: text(),
+    /** Where it signed in from: the client address, and the place a trusted proxy named. */
+    signedInAddress: text(),
+    signedInCountry: text(),
+    signedInRegion: text(),
+    signedInCity: text(),
+    /** Where it was last seen, written when the session is noted as used. */
+    address: text(),
+    country: text(),
+    region: text(),
+    city: text(),
+    /** When it ended, and how; null while it lives. A session past `expiresAt` ended then. */
+    endedAt: instant(),
+    endedBy: text({ enum: ["sign_out", "ended", "expired", "access"] }),
     createdAt: createdAt(),
   },
   (table) => [
     uniqueIndex("sessions_token_hash_key").on(table.tokenHash),
     index("sessions_user_idx").on(table.userId),
     index("sessions_expires_idx").on(table.expiresAt),
+    check(
+      "sessions_ended_by_check",
+      sql`${table.endedBy} in ('sign_out', 'ended', 'expired', 'access')`,
+    ),
   ],
 );
 
@@ -1296,9 +1328,10 @@ export const seenAssertions = pgTable(
 
 /**
  * A command asking to connect (ADR-0059): the code a person reads, the hash of the secret the
- * command claims with, the repository it asks to read and what it calls itself; once a person
- * approved, who, under what name and for how long. The token is made when the command claims
- * it, so no secret rests here meanwhile. Rows end with their time, or with the claim.
+ * command claims with, the repository it asks to read, what it calls itself and where the request
+ * came from; once a person approved, who, under what name and for how long. The token is made
+ * when the command claims it, so no secret rests here meanwhile. Rows end with their time, or
+ * with the claim.
  */
 export const connectRequests = pgTable(
   "connect_requests",
@@ -1311,6 +1344,15 @@ export const connectRequests = pgTable(
     address: text().notNull(),
     /** What the command calls itself and where it runs: its own word. */
     agent: text().notNull(),
+    /**
+     * Where the request came from (ADR-0167): the client address, the place a trusted proxy
+     * named, and the command's `user-agent`, cut. Shown to the person who approves.
+     */
+    fromAddress: text(),
+    fromCountry: text(),
+    fromRegion: text(),
+    fromCity: text(),
+    userAgent: text(),
     expiresAt: instant().notNull(),
     /** The person who approved, once one did; the token is made as them when the command claims. */
     approvedBy: uuid().references(() => users.id, { onDelete: "cascade" }),

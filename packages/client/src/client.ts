@@ -38,6 +38,8 @@ import {
   type RestRepoTokens,
   type RestRows,
   type RestSearch,
+  type RestSessions,
+  type RestSessionsEnded,
   type RestShowcase,
   type RestSkill,
   restAuthorizationDecisionSchema,
@@ -69,6 +71,8 @@ import {
   restRepoTokensSchema,
   restRowsSchema,
   restSearchSchema,
+  restSessionsEndedSchema,
+  restSessionsSchema,
   restShowcaseSchema,
   restSkillSchema,
 } from "@skillcdn/core/rest";
@@ -244,6 +248,12 @@ export interface SkillCdnClient {
   /** Makes a token and answers with its secret, which the server shows this once. */
   makeToken(request: RestRepoTokenRequest): Promise<RestNewRepoToken>;
   removeToken(id: string): Promise<void>;
+  /** The browsers the person is signed in on, and their past sign-ins (ADR-0166). */
+  mySessions(signal?: AbortSignal): Promise<RestSessions>;
+  /** Ends one of the person's sessions by its id: the one that asks is signed out by it. */
+  endSession(id: string): Promise<void>;
+  /** Ends every session of the person but the one that asks, and answers how many ended. */
+  endOtherSessions(): Promise<RestSessionsEnded>;
   // Auto-connect (ADR-0153): what the person lets an organization's members read through apps,
   // as them. Each change answers with the grant as it is now.
   myAutoConnect(signal?: AbortSignal): Promise<RestAutoConnects>;
@@ -502,6 +512,19 @@ export function createClient(options: ClientOptions): SkillCdnClient {
         undefined,
       );
     },
+    mySessions: (signal) => read(`${REST_ROUTES.me}/sessions`, restSessionsSchema, signal),
+    endSession: async (id) => {
+      await write(
+        "DELETE",
+        `${REST_ROUTES.me}/sessions/${encodeURIComponent(id)}`,
+        undefined,
+        undefined,
+      );
+    },
+    endOtherSessions: () =>
+      answered(
+        write("DELETE", `${REST_ROUTES.me}/sessions/others`, undefined, restSessionsEndedSchema),
+      ),
     myAutoConnect: (signal) => read(AUTO_CONNECT_ROUTE, restAutoConnectsSchema, signal),
     makeAutoConnect: (request) =>
       answered(write("POST", AUTO_CONNECT_ROUTE, request, restAutoConnectItemSchema)),

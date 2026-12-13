@@ -67,7 +67,8 @@ src/
                  reads and asks of it through the admin API (reads.ts), and the worker wired to its
                  ports (worker.ts), which the role and the tests run alike
   auth/          signing in and what follows from it (ADR-0035, ADR-0036): secrets.ts (sealing, token
-                 making and hashing), login.ts (the round trip to the git host), sessions.ts,
+                 making and hashing), login.ts (the round trip to the git host), sessions.ts (a
+                 session, what it keeps of its browser and place, and the past sign-ins, ADR-0166),
                  credentials.ts (the person's token of the host, encrypted, renewed, forgotten when
                  lost), permissions.ts (whether a person can see a repository, as the host says),
                  repo-tokens.ts (the tokens people make for agents with nobody to sign in,
@@ -81,7 +82,7 @@ src/
   events/        what the git host says happened, applied to what is remembered (ADR-0038): refs
                  and names made due, answers forgotten, the index of a repository the app was taken
                  off removed
-  janitor.ts     removes what time has ended: sessions, tokens, express setup's tokens, the
+  janitor.ts     ends the sessions nobody used and removes what time has ended: past sign-ins, tokens, express setup's tokens, the
                  assertions remembered against replay, and answers of the git host that nothing
                  believes any more
   limits/        what one client may make the process work for in a time (ADR-0165): the buckets

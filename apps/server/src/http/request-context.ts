@@ -1,6 +1,9 @@
+import type { ClientPlace } from "@skillcdn/db";
+import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import type { Logger } from "../logger.js";
 import { acceptRequestId, type ClientAddressResolver } from "./client-address.js";
+import { normalizePlaceText } from "./client-place.js";
 import { normalizeCountry } from "./consent-regions.js";
 
 export interface AppEnv {
@@ -10,6 +13,9 @@ export interface AppEnv {
     clientAddress: string | undefined;
     /** The visitor's region as a trusted proxy named it (`DE`, `US-CA`); unknown otherwise. */
     clientCountry: string | undefined;
+    /** The visitor's region and city as a trusted proxy named them, as text; unknown otherwise. */
+    clientRegion: string | undefined;
+    clientCity: string | undefined;
   };
 }
 
@@ -20,6 +26,9 @@ export interface RequestContextOptions {
   readonly requestIdHeader: string;
   /** Lowercase name of the header in which a trusted proxy names the visitor's country, if any. */
   readonly clientCountryHeader?: string | undefined;
+  /** Lowercase names of the headers in which a trusted proxy names the region and the city. */
+  readonly clientRegionHeader?: string | undefined;
+  readonly clientCityHeader?: string | undefined;
   readonly accessLog: boolean;
   readonly newRequestId: () => string;
   /** Milliseconds from a clock that never goes backwards. */
@@ -52,6 +61,7 @@ function peerAddressOf(env: unknown): string | undefined {
  */
 export function requestContext(options: RequestContextOptions) {
   const { logger, addresses, requestIdHeader, clientCountryHeader, accessLog } = options;
+  const { clientRegionHeader, clientCityHeader } = options;
   const { newRequestId, now } = options;
   return createMiddleware<AppEnv>(async (c, next) => {
     const started = now();
@@ -70,6 +80,18 @@ export function requestContext(options: RequestContextOptions) {
     c.set("requestId", requestId);
     c.set("clientAddress", clientAddress);
     c.set("clientCountry", clientCountry);
+    c.set(
+      "clientRegion",
+      trusted && clientRegionHeader !== undefined
+        ? normalizePlaceText(c.req.header(clientRegionHeader))
+        : undefined,
+    );
+    c.set(
+      "clientCity",
+      trusted && clientCityHeader !== undefined
+        ? normalizePlaceText(c.req.header(clientCityHeader))
+        : undefined,
+    );
 
     await next();
 
@@ -91,4 +113,18 @@ export function requestContext(options: RequestContextOptions) {
       );
     }
   });
+}
+
+/**
+ * Where a request came from, as far as it is known: the client's address, and the place a
+ * trusted proxy named for it. Kept with a session and with a request to connect (ADR-0166,
+ * ADR-0167), and shown only to the person it is about.
+ */
+export function clientPlaceOf(c: Context<AppEnv>): ClientPlace {
+  return {
+    address: c.get("clientAddress"),
+    country: c.get("clientCountry"),
+    region: c.get("clientRegion"),
+    city: c.get("clientCity"),
+  };
 }

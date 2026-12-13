@@ -90,6 +90,84 @@ export const restMeSchema = z.object({ user: z.nullable(restUserSchema) });
 export type RestMe = z.infer<typeof restMeSchema>;
 
 /**
+ * Where a client was when the server saw it: its address, and the place the proxy or CDN in front
+ * of the deployment named for it. Each is `null` when it is not known; a deployment with nothing
+ * in front that names places knows the address alone.
+ */
+export const restClientPlaceSchema = z.object({
+  address: z.nullable(z.string()),
+  /** ISO 3166-1 alpha-2 (`DE`), or with a subdivision (`US-CA`). */
+  country: z.nullable(z.string()),
+  region: z.nullable(z.string()),
+  city: z.nullable(z.string()),
+});
+export type RestClientPlace = z.infer<typeof restClientPlaceSchema>;
+
+/** The kinds of device a browser may say it runs on. */
+export const SESSION_DEVICES = ["desktop", "phone", "tablet"] as const;
+export type SessionDevice = (typeof SESSION_DEVICES)[number];
+
+/**
+ * How a session ended (ADR-0166): the person signed out there (`sign_out`), ended it from
+ * another session of theirs (`ended`), did not use it for the idle time (`expired`), or the git
+ * host stopped vouching for them, which ends every session they had (`access`).
+ */
+export const SESSION_ENDS = ["sign_out", "ended", "expired", "access"] as const;
+export type SessionEnd = (typeof SESSION_ENDS)[number];
+
+/**
+ * What is known of a session, living or past. What the browser is comes from what it said of
+ * itself when it signed in, its low-entropy client hints or else its user agent, and each fact
+ * is `null` when the browser did not state it: nothing is guessed.
+ */
+const sessionFacts = {
+  id: z.string(),
+  /** ISO 8601 instants: when it signed in, and when it was last noted as used (hourly at most). */
+  createdAt: z.string(),
+  lastSeenAt: z.string(),
+  device: z.nullable(z.enum(SESSION_DEVICES)),
+  /** The browser's family (`Chrome`, `Safari`) and its major version. */
+  browser: z.nullable(z.string()),
+  browserVersion: z.nullable(z.string()),
+  /** The operating system's family (`Windows`, `iOS`), and its version where the browser states a true one. */
+  platform: z.nullable(z.string()),
+  platformVersion: z.nullable(z.string()),
+  /** The device's model, where the browser states one. */
+  model: z.nullable(z.string()),
+  /** The git host the person signed in through. */
+  signedInWith: z.nullable(z.enum(GIT_HOST_KEYS)),
+  signedInFrom: restClientPlaceSchema,
+  lastSeenFrom: restClientPlaceSchema,
+};
+
+/**
+ * `GET /api/v1/me/sessions`: the browsers the person is signed in on, the one that asks first
+ * and then the most recently used, and their past sign-ins, newest first (ADR-0166). Never a
+ * token, its hash or a user agent as it was sent.
+ */
+export const restSessionsSchema = z.object({
+  items: z.array(
+    z.object({
+      ...sessionFacts,
+      /** True for the session of the browser that asks. */
+      current: z.boolean(),
+      /** When it ends unless it is used before. */
+      expiresAt: z.string(),
+    }),
+  ),
+  past: z.array(z.object({ ...sessionFacts, endedAt: z.string(), endedBy: z.enum(SESSION_ENDS) })),
+  /** How many days a session lasts without being used. */
+  idleDays: count,
+  /** How many days a past sign-in is kept; 0 where none is. */
+  historyDays: count,
+});
+export type RestSessions = z.infer<typeof restSessionsSchema>;
+
+/** The answer to `DELETE /api/v1/me/sessions/others`: how many sessions ended. */
+export const restSessionsEndedSchema = z.object({ ended: count });
+export type RestSessionsEnded = z.infer<typeof restSessionsEndedSchema>;
+
+/**
  * `GET /api/v1/me/repositories`: the repositories the person can reach through the git host's
  * app, by where it is installed, and where to install it on more.
  */

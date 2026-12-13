@@ -22,6 +22,8 @@ import {
   restOwnerSchema,
   restRepoTokensSchema,
   restSearchSchema,
+  restSessionsEndedSchema,
+  restSessionsSchema,
   restShowcaseSchema,
   restSkillSchema,
 } from "@skillcdn/core";
@@ -34,6 +36,7 @@ import {
   FIXTURE_FAILURES,
   FIXTURE_GRANTS,
   FIXTURE_REPOSITORIES,
+  FIXTURE_SESSIONS,
   FIXTURE_TOKENS,
   FIXTURE_USER,
 } from "./fixtures.js";
@@ -283,7 +286,12 @@ describe("the fixture API", () => {
   it("signs the fixture person in and out, and answers what is theirs only in between", () => {
     resetFixtureState();
     expect(restMeSchema.parse(ask("/api/v1/me").body)).toEqual({ user: null });
-    for (const path of ["/api/v1/me/repositories", "/api/v1/me/grants", "/api/v1/me/tokens"]) {
+    for (const path of [
+      "/api/v1/me/repositories",
+      "/api/v1/me/grants",
+      "/api/v1/me/tokens",
+      "/api/v1/me/sessions",
+    ]) {
       const refused = ask(path);
       expect(refused.status, path).toBe(401);
       expect(restErrorSchema.parse(refused.body).error.code, path).toBe("auth.required");
@@ -320,6 +328,54 @@ describe("the fixture API", () => {
 
     expect(send("POST", "/auth/logout").status).toBe(204);
     expect(restMeSchema.parse(ask("/api/v1/me").body)).toEqual({ user: null });
+    resetFixtureState();
+  });
+
+  it("lists the fixture person's sessions and past sign-ins, and ends them as the server does", () => {
+    resetFixtureState();
+    const NOW = Date.parse("2026-12-13T09:00:00.000Z");
+    const ROUTE = "/api/v1/me/sessions";
+    expect(send("DELETE", `${ROUTE}/others`, NOW).status).toBe(401);
+    ask("/auth/gh/login");
+    const listed = restSessionsSchema.parse(ask(ROUTE, NOW).body);
+    const living = FIXTURE_SESSIONS.filter((session) => session.ended === undefined);
+    expect(listed.items.map((item) => item.id)).toEqual(living.map((session) => session.id));
+    // The first is the browser that asks, and every way a session ends has a past sign-in.
+    expect(listed.items.map((item) => item.current)).toEqual(living.map((_, index) => index === 0));
+    expect(listed.past.map((past) => past.endedBy).sort()).toEqual([
+      "access",
+      "ended",
+      "expired",
+      "sign_out",
+    ]);
+    // Newest first, and every time lies before now.
+    const endings = listed.past.map((past) => Date.parse(past.endedAt));
+    expect(endings).toEqual([...endings].sort((one, other) => other - one));
+    for (const session of [...listed.items, ...listed.past]) {
+      expect(Date.parse(session.createdAt)).toBeLessThan(Date.parse(session.lastSeenAt));
+      expect(Date.parse(session.lastSeenAt)).toBeLessThan(NOW);
+    }
+
+    const other = listed.items[1]?.id ?? "";
+    expect(send("DELETE", `${ROUTE}/${other}`, NOW).body).toEqual({ id: other, ended: true });
+    const again = send("DELETE", `${ROUTE}/${other}`, NOW);
+    expect(again.status).toBe(404);
+    expect(restErrorSchema.parse(again.body).error.code).toBe("session.not_found");
+    const after = restSessionsSchema.parse(ask(ROUTE, NOW).body);
+    expect(after.items).toHaveLength(living.length - 1);
+    expect(after.past[0]).toMatchObject({ id: other, endedBy: "ended" });
+
+    expect(restSessionsEndedSchema.parse(send("DELETE", `${ROUTE}/others`, NOW).body)).toEqual({
+      ended: living.length - 2,
+    });
+    expect(
+      restSessionsSchema.parse(ask(ROUTE, NOW).body).items.map((item) => item.current),
+    ).toEqual([true]);
+    // Ending the session that asks signs the fixture person out.
+    const own = listed.items[0]?.id ?? "";
+    expect(send("DELETE", `${ROUTE}/${own}`, NOW).status).toBe(200);
+    expect(restMeSchema.parse(ask("/api/v1/me").body)).toEqual({ user: null });
+    expect(ask(ROUTE, NOW).status).toBe(401);
     resetFixtureState();
   });
 

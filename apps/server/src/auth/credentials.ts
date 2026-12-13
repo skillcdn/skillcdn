@@ -32,6 +32,8 @@ export interface UserCredentialsOptions {
   readonly secrets: Secrets;
   readonly clock: Clock;
   readonly logger: Logger;
+  /** Whether the sessions that end with a credential stay as past sign-ins (ADR-0166). */
+  readonly keepPastSessions: boolean;
 }
 
 /** How long before its end an access token is renewed rather than used. */
@@ -142,9 +144,12 @@ export class UserCredentials {
 
   /** Forgets `stored` unless someone replaced it meanwhile, and what stood on it. */
   async #forget(userId: string, stored: StoredCredentials): Promise<void> {
-    const { database } = this.#options;
+    const { database, clock, keepPastSessions } = this.#options;
     if (await deleteUserCredentials(database, userId, { accessToken: stored.accessToken })) {
-      await forgetUserAccess(database, userId);
+      await forgetUserAccess(database, userId, {
+        now: clock.now(),
+        keepSessions: keepPastSessions,
+      });
     }
   }
 

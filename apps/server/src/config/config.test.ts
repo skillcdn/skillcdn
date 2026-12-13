@@ -424,16 +424,22 @@ describe("loadConfig", () => {
   it("reads where a proxy names the visitor's region, and where analytics ask first", () => {
     const plain = loadConfig({ DATABASE_URL }, noFiles);
     expect(plain.http.clientCountryHeader).toBeUndefined();
+    expect(plain.http.clientRegionHeader).toBeUndefined();
+    expect(plain.http.clientCityHeader).toBeUndefined();
     expect(plain.web.tags.analyticsConsentRegions).toEqual(DEFAULT_CONSENT_REGIONS);
     const placed = loadConfig(
       {
         DATABASE_URL,
         CLIENT_COUNTRY_HEADER: "X-Country",
+        CLIENT_REGION_HEADER: "X-Region",
+        CLIENT_CITY_HEADER: "X-City",
         ANALYTICS_CONSENT_REGIONS: "de, fr, us-ca",
       },
       noFiles,
     );
     expect(placed.http.clientCountryHeader).toBe("x-country");
+    expect(placed.http.clientRegionHeader).toBe("x-region");
+    expect(placed.http.clientCityHeader).toBe("x-city");
     expect(placed.web.tags.analyticsConsentRegions).toEqual(["DE", "FR", "US-CA"]);
     expect(
       loadConfig({ DATABASE_URL, ANALYTICS_CONSENT_REGIONS: "*" }, noFiles).web.tags
@@ -447,11 +453,18 @@ describe("loadConfig", () => {
       problemsOf({
         DATABASE_URL,
         CLIENT_COUNTRY_HEADER: "x country",
+        CLIENT_REGION_HEADER: "x:region",
+        CLIENT_CITY_HEADER: "x_city",
         ANALYTICS_CONSENT_REGIONS: "Germany",
       })
         .problems.map((problem) => problem.split(":")[0])
         .sort(),
-    ).toEqual(["ANALYTICS_CONSENT_REGIONS", "CLIENT_COUNTRY_HEADER"]);
+    ).toEqual([
+      "ANALYTICS_CONSENT_REGIONS",
+      "CLIENT_CITY_HEADER",
+      "CLIENT_COUNTRY_HEADER",
+      "CLIENT_REGION_HEADER",
+    ]);
   });
 
   it("counts usage unless told not to, and keys client hashes from a secret when given one", () => {
@@ -561,6 +574,7 @@ describe("signing in", () => {
       },
       secret: "an-auth-secret-of-at-least-32-characters",
       sessionTtlMs: 30 * 86_400_000,
+      sessionHistoryMs: 90 * 86_400_000,
       accessTokenTtlMs: 3_600_000,
       refreshTokenTtlMs: 30 * 86_400_000,
       permissionTtlMs: 60_000,
@@ -573,6 +587,7 @@ describe("signing in", () => {
         ...signIn,
         GITHUB_WEB_URL: "https://github.example.test/",
         SESSION_TTL_DAYS: "7",
+        SESSION_HISTORY_DAYS: "0",
         ACCESS_TOKEN_TTL_SECONDS: "600",
         REFRESH_TOKEN_TTL_DAYS: "14",
         PERMISSION_TTL_SECONDS: "0",
@@ -582,6 +597,7 @@ describe("signing in", () => {
     expect(auth).toMatchObject({
       github: { webUrl: "https://github.example.test" },
       sessionTtlMs: 7 * 86_400_000,
+      sessionHistoryMs: 0,
       accessTokenTtlMs: 600_000,
       refreshTokenTtlMs: 14 * 86_400_000,
       permissionTtlMs: 0,

@@ -46,6 +46,7 @@ export const ACCOUNT_SECTIONS = [
   "overview",
   "repositories",
   "apps",
+  "sessions",
   "tokens",
   "auto-connect",
 ] as const;

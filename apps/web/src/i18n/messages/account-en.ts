@@ -10,6 +10,19 @@ const day = (iso: string): string =>
     timeZone: "UTC",
   });
 
+/**
+ * A day and a time of it, in the reader's own time zone: for what a person recognizes by when
+ * it happened, a session that was used or a request that was made. Drawn in the browser alone.
+ */
+const dayTime = (iso: string): string =>
+  new Date(iso).toLocaleString("en", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+
 export const accountEn = {
   auth: {
     signIn: "Sign in",
@@ -98,6 +111,7 @@ export const accountEn = {
       overview: "Overview",
       repositories: "Private repositories",
       apps: "Connected apps",
+      sessions: "Sessions",
       tokens: "Tokens",
       "auto-connect": "Auto-connect",
     },
@@ -110,6 +124,8 @@ export const accountEn = {
       repositoriesAction: "Set up private repositories",
       appsBody: "The AI apps you allowed to read a private repository as you.",
       appsAction: "See connected apps",
+      sessionsBody: "The browsers you are signed in on, and your past sign-ins.",
+      sessionsAction: "See sessions",
       tokensBody: "For an agent that cannot sign in, such as a scheduled job or a server.",
       tokensAction: "Manage tokens",
       autoConnectBody:
@@ -152,6 +168,42 @@ export const accountEn = {
       remove: "Remove",
       removeLabel: (client: string, address: string) => `Remove ${client} from ${address}`,
       removed: "Removed. The app has to ask again.",
+    },
+    /** The browsers a person is signed in on, and their past sign-ins (ADR-0166). */
+    sessions: {
+      lead: (days: number) =>
+        `These browsers are signed in to your account. Sign out of any you do not recognize or no longer use. A session that is not used for ${days} days ends on its own.`,
+      endOthers: "Sign out of all other sessions",
+      /** The kind of device, said beside its picture. */
+      devices: { desktop: "Desktop", phone: "Phone", tablet: "Tablet", unknown: "Device" },
+      unknownBrowser: "Unknown browser",
+      current: "Current session",
+      activeNow: "Active now",
+      lastActive: (iso: string) => `Last active ${dayTime(iso)}`,
+      signedIn: (iso: string) => `Signed in ${dayTime(iso)}`,
+      signedInWith: (iso: string, host: string) => `Signed in with ${host} ${dayTime(iso)}`,
+      /** Before the place and the address a session signed in from, where it was seen elsewhere since. */
+      signedInFrom: (place: string) => `Signed in from ${place}`,
+      /** The sign-ins a session may name, by the git host's key. */
+      hosts: { gh: "GitHub" },
+      end: "Sign out",
+      endLabel: (name: string) => `Sign out of ${name}`,
+      ended: "Signed out. That browser has to sign in again.",
+      endedOthers: "Signed out of every other session.",
+      past: {
+        title: "Past sign-ins",
+        kept: (days: number) => `Past sign-ins are kept for ${days} days.`,
+        none: "No past sign-ins yet.",
+        /** How a session ended and when; `days` is how long a session lasts unused. */
+        endedBy: {
+          sign_out: (iso: string, _days: number) => `Signed out ${dayTime(iso)}`,
+          ended: (iso: string, _days: number) => `Ended from another session ${dayTime(iso)}`,
+          expired: (iso: string, days: number) =>
+            `Ended after ${days} days unused, ${dayTime(iso)}`,
+          access: (iso: string, _days: number) =>
+            `Ended ${dayTime(iso)}, when GitHub no longer accepted the sign-in`,
+        },
+      },
     },
     tokens: {
       lead: "A token lets an agent that has nobody to sign in, such as a scheduled job or a server, read one private repository as you. Whoever holds the token can read that repository, so keep it where you keep passwords. The AI apps you use yourself need none: they sign in.",
@@ -272,6 +324,13 @@ export const accountEn = {
       removed: "Removed. Its members can no longer read through it.",
       changed: "Changed.",
     },
+  },
+
+  /** Where a browser or a command was when the server saw it. */
+  clientPlace: {
+    /** The city, the region and the country that are known, the nearest first. */
+    where: (parts: readonly string[]) => parts.join(", "),
+    address: (address: string) => `IP ${address}`,
   },
 
   authorize: {

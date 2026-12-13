@@ -13,7 +13,7 @@ import * as z from "zod";
 import type { Logger } from "../logger.js";
 import type { UserCredentials } from "./credentials.js";
 import { openJson, pkceChallenge, type Secrets, sameSecret, sealJson } from "./secrets.js";
-import { readCookie, type Sessions, writeCookie } from "./sessions.js";
+import { readCookie, type SessionClient, type Sessions, writeCookie } from "./sessions.js";
 
 // Signing in through the git host (docs/specs/permissions.md). The browser leaves for the host
 // with a cookie that remembers what it left for, and comes back with a code; the code becomes
@@ -133,11 +133,12 @@ export class Login {
   /**
    * Finishes a sign-in with what the git host sent the browser back with. Whatever happens, the
    * browser is sent on to the page it left for: signed in, or asked to open the sign-in dialog
-   * with what went wrong.
+   * with what went wrong. `client` is what is known of the browser, kept with its session.
    */
   async complete(
     query: { readonly code?: string; readonly state?: string; readonly error?: string },
     cookieHeader: string | null | undefined,
+    client: Pick<SessionClient, "browser" | "from"> = {},
   ): Promise<LoginStep> {
     const { secrets, clock, logger, origin } = this.#options;
     const forget = this.#cookie("", 0);
@@ -181,7 +182,10 @@ export class Login {
       // Checked when it was sealed, and again here: where a browser is sent never rests on the
       // seal alone.
       redirect: safeReturnTo(returnTo, origin),
-      cookies: [forget, await this.#options.sessions.start(user)],
+      cookies: [
+        forget,
+        await this.#options.sessions.start(user, { ...client, signedInWith: LOGIN_HOST }),
+      ],
     };
   }
 

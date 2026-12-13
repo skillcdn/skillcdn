@@ -477,6 +477,11 @@
   --account-nav-width: 13rem;
   /* The narrowest a field of a form on those pages gets before the fields stack. */
   --account-field-width: 12rem;
+  /* A session in the list of them: the box its device is drawn in, the drawing, and how narrow
+     the lead above the list gets before the button beside it goes under it. */
+  --session-icon-box: 2.5rem;
+  --session-icon-size: 1.375rem;
+  --session-lead-width: 18rem;
   --width-dialog: 32rem;
   /* The dialog a person signs in from: narrower than a question, since it holds one button. Its
      mark stands in a badge on a stage of its own, with a light behind it and rings that leave

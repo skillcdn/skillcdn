@@ -41,6 +41,8 @@ import {
   type RestRepositoryCard,
   type RestRepoTokens,
   type RestSearch,
+  type RestSessions,
+  type RestSessionsEnded,
   type RestShowcase,
   type RestSkill,
   ROOT_PATH,
@@ -51,6 +53,7 @@ import {
   restConnectDecisionSchema,
   restConnectRequestSchema,
   restRepoTokenRequestSchema,
+  type SessionEnd,
   sectionBody,
   sectionsOf,
 } from "@skillcdn/core";
@@ -66,9 +69,13 @@ import {
   FIXTURE_LEGAL,
   FIXTURE_OWNERS,
   FIXTURE_REPOSITORIES,
+  FIXTURE_SESSION_HISTORY_DAYS,
+  FIXTURE_SESSION_IDLE_DAYS,
+  FIXTURE_SESSIONS,
   FIXTURE_TOKENS,
   FIXTURE_USER,
   type FixtureRepository,
+  type FixtureSession,
   summaryOf,
 } from "./fixtures.js";
 
@@ -99,6 +106,8 @@ const firstAsked = new Map<string, number>();
  */
 let signedIn = false;
 const removedGrants = new Set<string>();
+/** The sessions the fixture person ended since the server started: when, and how. */
+const endedSessions = new Map<string, { readonly at: number; readonly by: SessionEnd }>();
 /** The tokens the fixture person made since the server started, newest first, and took back. */
 const madeTokens: RestRepoTokens["items"][number][] = [];
 const removedTokens = new Set<string>();
@@ -133,6 +142,7 @@ export function resetFixtureState(): void {
   firstAsked.clear();
   signedIn = false;
   removedGrants.clear();
+  endedSessions.clear();
   madeTokens.length = 0;
   removedTokens.clear();
   autoConnects = structuredClone([...FIXTURE_AUTO_CONNECT]);
@@ -1262,6 +1272,88 @@ function connectAnswer(
   return undefined;
 }
 
+const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+
+/** What the list says of a fixture session, with its times counted back from now. */
+function sessionFacts(session: FixtureSession, now: number) {
+  const { signedInAgo, lastSeenAgo, ended: _ended, ...facts } = session;
+  return {
+    ...facts,
+    createdAt: new Date(now - signedInAgo * MINUTE_MS).toISOString(),
+    lastSeenAt: new Date(now - lastSeenAgo * MINUTE_MS).toISOString(),
+  };
+}
+
+/** The fixture person's sessions as they stand: the first that lives is the one that asks. */
+function sessionsBody(now: number): RestSessions {
+  const live = FIXTURE_SESSIONS.filter(
+    (session) => session.ended === undefined && !endedSessions.has(session.id),
+  );
+  const past = FIXTURE_SESSIONS.flatMap((session) => {
+    const since = endedSessions.get(session.id);
+    const ended =
+      since ??
+      (session.ended === undefined
+        ? undefined
+        : { at: now - session.ended.ago * MINUTE_MS, by: session.ended.by });
+    return ended === undefined ? [] : [{ session, ended }];
+  }).sort((one, other) => other.ended.at - one.ended.at);
+  return {
+    items: live.map((session, index) => ({
+      ...sessionFacts(session, now),
+      current: index === 0,
+      expiresAt: new Date(
+        now - session.lastSeenAgo * MINUTE_MS + FIXTURE_SESSION_IDLE_DAYS * DAY_MS,
+      ).toISOString(),
+    })),
+    past: past.map(({ session, ended }) => ({
+      ...sessionFacts(session, now),
+      endedAt: new Date(ended.at).toISOString(),
+      endedBy: ended.by,
+    })),
+    idleDays: FIXTURE_SESSION_IDLE_DAYS,
+    historyDays: FIXTURE_SESSION_HISTORY_DAYS,
+  };
+}
+
+/** The fixture person's sessions (ADR-0166): listed, ended one at a time, or all but this one. */
+function sessionsAnswer(url: URL, method: string, now: number): FixtureAnswer | undefined {
+  const base = `${REST_ROUTES.me}/sessions`;
+  if (url.pathname !== base && !url.pathname.startsWith(`${base}/`)) {
+    return undefined;
+  }
+  if (!signedIn) {
+    return signInRequired();
+  }
+  if (url.pathname === base) {
+    return { status: 200, body: sessionsBody(now) };
+  }
+  if (method !== "DELETE") {
+    return undefined;
+  }
+  const { items } = sessionsBody(now);
+  const id = decodeURIComponent(url.pathname.slice(base.length + 1));
+  if (id === "others") {
+    const others = items.filter((item) => !item.current);
+    for (const other of others) {
+      endedSessions.set(other.id, { at: now, by: "ended" });
+    }
+    const body: RestSessionsEnded = { ended: others.length };
+    return { status: 200, body };
+  }
+  const found = items.find((item) => item.id === id);
+  if (found === undefined) {
+    return problem(404, "session.not_found", "No such session.");
+  }
+  endedSessions.set(id, { at: now, by: "ended" });
+  if (found.current) {
+    // The browser that asked ended its own session: nobody is signed in here any more.
+    signedIn = false;
+  }
+  return { status: 200, body: { id, ended: true } };
+}
+
 function accountAnswer(
   url: URL,
   method: string,
@@ -1285,6 +1377,10 @@ function accountAnswer(
   }
   if (url.pathname === `${REST_ROUTES.me}/repositories`) {
     return signedIn ? { status: 200, body: myRepositoriesBody() } : signInRequired();
+  }
+  const sessions = sessionsAnswer(url, method, now);
+  if (sessions !== undefined) {
+    return sessions;
   }
   const grants = `${REST_ROUTES.me}/grants`;
   if (url.pathname === grants) {

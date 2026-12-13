@@ -526,7 +526,7 @@ describe("tokens issued under auto-connect", () => {
     expect(removed.grants).toBeGreaterThanOrEqual(1);
     expect(await findOAuthAccess(database, short.accessHash, minutes(1))).toBeUndefined();
     expect(await findOAuthAccess(database, long.accessHash, minutes(11))).toBeDefined();
-    await forgetUserAccess(database, made.maker.id);
+    await forgetUserAccess(database, made.maker.id, { now: minutes(11), keepSessions: true });
     expect(await findOAuthAccess(database, long.accessHash, minutes(11))).toBeUndefined();
     expect(await listAutoConnectGrants(database, made.maker.id)).toEqual([]);
   });

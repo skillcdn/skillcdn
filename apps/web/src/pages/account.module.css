@@ -212,6 +212,85 @@
   font-size: var(--text-xs);
 }
 
+/* Sessions: the browsers signed in, a row each between hairlines. The one that asks is lit. */
+
+.sessionsHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-5);
+}
+
+.sessionsHead .lead {
+  flex: 1 1 var(--session-lead-width);
+}
+
+.sessions {
+  display: grid;
+  border-bottom: var(--border);
+}
+
+.session {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-3) var(--space-4);
+  padding-block: var(--space-4);
+  border-top: var(--border);
+}
+
+.sessionIcon {
+  display: grid;
+  place-items: center;
+  width: var(--session-icon-box);
+  height: var(--session-icon-box);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-inset);
+  color: var(--color-text-muted);
+}
+
+.sessionIcon svg {
+  width: var(--session-icon-size);
+  height: var(--session-icon-size);
+}
+
+.sessionIconCurrent {
+  background: var(--color-accent-subtle);
+  color: var(--color-accent);
+}
+
+.sessionFacts {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.sessionName,
+.sessionMeta span {
+  overflow-wrap: anywhere;
+}
+
+.sessionEnd {
+  align-self: center;
+}
+
+/* A past sign-in is the same row, set quieter: nothing is left to do with it. */
+.pastSessions .session {
+  padding-block: var(--space-3);
+}
+
+.pastSessions .sessionIcon {
+  background: none;
+  color: var(--color-text-faint);
+}
+
+.pastSessions .sessionName {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
 /* Tokens: a short form, the secret while it can still be copied, and the list. */
 
 .subheading {
@@ -338,5 +417,17 @@
 @media (max-width: 40rem) {
   .panel {
     padding: var(--space-4);
+  }
+
+  /* On a phone the way to end a session stands under its facts, its words on their left edge. */
+  .session {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: var(--space-1);
+  }
+
+  .sessionEnd {
+    grid-column: 2;
+    justify-self: start;
+    margin-inline-start: calc(-1 * var(--space-3));
   }
 }

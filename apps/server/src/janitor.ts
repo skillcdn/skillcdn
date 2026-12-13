@@ -1,15 +1,16 @@
 import type { Clock } from "@skillcdn/core";
 import {
   type Database,
+  deleteEndedSessions,
   deleteExpiredAutoConnect,
   deleteExpiredConnectRequests,
   deleteExpiredOAuth,
   deleteExpiredRepoTokens,
-  deleteExpiredSessions,
   deleteStaleMissingRefs,
   deleteStaleMissingRepos,
   deleteStaleRepoPermissions,
   deleteUnusedOAuthClients,
+  expireSessions,
 } from "@skillcdn/db";
 import type { Logger } from "./logger.js";
 
@@ -22,15 +23,18 @@ const UNUSED_CLIENT_MS = 7 * 24 * 60 * 60_000;
 const STALE_ANSWER_MS = 24 * 60 * 60_000;
 
 /**
- * Removes what time has ended: sessions, codes, tokens and grants past their end, answers of
- * the git host nobody trusts any more, and clients that registered and never came back. None of
- * it is needed for correctness, since every read checks the time itself; this only keeps the
- * tables from growing. Every process may run it: deleting twice deletes once.
+ * Removes what time has ended: codes, tokens and grants past their end, answers of the git host
+ * nobody trusts any more, and clients that registered and never came back. A session past its
+ * idle time is written down as a past sign-in, and removed once it has been one for as long as
+ * those are kept (ADR-0166). None of it is needed for correctness, since every read checks the
+ * time itself; this only keeps the tables from growing. Every process may run it: deleting
+ * twice deletes once.
  */
 export class Janitor {
   readonly #database: Database;
   readonly #clock: Clock;
   readonly #logger: Logger;
+  readonly #sessionHistoryMs: number;
   #timer: ReturnType<typeof setInterval> | undefined;
   #running: Promise<void> = Promise.resolve();
 
@@ -38,10 +42,13 @@ export class Janitor {
     readonly database: Database;
     readonly clock: Clock;
     readonly logger: Logger;
+    /** How long a session that ended stays as a past sign-in. 0: none is kept. */
+    readonly sessionHistoryMs: number;
   }) {
     this.#database = options.database;
     this.#clock = options.clock;
     this.#logger = options.logger;
+    this.#sessionHistoryMs = options.sessionHistoryMs;
   }
 
   /** One pass. Resolves when it is done, or given up on: a failed pass is the next one's work. */
@@ -50,7 +57,13 @@ export class Janitor {
       const now = this.#clock.now();
       const stale = new Date(now.getTime() - STALE_ANSWER_MS);
       try {
-        const sessions = await deleteExpiredSessions(this.#database, now);
+        const sessions = await expireSessions(this.#database, now, {
+          keep: this.#sessionHistoryMs > 0,
+        });
+        const pastSessions = await deleteEndedSessions(
+          this.#database,
+          new Date(now.getTime() - this.#sessionHistoryMs),
+        );
         const oauth = await deleteExpiredOAuth(this.#database, now);
         const repoTokens = await deleteExpiredRepoTokens(this.#database, now);
         const connects = await deleteExpiredConnectRequests(this.#database, now);
@@ -64,6 +77,7 @@ export class Janitor {
         );
         const removed = {
           sessions,
+          pastSessions,
           ...oauth,
           repoTokens,
           connects,

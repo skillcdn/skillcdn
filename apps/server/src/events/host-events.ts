@@ -31,6 +31,11 @@ export interface HostEventsOptions {
    * (ADR-0161).
    */
   readonly onClosed?: (() => void) | undefined;
+  /**
+   * Whether the sessions of a person who took the app's authorization away stay as past
+   * sign-ins (ADR-0166). Left out: they are removed.
+   */
+  readonly keepPastSessions?: boolean | undefined;
 }
 
 /**
@@ -123,7 +128,10 @@ export class HostEvents {
         }
         // What losing the credential means, without waiting for the host to refuse it.
         await deleteUserCredentials(database, user.id);
-        await forgetUserAccess(database, user.id);
+        await forgetUserAccess(database, user.id, {
+          now: clock.now(),
+          keepSessions: this.#options.keepPastSessions === true,
+        });
         return 1;
       }
     }

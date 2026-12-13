@@ -3,15 +3,18 @@ import {
   type LegalDocumentKind,
   type RestAuthorization,
   type RestAutoConnects,
+  type RestClientPlace,
   type RestDiagnostic,
   type RestDocumentSummary,
   type RestGrants,
   type RestLegalDocument,
   type RestRepoTokens,
   type RestRepoTranslation,
+  type RestSessions,
   type RestSkill,
   type RestSkillSummary,
   type RestUser,
+  type SessionEnd,
 } from "@skillcdn/core";
 
 // Made-up repositories for working on the UI without a server. Every state a page can be in has
@@ -813,6 +816,169 @@ export const FIXTURE_GRANTS: RestGrants["items"] = [
     lastUsedAt: null,
   },
 ];
+
+const SEOUL: RestClientPlace = {
+  address: "203.0.113.7",
+  country: "KR",
+  region: "Seoul",
+  city: "Gangnam-gu",
+};
+const NOWHERE: RestClientPlace = { address: null, country: null, region: null, city: null };
+const MINUTES_A_DAY = 24 * 60;
+
+/** What a list of sessions says of a browser, without when anything happened. */
+type FixtureSessionFacts = Omit<
+  RestSessions["items"][number],
+  "current" | "createdAt" | "lastSeenAt" | "expiresAt"
+>;
+
+export interface FixtureSession extends FixtureSessionFacts {
+  /** How many minutes before now it signed in, and was last used. */
+  readonly signedInAgo: number;
+  readonly lastSeenAgo: number;
+  /** A past sign-in: how many minutes before now it ended, and how. */
+  readonly ended?: { readonly ago: number; readonly by: SessionEnd };
+}
+
+/**
+ * The browsers the fixture person is signed in on, the first of them the one that asks, and
+ * their past sign-ins (ADR-0166): a browser that says everything of itself, one seen somewhere
+ * else than where it signed in, one known by its address alone and one that said nothing; then
+ * one sign-in for each way a session ends. Times are counted back from now, so that the list
+ * reads as one of today.
+ */
+export const FIXTURE_SESSIONS: readonly FixtureSession[] = [
+  {
+    id: "a1111111-1111-4111-8111-111111111111",
+    device: "desktop",
+    browser: "Chrome",
+    browserVersion: "131",
+    platform: "Windows",
+    platformVersion: null,
+    model: null,
+    signedInWith: "gh",
+    signedInFrom: SEOUL,
+    lastSeenFrom: SEOUL,
+    signedInAgo: 3 * MINUTES_A_DAY + 95,
+    lastSeenAgo: 12,
+  },
+  {
+    id: "a2222222-2222-4222-8222-222222222222",
+    device: "phone",
+    browser: "Safari",
+    browserVersion: "17",
+    platform: "iOS",
+    platformVersion: "17.5",
+    model: null,
+    signedInWith: "gh",
+    signedInFrom: { address: "198.51.100.20", country: "KR", region: "Busan", city: "Haeundae-gu" },
+    lastSeenFrom: { address: "192.0.2.44", country: "JP", region: "Tokyo", city: "Shibuya" },
+    signedInAgo: 12 * MINUTES_A_DAY + 400,
+    lastSeenAgo: 5 * 60 + 8,
+  },
+  {
+    id: "a3333333-3333-4333-8333-333333333333",
+    device: "tablet",
+    browser: "Samsung Internet",
+    browserVersion: "23",
+    platform: "Android",
+    platformVersion: "13",
+    model: "SM-X906C",
+    signedInWith: "gh",
+    signedInFrom: { ...NOWHERE, address: "2001:db8:85a3:8d3:1319:8a2e:370:7348" },
+    lastSeenFrom: { ...NOWHERE, address: "2001:db8:85a3:8d3:1319:8a2e:370:7348" },
+    signedInAgo: 20 * MINUTES_A_DAY + 31,
+    lastSeenAgo: 2 * MINUTES_A_DAY + 240,
+  },
+  {
+    id: "a4444444-4444-4444-8444-444444444444",
+    device: null,
+    browser: null,
+    browserVersion: null,
+    platform: null,
+    platformVersion: null,
+    model: null,
+    signedInWith: "gh",
+    signedInFrom: NOWHERE,
+    lastSeenFrom: NOWHERE,
+    signedInAgo: 25 * MINUTES_A_DAY + 700,
+    lastSeenAgo: 9 * MINUTES_A_DAY + 55,
+  },
+  {
+    id: "b1111111-1111-4111-8111-111111111111",
+    device: "desktop",
+    browser: "Firefox",
+    browserVersion: "133",
+    platform: "Linux",
+    platformVersion: null,
+    model: null,
+    signedInWith: "gh",
+    signedInFrom: SEOUL,
+    lastSeenFrom: SEOUL,
+    signedInAgo: 9 * MINUTES_A_DAY + 130,
+    lastSeenAgo: 6 * MINUTES_A_DAY + 20,
+    ended: { ago: 6 * MINUTES_A_DAY + 15, by: "sign_out" },
+  },
+  {
+    id: "b2222222-2222-4222-8222-222222222222",
+    device: "desktop",
+    browser: "Edge",
+    browserVersion: "130",
+    platform: "Windows",
+    platformVersion: null,
+    model: null,
+    signedInWith: "gh",
+    signedInFrom: {
+      address: "198.51.100.77",
+      country: "US",
+      region: "California",
+      city: "San Jose",
+    },
+    lastSeenFrom: {
+      address: "198.51.100.77",
+      country: "US",
+      region: "California",
+      city: "San Jose",
+    },
+    signedInAgo: 18 * MINUTES_A_DAY + 45,
+    lastSeenAgo: 15 * MINUTES_A_DAY + 300,
+    ended: { ago: 15 * MINUTES_A_DAY + 10, by: "ended" },
+  },
+  {
+    id: "b3333333-3333-4333-8333-333333333333",
+    device: "desktop",
+    browser: "Safari",
+    browserVersion: "18",
+    platform: "macOS",
+    platformVersion: null,
+    model: null,
+    signedInWith: "gh",
+    signedInFrom: SEOUL,
+    lastSeenFrom: { ...SEOUL, address: "203.0.113.80" },
+    signedInAgo: 75 * MINUTES_A_DAY + 12,
+    lastSeenAgo: 70 * MINUTES_A_DAY + 600,
+    ended: { ago: 40 * MINUTES_A_DAY + 600, by: "expired" },
+  },
+  {
+    id: "b4444444-4444-4444-8444-444444444444",
+    device: "phone",
+    browser: "Chrome",
+    browserVersion: "129",
+    platform: "Android",
+    platformVersion: null,
+    model: null,
+    signedInWith: "gh",
+    signedInFrom: { ...NOWHERE, address: "192.0.2.9", country: "KR" },
+    lastSeenFrom: { ...NOWHERE, address: "192.0.2.9", country: "KR" },
+    signedInAgo: 61 * MINUTES_A_DAY + 80,
+    lastSeenAgo: 52 * MINUTES_A_DAY + 5,
+    ended: { ago: 52 * MINUTES_A_DAY, by: "access" },
+  },
+];
+
+/** How long a fixture session lasts unused, and a past sign-in is kept, as the server says them. */
+export const FIXTURE_SESSION_IDLE_DAYS = 30;
+export const FIXTURE_SESSION_HISTORY_DAYS = 90;
 
 /**
  * What the fixture person lets an organization's members read through apps, as them (ADR-0153):

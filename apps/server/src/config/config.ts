@@ -199,6 +199,8 @@ const environmentSchema = z.object({
   CLIENT_IP_HEADER: headerName("x-forwarded-for"),
   REQUEST_ID_HEADER: headerName("x-request-id"),
   CLIENT_COUNTRY_HEADER: optionalHeaderName,
+  CLIENT_REGION_HEADER: optionalHeaderName,
+  CLIENT_CITY_HEADER: optionalHeaderName,
   RATE_LIMITS: rateLimits,
 
   DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//, "must be a postgres:// connection string"),
@@ -229,6 +231,7 @@ const environmentSchema = z.object({
     .min(MIN_SECRET_LENGTH, `must be at least ${MIN_SECRET_LENGTH} characters`)
     .optional(),
   SESSION_TTL_DAYS: integer(30, 1, 365),
+  SESSION_HISTORY_DAYS: integer(90, 0, 3650),
   ACCESS_TOKEN_TTL_SECONDS: integer(3600, 60, 86_400),
   REFRESH_TOKEN_TTL_DAYS: integer(30, 1, 365),
   PERMISSION_TTL_SECONDS: integer(60, 0, 3600),
@@ -384,6 +387,8 @@ export interface AuthConfig {
   readonly secret: string;
   /** How long a browser stays signed in without being used. */
   readonly sessionTtlMs: number;
+  /** How long a session that ended stays listed as a past sign-in. 0: none is kept. */
+  readonly sessionHistoryMs: number;
   readonly accessTokenTtlMs: number;
   /** How long a client can renew its access without the person, counted from its last renewal. */
   readonly refreshTokenTtlMs: number;
@@ -480,6 +485,12 @@ export interface Config {
      * 3166-1 alpha-2, or a subdivision as `US-CA`). Unset: no visitor's region is known.
      */
     readonly clientCountryHeader: string | undefined;
+    /**
+     * Lowercase names of the headers in which a trusted proxy names the visitor's region and
+     * city, as text. Unset: neither is known, and a session says the country at most.
+     */
+    readonly clientRegionHeader: string | undefined;
+    readonly clientCityHeader: string | undefined;
   };
   /**
    * What each bucket takes from one client in a time (ADR-0165), per process; a bucket that is
@@ -733,6 +744,7 @@ function authOf(
     },
     secret,
     sessionTtlMs: env.SESSION_TTL_DAYS * 86_400_000,
+    sessionHistoryMs: env.SESSION_HISTORY_DAYS * 86_400_000,
     accessTokenTtlMs: env.ACCESS_TOKEN_TTL_SECONDS * 1000,
     refreshTokenTtlMs: env.REFRESH_TOKEN_TTL_DAYS * 86_400_000,
     permissionTtlMs: env.PERMISSION_TTL_SECONDS * 1000,
@@ -879,6 +891,8 @@ export function loadConfig(
       clientIpHeader: env.CLIENT_IP_HEADER,
       requestIdHeader: env.REQUEST_ID_HEADER,
       clientCountryHeader: env.CLIENT_COUNTRY_HEADER,
+      clientRegionHeader: env.CLIENT_REGION_HEADER,
+      clientCityHeader: env.CLIENT_CITY_HEADER,
     },
     rateLimits: env.RATE_LIMITS,
     database: { url: env.DATABASE_URL, poolMax: env.DATABASE_POOL_MAX },

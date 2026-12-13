@@ -167,7 +167,13 @@ export type ApiConfig = Pick<Config, "mounts" | "indexing"> & {
   /** Left out, no proxy is trusted and every request is logged. */
   readonly http?: Pick<
     Config["http"],
-    "trustedProxies" | "clientIpHeader" | "clientCountryHeader" | "requestIdHeader" | "accessLog"
+    | "trustedProxies"
+    | "clientIpHeader"
+    | "clientCountryHeader"
+    | "clientRegionHeader"
+    | "clientCityHeader"
+    | "requestIdHeader"
+    | "accessLog"
   >;
 };
 
@@ -314,12 +320,14 @@ export function createApi(
       secrets,
       clock,
       logger,
+      keepPastSessions: config.auth.sessionHistoryMs > 0,
     });
     const sessions = new Sessions({
       database,
       clock,
       logger,
       ttlMs: config.auth.sessionTtlMs,
+      historyMs: config.auth.sessionHistoryMs,
       secure,
     });
     const clients = new OAuthClients({
@@ -503,6 +511,7 @@ export function createApi(
               refTtlMs: config.mounts.refTtlMs,
               // The answers kept of a repository made private are given no more (ADR-0161).
               onClosed: hub === undefined ? undefined : () => hub.forget(),
+              keepPastSessions: (config.auth?.sessionHistoryMs ?? 0) > 0,
             }),
           },
     owners,
@@ -531,6 +540,8 @@ export function createApi(
       }),
       requestIdHeader: config.http?.requestIdHeader ?? "x-request-id",
       clientCountryHeader: config.http?.clientCountryHeader,
+      clientRegionHeader: config.http?.clientRegionHeader,
+      clientCityHeader: config.http?.clientCityHeader,
       accessLog: config.http?.accessLog ?? true,
       newRequestId: randomUUID,
       now: () => performance.now(),
@@ -632,7 +643,12 @@ export async function runApi(config: Config, logger: Logger): Promise<void> {
     // down as public no longer, before this process lists or searches anything (ADR-0088).
     await markHostRepositoriesNotPublic(database, LOCAL_HOST_KEY, systemClock.now());
   }
-  const janitor = new Janitor({ database, clock: systemClock, logger });
+  const janitor = new Janitor({
+    database,
+    clock: systemClock,
+    logger,
+    sessionHistoryMs: config.auth?.sessionHistoryMs ?? 0,
+  });
   janitor.start(JANITOR_INTERVAL_MS);
 
   // Where the search by meaning is configured (ADR-0064, ADR-0065), queries are embedded and the
