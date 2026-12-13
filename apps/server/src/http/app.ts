@@ -973,7 +973,6 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     registerPacks(app, {
       publishing: dependencies.publishing.service,
       tokens: dependencies.publishing.tokens,
-      adminToken: dependencies.admin?.token,
       maxBytes: dependencies.publishing.maxBytes,
       logger,
     });
@@ -1027,7 +1026,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       packs:
         dependencies.packReads === undefined
           ? undefined
-          : { reads: dependencies.packReads, recorded: dependencies.publishing !== undefined },
+          : { reads: dependencies.packReads, publishing: dependencies.publishing?.service },
       logger,
     });
   }

@@ -778,28 +778,30 @@ REST API's answer.
        skillcdn admin packs [--limit <n>]
        skillcdn admin publications [<address>] [--limit <n>] [--before <cursor>]
        skillcdn admin index <address>
+       skillcdn admin versions <address>
        skillcdn admin restore <address> <version>
        skillcdn admin withdraw <address>
        Each with --url <origin>, and --json or --token-stdin where wanted.
 
-For the operator of a deployment, through its admin API. --url names the deployment and is
-always given. The operator's token is SKILLCDN_ADMIN_TOKEN, or with --token-stdin it is read
-from standard input; never an argument, and never kept.
+For the operator. --url is where the admin API answers, always given: with the bundle
+http://127.0.0.1:11187 on the host (the port of SKILLCDN_ADMIN_PORT); the server's own
+address where no ADMIN_PORT is set. The operator's token is taken there alone:
+SKILLCDN_ADMIN_TOKEN, or --token-stdin reads it; never an argument, never kept.
 
 tokens lists the tokens of the directory's packs, never a token itself. tokens new makes one
-and prints it once: <reach> is local/<owner>/<name> for one pack, local/<owner> for every
-pack of an owner, local for all; --may publish lets it publish and read (read alone when left
-out); --days ends it after that many days. Give each agent its own, with the narrowest reach
-that does its work. tokens end removes one, at once.
+and prints it once: <reach> is local/<owner>/<name> for one pack, local/<owner> for an
+owner's packs, local for all; --may publish lets it publish and read (read alone when left
+out); --days ends it after that many days. Give each agent its own, of the narrowest reach
+that does its work; to publish, the operator makes one too. tokens end removes one.
 
-packs lists the packs of the directory: commit, index, when and by whom each was published,
-and the versions kept. publications is the record, newest first, of one pack when an address
-is given: who published what, from where, and what it changed for agents; a page ends with
-the line that reads the next. index asks the worker to index an address now.
+packs lists the directory's packs: commit, index, when and by whom each was published, and
+the versions kept. publications is the record, newest first, of one pack when an address is
+given: who published what, from where, and what it changed for agents; a page ends with the
+line that reads the next. index asks the worker to index an address now.
 
-restore puts a kept version of a pack back in place (skillcdn versions lists them). withdraw
-takes a pack out of the directory: its address is nothing from then on, and its index is
-removed; its tree and its versions stay on disk for the operator.
+versions shows a pack's tree in place and the ones kept. restore puts a kept one back.
+withdraw takes a pack out of the directory: its address is nothing from then on and its
+index is removed; its tree and its versions stay on disk.
 `,
   status: `usage: skillcdn status
 
@@ -2355,9 +2357,11 @@ const ADMIN_VERB_OPTIONS = ["limit", "label", "may", "days", "before"] as const;
 
 /**
  * The operator's commands, under one word (ADR-0131): the tokens of the directory's packs, its
- * packs, the record of publications, an address indexed now, a version put back and a pack
- * withdrawn. The deployment is always named, and the operator's token comes from its own
- * variable or from standard input: it is never an argument and never kept.
+ * packs, the record of publications, an address indexed now, one pack with its kept versions, a
+ * version put back and a pack withdrawn. All of it is asked of the admin API, which `--url`
+ * names and which answers on a port of its own where the deployment gives it one (ADR-0173): the
+ * operator's token goes there and nowhere else. It comes from its own variable or from standard
+ * input: it is never an argument and never kept.
  */
 async function adminCommand(args: readonly string[], io: CliIo): Promise<number> {
   const parsed = argumentsOf("admin", args, true);
@@ -2367,7 +2371,7 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
     return 0;
   }
   const [verb, ...words] = parsed.positionals;
-  const VERBS = ["tokens", "packs", "publications", "index", "restore", "withdraw"];
+  const VERBS = ["tokens", "packs", "publications", "index", "versions", "restore", "withdraw"];
   if (verb === undefined || !VERBS.includes(verb)) {
     throw new Misuse(
       `${verb === undefined ? "Say what to do" : `Not a verb of skillcdn admin: ${verb}`}. The verbs are ${VERBS.join(", ")}.`,
@@ -2399,7 +2403,7 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
   };
   const url = values.url === undefined ? undefined : originOf(values.url);
   if (url === undefined) {
-    throw new Misuse("Say which deployment: --url https://<host>.");
+    throw new Misuse("Say where the deployment's admin API answers: --url <origin>.");
   }
   // Everything the verb takes is read before the token is: a misuse costs no secret a look.
   type Work = (
@@ -2504,12 +2508,24 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
       };
       break;
     }
+    case "versions": {
+      taking("versions", [], 1);
+      if (words[0] === undefined) {
+        throw new Misuse("Say the address of the pack: local/<owner>/<name>.");
+      }
+      const address = publishedAddressOf(words[0]);
+      work = async (client) => {
+        const pack = await client.directoryPack(address);
+        return { json: pack, text: versionsText(pack, url) };
+      };
+      break;
+    }
     case "restore": {
       taking("restore", [], 2);
       const [given, version] = words;
       if (given === undefined || version === undefined) {
         throw new Misuse(
-          "Say the address of the pack and the version to put back, as skillcdn versions lists it.",
+          "Say the address of the pack and the version to put back, as skillcdn admin versions lists it.",
         );
       }
       const address = publishedAddressOf(given);
@@ -2554,7 +2570,7 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
       throw new PackError(
         404,
         error.code,
-        `${url} does not answer that: its admin API is not at this address, or it is not set up for this (ADMIN_TOKEN, PACKS_DIR, PACKS_PUBLISH), or it runs a version without it.`,
+        `${url} does not answer that: the admin API is not at this address (where ADMIN_PORT is set it answers on that port alone), or the deployment is not set up for this (ADMIN_TOKEN, PACKS_DIR, PACKS_PUBLISH), or it runs a version without it.`,
       );
     }
     if (error instanceof ApiError && error.status === 422) {

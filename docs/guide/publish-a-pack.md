@@ -48,7 +48,7 @@ Two other ways to hand the token over, where the environment is not the place:
 |---|---|
 | `Not published:` with diagnostics | Mend what `skillcdn check` names in the directory. Nothing was sent. |
 | `publish.archive_refused`, `publish.check_failed` or `publish.no_pack` | The installation refused what arrived, entry by entry: a file over its sizes, a link, a name not every file system holds. Nothing changed there. |
-| `auth.invalid_token` | The token does not reach this address, only reads, or has ended. Ask the operator; the answer is the same whether or not a pack is there. |
+| `auth.invalid_token` | The token does not reach this address, only reads, or has ended; or it is the installation's admin token, which publishes nothing. Ask the operator; the answer is the same whether or not a pack is there. |
 | `takes no published packs` | Publishing is not turned on at that origin, or the installation runs a version without it. Ask the operator. |
 | `publish.in_progress` | Someone else is publishing this pack right now. Run it again. |
 
@@ -93,9 +93,10 @@ The answer is JSON: `outcome`, the `commit`, and `changes`, what changed for age
   ```sh
   read -rs SKILLCDN_ADMIN_TOKEN && export SKILLCDN_ADMIN_TOKEN    # the installation's ADMIN_TOKEN, pasted and not shown
   skillcdn admin tokens new local/acme/handbook --label "the handbook's author" --may publish --days 90 \
-    --url https://skills.example.com
+    --url http://127.0.0.1:11187
   ```
 
-  The token is printed once. `local/acme` reaches every pack of that owner, those not there yet included, and `local` the whole directory. `skillcdn admin tokens` lists them without the tokens themselves, and `skillcdn admin tokens end <id>` ends one at once. Every `skillcdn admin` line names the installation with `--url`, as this one does.
+  The token is printed once. `local/acme` reaches every pack of that owner, those not there yet included, and `local` the whole directory. `skillcdn admin tokens` lists them without the tokens themselves, and `skillcdn admin tokens end <id>` ends one at once.
+- **Every `skillcdn admin` line takes the address of the admin API as `--url`**, as that one does, for everything it does. With the compose bundle that is `http://127.0.0.1:11187`, asked from a shell on the host: the bundle gives the admin API a port of its own (`ADMIN_PORT`) and publishes it to the host alone, where `SKILLCDN_ADMIN_PORT` moves it. An installation without `ADMIN_PORT` answers it at the server's own address. The admin token is taken there and nowhere else: it publishes nothing, so to publish a pack yourself, make a token that may, `local` for one that publishes anywhere, and publish with it as an author does.
 - **Read the record.** `skillcdn admin publications` lists who published what, from where, and which rule files, skills and scripts it changed, newest first, and for one pack when you name its address; `skillcdn admin packs` lists the packs of the directory with their commits and versions.
-- **Go back.** `skillcdn admin restore local/acme/handbook <version>` puts a kept version back in place, with a version from `skillcdn versions`; `skillcdn admin withdraw local/acme/handbook` takes the pack out, so that its address is nothing from then on. Both are yours alone: a token that publishes does neither.
+- **Go back.** `skillcdn admin versions local/acme/handbook` lists the tree in place and the ones kept from before; `skillcdn admin restore local/acme/handbook <version>` puts one of them back in place; `skillcdn admin withdraw local/acme/handbook` takes the pack out, so that its address is nothing from then on. Putting back and withdrawing are yours alone, through the admin API: a token that publishes does neither, and each is written to the installation's audit record ([the admin API](../../deploy/README.md#the-audit-record)).

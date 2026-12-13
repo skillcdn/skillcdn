@@ -277,20 +277,22 @@ The challenge names no authorization server: a deployment where nobody signs in 
 
 ### Publishing to the directory
 
-A deployment that takes packs published to its own directory (`PACKS_PUBLISH=on`, [ADR-0173](../adr/0173-a-pack-of-the-directory-is-published-to-the-deployment.md)) is written through [its routes](rest.md#publishing-to-the-directory) by two credentials, whether its packs are read by everyone or with a token only:
+A deployment that takes packs published to its own directory (`PACKS_PUBLISH=on`, [ADR-0173](../adr/0173-a-pack-of-the-directory-is-published-to-the-deployment.md)) is written by two credentials, each at a door of its own, whether its packs are read by everyone or with a token only:
 
-- **A pack token that may publish**, made by the operator as any pack token is. Within its reach it publishes a pack, one that is not there yet included, reads it back as its publisher and fetches its tree. A token of one pack is the narrowest; a token of an owner publishes every pack under that owner; a token of the whole directory publishes anywhere.
-- **The operator's token** (`ADMIN_TOKEN`) publishes anywhere, and alone puts a kept version back and withdraws a pack.
+- **A pack token that may publish**, made by the operator as any pack token is, at [the routes that publish](rest.md#publishing-to-the-directory). Within its reach it publishes a pack, one that is not there yet included, reads it back as its publisher and fetches its tree. A token of one pack is the narrowest; a token of an owner publishes every pack under that owner; a token of the whole directory publishes anywhere.
+- **The operator's token** (`ADMIN_TOKEN`), at the [admin API](../../deploy/README.md#the-admin-api) and nowhere else: there it makes and ends the tokens, reads a pack with its kept versions, puts a kept version back and withdraws a pack. It publishes nothing: an operator who publishes makes a token that may, of the reach the work needs, so that the token that can do everything to an installation is never sent to the address its visitors reach. Where the admin API has a port of its own, that address does not answer it at all ([ADR-0169](../adr/0169-the-admin-api-answers-on-a-port-of-its-own-and-the-bundle-publishes-the-server-to-the-network-and-that-port-to-the-host-alone.md)).
 
-Who may is decided from the credential and the address, before anything of the pack is looked at:
+Who may publish is decided from the credential and the address, before anything of the pack is looked at:
 
 | Request to a route that publishes | Answer |
 |---|---|
 | No `authorization` header | `401` with `WWW-Authenticate: Bearer realm="packs"` and `auth.required`. |
-| A token that may publish and whose reach holds the pack, or the operator's token | Done, or refused for what was sent. |
-| Anything else: a token that reads, a token of another reach, one that ended or was removed, a token that publishes asked to put back or withdraw, any other word | `401` with `error="invalid_token"` and `auth.invalid_token`: one answer, whether or not a pack is there. |
+| A token that may publish and whose reach holds the pack | Done, or refused for what was sent. |
+| Anything else: a token that reads, a token of another reach, one that ended or was removed, the operator's token, any other word | `401` with `error="invalid_token"` and `auth.invalid_token`: one answer, whether or not a pack is there. |
 
-Whoever may publish a pack decides what the agents that read it take as instructions, so a token that publishes is given the narrowest reach that does the work, and each publish says which rule files, skills and scripts it changed, in its answer and in the record the operator reads ([the admin API](../../deploy/README.md#the-admin-api)). A request refused for its credential is logged with the address and where it came from, never with what it presented, and is not written to the record. A token has a place for the account that made it, empty for one the operator made: accounts of the installation that make tokens within what they were granted are not built.
+At the admin API a request without the operator's token, a token that publishes among them, is answered `401 admin.unauthorized`, counted for its client address and written to the audit record, as every request there is ([the admin API](../../deploy/README.md#the-admin-api)).
+
+Whoever may publish a pack decides what the agents that read it take as instructions, so a token that publishes is given the narrowest reach that does the work, and each publish says which rule files, skills and scripts it changed, in its answer and in the record the operator reads ([the admin API](../../deploy/README.md#the-admin-api)). A request to publish that is refused for its credential is logged with the address and where it came from, never with what it presented, and is not written to the record. What the operator does to a pack is an event of the audit record as well as a row of the pack's own ([ADR-0170](../adr/0170-what-is-done-through-the-admin-api-and-who-is-refused-at-it-is-kept-in-a-record-no-route-changes.md)). A token has a place for the account that made it, empty for one the operator made: accounts of the installation that make tokens within what they were granted are not built.
 
 ## Not yet
 

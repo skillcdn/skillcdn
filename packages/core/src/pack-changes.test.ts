@@ -4,7 +4,6 @@ import {
   PUBLISH_CHANGES_NAMED,
   packArchivePath,
   packPath,
-  packRestorePath,
   restPackChangesSchema,
 } from "./rest/packs.js";
 
@@ -123,8 +122,5 @@ describe("the paths of a pack published to the directory", () => {
     const pack = { owner: "acme", name: "handbook" };
     expect(packPath(pack)).toBe("/api/v1/packs/local/acme/handbook");
     expect(packArchivePath(pack)).toBe("/api/v1/packs/local/acme/handbook/archive");
-    expect(packRestorePath(pack, "20261213T101500000Z-0a1b2c3d")).toBe(
-      "/api/v1/packs/local/acme/handbook/versions/20261213T101500000Z-0a1b2c3d/restore",
-    );
   });
 });

@@ -605,6 +605,14 @@ describe("publishing to the deployment's directory (ADR-0173)", () => {
   };
   const pack = address("/local/acme/handbook");
   const route = "https://skillcdn.example/api/v1/packs/local/acme/handbook";
+  /** The pack as it is read back, by whoever publishes it and by the operator. */
+  const described = {
+    address: "/local/acme/handbook",
+    commit: COMMIT,
+    published: tree,
+    versions: [],
+    index: "/api/v1/mounts/local/acme/handbook",
+  };
   /** What the request at `index` was sent with. */
   const sentAt = (calls: readonly Call[], index: number): RequestInit & { duplex?: string } => {
     const call = calls[index];
@@ -719,44 +727,21 @@ describe("publishing to the deployment's directory (ADR-0173)", () => {
     expect(waited).toEqual(["https://skillcdn.example/api/v1/mounts/gh/acme/skills"]);
   });
 
-  it("reads a pack back, fetches its archive as it comes, restores and withdraws", async () => {
+  it("reads a pack back and fetches its archive as it comes", async () => {
     const bytes = new Uint8Array([9, 9, 9, 9]);
-    const { fetch, calls } = fakeFetch((url, init) => {
+    const { fetch, calls } = fakeFetch((url) => {
       if (url.endsWith("/archive")) {
         return new Response(bytes, { headers: { "content-type": "application/x-tar" } });
       }
-      if (url.endsWith("/restore")) {
-        return json({ ...published, outcome: "restored" });
-      }
-      if (init.method === "DELETE") {
-        return json({
-          address: "/local/acme/handbook",
-          outcome: "withdrawn",
-          commit: COMMIT,
-          version: VERSION,
-          files: 3,
-          bytes: 420,
-        });
-      }
-      return json({
-        address: "/local/acme/handbook",
-        commit: COMMIT,
-        published: tree,
-        versions: [],
-        index: "/api/v1/mounts/local/acme/handbook",
-      });
+      return json(described);
     });
     const client = createClient({ baseUrl: "https://skillcdn.example", fetch, token: "t" });
     expect((await client.pack(pack)).published?.id).toBe(VERSION);
     const archive = await client.packArchive(pack);
     expect(new Uint8Array(await new Response(archive).arrayBuffer())).toEqual(bytes);
-    expect((await client.restorePack(pack, VERSION)).outcome).toBe("restored");
-    expect((await client.withdrawPack(pack)).outcome).toBe("withdrawn");
     expect(calls.map((call) => [call.init.method, call.url.slice(route.length)])).toEqual([
       ["GET", ""],
       ["GET", "/archive"],
-      ["POST", `/versions/${VERSION}/restore`],
-      ["DELETE", ""],
     ]);
     expect(sentAt(calls, 1).headers).toMatchObject({ accept: "application/x-tar" });
 
@@ -770,6 +755,41 @@ describe("publishing to the deployment's directory (ADR-0173)", () => {
       status: 401,
       code: "auth.invalid_token",
     });
+  });
+
+  it("reads one pack, puts a version back and withdraws at the admin routes, and nowhere else", async () => {
+    const { fetch, calls } = fakeFetch((url, init) => {
+      if (url.endsWith("/restore")) {
+        return json({ ...published, outcome: "restored" });
+      }
+      if (init.method === "DELETE") {
+        return json({
+          address: "/local/acme/handbook",
+          outcome: "withdrawn",
+          commit: COMMIT,
+          version: VERSION,
+          files: 3,
+          bytes: 420,
+        });
+      }
+      return json(described);
+    });
+    // The admin API answers at an address of its own where the deployment gives it a port.
+    const client = createClient({ baseUrl: "http://127.0.0.1:11187", fetch, token: "admin" });
+    expect((await client.directoryPack(pack)).published?.id).toBe(VERSION);
+    expect((await client.restorePack(pack, VERSION)).outcome).toBe("restored");
+    expect((await client.withdrawPack(pack)).outcome).toBe("withdrawn");
+    expect(calls.map((call) => [call.init.method, call.url])).toEqual([
+      ["GET", "http://127.0.0.1:11187/admin/v1/packs/local/acme/handbook"],
+      [
+        "POST",
+        `http://127.0.0.1:11187/admin/v1/packs/local/acme/handbook/versions/${VERSION}/restore`,
+      ],
+      ["DELETE", "http://127.0.0.1:11187/admin/v1/packs/local/acme/handbook"],
+    ]);
+    for (const call of calls) {
+      expect((call.init.headers as Record<string, string>).authorization).toBe("Bearer admin");
+    }
   });
 
   it("reads the operator's lists and makes and ends a token at the admin routes", async () => {

@@ -402,6 +402,8 @@ if $publish && ! $volume; then
   fi
   uid=$("${as[@]}" "$image" -c 'id -u') || fail "the image $image could not be run to see who writes the packs"
   # A pack is exchanged by renaming it, which takes the directory, each owner's and each pack's.
+  # The shell of the image expands the command, not this one.
+  # shellcheck disable=SC2016
   if ! "${as[@]}" -v "$served:/packs" "$image" -c 'test -z "$(find /packs -maxdepth 2 -type d ! -writable -print -quit)"' >/dev/null 2>&1; then
     fail "the api role writes $served as uid $uid, the user of the image, and may not write it or a pack in it. Give it the directory with what it holds (chown -R $uid $served), then run this again"
   fi
@@ -454,7 +456,12 @@ elif [ -n "$served" ]; then
   echo "Packs: a directory <owner>/<name> under $served is served at /local/<owner>/<name>."
 fi
 [ "$(setting PACKS_ACCESS)" != token ] || echo "They are read with a token only: make one per agent with POST $admin_url/admin/v1/pack-tokens (deploy/README.md)."
-! $publish || echo "A pack is published with a token made to publish, one per author's agent: skillcdn admin tokens new --url $admin_url, or POST $admin_url/admin/v1/pack-tokens (deploy/README.md, \"Publishing to the directory\")."
+if $publish; then
+  # The second line is printed to be run, never run here: it reads the operator's token from the
+  # settings into that one command, so the token is in nothing this script writes out.
+  echo "A pack is published with a token made to publish, one per author's agent; the ADMIN_TOKEN publishes nothing and is taken by the admin API alone. To make one (deploy/README.md, \"Publishing to the directory\"):"
+  echo "  SKILLCDN_ADMIN_TOKEN=\$(sed -n 's/^ADMIN_TOKEN=//p' \"$env_file\") skillcdn admin tokens new local/<owner>/<name> --label \"<whose it is>\" --may publish --url $admin_url"
+fi
 echo "Settings and secrets: $env_file."
 [ -z "$(setting ADMIN_TOKEN)" ] || echo "The admin API answers on this host alone, at $admin_url/admin/v1, to the ADMIN_TOKEN written there."
 [ -z "$others" ] || echo "Requests arrive in plain HTTP, tokens with them: put TLS in front where the network is not trusted (deploy/README.md, \"Behind a reverse proxy\")."

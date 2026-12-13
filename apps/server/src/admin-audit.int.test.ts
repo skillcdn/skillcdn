@@ -324,10 +324,25 @@ describe("the audit record of the admin API (ADR-0170)", () => {
         details: {
           address: "/local/harbour/charts",
           label: "the night desk's agent",
+          may: "read",
           expiresAt: answer.item.expiresAt,
         },
       },
     ]);
+    // What the token may do is one of the operator's words for it: one made to publish says so.
+    const publishes = await asked(h, "POST", "/pack-tokens", {
+      headers: asJson,
+      body: JSON.stringify({ address: "/local/harbour", label: "the day desk", may: "publish" }),
+    });
+    expect(publishes.status).toBe(201);
+    expect(publishes.events).toMatchObject([
+      {
+        action: "pack_token.made",
+        outcome: "done",
+        details: { address: "/local/harbour", label: "the day desk", may: "publish" },
+      },
+    ]);
+    const publishing = (publishes.body as { token: string }).token;
     // One that was not made says what was asked for, as far as it was read.
     const elsewhere = await asked(h, "POST", "/pack-tokens", {
       headers: asJson,
@@ -362,6 +377,7 @@ describe("the audit record of the admin API (ADR-0170)", () => {
       expect(text).toContain("pack_token.made");
       expect(text).not.toContain(answer.token);
       expect(text).not.toContain(answer.token.slice(PACK_TOKEN_PREFIX.length));
+      expect(text).not.toContain(publishing);
       expect(text).not.toContain(TOKEN);
     }
   });

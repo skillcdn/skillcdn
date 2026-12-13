@@ -3,6 +3,7 @@ import {
   formatAddress,
   LOCAL_HOST_KEY,
   MAX_MEDIA_BYTES,
+  packAddress,
   parseAddress,
   ROOT_PATH,
 } from "@skillcdn/core";
@@ -32,6 +33,7 @@ import { OperatorImageError, type OperatorImages } from "../operator/images.js";
 import { LegalDocumentError, LegalDocuments } from "../operator/legal.js";
 import { OperatorListError, OperatorLists } from "../operator/lists.js";
 import { type Showcase, ShowcaseError } from "../operator/showcase.js";
+import type { Publisher, Publishing } from "../publish/publishing.js";
 import { type PublishReads, parsePublicationCursor } from "../publish/reads.js";
 import {
   DEFAULT_LIMIT,
@@ -44,6 +46,7 @@ import {
 } from "../stats/usage-reads.js";
 import { auditing, clientOf, noted, records } from "./audited.js";
 import { refusalOf } from "./limited.js";
+import { notAPack, packAnswer, packNamed } from "./packs.js";
 import type { AppEnv } from "./request-context.js";
 import { errorBody } from "./rest.js";
 
@@ -76,11 +79,14 @@ export interface AdminDependencies {
    */
   readonly packTokens?: PackTokens | undefined;
   /**
-   * The packs of the directory and the record of what was published to it (ADR-0173): the
-   * list of packs where the deployment has a directory, the record where it takes published
-   * packs.
+   * The packs of the directory and what the operator does to a published one (ADR-0173): the
+   * list of packs where the deployment has a directory; where it takes published packs, the
+   * record of what was published, one pack with its kept versions, a version put back and a
+   * pack withdrawn.
    */
-  readonly packs?: { readonly reads: PublishReads; readonly recorded: boolean } | undefined;
+  readonly packs?:
+    | { readonly reads: PublishReads; readonly publishing?: Publishing | undefined }
+    | undefined;
   readonly logger: Logger;
 }
 
@@ -576,8 +582,15 @@ export function registerAdminOperations(
           400,
         );
       }
-      // The address and the label are the operator's words for the token; its secret is none.
-      noted(c, { details: { address: parsed.data.address, label: parsed.data.label } });
+      // The address, the label and what it may do are the operator's words for the token; its
+      // secret is none.
+      noted(c, {
+        details: {
+          address: parsed.data.address,
+          label: parsed.data.label,
+          may: parsed.data.may ?? "read",
+        },
+      });
       const reach = reachOf(parsed.data.address);
       if (reach === "invalid") {
         return c.json(
@@ -629,7 +642,7 @@ export function registerAdminOperations(
   }
 
   // The packs of the directory as the deployment knows them, and what was published to it
-  // (ADR-0173). The second is there only where the deployment takes published packs.
+  // (ADR-0173). Everything but the list is there only where the deployment takes published packs.
   const { packs } = dependencies;
   if (packs !== undefined) {
     app.get(`${prefix}/packs`, async (c) => {
@@ -643,7 +656,8 @@ export function registerAdminOperations(
       return c.json(await packs.reads.packs(limit.data));
     });
   }
-  if (packs?.recorded === true) {
+  if (packs?.publishing !== undefined) {
+    const { publishing } = packs;
     app.get(`${prefix}/publications`, async (c) => {
       const limit = repositoriesLimit.safeParse(c.req.query("limit"));
       if (!limit.success) {
@@ -678,6 +692,61 @@ export function registerAdminOperations(
           limit: limit.data,
         }),
       );
+    });
+
+    // One published pack, as the route that publishes shows it to its publisher, and what the
+    // operator alone does to it: a kept version put back, the pack withdrawn. The operator's
+    // token is taken here and at no route outside the admin API; a pack is published with a
+    // token made for that, the operator's own packs too.
+    const pack = `${prefix}/packs/${LOCAL_HOST_KEY}/:owner/:name`;
+    const addressOf = (c: Context<AppEnv>) => {
+      const named = packNamed(c);
+      return named === undefined ? undefined : packAddress(named);
+    };
+    // The record of publications knows the operator and the tokens made to publish: what is
+    // done through these operations is the operator's there, and the audit record names who
+    // was let through to them.
+    const by: Publisher = { kind: "operator" };
+
+    app.get(pack, async (c) => {
+      const named = packNamed(c);
+      if (named === undefined) {
+        return notAPack(c);
+      }
+      const described = await publishing.describe(named);
+      return described === undefined ? packAnswer(c, { status: "not_found" }) : c.json(described);
+    });
+
+    app.post(
+      `${pack}/versions/:version/restore`,
+      records("pack.restored", addressOf),
+      async (c) => {
+        const named = packNamed(c);
+        if (named === undefined) {
+          return notAPack(c);
+        }
+        const version = c.req.param("version");
+        noted(c, { details: { version } });
+        const outcome = await publishing.restore(named, version, by, c.get("clientAddress"));
+        if (outcome.status === "done") {
+          noted(c, { details: { commit: outcome.body.commit, keptAs: outcome.body.version } });
+        } else if (outcome.status === "refused") {
+          noted(c, { details: { reason: outcome.code } });
+        }
+        return packAnswer(c, outcome);
+      },
+    );
+
+    app.delete(pack, records("pack.withdrawn", addressOf), async (c) => {
+      const named = packNamed(c);
+      if (named === undefined) {
+        return notAPack(c);
+      }
+      const outcome = await publishing.withdraw(named, by, c.get("clientAddress"));
+      if (outcome.status === "done") {
+        noted(c, { details: { commit: outcome.body.commit, keptAs: outcome.body.version } });
+      }
+      return packAnswer(c, outcome);
     });
   }
 

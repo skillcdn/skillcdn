@@ -52,7 +52,10 @@ import {
 // A kept tree is put back the same way, and a pack is withdrawn by moving its tree away. Each is
 // written to the record.
 
-/** Who publishes: the operator, or a token the operator made. */
+/**
+ * Who did it: a token the operator made, which publishes; or the operator, who puts a kept
+ * version back and withdraws a pack through the admin API and publishes nothing.
+ */
 export type Publisher =
   | { readonly kind: "operator" }
   | { readonly kind: "token"; readonly id: string; readonly label: string };

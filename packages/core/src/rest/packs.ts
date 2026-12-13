@@ -4,8 +4,9 @@ import { LOCAL_HOST_KEY } from "../address.js";
 import { REST_ROUTES, restDiagnosticSchema } from "./contracts.js";
 
 // Packs published to the deployment's own directory (docs/specs/rest.md, ADR-0173): what the
-// routes under `/api/v1/packs` answer, and what the operator's lists of tokens, packs and
-// publications answer. Absent values are `null` on the wire, never missing keys.
+// routes under `/api/v1/packs` answer, and what the operator's operations on a pack and lists
+// of tokens, packs and publications answer at the admin API. Absent values are `null` on the
+// wire, never missing keys.
 
 /** How many paths each list of what a publication changes names; the rest are counted. */
 export const PUBLISH_CHANGES_NAMED = 50;
@@ -43,7 +44,7 @@ export function packAddress(pack: PackName): string {
   return `/${LOCAL_HOST_KEY}/${pack.owner}/${pack.name}`;
 }
 
-/** The path a pack is published to, read back from and withdrawn at. */
+/** The path a pack is published to and read back from. */
 export function packPath(pack: PackName): string {
   return `${REST_ROUTES.packs}${packAddress(pack)}`;
 }
@@ -51,11 +52,6 @@ export function packPath(pack: PackName): string {
 /** The path the tree in place is fetched from, as a tar archive. */
 export function packArchivePath(pack: PackName): string {
   return `${packPath(pack)}/archive`;
-}
-
-/** The path that puts a kept version back in place. */
-export function packRestorePath(pack: PackName, version: string): string {
-  return `${packPath(pack)}/versions/${encodeURIComponent(version)}/restore`;
 }
 
 const count = z.int().check(z.nonnegative());
@@ -93,7 +89,7 @@ export const restPackNoteSchema = z.object({
   message: z.string(),
 });
 
-/** What a publish or a restore answers when the pack is in place. */
+/** What a publish answers when the pack is in place, and what the operator's restore does. */
 export const restPublishedSchema = z.object({
   address: z.string(),
   outcome: z.enum(["published", "unchanged", "restored"]),
@@ -135,7 +131,7 @@ export const restPackVersionSchema = z.object({
   bytes: count,
 });
 
-/** A pack of the directory as its publisher sees it. */
+/** A pack of the directory as its publisher sees it, and as the operator reads one. */
 export const restPackSchema = z.object({
   address: z.string(),
   /** The commit the deployment last resolved the address to; null when it has not read it. */
@@ -147,7 +143,7 @@ export const restPackSchema = z.object({
   index: z.string(),
 });
 
-/** What withdrawing a pack answers. */
+/** What the operator's withdrawal of a pack answers. */
 export const restWithdrawnSchema = z.object({
   address: z.string(),
   outcome: z.literal("withdrawn"),

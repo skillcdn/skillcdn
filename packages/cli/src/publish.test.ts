@@ -14,9 +14,12 @@ import { sizeOf } from "./publish.js";
 // as the command can tell: a fake fetch that takes an archive as the routes under
 // /api/v1/packs do, unpacks it with the indexer's own reader into a directory of its own, and
 // answers in the API's shapes. What the command sends is therefore a real archive, read as it
-// comes, and what it pulls is one too.
+// comes, and what it pulls is one too. The fake answers as an installation of the bundle does:
+// everything but the admin API at the address everyone reaches, and the admin API alone on a
+// port of the host's loopback.
 
 const ORIGIN = "https://packs.example";
+const ADMIN_ORIGIN = "http://127.0.0.1:11187";
 const PUBLISH_TOKEN = "scdn_pub_0123456789abcdefghijklmnopqrstuv";
 const ADMIN_TOKEN = "operator-token-0123456789abcdefghijklmnop";
 const COMMIT_ONE = "1111111111111111111111111111111111111111";
@@ -174,7 +177,12 @@ async function deployment(): Promise<Deployment> {
         authorization: headers.authorization,
       });
       const path = parsed.pathname;
+      // Each listener answers its own paths; the other's are nothing there.
+      if ((parsed.origin === ADMIN_ORIGIN) !== path.startsWith("/admin/v1/")) {
+        return new Response("404 Not Found", { status: 404 });
+      }
       const pack = "/api/v1/packs/local/harbour/handbook";
+      const operated = "/admin/v1/packs/local/harbour/handbook";
       if (path === pack && method === "PUT") {
         if (state.refuse !== undefined) {
           // What is refused is still read to its end, as the deployment reads it.
@@ -209,7 +217,7 @@ async function deployment(): Promise<Deployment> {
           ]),
         );
       }
-      if (path === pack && method === "GET") {
+      if ((path === pack || path === operated) && method === "GET") {
         return json({
           address: "/local/harbour/handbook",
           commit: COMMIT_TWO,
@@ -218,7 +226,7 @@ async function deployment(): Promise<Deployment> {
           index: "/api/v1/mounts/local/harbour/handbook",
         });
       }
-      if (path === pack && method === "DELETE") {
+      if (path === operated && method === "DELETE") {
         return json({
           address: "/local/harbour/handbook",
           outcome: "withdrawn",
@@ -240,7 +248,7 @@ async function deployment(): Promise<Deployment> {
           headers: { "content-type": "application/x-tar" },
         });
       }
-      if (path === `${pack}/versions/${VERSION_ONE}/restore`) {
+      if (path === `${operated}/versions/${VERSION_ONE}/restore`) {
         return json({
           ...publishedBody(3, 250, []),
           outcome: "restored",
@@ -250,7 +258,7 @@ async function deployment(): Promise<Deployment> {
           notesTotal: 0,
         });
       }
-      if (path.startsWith(`${pack}/versions/`)) {
+      if (path.startsWith(`${operated}/versions/`)) {
         return json({ error: { code: "publish.not_found", message: "No such version." } }, 404);
       }
       if (path === "/api/v1/mounts/local/harbour/handbook") {
@@ -339,7 +347,7 @@ async function deployment(): Promise<Deployment> {
             {
               id: "77777777-7777-4777-8777-777777777777",
               address: "/local/harbour/handbook",
-              action: "publish",
+              action: "restore",
               outcome: "refused",
               reason: "publish.check_failed",
               by: { kind: "operator" },
@@ -773,13 +781,13 @@ describe("skillcdn admin", () => {
     at: Deployment,
     environment: Record<string, string | undefined> = OPERATOR,
     stdin?: string,
-  ) => run(["admin", ...args, "--url", ORIGIN], at, { environment, stdin });
+  ) => run(["admin", ...args, "--url", ADMIN_ORIGIN], at, { environment, stdin });
 
-  it("takes the deployment by name and the operator's token from its variable or standard input", async () => {
+  it("takes the address of the admin API by name and the operator's token from its variable or standard input", async () => {
     const at = await deployment();
     const unnamed = await run(["admin", "tokens"], at, { environment: OPERATOR });
     expect(unnamed.code).toBe(EXIT_USAGE);
-    expect(unnamed.err).toContain("Say which deployment: --url https://<host>.");
+    expect(unnamed.err).toContain("Say where the deployment's admin API answers: --url <origin>.");
     // The address reads go to is not where the operator's token goes unasked.
     const elsewhere = await run(["admin", "tokens"], at, {
       environment: { ...OPERATOR, SKILLCDN_URL: ORIGIN },
@@ -871,9 +879,12 @@ describe("skillcdn admin", () => {
       [["tokens", "--label", "x"], "skillcdn admin tokens takes no --label."],
       [["packs", "--before", "x"], "skillcdn admin packs takes no --before."],
       [["packs", "extra"], 'skillcdn admin packs takes no "extra".'],
+      [["versions"], "Say the address of the pack: local/<owner>/<name>."],
+      [["versions", "gh/acme/skills"], "local/<owner>/<name>"],
+      [["restore", "local/harbour/handbook"], "as skillcdn admin versions lists it."],
       [
         ["grant"],
-        "Not a verb of skillcdn admin: grant. The verbs are tokens, packs, publications, index, restore, withdraw.",
+        "Not a verb of skillcdn admin: grant. The verbs are tokens, packs, publications, index, versions, restore, withdraw.",
       ],
       [[], "Say what to do. The verbs are tokens"],
     ] as const) {
@@ -916,7 +927,7 @@ describe("skillcdn admin", () => {
       [
         `2026-05-02 10:15  local/harbour/handbook  published  by the token "the author" from 192.0.2.7  commit ${COMMIT_TWO}  rule files 1, skills 1, scripts 1, other files 1`,
         "2026-05-01 09:00  local/harbour/handbook  refused (publish.check_failed, 2)  by the operator",
-        `The rows before these: skillcdn admin publications local/harbour/handbook --limit 2 --before '2026-05-01T09:00:00.000Z~7777' --url ${ORIGIN}`,
+        `The rows before these: skillcdn admin publications local/harbour/handbook --limit 2 --before '2026-05-01T09:00:00.000Z~7777' --url ${ADMIN_ORIGIN}`,
         "",
       ].join("\n"),
     );
@@ -925,7 +936,7 @@ describe("skillcdn admin", () => {
     expect(JSON.parse((await admin(["packs", "--json"], at)).out).truncated).toBe(true);
   });
 
-  it("indexes an address now, puts a version back and withdraws a pack", async () => {
+  it("indexes an address now, shows a pack's versions, puts one back and withdraws a pack", async () => {
     const at = await deployment();
     const indexed = await admin(["index", "local/harbour/handbook"], at);
     expect(indexed.code).toBe(0);
@@ -937,10 +948,38 @@ describe("skillcdn admin", () => {
       path: "/admin/v1/embeddings/index/local/harbour/handbook",
     });
 
+    // The pack with its kept versions, read with the operator's token alone.
+    const versions = await admin(["versions", "local/harbour/handbook"], at);
+    expect(versions.code).toBe(0);
+    expect(at.requests.at(-1)).toEqual({
+      method: "GET",
+      path: "/admin/v1/packs/local/harbour/handbook",
+      query: "",
+      authorization: `Bearer ${ADMIN_TOKEN}`,
+    });
+    expect(versions.out).toBe(
+      [
+        `local/harbour/handbook at ${ADMIN_ORIGIN}, served as commit ${COMMIT_TWO}. In place:`,
+        `  ${VERSION_TWO}  commit ${COMMIT_TWO}  2026-05-01 10:15 by the token "the author"  4 files, 300 bytes`,
+        "Kept from before, newest first (1):",
+        `  ${VERSION_ONE}  commit ${COMMIT_ONE}  2026-05-01 10:15 by the token "the author"  3 files, 250 bytes`,
+        "",
+      ].join("\n"),
+    );
+    expect(
+      JSON.parse((await admin(["versions", "local/harbour/handbook", "--json"], at)).out).versions,
+    ).toHaveLength(1);
+
     const restored = await admin(["restore", "local/harbour/handbook", VERSION_ONE], at);
     expect(restored.code).toBe(0);
+    expect(at.requests.at(-1)).toEqual({
+      method: "POST",
+      path: `/admin/v1/packs/local/harbour/handbook/versions/${VERSION_ONE}/restore`,
+      query: "",
+      authorization: `Bearer ${ADMIN_TOKEN}`,
+    });
     expect(restored.out).toContain(
-      `Restored local/harbour/handbook at ${ORIGIN}: commit ${COMMIT_ONE}, 3 files, 250 bytes, version ${VERSION_TWO}. The commit before was ${COMMIT_TWO}.`,
+      `Restored local/harbour/handbook at ${ADMIN_ORIGIN}: commit ${COMMIT_ONE}, 3 files, 250 bytes, version ${VERSION_TWO}. The commit before was ${COMMIT_TWO}.`,
     );
     const unkept = await admin(
       ["restore", "local/harbour/handbook", "20260101T000000000Z-00000000"],
@@ -953,16 +992,29 @@ describe("skillcdn admin", () => {
     expect(withdrawn.code).toBe(0);
     expect(at.requests.at(-1)).toMatchObject({
       method: "DELETE",
-      path: "/api/v1/packs/local/harbour/handbook",
+      path: "/admin/v1/packs/local/harbour/handbook",
       authorization: `Bearer ${ADMIN_TOKEN}`,
     });
     expect(withdrawn.out).toBe(
-      `Withdrawn: local/harbour/handbook at ${ORIGIN} is nothing from now on, and what was indexed of it is removed. Its tree (4 files, 300 bytes) lies with the withdrawn packs as ${VERSION_TWO}; the versions kept before it stay.\n`,
+      `Withdrawn: local/harbour/handbook at ${ADMIN_ORIGIN} is nothing from now on, and what was indexed of it is removed. Its tree (4 files, 300 bytes) lies with the withdrawn packs as ${VERSION_TWO}; the versions kept before it stay.\n`,
     );
 
-    // A deployment whose admin API is elsewhere, or that takes no published packs.
+    // The operator's token went to the admin API and to nothing else.
+    expect(at.requests.every((request) => request.path.startsWith("/admin/v1/"))).toBe(true);
+
+    // The address everyone reaches answers none of it where the admin API has a port of its
+    // own, and a deployment that takes no published packs answers no such operation.
+    for (const verb of [["tokens"], ["versions", "local/harbour/handbook"]]) {
+      const elsewhere = await run(["admin", ...verb, "--url", ORIGIN], at, {
+        environment: OPERATOR,
+      });
+      expect(elsewhere.code).toBe(EXIT_MISSING);
+      expect(elsewhere.err).toContain(
+        `${ORIGIN} does not answer that: the admin API is not at this address (where ADMIN_PORT is set it answers on that port alone)`,
+      );
+    }
     const absent = await admin(["withdraw", "local/harbour/elsewhere"], at);
     expect(absent.code).toBe(EXIT_MISSING);
-    expect(absent.err).toContain(`${ORIGIN} does not answer that`);
+    expect(absent.err).toContain(`${ADMIN_ORIGIN} does not answer that`);
   });
 });

@@ -238,15 +238,15 @@ What the program tells the agent is what the tool descriptions tell a model ([in
 
 ## Publishing to the directory
 
-Present only on a deployment that takes packs published to its own directory, `PACKS_PUBLISH=on` ([ADR-0173](../adr/0173-a-pack-of-the-directory-is-published-to-the-deployment.md), [the directory](../../deploy/README.md#packs-from-a-directory-of-the-deployment)); elsewhere these paths are `404`, as any path that is nothing. A pack of the directory is published to its own address: what a push is to a repository of a git host. The paths are `/api/v1/packs/local/<owner>/<name>`, the address without a ref or a path, and what follows the address is one of two fixed words. Everything here is `no-store`. The schemas are `restPublishedSchema`, `restPackSchema`, `restWithdrawnSchema` and `restPublishRefusedSchema` of `packages/core`.
+Present only on a deployment that takes packs published to its own directory, `PACKS_PUBLISH=on` ([ADR-0173](../adr/0173-a-pack-of-the-directory-is-published-to-the-deployment.md), [the directory](../../deploy/README.md#packs-from-a-directory-of-the-deployment)); elsewhere these paths are `404`, as any path that is nothing. A pack of the directory is published to its own address: what a push is to a repository of a git host. The paths are `/api/v1/packs/local/<owner>/<name>`, the address without a ref or a path, and what follows the address is one fixed word. Everything here is `no-store`. The schemas are `restPublishedSchema`, `restPackSchema` and `restPublishRefusedSchema` of `packages/core`; `restWithdrawnSchema` is what the operator's withdrawal answers.
 
-**Who may.** The request carries a credential in the `authorization` header with the `Bearer` scheme: a pack token that may publish at the address, which begins `scdn_pub_`, or the operator's token ([permissions](permissions.md#publishing-to-the-directory)). It is decided from the credential and the address alone, before anything of the pack is looked at, so no answer tells whether a pack is there:
+**Who may.** The request carries a credential in the `authorization` header with the `Bearer` scheme: a pack token that may publish at the address, which begins `scdn_pub_`, and nothing else ([permissions](permissions.md#publishing-to-the-directory)). The operator's token is taken at the [admin API](../../deploy/README.md#the-admin-api) and nowhere else: presented here it is refused like any other credential that may not, and an operator who publishes makes a token for it. It is decided from the credential and the address alone, before anything of the pack is looked at, so no answer tells whether a pack is there:
 
 | Request | Answer |
 |---|---|
 | No credential | `401 auth.required`, with `www-authenticate: Bearer realm="packs"`. |
-| Anything that may not do what is asked at the address: a token that reads, a token of another pack or owner, one that ended, any other word | `401 auth.invalid_token`, with `error="invalid_token"` in `www-authenticate`; the same answer whatever is there. |
-| A token that may publish at the address | Publishes, reads the pack back and fetches its archive. Putting a version back and withdrawing are the operator's alone. |
+| Anything that may not publish at the address: a token that reads, a token of another pack or owner, one that ended, the operator's token, any other word | `401 auth.invalid_token`, with `error="invalid_token"` in `www-authenticate`; the same answer whatever is there. |
+| A token that may publish at the address | Publishes, reads the pack back and fetches its archive. |
 
 A page of another origin cannot call these routes: the API's CORS answer allows such a page `GET`, and every route here takes a credential a page does not hold.
 
@@ -288,19 +288,23 @@ One publish, restore or withdrawal of a pack runs at a time: another gets `409 p
 
 ### `GET /api/v1/packs/local/<owner>/<name>`
 
-The pack as its publisher sees it: `address`; `commit`, the commit the deployment last resolved the address to, or `null`; `published`, the tree in place, or `null` where the directory holds no such pack or one that came by other means; `versions`, the trees kept before it, newest first; and `index`, the path of the `mounts` route. A tree is `id`, `commit`, `publishedAt`, `publishedBy` (`{ "kind": "operator" }` or `{ "kind": "token", "id", "label" }`), `files` and `bytes`; a tree that came into the directory by other means has `null` for when and by whom. `404 publish.not_found` where the directory holds no such pack and keeps nothing of one.
+The pack as its publisher sees it: `address`; `commit`, the commit the deployment last resolved the address to, or `null`; `published`, the tree in place, or `null` where the directory holds no such pack or one that came by other means; `versions`, the trees kept before it, newest first; and `index`, the path of the `mounts` route. A tree is `id`, `commit`, `publishedAt`, `publishedBy` (`{ "kind": "token", "id", "label" }` for the token that published it, `{ "kind": "operator" }` for a version the operator put back), `files` and `bytes`; a tree that came into the directory by other means has `null` for when and by whom. `404 publish.not_found` where the directory holds no such pack and keeps nothing of one.
 
 ### `GET /api/v1/packs/local/<owner>/<name>/archive`
 
 The tree in place as a tar archive, `application/x-tar`, compressed with gzip when the request accepts it (`content-encoding: gzip`): what a publish of it would send, for whoever changes a pack they did not make. It takes the right to publish at the address, not the right to read: a tree holds files the reading rules do not serve. Whoever unpacks it checks it as the server checks an upload; an archive that ends before its end mark was cut off, by a pack that changed while it was sent, and is fetched again.
 
-### `POST /api/v1/packs/local/<owner>/<name>/versions/<id>/restore`
+### Putting a version back and withdrawing: the operator's, at the admin API
 
-Puts a kept version back in place, as a publish of it: the tree it replaces is kept in its turn, and the reading rules check the tree again, since they may have changed since it was published. The answer is that of a publish, with `outcome: "restored"`. The operator's alone. `404 publish.not_found` for a version that is not kept.
+A kept version is put back and a pack is withdrawn by the operator alone, with the operator's token, at the [admin API](../../deploy/README.md#the-admin-api), which answers on a port of its own where the deployment gives it one ([ADR-0169](../adr/0169-the-admin-api-answers-on-a-port-of-its-own-and-the-bundle-publishes-the-server-to-the-network-and-that-port-to-the-host-alone.md)). No path under `/api/v1/packs` does either, whatever is presented. The paths keep the shape of the ones above, under the admin API's prefix, and answer in the same schemas; each leaves an event in the [audit record](../../deploy/README.md#the-audit-record) and a row in the record of publications.
 
-### `DELETE /api/v1/packs/local/<owner>/<name>`
+| Request | Answer |
+|---|---|
+| `GET /admin/v1/packs/local/<owner>/<name>` | The pack with its kept versions, as `GET /api/v1/packs/local/<owner>/<name>` answers its publisher. |
+| `POST /admin/v1/packs/local/<owner>/<name>/versions/<id>/restore` | Puts a kept version back in place, as a publish of it: the tree it replaces is kept in its turn, and the reading rules check the tree again, since they may have changed since it was published. The answer is that of a publish, with `outcome: "restored"`; `422` where the tree no longer passes. `404 publish.not_found` for a version that is not kept. |
+| `DELETE /admin/v1/packs/local/<owner>/<name>` | Withdraws the pack: its tree leaves the directory for where the operator finds it, the address is nothing from the next request on, and what was indexed of it is removed, as the operator's purge removes it. The versions kept before stay, and one of them can be put back. The answer is `address`, `outcome: "withdrawn"`, the `commit` it was served as or `null`, the `version` its tree is kept under, `files` and `bytes`. `404 publish.not_found` where there is no such pack. |
 
-Withdraws the pack: its tree leaves the directory for where the operator finds it, the address is nothing from the next request on, and what was indexed of it is removed, as the operator's purge removes it. The versions kept before stay, and one of them can be put back. The answer is `address`, `outcome: "withdrawn"`, the `commit` it was served as or `null`, the `version` its tree is kept under, `files` and `bytes`. The operator's alone. `404 publish.not_found` where there is no such pack.
+A name that is no pack's is `400 publish.invalid_address` there as here, and one operation on a pack at a time holds across both: `409 publish.in_progress`.
 
 ## People
 

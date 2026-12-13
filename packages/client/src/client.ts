@@ -330,7 +330,7 @@ export interface SkillCdnClient {
   /** The person's answer to a command that asks to connect. */
   decideConnection(code: string, decision: RestConnectDecision): Promise<RestConnectDecided>;
   // Publishing to the deployment's own directory (ADR-0173), where the deployment takes it: by a
-  // pack token that may publish at the address, or the operator's token, as the bearer.
+  // pack token that may publish at the address as the bearer, and by nothing else.
   /**
    * Publishes a pack at `local/<owner>/<name>`: its tree as a tar archive, sent as it comes. A
    * publish refused for what it held is an `ApiError` with the `failures`.
@@ -343,11 +343,15 @@ export interface SkillCdnClient {
    * it: the bytes are a deployment's, and nothing here reads them.
    */
   packArchive(address: Address, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>>;
-  /** Puts a kept version back in place; the operator's. */
+  // The operator's (the admin API): by the deployment's admin token as the bearer, with the
+  // address the admin API answers at as `baseUrl`, which is a port of its own where the
+  // deployment gives it one.
+  /** One pack of the directory, as its publisher sees it: the tree in place and the ones kept. */
+  directoryPack(address: Address, signal?: AbortSignal): Promise<RestPack>;
+  /** Puts a kept version back in place. */
   restorePack(address: Address, version: string): Promise<RestPublished>;
-  /** Withdraws a pack; the operator's. */
+  /** Withdraws a pack. */
   withdrawPack(address: Address): Promise<RestWithdrawn>;
-  // The operator's lists (the admin API): by the deployment's admin token as the bearer.
   packTokens(signal?: AbortSignal): Promise<RestPackTokens>;
   /** Makes a pack token and answers with its secret, which the server shows this once. */
   makePackToken(request: PackTokenRequest): Promise<RestNewPackToken>;
@@ -803,11 +807,13 @@ export function createClient(options: ClientOptions): SkillCdnClient {
       }
       return response.body;
     },
+    directoryPack: (address, signal) =>
+      read(`${ADMIN}/packs${formatAddress(address)}`, restPackSchema, signal),
     restorePack: async (address, version) =>
       shaped(
         await exchange(
           "POST",
-          `${packRoute(address)}/versions/${encodeURIComponent(version)}/restore`,
+          `${ADMIN}/packs${formatAddress(address)}/versions/${encodeURIComponent(version)}/restore`,
           undefined,
           undefined,
         ),
@@ -815,7 +821,7 @@ export function createClient(options: ClientOptions): SkillCdnClient {
       ),
     withdrawPack: async (address) =>
       shaped(
-        await exchange("DELETE", packRoute(address), undefined, undefined),
+        await exchange("DELETE", `${ADMIN}/packs${formatAddress(address)}`, undefined, undefined),
         restWithdrawnSchema,
       ),
     packTokens: (signal) => read(`${ADMIN}/pack-tokens`, restPackTokensSchema, signal),

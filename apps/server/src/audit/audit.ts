@@ -39,6 +39,8 @@ export const AUDIT_ACTIONS = [
   "legal_document.removed",
   "pack_token.made",
   "pack_token.ended",
+  "pack.restored",
+  "pack.withdrawn",
   "index.requested",
   "vectors.imported",
   /** A route that changes something and has not said what: the event names its method and path. */

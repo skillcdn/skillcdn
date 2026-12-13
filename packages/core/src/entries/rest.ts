@@ -203,7 +203,6 @@ export {
   packAddress,
   packArchivePath,
   packPath,
-  packRestorePath,
   type RestDirectoryPack,
   type RestDirectoryPacks,
   type RestNewPackToken,

@@ -128,20 +128,21 @@ A deployment that serves packs from a directory of its own, with no git host, ta
 | `pull <address> <directory>` | Fetches the tree in place into a directory that is empty or not there yet, the originals among them, checked as a deployment checks an upload before anything is written (`PACKS_PUBLISH_MAX_BYTES`, `PACKS_PUBLISH_MAX_FILE_BYTES` and `PACKS_PUBLISH_MAX_FILES` set the bounds, with a deployment's defaults). To change a published pack: pull, change, publish. |
 | `versions <address>` | The tree in place and the ones the deployment keeps from before, each with its version, commit, when and by whom it was published. |
 
-The deployment is `--url`, else `SKILLCDN_URL`, else the one the directory is bound to. The token is one the operator made to publish at the address, which begins `scdn_pub_`: `SKILLCDN_TOKEN` beside `SKILLCDN_URL`, or the one kept by `skillcdn login --url <origin> --token-stdin`, or, with `--token-stdin` and `--url` on the command itself, read from standard input. It is never an argument. Exit codes: `0` published or unchanged; `1` the directory has diagnostics or holds no pack, or the deployment refuses it; `2` the directory or the deployment cannot be read, or `--wait` ran out.
+The deployment is `--url`, else `SKILLCDN_URL`, else the one the directory is bound to. The token is one the operator made to publish at the address, which begins `scdn_pub_`: `SKILLCDN_TOKEN` beside `SKILLCDN_URL`, or the one kept by `skillcdn login --url <origin> --token-stdin`, or, with `--token-stdin` and `--url` on the command itself, read from standard input. It is never an argument, and never the deployment's admin token, which these routes refuse: an operator who publishes makes a token for it. Exit codes: `0` published or unchanged; `1` the directory has diagnostics or holds no pack, or the deployment refuses it; `2` the directory or the deployment cannot be read, or `--wait` ran out.
 
 ## The operator's commands
 
-`skillcdn admin <verb>` is for the operator of a deployment, through its [admin API](https://github.com/skillcdn/skillcdn/blob/main/deploy/README.md#the-admin-api) (ADR-0131: one word with verbs, so that the list every agent reads does not grow with what one operator uses). `--url` names the deployment and is always given; the token is `SKILLCDN_ADMIN_TOKEN`, or read from standard input with `--token-stdin`, never an argument and never kept. `--json` prints the API's answer.
+`skillcdn admin <verb>` is for the operator of a deployment, through its [admin API](https://github.com/skillcdn/skillcdn/blob/main/deploy/README.md#the-admin-api) (ADR-0131: one word with verbs, so that the list every agent reads does not grow with what one operator uses). `--url` is the address the admin API answers at, always given, and the one address every verb asks: with the compose bundle `http://127.0.0.1:11187` on the host itself (the port of `SKILLCDN_ADMIN_PORT`), since the bundle gives the admin API a port of its own and publishes it to the host alone; for a deployment without `ADMIN_PORT`, the server's own address. The operator's token goes there and nowhere else: it is `SKILLCDN_ADMIN_TOKEN`, or read from standard input with `--token-stdin`, never an argument and never kept. `--json` prints the API's answer.
 
 | Verb | What it does |
 |---|---|
 | `tokens` | The tokens of the directory's packs: id, what each may, its reach, label and dates. Never a token. |
-| `tokens new <reach> --label <label> [--may read\|publish] [--days <n>]` | Makes a token and prints it once. The reach is `local/<owner>/<name>` for one pack, `local/<owner>` for every pack of an owner, `local` for all. |
+| `tokens new <reach> --label <label> [--may read\|publish] [--days <n>]` | Makes a token and prints it once. The reach is `local/<owner>/<name>` for one pack, `local/<owner>` for every pack of an owner, `local` for all. To publish, the operator makes one as well: the admin token publishes nothing. |
 | `tokens end <id>` | Ends a token, at once. |
 | `packs [--limit <n>]` | The packs of the directory: commit, index, when and by whom each was published, the versions kept. |
 | `publications [<address>] [--limit <n>] [--before <cursor>]` | The record, newest first: who published what, from where, and what it changed for agents. A page ends with the line that reads the next. |
 | `index <address>` | Asks the worker to index an address now. |
+| `versions <address>` | One pack as `skillcdn versions` shows it to its publisher: the tree in place and the ones kept from before. |
 | `restore <address> <version>` | Puts a kept version back in place. |
 | `withdraw <address>` | Takes a pack out of the directory: its address is nothing from then on, and its index is removed. |
 
