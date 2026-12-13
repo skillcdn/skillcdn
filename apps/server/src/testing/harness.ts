@@ -14,6 +14,7 @@ import type { Audit } from "../audit/audit.js";
 import type { DocumentFetcher } from "../auth/oauth/document-fetch.js";
 import type { HubConfig } from "../config/config.js";
 import type { AppAuth } from "../http/app.js";
+import { browserRulesOf, type CorsOrigins } from "../http/browser-rules.js";
 import { parseCidr } from "../http/client-address.js";
 import type { AppEnv } from "../http/request-context.js";
 import type { WebBundle } from "../http/web.js";
@@ -70,12 +71,15 @@ export interface Harness {
   ): Promise<Client>;
   /**
    * A request to the app, from `peer` (the socket address) when given. Without one the request
-   * has no client address: nothing places it, and nothing limits it (ADR-0165).
+   * has no client address: nothing places it, and nothing limits it (ADR-0165). Given `host`,
+   * a name or an address with or without a port, the request is addressed there in place of
+   * the harness's own name, in its URL and in its `Host` header, as a client told that name
+   * sends it (ADR-0177).
    */
   request(
     path: string,
     init?: RequestInit,
-    options?: { readonly peer?: string },
+    options?: { readonly peer?: string; readonly host?: string },
   ): Promise<Response>;
   /** A request to the operator's app, as {@link request} is one to the app everyone reaches. */
   operatorRequest(
@@ -119,6 +123,22 @@ export interface HarnessOptions {
   readonly gitHosts?: "none";
   /** False for a deployment without a landing (ADR-0168), whose front page is the browse page. */
   readonly landing?: boolean;
+  /**
+   * The origin visitors use (`PUBLIC_URL`). Left out, that of each request, and the harness's
+   * own where people sign in.
+   */
+  readonly publicUrl?: string;
+  /**
+   * Which pages of other origins may read the deployment (`CORS_ORIGINS`, ADR-0177). Left out,
+   * what a deployment that says nothing has: any with a git host, none without.
+   */
+  readonly corsOrigins?: CorsOrigins;
+  /**
+   * The names the deployment was told it is reached by (`ALLOWED_HOSTS`, ADR-0177). Left out, a
+   * deployment without a git host is told the name the harness asks it under, and one with a
+   * git host none, which answers under any.
+   */
+  readonly allowedHosts?: readonly string[];
   readonly trustedProxies?: readonly string[];
   readonly clientIpHeader?: string;
   /** Where a trusted proxy names the visitor's country; left out, no visitor is placed. */
@@ -189,6 +209,8 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
   const logs: Record<string, unknown>[] = [];
   const origin = options.login === undefined ? BASE_URL : SIGN_IN_URL;
   const ttlMs = options.ttlMs ?? 60_000;
+  const publicUrl = options.publicUrl ?? (options.login === undefined ? undefined : origin);
+  const hostless = options.gitHosts === "none";
   const { app, operator, audit, snapshots, lists, showcase, images, legal, auth } = createApi(
     {
       version: options.version,
@@ -200,7 +222,7 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
           ? undefined
           : { root: options.packsRoot, access: options.packsAccess ?? "public" },
       web: {
-        ...(options.login === undefined ? {} : { publicUrl: origin }),
+        ...(publicUrl === undefined ? {} : { publicUrl }),
         socialConcurrency: options.socialConcurrency,
         ...(options.landing === false ? { tags: { landingSections: [] } } : {}),
       },
@@ -227,6 +249,12 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
         clientCityHeader: options.clientCityHeader,
         requestIdHeader: "x-request-id",
         accessLog: true,
+        ...browserRulesOf({
+          gitHost: !hostless,
+          corsOrigins: options.corsOrigins,
+          allowedHosts: options.allowedHosts ?? (hostless ? [new URL(origin).hostname] : undefined),
+          publicUrl,
+        }),
       },
       rateLimits: options.rateLimits,
       admin: { token: options.adminToken, port: options.adminPort },
@@ -249,8 +277,8 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
     },
     {
       database: testDatabase.database,
-      gitHost: options.gitHosts === "none" ? undefined : host,
-      directory: options.gitHosts === "none" ? undefined : host,
+      gitHost: hostless ? undefined : host,
+      directory: hostless ? undefined : host,
       login: options.login,
       events: options.events,
       clock: options.clock ?? { now: () => new Date() },
@@ -283,8 +311,22 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
   /** What the server is told of the socket a request arrived on: the address at its other end. */
   const socketOf = (peer: string | undefined) =>
     peer === undefined ? undefined : { incoming: { socket: { remoteAddress: peer } } };
-  const request = async (path: string, init?: RequestInit, from: { readonly peer?: string } = {}) =>
-    app.fetch(new Request(`${origin}${path}`, init), socketOf(from.peer));
+  const request = async (
+    path: string,
+    init?: RequestInit,
+    from: { readonly peer?: string; readonly host?: string } = {},
+  ) => {
+    if (from.host === undefined) {
+      return app.fetch(new Request(`${origin}${path}`, init), socketOf(from.peer));
+    }
+    // A server reads where a request is addressed from its Host header, and builds its URL of it.
+    const headers = new Headers(init?.headers);
+    headers.set("host", from.host);
+    return app.fetch(
+      new Request(`http://${from.host}${path}`, { ...init, headers }),
+      socketOf(from.peer),
+    );
+  };
   return {
     app,
     operator,

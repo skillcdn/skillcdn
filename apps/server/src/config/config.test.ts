@@ -337,6 +337,77 @@ describe("loadConfig", () => {
     ).toEqual(["GIT_HOSTS"]);
   });
 
+  it("lets a page of any origin read a deployment with a git host under any name, and none one without, unless told otherwise (ADR-0177)", () => {
+    const hostless = { DATABASE_URL, GIT_HOSTS: "none", PACKS_DIR: "/srv/packs" };
+    expect(loadConfig({ DATABASE_URL }, noFiles).http).toMatchObject({
+      corsOrigins: "*",
+      hostNames: undefined,
+    });
+    // A public URL alone does not make a deployment with a git host keep to its name.
+    expect(
+      loadConfig({ DATABASE_URL, PUBLIC_URL: "https://skills.example.com" }, noFiles).http
+        .hostNames,
+    ).toBeUndefined();
+    expect(loadConfig(hostless, noFiles).http).toMatchObject({ corsOrigins: [], hostNames: [] });
+    // The names of an installation without a git host: that of its URL, and those it is given.
+    expect(
+      loadConfig(
+        {
+          ...hostless,
+          PUBLIC_URL: "http://packs.example:11188",
+          ALLOWED_HOSTS: "Shelf, shelf.lab.example",
+          CORS_ORIGINS: "https://App.Example/, http://10.0.0.7:8080",
+        },
+        noFiles,
+      ).http,
+    ).toMatchObject({
+      corsOrigins: ["https://app.example", "http://10.0.0.7:8080"],
+      hostNames: ["packs.example", "shelf", "shelf.lab.example"],
+    });
+    expect(loadConfig({ ...hostless, CORS_ORIGINS: "*" }, noFiles).http.corsOrigins).toBe("*");
+    // Either may be said where there is a git host as well.
+    expect(
+      loadConfig(
+        {
+          DATABASE_URL,
+          PUBLIC_URL: "https://skills.example.com",
+          CORS_ORIGINS: "none",
+          ALLOWED_HOSTS: "skills.internal",
+        },
+        noFiles,
+      ).http,
+    ).toMatchObject({ corsOrigins: [], hostNames: ["skills.example.com", "skills.internal"] });
+    // Empty is unset, as for every variable.
+    expect(
+      loadConfig({ ...hostless, CORS_ORIGINS: "", ALLOWED_HOSTS: "" }, noFiles).http,
+    ).toMatchObject({ corsOrigins: [], hostNames: [] });
+
+    expect(
+      problemsOf({
+        ...hostless,
+        CORS_ORIGINS: "https://app.example/path",
+        ALLOWED_HOSTS: "https://packs.example",
+      }).problems,
+    ).toEqual([
+      "CORS_ORIGINS: must be *, none, or a list of origins such as https://app.example: a scheme, a host and perhaps a port",
+      "ALLOWED_HOSTS: must be a list of host names such as packs.example: letters, digits, hyphens and dots, with no scheme and no port",
+    ]);
+    for (const value of ["*,https://app.example", "app.example", "https://*.example"]) {
+      expect(
+        problemsOf({ DATABASE_URL, CORS_ORIGINS: value }).problems.map(
+          (problem) => problem.split(":")[0],
+        ),
+      ).toEqual(["CORS_ORIGINS"]);
+    }
+    for (const value of ["*", "*.example", "packs.example:8080", "packs.example/"]) {
+      expect(
+        problemsOf({ DATABASE_URL, ALLOWED_HOSTS: value }).problems.map(
+          (problem) => problem.split(":")[0],
+        ),
+      ).toEqual(["ALLOWED_HOSTS"]);
+    }
+  });
+
   it("looks ahead of requests at what the operator lists, and keeps an unread index a month, unless told otherwise", () => {
     const { ahead, retentionMs } = loadConfig({ DATABASE_URL }, noFiles).indexing;
     expect(ahead).toEqual({ scope: "listed", intervalMs: 15 * 60_000, limit: 50 });

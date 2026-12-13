@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { pino } from "pino";
 import { describe, expect, it } from "vitest";
 import type { HubSearch } from "../search/hub.js";
+import { corsOf } from "./browser-guard.js";
 import type { AppEnv } from "./request-context.js";
 import { type RestDependencies, registerRest } from "./rest.js";
 
@@ -18,6 +19,7 @@ function appOver(search: HubSearch["search"]): Hono<AppEnv> {
   const dependencies: RestDependencies = {
     reader: {} as RestDependencies["reader"],
     logger: pino({ level: "silent" }),
+    cors: corsOf("*"),
     mountAt: unused,
     mountOf: unused,
     featured: unused,

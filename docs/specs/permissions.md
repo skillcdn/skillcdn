@@ -153,7 +153,7 @@ The same challenge answers a private repository and a name that is nothing, so i
 - Why not at the root: some clients decide whether a server wants a sign-in before they connect, by looking for these documents from the server's URL up to the root of its origin, and sign in at once when they find one. A document at the root would make every address of the deployment look like one that wants a sign-in. Kept under the issuer and under the addresses that ask, it is found by a client that was asked, and by no other.
 - The server's metadata is the endpoints below, `code` as the only response type, `authorization_code`, `refresh_token` and `urn:ietf:params:oauth:grant-type:jwt-bearer` as the grant types, `urn:ietf:params:oauth:grant-profile:id-jag` as the profile of the last ([auto-connect](#auto-connect)), `read` and `ema_issuer:manage` as the scopes, `S256`, the client authentication methods `none`, `client_secret_post` and `client_secret_basic`, `client_id_metadata_document_supported: true` and `authorization_response_iss_parameter_supported: true`.
 
-Both are public documents, answered to any origin.
+Both are public documents, answered to a page of any origin unless the deployment says which origins read it ([REST](rest.md#conventions)).
 
 ### Clients
 

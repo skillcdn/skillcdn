@@ -1,6 +1,6 @@
 # ADR-0151: The local server answers only at its own address, and to no page of another origin
 
-- Status: Accepted; [ADR-0164](0164-the-local-server-answers-at-the-machines-own-name-beyond-the-loopback-and-at-the-names-it-is-given.md) adds the machine's own name and the names of `--allow-host` to those of point 1, and takes the place of the consequence about a server behind a proxy
+- Status: Accepted; [ADR-0164](0164-the-local-server-answers-at-the-machines-own-name-beyond-the-loopback-and-at-the-names-it-is-given.md) adds the machine's own name and the names of `--allow-host` to those of point 1, and takes the place of the consequence about a server behind a proxy; [ADR-0177](0177-a-deployment-without-a-git-host-is-read-by-no-page-of-another-origin-and-answers-under-its-own-names.md) amends point 5: a deployment says which origins' pages read it, and one without a git host answers under its own names alone
 - Date: 2026-12-08
 - Builds on [ADR-0057](0057-a-directory-is-served-by-the-command-over-stdio-and-http.md), whose consequence that the command's HTTP server "is for whoever can reach it" it narrows: a web page the person has open is not among those who reach it.
 

@@ -48,6 +48,7 @@ import type { Mount } from "../mounts/mount-service.js";
 import { OwnerNotFoundError, type OwnerService } from "../owners/owner-service.js";
 import { SearchBusyError } from "../search/cache.js";
 import { answeredInFull, type HubSearch } from "../search/hub.js";
+import type { CrossOrigin } from "./browser-guard.js";
 import { limitedResponse } from "./limited.js";
 import { PacksCursorError, type PacksQuery } from "./pack-listing.js";
 import type { AppEnv } from "./request-context.js";
@@ -69,6 +70,8 @@ export function searchCacheControl(cacheMs: number): string {
 export interface RestDependencies {
   readonly reader: Reader<Mount>;
   readonly logger: Logger;
+  /** The CORS of a route, for the origins the deployment lets read (ADR-0177). */
+  readonly cors: CrossOrigin;
   /** Resolves the address after `prefix` in the request path, or answers with the error. */
   readonly mountAt: (c: Context<AppEnv>, prefix: string) => Promise<Mount | Response>;
   /** Resolves an address without a request around it. `undefined` when it does not resolve. */
@@ -210,7 +213,7 @@ export function repositoryCard(
   };
 }
 
-export { CORS_MAX_AGE_SECONDS, errorBody, hostFailure } from "@skillcdn/serve";
+export { errorBody, hostFailure } from "@skillcdn/serve";
 
 /** What the pages render with, as the routes answer it. */
 export interface RestAnswers {
@@ -253,9 +256,23 @@ export function registerRest(app: Hono<AppEnv>, dependencies: RestDependencies):
     return c.json(errorBody("internal", "The request could not be served."), 500);
   };
 
+  // The API is read-only, so a page of an origin the deployment lets read may call it
+  // (ADR-0177). No cookie travels with such a request; a token in the `authorization` header may
+  // (docs/specs/rest.md#authorization), and its challenge is readable. The request id is exposed
+  // so that a report can be matched to the logs. Said here for everything under `/api/`, the
+  // routes of the serve package below included, which therefore say nothing of it themselves.
+  app.use(
+    "/api/*",
+    dependencies.cors({
+      allowMethods: ["GET", "HEAD", "OPTIONS"],
+      exposeHeaders: ["x-request-id", "retry-after", "www-authenticate", "x-next-cursor"],
+    }),
+  );
+
   // The routes that read an address are the serve package's, over this deployment's reader,
   // for whoever mountAt says the request is for.
   registerAddressRoutes(app, {
+    cors: false,
     hooks: dependencies.hooks,
     clientAddress: (c) => c.get("clientAddress"),
     reader,

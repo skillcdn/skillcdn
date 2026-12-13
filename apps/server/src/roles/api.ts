@@ -182,6 +182,8 @@ export type ApiConfig = Pick<Config, "mounts" | "indexing"> & {
     | "clientCityHeader"
     | "requestIdHeader"
     | "accessLog"
+    | "corsOrigins"
+    | "hostNames"
   >;
 };
 
@@ -569,6 +571,8 @@ export function createApi(
     packs:
       packs === undefined ? undefined : { root: packs.root, namesTtlMs: config.mounts.refTtlMs },
     landing: (config.web?.tags?.landingSections?.length ?? 1) > 0,
+    // What a browser may be used for (ADR-0177); left out, anything, as on a public deployment.
+    browsers: config.http,
     admin:
       config.admin?.token === undefined
         ? undefined

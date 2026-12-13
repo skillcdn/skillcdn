@@ -54,7 +54,6 @@ import {
 } from "@skillcdn/db";
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { cors } from "hono/cors";
 import * as z from "zod";
 import {
   type AutoConnect,
@@ -78,10 +77,11 @@ import type { EmbeddingReads } from "../jobs/reads.js";
 import { type Limits, personKey } from "../limits/limits.js";
 import type { Logger } from "../logger.js";
 import { type Mount, MountError } from "../mounts/mount-service.js";
+import type { CrossOrigin } from "./browser-guard.js";
 import { browserSaidOf, deviceFactsOf } from "./client-device.js";
 import { limitedResponse, refusalOf } from "./limited.js";
 import { type AppEnv, clientPlaceOf } from "./request-context.js";
-import { CORS_MAX_AGE_SECONDS, errorBody, hostFailure } from "./rest.js";
+import { errorBody, hostFailure } from "./rest.js";
 
 /**
  * Everything people sign in with (docs/specs/permissions.md): the sign-in itself, what a
@@ -105,6 +105,8 @@ export interface AuthDependencies {
   readonly logger: Logger;
   /** What one client may ask in a time (ADR-0165): `refusalOf` counts a request of a route. */
   readonly rateLimits: Limits;
+  /** The CORS of a route, for the origins the deployment lets read (ADR-0177). */
+  readonly cors: CrossOrigin;
   /**
    * Whether the person can see what the address names right now; `undefined` when the git host
    * could not be asked.
@@ -1490,13 +1492,11 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
   );
 
   // The authorization server, as clients see it. Metadata and the endpoints clients call carry
-  // no cookie and say nothing about any person, so a page on any origin may reach them, as a
-  // client that runs in a browser has to.
-  const open = cors({
-    origin: "*",
+  // no cookie and say nothing about any person, so a page of an origin the deployment lets read
+  // (ADR-0177) may reach them, as a client that runs in a browser has to.
+  const open = dependencies.cors({
     allowMethods: ["GET", "POST", "OPTIONS"],
     allowHeaders: ["authorization", "content-type", "mcp-protocol-version"],
-    maxAge: CORS_MAX_AGE_SECONDS,
   });
   for (const path of [
     ...OAUTH_ROUTES.metadata,

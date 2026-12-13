@@ -11,6 +11,12 @@ import {
 } from "@skillcdn/core";
 import { readIndexLimits } from "@skillcdn/indexer";
 import * as z from "zod";
+import {
+  browserRulesOf,
+  type CorsOrigins,
+  parseCorsOrigins,
+  parseHostNames,
+} from "../http/browser-rules.js";
 import { type Cidr, parseCidr } from "../http/client-address.js";
 import {
   type ConsentRegions,
@@ -116,6 +122,40 @@ const cidrList = z
     return networks;
   });
 
+/** Which pages of other origins may read the deployment (ADR-0177): `*`, `none` or origins. */
+const corsOrigins = z
+  .string()
+  .optional()
+  .transform((value, context): CorsOrigins | undefined => {
+    const parsed = value === undefined ? undefined : parseCorsOrigins(value);
+    if (value !== undefined && parsed === undefined) {
+      context.addIssue({
+        code: "custom",
+        message:
+          "must be *, none, or a list of origins such as https://app.example: a scheme, a host and perhaps a port",
+      });
+      return z.NEVER;
+    }
+    return parsed;
+  });
+
+/** The host names the deployment answers under beside that of its public URL (ADR-0177). */
+const hostNames = z
+  .string()
+  .optional()
+  .transform((value, context): readonly string[] | undefined => {
+    const parsed = value === undefined ? undefined : parseHostNames(value);
+    if (value !== undefined && parsed === undefined) {
+      context.addIssue({
+        code: "custom",
+        message:
+          "must be a list of host names such as packs.example: letters, digits, hyphens and dots, with no scheme and no port",
+      });
+      return z.NEVER;
+    }
+    return parsed;
+  });
+
 /**
  * What one client may ask in a time (ADR-0165): unset, the defaults; `off`, nothing is limited;
  * else entries of `bucket=count/seconds` or `bucket=off`, each replacing that bucket's default.
@@ -204,6 +244,8 @@ const environmentSchema = z.object({
   CLIENT_REGION_HEADER: optionalHeaderName,
   CLIENT_CITY_HEADER: optionalHeaderName,
   RATE_LIMITS: rateLimits,
+  CORS_ORIGINS: corsOrigins,
+  ALLOWED_HOSTS: hostNames,
 
   DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//, "must be a postgres:// connection string"),
   DATABASE_POOL_MAX: integer(10, 1, 200),
@@ -497,6 +539,18 @@ export interface Config {
      */
     readonly clientRegionHeader: string | undefined;
     readonly clientCityHeader: string | undefined;
+    /**
+     * Which pages of other origins may read the deployment through a browser (ADR-0177): any,
+     * or those of the origins listed, which may be none. Unset, any where there is a git host
+     * and none where there is not.
+     */
+    readonly corsOrigins: CorsOrigins;
+    /**
+     * The host names the server answers under beside `localhost` and an IP address (ADR-0177):
+     * that of the public URL and those of `ALLOWED_HOSTS`. `undefined`, every name is answered:
+     * a deployment with a git host that names none.
+     */
+    readonly hostNames: readonly string[] | undefined;
   };
   /**
    * What each bucket takes from one client in a time (ADR-0165), per process; a bucket that is
@@ -947,6 +1001,12 @@ export function loadConfig(
       clientCountryHeader: env.CLIENT_COUNTRY_HEADER,
       clientRegionHeader: env.CLIENT_REGION_HEADER,
       clientCityHeader: env.CLIENT_CITY_HEADER,
+      ...browserRulesOf({
+        gitHost: gitHosts.length > 0,
+        corsOrigins: env.CORS_ORIGINS,
+        allowedHosts: env.ALLOWED_HOSTS,
+        publicUrl: env.PUBLIC_URL,
+      }),
     },
     rateLimits: env.RATE_LIMITS,
     database: { url: env.DATABASE_URL, poolMax: env.DATABASE_POOL_MAX },

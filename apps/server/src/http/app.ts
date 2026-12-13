@@ -65,7 +65,6 @@ import { type Reader, ReaderInputError } from "@skillcdn/reader";
 import { createHubServer, SURFACE_TTL_MS } from "@skillcdn/serve";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { cors } from "hono/cors";
 import * as z from "zod";
 import type { Audit } from "../audit/audit.js";
 import type { AutoConnect } from "../auth/auto-connect.js";
@@ -106,13 +105,14 @@ import { UsageReads } from "../stats/usage-reads.js";
 import { SERVER_NAME } from "../version.js";
 import { purgeByAddress, registerAdmin } from "./admin.js";
 import { registerAuth } from "./auth.js";
+import { answeredUnder, corsOf } from "./browser-guard.js";
+import type { BrowserRules } from "./browser-rules.js";
 import type { ClientAddressResolver } from "./client-address.js";
 import { isCrawler } from "./crawlers.js";
 import { limitedResponse } from "./limited.js";
 import { createPackListing, type PacksQuery } from "./pack-listing.js";
 import { type AppEnv, clientPlaceOf, requestContext } from "./request-context.js";
 import {
-  CORS_MAX_AGE_SECONDS,
   hostFailure,
   mountBody,
   type RestDependencies,
@@ -224,6 +224,11 @@ export interface AppDependencies {
    * page is the front page, and the pages that stand beside a landing lead there.
    */
   readonly landing?: boolean | undefined;
+  /**
+   * What a browser may be used for (ADR-0177): the pages of which other origins may read the
+   * deployment, and the names it answers under. Left out, a page of any origin, under any name.
+   */
+  readonly browsers?: BrowserRules | undefined;
   /** A build of the web UI to serve. Left out, the server is MCP and REST only. */
   readonly web: WebBundle | undefined;
   /** Draws the social previews of addresses (ADR-0032); nothing to draw without the web UI. */
@@ -435,6 +440,16 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       ? c.json({ status: "ready" })
       : c.json({ status: "schema_behind", expected: schema.expected }, 503);
   });
+
+  // Everything from here on is answered only under a name of the deployment's own, where it
+  // keeps to its names (ADR-0177). The two probes above are answered under any: whatever asks
+  // them asks by address, or by a name of its own.
+  const { browsers } = dependencies;
+  if (browsers?.hostNames !== undefined) {
+    app.use(answeredUnder(browsers.hostNames));
+  }
+  /** The CORS of a route, for the origins the deployment lets read: said here and nowhere else. */
+  const crossOrigin = corsOf(browsers?.corsOrigins ?? "*");
 
   // The proof of the hostname for an app directory: the operator's token as plain text and
   // nothing else, since the directory compares what it reads. Nobody keeps the answer: a cache
@@ -910,6 +925,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
   const answers = registerRest(app, {
     reader,
     logger,
+    cors: crossOrigin,
     mountAt,
     hub: dependencies.hub,
     searchCacheMs: dependencies.search?.cacheMs,
@@ -937,14 +953,15 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     owners: dependencies.owners,
     now: dependencies.requests.now,
   });
-  // After the REST API, whose rules for `/api/` (any origin without credentials, nothing
-  // cached) then hold for what a signed-in person asks as well.
+  // After the REST API, whose rules for `/api/` (the origins the deployment lets read, without
+  // credentials, nothing cached) then hold for what a signed-in person asks as well.
   if (auth !== undefined) {
     registerAuth(app, {
       ...auth,
       database,
       logger,
       rateLimits,
+      cors: crossOrigin,
       canSee: async (address, user) => {
         try {
           await resolveFor(address, async () => user);
@@ -1395,12 +1412,11 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     }
   };
 
-  // Read-only, and nobody's unless the request says whose with an access token: a page on any
-  // origin may reach the endpoint, as it may reach the REST API. No cookies are involved, so
-  // credentials are never allowed; a token travels in a header the page sets itself, and the
-  // challenge that asks for one is readable to it.
-  const addressCors = cors({
-    origin: "*",
+  // Read-only, and nobody's unless the request says whose with an access token: a page of an
+  // origin the deployment lets read (ADR-0177) may reach the endpoint, as it may reach the REST
+  // API. No cookies are involved, so credentials are never allowed; a token travels in a header
+  // the page sets itself, and the challenge that asks for one is readable to it.
+  const addressCors = crossOrigin({
     allowMethods: ["GET", "POST", "OPTIONS"],
     allowHeaders: [
       "accept",
@@ -1418,7 +1434,6 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       "www-authenticate",
       "x-request-id",
     ],
-    maxAge: CORS_MAX_AGE_SECONDS,
   });
   for (const route of ADDRESS_ROUTES) {
     app.use(route, addressCors);
