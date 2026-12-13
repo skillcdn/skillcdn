@@ -21,7 +21,7 @@ The API shows a person what an agent gets from an address, and gives a program t
 | Status | `code` | When |
 |---|---|---|
 | 400 | `address.*` | The address does not parse. |
-| 400 | `request.invalid` | A query parameter or cursor is invalid, or its snapshot or request no longer matches. Restart pagination. |
+| 400 | `request.invalid` | A query parameter or cursor is invalid, or its snapshot or request no longer matches: restart pagination. A parameter whose value is not percent-encoded from UTF-8 is refused so too, by name, so that a query sent in a legacy code page is not answered with nothing. |
 | 404 | `mount.repo_not_found` | The repository does not exist, or the caller may not see it; these are indistinguishable. So is an address of a git host on a deployment that has none (`GIT_HOSTS=none`, [ADR-0168](../adr/0168-a-deployment-may-have-no-git-host-and-its-front-page-is-its-landing-or-its-browse-page.md)), which is answered before anything is asked. |
 | 404 | `mount.ref_not_found` | The ref does not exist in the repository. |
 | 403 | `mount.not_allowed` | The deployment does not serve this repository. |

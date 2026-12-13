@@ -630,6 +630,20 @@ describe("a directory served from a machine", () => {
       "/api/v1/find/local/packs/acme?query=ad%20copy&path=marketing%2F",
     );
     expect(searched.status).toBe(200);
+    // A query a shell of a legacy code page sent is told so, and not answered with nothing; the
+    // same word sent as UTF-8 is searched, and so is a percent sign that begins no escape.
+    const legacy = await app.request("/api/v1/find/local/packs/acme?query=%C8%DE%B0%A1");
+    expect(legacy.status).toBe(400);
+    expect(await legacy.json()).toMatchObject({
+      error: {
+        code: "request.invalid",
+        message: expect.stringContaining("not percent-encoded from UTF-8: query."),
+      },
+    });
+    expect(
+      (await app.request("/api/v1/find/local/packs/acme?query=%ED%9C%B4%EA%B0%80")).status,
+    ).toBe(200);
+    expect((await app.request("/api/v1/find/local/packs/acme?query=50%")).status).toBe(200);
     // The read of a file sends a folder to the listing, named with the slash or without: it
     // said that the path was no path.
     const files = await (await app.request("/api/v1/files/local/packs/acme?path=docs%2F")).text();

@@ -34,6 +34,7 @@ export {
   clientAppOf,
   errorBody,
   hostFailure,
+  queryNotUtf8,
   type RawFile,
   rawFileHeaders,
   registerAddressRoutes,

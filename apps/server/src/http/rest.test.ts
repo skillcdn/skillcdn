@@ -100,3 +100,28 @@ describe("what a search across packs tells the caches", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
   });
 });
+
+describe("a search whose words are not sent as UTF-8", () => {
+  it("is told so before anything is searched, and the same words sent as UTF-8 are searched", async () => {
+    const asked: string[] = [];
+    const app = appOver(async (query) => {
+      asked.push(query);
+      return { query, packs: 0, items: [] };
+    });
+    // The bytes of a Korean word in a legacy code page, as a shell of one sends them.
+    const legacy = await app.request("/api/v1/search?query=%C8%DE%B0%A1");
+    expect(legacy.status).toBe(400);
+    expect(await legacy.json()).toMatchObject({
+      error: {
+        code: "request.invalid",
+        message: expect.stringContaining("not percent-encoded from UTF-8: query."),
+      },
+    });
+    expect(asked).toEqual([]);
+    const utf8 = await app.request("/api/v1/search?query=%ED%9C%B4%EA%B0%80");
+    expect(utf8.status).toBe(200);
+    // A percent sign that begins no escape is a character of the words, as the router reads it.
+    expect((await app.request("/api/v1/search?query=50%")).status).toBe(200);
+    expect(asked).toEqual(["\u{d734}\u{ac00}", "50%"]);
+  });
+});

@@ -37,6 +37,7 @@ import { type Reader, ReaderInputError } from "@skillcdn/reader";
 import {
   errorBody,
   hostFailure,
+  queryNotUtf8,
   type RawFile,
   registerAddressRoutes,
   type UsageHooks,
@@ -250,6 +251,10 @@ export function registerRest(app: Hono<AppEnv>, dependencies: RestDependencies):
     c: Context<AppEnv>,
     schema: Schema,
   ): z.infer<Schema> | Response => {
+    const notUtf8 = queryNotUtf8(c.req.url);
+    if (notUtf8 !== undefined) {
+      return c.json(errorBody("request.invalid", notUtf8), 400);
+    }
     const parsed = schema.safeParse(c.req.query());
     if (parsed.success) {
       return parsed.data;

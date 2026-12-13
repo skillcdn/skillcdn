@@ -119,6 +119,43 @@ export function errorBody(code: string, message: string, extra: Record<string, u
   return { error: { code, message, ...extra } };
 }
 
+/**
+ * What a request is told when a parameter of its query string is not percent-encoded from UTF-8,
+ * or nothing. The router leaves such a value as it was sent, `%C8%DE` and all, so a search would
+ * look for those characters and answer nothing: a shell of a legacy code page sends a query so.
+ */
+export function queryNotUtf8(url: string): string | undefined {
+  const at = url.indexOf("?");
+  if (at === -1) return undefined;
+  const end = url.indexOf("#", at);
+  const names = new Set<string>();
+  let refused = false;
+  for (const pair of url.slice(at + 1, end === -1 ? undefined : end).split("&")) {
+    const equals = pair.indexOf("=");
+    const name = decodedOrNothing(equals === -1 ? pair : pair.slice(0, equals));
+    if (
+      name === undefined ||
+      decodedOrNothing(equals === -1 ? "" : pair.slice(equals + 1)) === undefined
+    ) {
+      refused = true;
+      // Only a parameter's name is said, and only one that looks like a name.
+      if (name !== undefined && /^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(name)) names.add(name);
+    }
+  }
+  if (!refused) return undefined;
+  const which = names.size > 0 ? `: ${[...names].join(", ")}` : "";
+  return `Query parameters not percent-encoded from UTF-8${which}. Send the UTF-8 bytes of each value, percent-encoded.`;
+}
+
+/** A part decoded, a percent sign that begins no escape kept as the router keeps it. */
+function decodedOrNothing(part: string): string | undefined {
+  try {
+    return decodeURIComponent(part.replaceAll("+", " ").replace(/%(?![0-9A-Fa-f]{2})/g, "%25"));
+  } catch {
+    return undefined;
+  }
+}
+
 /** A failure of the git host, which is the caller's to retry. Anything else is ours to look at. */
 export function hostFailure(error: unknown): RestFailure | undefined {
   if (error instanceof GitHostError && error.kind === "rate_limited") {
@@ -222,6 +259,10 @@ export function registerAddressRoutes<E extends Env, M extends ServedMount>(
     c: Context<E>,
     schema: Schema,
   ): z.infer<Schema> | Response => {
+    const notUtf8 = queryNotUtf8(c.req.url);
+    if (notUtf8 !== undefined) {
+      return c.json(errorBody("request.invalid", notUtf8), 400);
+    }
     const parsed = schema.safeParse(c.req.query());
     if (parsed.success) {
       return parsed.data;
