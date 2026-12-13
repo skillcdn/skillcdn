@@ -16,6 +16,7 @@ import {
   REST_FEATURED_SKILL_NAMES,
   REST_ROUTES,
   type RepoPath,
+  RequestLimitedError,
   type RestFeatured,
   type RestLegalDocument,
   type RestMount,
@@ -41,6 +42,7 @@ import type { Mount } from "../mounts/mount-service.js";
 import { OwnerNotFoundError, type OwnerService } from "../owners/owner-service.js";
 import { SearchBusyError } from "../search/cache.js";
 import { answeredInFull, type HubSearch } from "../search/hub.js";
+import { limitedResponse } from "./limited.js";
 import type { AppEnv } from "./request-context.js";
 
 /**
@@ -192,6 +194,7 @@ export function registerRest(app: Hono<AppEnv>, dependencies: RestDependencies):
   /** Failures of the git host are the caller's to retry; anything else is ours to look at. */
   const failure = (c: Context<AppEnv>, error: unknown): Response => {
     if (error instanceof ReaderInputError) return c.json(errorBody(error.code, error.message), 400);
+    if (error instanceof RequestLimitedError) return limitedResponse(c, error);
     const known = hostFailure(error);
     if (known !== undefined) {
       if (known.retryAfterSeconds !== undefined) {

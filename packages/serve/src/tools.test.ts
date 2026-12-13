@@ -3,12 +3,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createMcpHandler } from "@modelcontextprotocol/server";
-import { type IndexOutcome, parseAddress, type ReadableIndex, ROOT_PATH } from "@skillcdn/core";
+import {
+  type IndexOutcome,
+  parseAddress,
+  type ReadableIndex,
+  RequestLimitedError,
+  ROOT_PATH,
+} from "@skillcdn/core";
 import { INDEX_LIMIT_DEFAULTS, readDirectory } from "@skillcdn/indexer";
 import { createMemoryIndex, Reader } from "@skillcdn/reader";
+import { Hono } from "hono";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as z from "zod";
+import { localMountBody } from "./local.js";
 import { PINNED_TTL_MS, type ServedMount, SURFACE_TTL_MS } from "./mount.js";
+import { registerAddressRoutes } from "./rest.js";
 import { createMountServer } from "./tools.js";
 
 // What a client is told to keep of the three answers the SDK builds itself, `server/discover`,
@@ -75,13 +84,18 @@ function mountOf(options: {
 /** A client of the mount's server, as a deployment that gives `surfaceTtlMs` builds it. */
 async function clientOf(
   mount: TestMount,
-  options: { readonly surfaceTtlMs?: number; readonly revision?: "earlier" } = {
+  options: {
+    readonly surfaceTtlMs?: number;
+    readonly revision?: "earlier";
+    /** What the reader is handed in place of the mount's own outcome. */
+    readonly index?: () => Promise<IndexOutcome>;
+  } = {
     surfaceTtlMs: SURFACE_TTL_MS,
   },
 ): Promise<Client> {
   const reader = new Reader<TestMount>({
     limits: INDEX_LIMIT_DEFAULTS,
-    index: async (served) => served.outcome,
+    index: options.index ?? (async (served) => served.outcome),
   });
   const handler = createMcpHandler(async () =>
     createMountServer(mount, {
@@ -232,6 +246,45 @@ describe("what the tools say of themselves", () => {
         destructiveHint: false,
         idempotentHint: true,
         openWorldHint: false,
+      });
+    }
+  });
+});
+
+describe("a mount whose app takes no more from the client for now", () => {
+  const SENTENCE = "Too many requests. Try again in 40 seconds.";
+  const refuses = async (): Promise<IndexOutcome> => {
+    throw new RequestLimitedError(40);
+  };
+
+  it("still has a server, whose tools and skills say when to ask again", async () => {
+    const client = await clientOf(mountOf({}), { index: refuses });
+    // The server says what it is, as one whose commit is not indexed yet.
+    expect(client.getInstructions()).toContain("acme/pack");
+    const browsed = await client.callTool({ name: "browse_repo", arguments: {} });
+    expect(browsed.isError).toBe(true);
+    expect(browsed.content).toEqual([{ type: "text", text: SENTENCE }]);
+    await expect(
+      client.request({ method: "skills/list", params: {} }, z.looseObject({})),
+    ).rejects.toThrow(SENTENCE);
+    await client.close();
+  });
+
+  it("answers the address routes with 429 and when to ask again, for no cache", async () => {
+    const app = new Hono();
+    registerAddressRoutes(app, {
+      reader: new Reader<TestMount>({ limits: INDEX_LIMIT_DEFAULTS, index: refuses }),
+      logger: { warn: () => {}, error: () => {} },
+      mountAt: async () => mountOf({}),
+      mountBody: localMountBody,
+    });
+    for (const route of ["mounts", "browse", "find"]) {
+      const answer = await app.request(`http://deployment.test/api/v1/${route}/gh/acme/pack`);
+      expect(answer.status, route).toBe(429);
+      expect(answer.headers.get("retry-after")).toBe("40");
+      expect(answer.headers.get("cache-control")).toBe("no-store");
+      expect(await answer.json()).toEqual({
+        error: { code: "request.limited", message: SENTENCE },
       });
     }
   });

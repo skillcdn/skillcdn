@@ -544,6 +544,10 @@ export const en = {
         title: "The search ran out of time",
         body: "Try fewer words, or again in a moment.",
       },
+      "request.limited": {
+        title: "Too many requests",
+        body: "A lot was asked from here in a short time. Try again in a little while.",
+      },
     },
   },
 

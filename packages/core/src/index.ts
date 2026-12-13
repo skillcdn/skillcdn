@@ -52,7 +52,7 @@ export {
   quotationStandsIn,
   quotationsOf,
 } from "./derived.js";
-export { DomainError } from "./errors.js";
+export { DomainError, RequestLimitedError } from "./errors.js";
 export {
   type FrontMatterError,
   type FrontMatterErrorCode,

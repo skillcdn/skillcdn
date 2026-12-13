@@ -1,5 +1,6 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createMcpHandler } from "@modelcontextprotocol/server";
+import { RequestLimitedError } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
 import * as z from "zod";
 import { createHubServer, type HubServerOptions } from "./hub.js";
@@ -107,5 +108,24 @@ describe("what the tool of the root says of itself", () => {
         openWorldHint: false,
       });
     }
+  });
+});
+
+describe("a search the deployment takes no more of from the client for now", () => {
+  it("is answered by the tool in a sentence that says when to ask again, and is nobody's failure", async () => {
+    const failures: unknown[] = [];
+    const client = await clientOf({
+      search: async () => {
+        throw new RequestLimitedError(40);
+      },
+      logger: { warn: () => {}, error: (fields) => failures.push(fields) },
+    });
+    const answer = await client.callTool({ name: "search_packs", arguments: { query: "ads" } });
+    await client.close();
+    expect(answer.isError).toBe(true);
+    expect(answer.content).toEqual([
+      { type: "text", text: "Too many requests. Try again in 40 seconds." },
+    ]);
+    expect(failures).toEqual([]);
   });
 });

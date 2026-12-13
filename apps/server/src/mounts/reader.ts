@@ -13,6 +13,7 @@ import {
 import { createIndexStore, type Database, type SnapshotRecord, type VectorKey } from "@skillcdn/db";
 import { Reader } from "@skillcdn/reader";
 import type { SnapshotService } from "../indexer/snapshot-service.js";
+import type { Limits } from "../limits/limits.js";
 import type { Mount } from "./mount-service.js";
 
 // The reader of this deployment (ADR-0054): the reads of @skillcdn/reader over the index the
@@ -48,11 +49,20 @@ export interface MountReaderOptions {
   readonly limits: IndexLimits;
   /** Left out, the search is by words alone. */
   readonly meaning?: MountMeaning | undefined;
+  /**
+   * What counts the searches of a request that ask a model (ADR-0165): the embedder is asked
+   * for the request's client, and so is the reranker, once for the two. A client refused them
+   * is answered by the words alone, which the result says, as when a model does not answer.
+   * Left out, and for work that is no request's, nothing is counted.
+   */
+  readonly rateLimits?: Pick<Limits, "admit"> | undefined;
 }
 
 export function createMountReader(options: MountReaderOptions): Reader<Mount> {
   const { database, blobStore, gitHost, snapshots, limits, meaning } = options;
   const vectors = meaning?.key;
+  const counted = options.rateLimits;
+  const reranker = meaning?.reranker;
   return new Reader<Mount>({
     limits,
     index: async (mount, waitMs): Promise<IndexOutcome> => {
@@ -110,8 +120,26 @@ export function createMountReader(options: MountReaderOptions): Reader<Mount> {
       ? {}
       : {
           meaning: {
-            embedder: meaning.embedder,
-            reranker: meaning.reranker,
+            embedder:
+              counted === undefined
+                ? meaning.embedder
+                : {
+                    embed: async (texts, as) => {
+                      await counted.admit("search");
+                      return meaning.embedder.embed(texts, as);
+                    },
+                  },
+            reranker:
+              counted === undefined || reranker === undefined
+                ? reranker
+                : {
+                    model: reranker.model,
+                    maxCandidates: reranker.maxCandidates,
+                    rerank: async (query, candidates) => {
+                      await counted.admit("search");
+                      return reranker.rerank(query, candidates);
+                    },
+                  },
             rerankCandidates: meaning.rerankCandidates,
             scales: meaning.scales,
           },

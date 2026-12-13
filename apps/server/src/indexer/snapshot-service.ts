@@ -7,6 +7,7 @@ import {
   type IndexLimits,
   type IndexSubstitute,
   type NewestCommit,
+  RequestLimitedError,
   type UsageSink,
 } from "@skillcdn/core";
 import {
@@ -25,6 +26,7 @@ import {
 } from "@skillcdn/db";
 import { buildSnapshotIndex, INDEX_VERSION, MIN_SERVABLE_INDEX_VERSION } from "@skillcdn/indexer";
 import { INDEX_TIMEOUT_MS } from "../config/config.js";
+import type { Limits } from "../limits/limits.js";
 import type { Logger } from "../logger.js";
 import type { Mount } from "../mounts/mount-service.js";
 
@@ -83,6 +85,18 @@ export interface SnapshotServiceOptions {
    * what was not queued.
    */
   readonly onIndexed?: OnIndexed | undefined;
+  /**
+   * What counts the indexing a request starts for its client (ADR-0165): asked before the row
+   * of a commit is made, or sent back to be rebuilt, and nowhere else. Left out, and for work
+   * that is no request's, nothing is counted.
+   */
+  readonly rateLimits?: Pick<Limits, "admit"> | undefined;
+}
+
+/** The outcome of a mount's own commit, with the last state seen of its snapshot. */
+interface Held {
+  readonly outcome: SnapshotOutcome;
+  readonly snapshot: SnapshotRecord | undefined;
 }
 
 /** A snapshot this process just indexed, as what follows it needs it named. */
@@ -156,6 +170,8 @@ export class SnapshotService {
    * while it is rebuilt, or the index of the ref's previous commit, each with the newest commit's
    * state beside it; else why there is nothing to serve. A pinned address is its commit alone.
    * A mount that may not start indexing (ADR-0074) is served what is there, without waiting.
+   * So is a request whose client has started as many indexings as it may for now (ADR-0165);
+   * where nothing is there to serve it, the call rejects with the `RequestLimitedError`.
    */
   async serving(mount: Mount, budgetMs: number): Promise<ServingOutcome> {
     const served = await this.#serving(mount, budgetMs);
@@ -192,8 +208,31 @@ export class SnapshotService {
   }
 
   async #serving(mount: Mount, budgetMs: number): Promise<ServingOutcome> {
-    const { outcome, snapshot } =
-      mount.startsIndexing === false ? await this.#held(mount) : await this.#await(mount, budgetMs);
+    let refused: RequestLimitedError | undefined;
+    let awaited: Held;
+    try {
+      awaited =
+        mount.startsIndexing === false
+          ? await this.#held(mount)
+          : await this.#await(mount, budgetMs);
+    } catch (error) {
+      if (!(error instanceof RequestLimitedError)) {
+        throw error;
+      }
+      // Nothing was started for this request: what is held of the commit answers it, as it
+      // answers a look that starts nothing, and where nothing is held the refusal does.
+      refused = error;
+      awaited = await this.#held(mount);
+    }
+    const served = await this.#substituted(mount, awaited);
+    if (refused !== undefined && served.status !== "ready") {
+      throw refused;
+    }
+    return served;
+  }
+
+  /** The outcome of a mount's own commit, or the index that is served in its place (ADR-0068). */
+  async #substituted(mount: Mount, { outcome, snapshot }: Held): Promise<ServingOutcome> {
     if (outcome.status === "ready" || mount.address.ref?.kind === "commit") {
       return outcome;
     }
@@ -328,12 +367,16 @@ export class SnapshotService {
 
   async #start(mount: Mount, indexed?: OnIndexed): Promise<SnapshotRecord> {
     const { database, clock, concurrency, leaseMs } = this.#options;
+    const { rateLimits } = this.#options;
     const snapshot = await ensureSnapshot(
       database,
       { accountId: mount.repo.accountId, repoId: mount.repo.id },
       mount.commit,
       INDEX_VERSION,
       clock.now(),
+      // A commit nobody asked for before, or one to be read again under newer rules, is an
+      // indexing this call starts: counted for the request's client, which may be refused it.
+      rateLimits === undefined ? undefined : () => rateLimits.admit("index"),
     );
     if (
       snapshot.status === "ready" ||

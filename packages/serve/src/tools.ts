@@ -24,6 +24,7 @@ import {
   MAX_OUTLINE_HEADINGS,
   MCP_BROWSE_DEFAULT_LIMIT,
   MCP_SEARCH_DEFAULT_LIMIT,
+  RequestLimitedError,
   readFileTool,
   renderDiagnostics,
   renderInstructions,
@@ -191,7 +192,18 @@ export async function createMountServer<M extends ServedMount>(
 ): Promise<McpServer> {
   const { reader, clock, indexWaitMs, logger } = dependencies;
   const hooks = dependencies.hooks ?? {};
-  const catalog = await reader.catalog(mount);
+  // A client past what it may ask in a time (a deployment's limit) still gets a server: it
+  // describes the mount as one not indexed yet, and its tools say when to ask again.
+  const catalog = await reader.catalog(mount).catch((error: unknown): CatalogState => {
+    if (!(error instanceof RequestLimitedError)) {
+      throw error;
+    }
+    return {
+      status: "indexing",
+      mount: reader.summary(mount, undefined),
+      ...(mount.description === undefined ? {} : { description: mount.description }),
+    };
+  });
   const manifest = catalog.status === "ready" ? catalog.catalog.manifest : undefined;
   const address = formatAddress(mount.address);
   const server = new McpServer(
@@ -262,6 +274,7 @@ export async function createMountServer<M extends ServedMount>(
             );
       } catch (error) {
         if (error instanceof ReaderInputError) return problem(error.message);
+        if (error instanceof RequestLimitedError) return problem(error.message);
         if (error instanceof GitHostError && error.kind === "rate_limited")
           return problem("The git host is rate limiting requests. Try again later.");
         logger.error({ err: error, tool }, "tool call failed");
@@ -412,6 +425,8 @@ export async function createMountServer<M extends ServedMount>(
     } catch (error) {
       if (error instanceof ReaderInputError) throw invalid(error.message);
       if (error instanceof ProtocolError) throw error;
+      if (error instanceof RequestLimitedError)
+        throw new ProtocolError(ProtocolErrorCode.InternalError, error.message);
       logger.error({ err: error, method }, "extension request failed");
       throw new ProtocolError(
         ProtocolErrorCode.InternalError,

@@ -8,6 +8,7 @@ import {
   saveOAuthClient,
 } from "@skillcdn/db";
 import * as z from "zod";
+import type { Limits } from "../../limits/limits.js";
 import type { Logger } from "../../logger.js";
 import { hashToken, newToken } from "../secrets.js";
 import type { DocumentFetcher } from "./document-fetch.js";
@@ -163,6 +164,12 @@ export interface OAuthClientsOptions {
   readonly fetchDocument: DocumentFetcher;
   /** In place of the built-in bound on clients nobody has used. */
   readonly maxUnusedClients?: number;
+  /**
+   * What counts a client named for the first time by the URL of its document (ADR-0165): it
+   * registers itself by being named, so the request that names it is counted as a registration
+   * is, before anything is fetched. Left out, nothing is counted.
+   */
+  readonly rateLimits?: Pick<Limits, "admit"> | undefined;
 }
 
 export class OAuthClients {
@@ -251,6 +258,12 @@ export class OAuthClients {
     }
     if ((this.#failed.get(clientId) ?? 0) > now) {
       return known;
+    }
+    // A document never seen, which nobody is fetching: this request has it fetched and stored,
+    // and is counted for it. Past the count the request is refused, and the document is not
+    // held to have failed: the next client to name it is not this one.
+    if (known === undefined && !this.#fetching.has(clientId)) {
+      await this.#options.rateLimits?.admit("register");
     }
     let fetching = this.#fetching.get(clientId);
     if (fetching === undefined) {

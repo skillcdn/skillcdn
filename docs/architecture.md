@@ -82,7 +82,7 @@ What a commit hash addresses never changes and is indexed once for everyone; a m
 
 Repository content, requests and webhook deliveries are untrusted, and nothing of a repository is executed. Permissions fail closed, an address serves only what is its repository's own, and tokens never leave the server.
 
-**Page:** [architecture/security.md](architecture/security.md#security-model), with provenance, the content policy, operator content and the supply chain as well.
+**Page:** [architecture/security.md](architecture/security.md#security-model), with the limits per client, provenance, the content policy, operator content and the supply chain as well.
 
 ## Extension points
 

@@ -84,6 +84,9 @@ src/
   janitor.ts     removes what time has ended: sessions, tokens, express setup's tokens, the
                  assertions remembered against replay, and answers of the git host that nothing
                  believes any more
+  limits/        what one client may make the process work for in a time (ADR-0165): the buckets
+                 and their defaults, the counts kept in memory per bucket and client, and the
+                 request they are counted for, which travels with the work it started
   owners/        the page of an account (ADR-0037): the host's public listing, kept for a while,
                  with the indexed repositories that hold skills first
   http/          Hono app: /healthz, /readyz, the route that turns a URL into a mount, the REST API,
@@ -163,7 +166,8 @@ Create directories when they get their first file. Do not add empty scaffolding.
 - `src/retention.int.test.ts` covers which indexes are kept (ADR-0086, ADR-0145): the commit a ref of a pack points at and the one before it whatever their age, the commit a ref of any other repository points at only while it is read, the operator's list making a pack of one, a commit a ref moved on from and a pinned commit while they are read, the bodies nothing names any more removed with them, an index being built left alone, a pass that ends when its time is up or the worker stops (ADR-0139), and a read noted at most once an hour. How an index is removed, a batch of entries at a time, with what a pass that fails or is bounded leaves, is covered in `packages/db` (`src/retention.int.test.ts`).
 - `src/memory-index.int.test.ts` holds the reader over an index in memory and over the index the database keeps to the same answers from the same fixture (ADR-0053, ADR-0054). `src/stats.int.test.ts` covers the usage statistics: what an MCP session and REST reads count, distinct clients by keyed hash folded when the day is over, the names of client apps, and writes that pile up or fail.
 - The rest, each named for what it covers: `src/directory-packs.int.test.ts` (a deployment with a directory of packs), `src/hub.int.test.ts` and `src/hub-entries.int.test.ts` (the search across every pack, and the copy of the entries it reads), `src/index-now.int.test.ts` (what a person may ask of a repository's index), `src/rest-crawlers.int.test.ts` (what the REST API answers a request that names itself a crawler, ADR-0144), `src/serving.int.test.ts` (a moving ref whose newest commit is not ready) and `src/worker-rollout.int.test.ts` (a worker beside one of the build before). The evaluation of the search, `src/retrieval.test.ts`, `src/retrieval.int.test.ts` and `src/specification.test.ts`, is described with [its fixtures](fixtures/retrieval/README.md).
-- `src/testing/harness.ts` wires the app for all of them. Every test file has a database of its own; tests inside a file share it.
+- `src/rate-limits.int.test.ts` covers the limits per client (ADR-0165) through the whole server: a bucket taken so many times from one address and again when its time is over, an IPv6 `/64` and a client behind a trusted proxy, the people behind one address counted apart, a name nothing is known of refused before the git host is asked and the same for a private repository, an indexing and a search refused over REST, by a tool and by a page, the defaults, and the limits turned off. `src/limits/limits.test.ts` covers the counting and the setting by themselves.
+- `src/testing/harness.ts` wires the app for all of them. A request is from nowhere, and limited by nothing, unless a test gives it a `peer`. Every test file has a database of its own; tests inside a file share it.
 
 ## Rules
 

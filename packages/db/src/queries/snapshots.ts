@@ -62,6 +62,10 @@ function scoped(scope: SnapshotScope) {
  * does a failure no retry mends that happened under older rules (ADR-0158). A failure that may
  * pass with time retries on its own schedule, and one being indexed is written by whoever holds
  * it, with its version. Newer rules are never undone by older ones.
+ *
+ * `starts` is asked before either happens, the making of the row and the sending back of one to
+ * `pending`: where it rejects, nothing was written, and the rejection is the caller's (ADR-0165).
+ * A row that is there and current is read, and nothing else is done.
  */
 export async function ensureSnapshot(
   database: Database,
@@ -69,6 +73,7 @@ export async function ensureSnapshot(
   commitSha: string,
   indexVersion: number,
   now: Date,
+  starts?: () => Promise<void>,
 ): Promise<SnapshotRecord> {
   const db = drizzleOf(database);
   const ofCommit = and(
@@ -76,24 +81,35 @@ export async function ensureSnapshot(
     eq(snapshots.commitSha, commitSha),
     eq(snapshots.accountId, scope.accountId),
   );
-  const current = async (): Promise<SnapshotRecord> => {
+  const find = async (): Promise<SnapshotRecord | undefined> => {
     const [row] = await db.select(snapshotColumns).from(snapshots).where(ofCommit).limit(1);
+    return row;
+  };
+  const current = async (): Promise<SnapshotRecord> => {
+    const row = await find();
     if (row === undefined) {
       throw new Error("snapshot is missing right after it was ensured");
     }
     return row;
   };
-  await db
-    .insert(snapshots)
-    .values({ accountId: scope.accountId, repoId: scope.repoId, commitSha })
-    .onConflictDoNothing({ target: [snapshots.repoId, snapshots.commitSha] });
-  const row = await current();
-  const stale =
+  const isStale = (row: SnapshotRecord): boolean =>
     (row.status === "ready" && row.indexVersion < indexVersion) ||
     (row.status === "failed" &&
       row.failedIndexVersion !== null &&
       row.failedIndexVersion < indexVersion);
-  if (!stale) {
+  const held = await find();
+  if (held !== undefined && !isStale(held)) {
+    return held;
+  }
+  await starts?.();
+  if (held === undefined) {
+    await db
+      .insert(snapshots)
+      .values({ accountId: scope.accountId, repoId: scope.repoId, commitSha })
+      .onConflictDoNothing({ target: [snapshots.repoId, snapshots.commitSha] });
+  }
+  const row = held ?? (await current());
+  if (!isStale(row)) {
     return row;
   }
   const [rebuilt] = await db

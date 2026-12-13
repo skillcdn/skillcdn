@@ -35,6 +35,7 @@ import {
   findRepoByAlias,
   findRepoByHostId,
   findSkills,
+  findSnapshotOfCommit,
   getEntry,
   getLegalDocument,
   getManifest,
@@ -717,6 +718,69 @@ describe("snapshot lifecycle", () => {
       status: "ready",
       indexVersion: 2,
     });
+  });
+
+  it("asks before it makes a row or sends one back, and writes nothing where that is refused", async () => {
+    const repo = await saveRepository(
+      database,
+      { host: "gh", owner: "acme", repo: `asked${nextHostId}` },
+      hostRepository(),
+      T0,
+    );
+    const scope = { accountId: repo.accountId, repoId: repo.id };
+    const commit = "f".repeat(40);
+    let asked = 0;
+    const starts = async (): Promise<void> => {
+      asked += 1;
+    };
+    const refuses = async (): Promise<void> => {
+      throw new Error("not now");
+    };
+
+    // A commit nobody asked for: refused, there is no row; allowed, there is one.
+    await expect(ensureSnapshot(database, scope, commit, 1, T0, refuses)).rejects.toThrow(
+      "not now",
+    );
+    expect(await findSnapshotOfCommit(database, scope, commit)).toBeUndefined();
+    const made = await ensureSnapshot(database, scope, commit, 1, T0, starts);
+    expect(made).toMatchObject({ status: "pending" });
+    expect(asked).toBe(1);
+
+    // A row that is there and current is read: nothing is asked, whatever state it is in.
+    expect((await ensureSnapshot(database, scope, commit, 1, T0, refuses)).id).toBe(made.id);
+    const snapshot = { accountId: repo.accountId, snapshotId: made.id };
+    await claimSnapshot(database, snapshot, "older", T0, 60_000);
+    await writeSnapshotIndex(
+      database,
+      snapshot,
+      "older",
+      {
+        entries: [],
+        truncated: false,
+        indexedBytes: 0,
+        diagnostics: [],
+        license: NO_LICENSE,
+        version: 1,
+      },
+      T0,
+    );
+    expect(await ensureSnapshot(database, scope, commit, 1, T0, refuses)).toMatchObject({
+      status: "ready",
+    });
+    expect(asked).toBe(1);
+
+    // Newer rules send it back: refused, it stays as it was built; allowed, it is pending.
+    await expect(ensureSnapshot(database, scope, commit, 2, minutes(1), refuses)).rejects.toThrow(
+      "not now",
+    );
+    expect(await findSnapshotOfCommit(database, scope, commit)).toMatchObject({
+      status: "ready",
+      indexVersion: 1,
+    });
+    expect(await ensureSnapshot(database, scope, commit, 2, minutes(1), starts)).toMatchObject({
+      status: "pending",
+    });
+    expect(asked).toBe(2);
   });
 });
 

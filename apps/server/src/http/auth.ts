@@ -19,6 +19,7 @@ import {
   REST_ROUTES,
   RETURN_TO_PARAM,
   type RepoCoordinates,
+  RequestLimitedError,
   type RestAuthorization,
   type RestAutoConnectItem,
   type RestAutoConnects,
@@ -68,8 +69,10 @@ import { ClientLimitError, ClientMetadataError, type OAuthClients } from "../aut
 import { MAX_REPO_TOKENS_PER_USER, type RepoTokens } from "../auth/repo-tokens.js";
 import type { Sessions } from "../auth/sessions.js";
 import type { EmbeddingReads } from "../jobs/reads.js";
+import { type Limits, personKey } from "../limits/limits.js";
 import type { Logger } from "../logger.js";
 import { type Mount, MountError } from "../mounts/mount-service.js";
+import { limitedResponse, refusalOf } from "./limited.js";
 import type { AppEnv } from "./request-context.js";
 import { CORS_MAX_AGE_SECONDS, errorBody, hostFailure } from "./rest.js";
 
@@ -93,6 +96,8 @@ export interface AuthDependencies {
   readonly hostLogin: GitHostLogin;
   readonly clock: Clock;
   readonly logger: Logger;
+  /** What one client may ask in a time (ADR-0165): `refusalOf` counts a request of a route. */
+  readonly rateLimits: Limits;
   /**
    * Whether the person can see what the address names right now; `undefined` when the git host
    * could not be asked.
@@ -991,6 +996,10 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
   });
 
   app.post(REST_ROUTES.connect, smallJson, async (c) => {
+    const limited = refusalOf(dependencies.rateLimits, c, "connect");
+    if (limited !== undefined) {
+      return limited;
+    }
     c.header("cache-control", "no-store");
     const parsed = connectRequestSchema.safeParse(await c.req.json().catch(() => undefined));
     const address = parsed.success ? parseAddress(parsed.data.address) : undefined;
@@ -1044,9 +1053,19 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
     if (user === undefined) {
       return signInRequired(c);
     }
+    // A person who looked for too many codes that name nothing is told so before another is
+    // looked up, whatever it names: codes are not to be searched for (ADR-0165).
+    const searching = refusalOf(dependencies.rateLimits, c, "connect-code", {
+      person: user,
+      count: false,
+    });
+    if (searching !== undefined) {
+      return searching;
+    }
     const code = parseConnectCode(c.req.param("code"));
     const request = code === undefined ? undefined : await connections.look(code);
     if (request === undefined) {
+      dependencies.rateLimits.take("connect-code", personKey(user.id));
       return noSuchConnection(c);
     }
     const body: RestConnectView = {
@@ -1081,9 +1100,20 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
         400,
       );
     }
+    const searching = refusalOf(dependencies.rateLimits, c, "connect-code", {
+      person: user,
+      count: false,
+    });
+    if (searching !== undefined) {
+      return searching;
+    }
     const code = parseConnectCode(c.req.param("code"));
     const request = code === undefined ? undefined : await connections.look(code);
     if (request === undefined || request.approval !== undefined) {
+      // A code that names nothing counts as one looked for, as on the route that reads it.
+      if (request === undefined) {
+        dependencies.rateLimits.take("connect-code", personKey(user.id));
+      }
       return noSuchConnection(c);
     }
     if (!parsed.data.approve) {
@@ -1396,6 +1426,9 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
       }
       return c.json({ error: error.error, error_description: error.message }, error.status as 400);
     }
+    if (error instanceof RequestLimitedError) {
+      return limitedResponse(c, error, "oauth");
+    }
     logger.error({ err: error, requestId: c.get("requestId") }, "oauth request failed");
     return c.json({ error: "server_error", error_description: "The request failed." }, 500);
   };
@@ -1499,6 +1532,10 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
   });
 
   app.post(OAUTH_ROUTES.register, smallBody, async (c) => {
+    const limited = refusalOf(dependencies.rateLimits, c, "register", { form: "oauth" });
+    if (limited !== undefined) {
+      return limited;
+    }
     c.header("cache-control", "no-store");
     try {
       const { client, secret } = await clients.register(await c.req.json().catch(() => undefined));

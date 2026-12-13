@@ -1,6 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CONSENT_REGIONS } from "../http/consent-regions.js";
+import { RATE_LIMIT_DEFAULTS } from "../limits/limits.js";
 import { ConfigError, loadConfig, loadIndexLimits } from "./config.js";
 
 const DATABASE_URL = "postgres://user:not-a-real-password@db.internal:5432/skillcdn";
@@ -151,6 +152,37 @@ describe("loadConfig", () => {
       "CLIENT_IP_HEADER",
       "TRUSTED_PROXIES",
     ]);
+  });
+
+  it("limits each client by the defaults unless told otherwise", () => {
+    expect(loadConfig({ DATABASE_URL }, noFiles).rateLimits).toEqual(RATE_LIMIT_DEFAULTS);
+    expect(loadConfig({ DATABASE_URL, RATE_LIMITS: "" }, noFiles).rateLimits).toEqual(
+      RATE_LIMIT_DEFAULTS,
+    );
+    const changed = loadConfig(
+      { DATABASE_URL, RATE_LIMITS: "register=20/3600 search=300/60 index=off" },
+      noFiles,
+    ).rateLimits;
+    expect(changed).toEqual({
+      ...RATE_LIMIT_DEFAULTS,
+      register: { count: 20, seconds: 3600 },
+      search: { count: 300, seconds: 60 },
+      index: undefined,
+    });
+    const off = loadConfig({ DATABASE_URL, RATE_LIMITS: "off" }, noFiles).rateLimits;
+    expect(Object.values(off)).toEqual(Object.keys(RATE_LIMIT_DEFAULTS).map(() => undefined));
+  });
+
+  it("rejects a limit of a bucket that is not one, and a rate that is not written as one", () => {
+    for (const value of ["everything=1/60", "register=10", "register=0/60", "register=10/60/1"]) {
+      const { problems } = problemsOf({ DATABASE_URL, RATE_LIMITS: value });
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toMatch(/^RATE_LIMITS: /);
+    }
+    // The problem names the buckets there are, for whoever misspelled one.
+    expect(problemsOf({ DATABASE_URL, RATE_LIMITS: "serach=1/60" }).problems[0]).toContain(
+      "register, connect",
+    );
   });
 
   it("reads the admin token, which must be long enough not to be guessed", () => {

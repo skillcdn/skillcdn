@@ -13,11 +13,13 @@ import {
   parseRepoPath,
   REST_FEATURED_SKILL_NAMES,
   type RepoCoordinates,
+  RequestLimitedError,
   type RestOwner,
   type RestRepositoryCard,
   rawFileUrl,
 } from "@skillcdn/core";
 import { type Database, type IndexedRepository, listIndexedRepositories } from "@skillcdn/db";
+import type { Limits } from "../limits/limits.js";
 import { type PublicStanding, repositoryKey } from "../mounts/mount-service.js";
 import type { OperatorImages } from "../operator/images.js";
 import type { OperatorLists } from "../operator/lists.js";
@@ -43,6 +45,11 @@ export interface OwnerServiceOptions {
    * index remembers under the name, and not where the host said no or could not be asked.
    */
   readonly publicRepository: (coordinates: RepoCoordinates) => Promise<PublicStanding>;
+  /**
+   * What counts the questions a request has the git host asked about an account nothing is
+   * kept of (ADR-0165), as a question about a repository is counted. Left out, nothing is.
+   */
+  readonly rateLimits?: Pick<Limits, "admit"> | undefined;
 }
 
 /** The size of the pictures the pages ask the host for: 80 CSS pixels on a 2x screen. */
@@ -81,7 +88,14 @@ export class OwnerService {
     const now = this.#options.clock.now().getTime();
     const known = kept.get(key);
     if (known !== undefined && known.until > now) {
-      return known.value;
+      // A refusal is the client's whose request asked first: whoever waited on its question
+      // asks for itself.
+      return known.value.catch((error: unknown) => {
+        if (!(error instanceof RequestLimitedError)) {
+          throw error;
+        }
+        return this.#remember(kept, key, load);
+      });
     }
     const value = load();
     // A failure is not an answer: the next visitor asks again.
@@ -104,6 +118,7 @@ export class OwnerService {
   /** The account, or `undefined` when the host shows none by that name. */
   #profile(owner: OwnerPath): Promise<HostProfile | undefined> {
     return this.#remember(this.#profiles, `${owner.host}/${owner.owner}`, async () => {
+      await this.#options.rateLimits?.admit("discover");
       try {
         return await this.#options.directory.getProfile(owner.host, owner.owner);
       } catch (error) {
@@ -116,9 +131,10 @@ export class OwnerService {
   }
 
   #listing(owner: OwnerPath, page: number): Promise<HostRepositoryPage> {
-    return this.#remember(this.#listings, `${owner.host}/${owner.owner} ${page}`, () =>
-      this.#options.directory.listPublicRepositories(owner.host, owner.owner, page),
-    );
+    return this.#remember(this.#listings, `${owner.host}/${owner.owner} ${page}`, async () => {
+      await this.#options.rateLimits?.admit("discover");
+      return this.#options.directory.listPublicRepositories(owner.host, owner.owner, page);
+    });
   }
 
   /**

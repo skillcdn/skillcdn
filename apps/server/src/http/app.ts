@@ -34,6 +34,7 @@ import {
   REPO_TOKEN_PREFIX,
   REST_MOUNT_LIST_LIMIT,
   type RepoCoordinates,
+  RequestLimitedError,
   type RestMount,
   type RestShowcase,
   type RestSkill,
@@ -75,6 +76,7 @@ import type { Sessions } from "../auth/sessions.js";
 import type { HostEvents } from "../events/host-events.js";
 import type { SnapshotService } from "../indexer/snapshot-service.js";
 import type { EmbeddingReads } from "../jobs/reads.js";
+import type { Limits } from "../limits/limits.js";
 import type { Logger } from "../logger.js";
 import { createMountServer, type ToolDependencies, usageHooksOf } from "../mcp/tools.js";
 import { type Mount, MountError, type MountService, type Viewer } from "../mounts/mount-service.js";
@@ -98,6 +100,7 @@ import { purgeByAddress, registerAdmin } from "./admin.js";
 import { registerAuth } from "./auth.js";
 import type { ClientAddressResolver } from "./client-address.js";
 import { isCrawler } from "./crawlers.js";
+import { limitedResponse } from "./limited.js";
 import { type AppEnv, requestContext } from "./request-context.js";
 import {
   CORS_MAX_AGE_SECONDS,
@@ -143,6 +146,8 @@ export interface AppDependencies {
   readonly database: Database;
   /** Signing in and what stands on it. Left out, nobody signs in and every request is nobody's. */
   readonly auth: AppAuth | undefined;
+  /** What one client may ask in a time, and the request it is counted for (ADR-0165). */
+  readonly rateLimits: Limits;
   /** The search across every pack (ADR-0070), at the root and on the REST API; left out, neither is there. */
   readonly hub: HubSearch | undefined;
   /**
@@ -279,7 +284,7 @@ function errorBody(code: string, message: string) {
 
 export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
   const { database, mounts, snapshots, reader, tools, logger, isShuttingDown, web } = dependencies;
-  const { auth } = dependencies;
+  const { auth, rateLimits } = dependencies;
   /** Where the pages of this deployment are, as far as a request can tell. */
   const originOf = (url: string): string => tools.publicUrl ?? new URL(url).origin;
   const webRequestOf = (c: Context<AppEnv>): WebRequest => ({
@@ -304,6 +309,22 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
   });
   const app = new Hono<AppEnv>();
   app.use(requestContext({ logger, ...dependencies.requests }));
+  // Who the request is counted as, for what it starts further in (ADR-0165): the person its
+  // session is, asked only when something is counted, and its client address otherwise. A
+  // token that names a person says so where it is read (`presentedBearer`).
+  app.use((c, next) => {
+    const cookie = c.req.header("cookie");
+    return rateLimits.run(
+      {
+        address: c.get("clientAddress"),
+        person:
+          auth?.sessions.carriedBy(cookie) === true
+            ? async () => (await auth.sessions.resolve(cookie))?.id
+            : undefined,
+      },
+      next,
+    );
+  });
 
   // The MCP handler builds a server per request. The mount it serves is resolved by the route
   // below before the handler runs, for whoever the request is for, and handed over through this
@@ -374,6 +395,10 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
 
   const startIndexing = (mount: Mount): void => {
     snapshots.warm(mount).catch((error: unknown) => {
+      // Not started for this client now (ADR-0165): the read that follows says so.
+      if (error instanceof RequestLimitedError) {
+        return;
+      }
       logger.warn(
         { err: error, address: formatAddress(mount.address) },
         "could not start indexing",
@@ -445,6 +470,9 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       // Missing and forbidden repositories share one code and one message.
       return c.json(errorBody(error.code, error.detail), STATUS_BY_REASON[error.reason]);
     }
+    if (error instanceof RequestLimitedError) {
+      return limitedResponse(c, error);
+    }
     logger.error(
       { err: error, address: formatAddress(address), requestId: c.get("requestId") },
       "mount resolution failed",
@@ -467,6 +495,9 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     const presented = /^Bearer\s+(\S+)$/i.exec(header?.trim() ?? "")?.[1];
     if (presented?.startsWith(REPO_TOKEN_PREFIX) === true) {
       const access = await authorized.tokens.verify(presented, address);
+      if (access !== undefined) {
+        rateLimits.person(access.user.id);
+      }
       return {
         bearer:
           access === undefined
@@ -476,6 +507,10 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       };
     }
     const bearer = await authorized.authorization.verify(header, address);
+    // What the request starts is counted for the person its token names (ADR-0165).
+    if (bearer.status === "valid") {
+      rateLimits.person(bearer.user.id);
+    }
     return { bearer, onlyRepo: bearer.status === "valid" ? bearer.onlyRepo : undefined };
   };
 
@@ -748,18 +783,21 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     searchCacheMs: dependencies.search?.cacheMs,
     hooks: usageHooksOf(tools),
     rawFile: dependencies.rawFile,
-    mountOf: async (address) => {
-      try {
-        const mount = await mounts.resolve(address);
-        startIndexing(mount);
-        return mount;
-      } catch (error) {
-        if (error instanceof MountError) {
-          return undefined;
+    // What the operator features is read for everyone, whoever's request found the list due:
+    // counted for nobody (ADR-0165).
+    mountOf: (address) =>
+      rateLimits.unlimited(async () => {
+        try {
+          const mount = await mounts.resolve(address);
+          startIndexing(mount);
+          return mount;
+        } catch (error) {
+          if (error instanceof MountError) {
+            return undefined;
+          }
+          throw error;
         }
-        throw error;
-      }
-    },
+      }),
     featured: () => dependencies.lists.featured(),
     showcase: () => dependencies.showcase.list(),
     legal: (kind) => dependencies.legal.get(kind),
@@ -773,6 +811,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       ...auth,
       database,
       logger,
+      rateLimits,
       canSee: async (address, user) => {
         try {
           await resolveFor(address, async () => user);
@@ -1044,6 +1083,29 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
    * the API; serving it to a crawler starts nothing (ADR-0074).
    */
   const addressPage = async (c: Context<AppEnv>, bundle: WebBundle): Promise<Response> => {
+    try {
+      return await renderedAddressPage(c, bundle);
+    } catch (error) {
+      if (!(error instanceof RequestLimitedError)) {
+        throw error;
+      }
+      // Past what the client may ask in a time (ADR-0165): the page says so, and when to ask
+      // again, whatever the address names.
+      const request = await pageRequestOf(c);
+      const refused = { error: { status: 429, code: error.code, message: error.message } };
+      const ofAccount =
+        dependencies.owners !== undefined && parseOwnerPath(request.url.pathname) !== undefined;
+      const response = bundle.address(
+        request,
+        ofAccount ? { owner: refused } : { mount: refused },
+        429,
+      );
+      response.headers.set("retry-after", String(error.retryAfterSeconds));
+      response.headers.set("cache-control", "no-store");
+      return response;
+    }
+  };
+  const renderedAddressPage = async (c: Context<AppEnv>, bundle: WebBundle): Promise<Response> => {
     const request = await pageRequestOf(c);
     // One segment short of an address is the page of an account (ADR-0037): one document for
     // everyone, rendered with what the git host shows everyone, so that a crawler reads what a
@@ -1507,6 +1569,14 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
               { "cache-control": "no-store", "retry-after": String(error.retryAfterSeconds) },
             );
           }
+          if (error instanceof RequestLimitedError) {
+            return bundle.search(
+              request,
+              { results: { error: { status: 429, code: error.code, message: error.message } } },
+              429,
+              { "cache-control": "no-store", "retry-after": String(error.retryAfterSeconds) },
+            );
+          }
           if (isStatementTimeout(error)) {
             return bundle.search(
               request,
@@ -1565,6 +1635,10 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       : c.json(errorBody("not_found", "There is nothing at this path."), 404),
   );
   app.onError((error, c) => {
+    // A request past what its client may ask, wherever in its work that was found (ADR-0165).
+    if (error instanceof RequestLimitedError) {
+      return limitedResponse(c, error);
+    }
     logger.error({ err: error, requestId: c.get("requestId") }, "unhandled request error");
     return c.json(errorBody("internal", "The request could not be served."), 500);
   });

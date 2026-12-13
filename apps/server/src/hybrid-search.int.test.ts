@@ -31,6 +31,7 @@ import { vectorKeyOf } from "./adapters/meaning.js";
 import { HUB_DEFAULTS } from "./config/config.js";
 import { embedSnapshotSlice } from "./jobs/embed-snapshot.js";
 import type { EmbedJob } from "./jobs/queues.js";
+import { RATE_LIMIT_DEFAULTS } from "./limits/limits.js";
 import { createFixtureHost, type FixtureHost, fixtureCommits } from "./testing/fixture-host.js";
 import { createHarness, type Harness } from "./testing/harness.js";
 import { textOf } from "./testing/tool-text.js";
@@ -257,6 +258,37 @@ describe("a search by words and by meaning", () => {
     const body = await find("waive a late fee");
     expect(body.ranking).toEqual({ meaning: false, reranked: true });
     expect(body.items[0]).toMatchObject({ path: "docs/invoicing.md" });
+  });
+
+  it("asks the models so many times for one client, and answers it by the words alone past that", async () => {
+    const limited = createHarness(testDatabase, {
+      host,
+      meaning: {
+        embedder: embed.embedder,
+        reranker: rerank.reranker,
+        rerankCandidates: 10,
+        key: KEY,
+      },
+      rateLimits: { ...RATE_LIMIT_DEFAULTS, search: { count: 1, seconds: 60 } },
+    });
+    const ask = async (peer: string) => {
+      const response = await limited.request(
+        `/api/v1/find${ADDRESS}?query=${encodeURIComponent("waive a late fee")}`,
+        undefined,
+        { peer },
+      );
+      const body = restFindSchema.parse(await response.json());
+      if (body.status !== "ready") throw new Error(`not ready: ${body.status}`);
+      return body;
+    };
+    // One search asks the embedder and the reranker, and is one search to the count.
+    expect((await ask("203.0.113.7")).ranking).toEqual({ meaning: true, reranked: true });
+    const asked = embed.calls.length + rerank.calls.length;
+    const past = await ask("203.0.113.7");
+    expect(past.ranking).toEqual({ meaning: false, reranked: false });
+    expect(past.items[0]).toMatchObject({ path: "docs/invoicing.md" });
+    expect(embed.calls.length + rerank.calls.length).toBe(asked);
+    expect((await ask("203.0.113.8")).ranking).toEqual({ meaning: true, reranked: true });
   });
 
   it("lets a cache keep the answer of a pinned address only where the meaning answered", async () => {

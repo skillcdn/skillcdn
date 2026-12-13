@@ -14,6 +14,7 @@ import {
   DEFAULT_CONSENT_REGIONS,
   parseConsentRegions,
 } from "../http/consent-regions.js";
+import { parseRateLimits, type RateLimits } from "../limits/limits.js";
 import { UNRELEASED_VERSION, VERSION_PATTERN } from "../version.js";
 
 // The only module that reads the environment. Contract: .env.example and deploy/README.md.
@@ -112,6 +113,22 @@ const cidrList = z
     return networks;
   });
 
+/**
+ * What one client may ask in a time (ADR-0165): unset, the defaults; `off`, nothing is limited;
+ * else entries of `bucket=count/seconds` or `bucket=off`, each replacing that bucket's default.
+ */
+const rateLimits = z
+  .string()
+  .default("")
+  .transform((value, context): RateLimits => {
+    const parsed = parseRateLimits(value);
+    if (!parsed.ok) {
+      context.addIssue({ code: "custom", message: parsed.error });
+      return z.NEVER;
+    }
+    return parsed.value;
+  });
+
 /** How long one indexing may take with nothing configured (ADR-0159). */
 export const INDEX_TIMEOUT_MS = 600_000;
 
@@ -182,6 +199,7 @@ const environmentSchema = z.object({
   CLIENT_IP_HEADER: headerName("x-forwarded-for"),
   REQUEST_ID_HEADER: headerName("x-request-id"),
   CLIENT_COUNTRY_HEADER: optionalHeaderName,
+  RATE_LIMITS: rateLimits,
 
   DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//, "must be a postgres:// connection string"),
   DATABASE_POOL_MAX: integer(10, 1, 200),
@@ -463,6 +481,11 @@ export interface Config {
      */
     readonly clientCountryHeader: string | undefined;
   };
+  /**
+   * What each bucket takes from one client in a time (ADR-0165), per process; a bucket that is
+   * off is `undefined`.
+   */
+  readonly rateLimits: RateLimits;
   readonly database: {
     readonly url: string;
     readonly poolMax: number;
@@ -857,6 +880,7 @@ export function loadConfig(
       requestIdHeader: env.REQUEST_ID_HEADER,
       clientCountryHeader: env.CLIENT_COUNTRY_HEADER,
     },
+    rateLimits: env.RATE_LIMITS,
     database: { url: env.DATABASE_URL, poolMax: env.DATABASE_POOL_MAX },
     github: { apiUrl: env.GITHUB_API_URL, token: env.GITHUB_TOKEN },
     auth,

@@ -15,6 +15,7 @@ import {
   REST_ROUTES,
   type RepoCoordinates,
   type RepoPath,
+  RequestLimitedError,
   ROOT_PATH,
   rawFileUrl,
   sourceFileUrl,
@@ -40,6 +41,7 @@ import {
   type UserRecord,
 } from "@skillcdn/db";
 import type { ServedMount } from "@skillcdn/serve";
+import type { Limits } from "../limits/limits.js";
 
 /**
  * Who a request is for, for a request that carries a credential; a request without one is
@@ -200,6 +202,14 @@ export interface MountServiceOptions {
    * page of this deployment. Left out, those URLs are paths of it.
    */
   readonly publicUrl?: string | undefined;
+  /**
+   * What counts the questions a request has the git host asked about a name nothing is known
+   * of (ADR-0165): a repository the deployment holds no public row of, a repository a person
+   * was never let read, a ref or a commit never resolved. Asking again about what is known,
+   * once its time is up, is counted for nobody: it is asked once for everyone, whoever comes
+   * first. Left out, and for work that is no request's, nothing is counted.
+   */
+  readonly rateLimits?: Pick<Limits, "admit" | "unlimited"> | undefined;
 }
 
 const MAX_REMEMBERED_MISSING = 10_000;
@@ -513,10 +523,13 @@ export class MountService {
       return { status: "not public" };
     }
     try {
-      const record = await this.#publicly(
-        { host: name.host, owner: name.owner, repo: name.repo },
-        true,
-      );
+      // What is confirmed before it is shown to everyone is the deployment's own question,
+      // whoever's request set it off: counted for nobody (ADR-0165).
+      const asked = { host: name.host, owner: name.owner, repo: name.repo };
+      const { rateLimits } = this.#options;
+      const record = await (rateLimits === undefined
+        ? this.#publicly(asked, true)
+        : rateLimits.unlimited(() => this.#publicly(asked, true)));
       return {
         status: "public",
         repoId: record.id,
@@ -698,6 +711,13 @@ export class MountService {
       }
     }
     try {
+      // A name no public repository is known by is one the host is asked about for this
+      // request alone, a private repository's name like a name that is nothing: counted for
+      // its client, and refused before the host is asked. What is known is asked about again
+      // for everyone.
+      if (cached === undefined) {
+        await this.#options.rateLimits?.admit("discover");
+      }
       const asked = clock.now();
       const repository = await gitHost.getRepository(coordinates);
       // As it is written down: an answer asked before the repository was closed stays closed.
@@ -763,6 +783,10 @@ export class MountService {
     known: RepoAliasRecord | undefined,
   ): Promise<RepoRecord | undefined> {
     const { database, gitHost, clock, repoTtlMs, staleGraceMs } = this.#options;
+    // A name this person was never let read is asked about for this request alone.
+    if (known === undefined) {
+      await this.#options.rateLimits?.admit("discover");
+    }
     const visible = await permissions.visibleRepository(user, coordinates);
     if (visible === undefined) {
       // What they were let read before is theirs no longer.
@@ -852,6 +876,11 @@ export class MountService {
     if (since !== undefined && since < refTtlMs) {
       throw refNotFound(address);
     }
+    // A ref or a commit never resolved is asked about for this request alone (ADR-0165); one
+    // that was resolved before is asked about again for everyone.
+    if (cached === undefined) {
+      await this.#options.rateLimits?.admit("discover");
+    }
     const asked = clock.now();
     try {
       const commit = await gitHost.resolveRef(coordinates, address.ref);
@@ -931,7 +960,16 @@ export class MountService {
   async #singleFlight<T>(key: string, work: () => Promise<T>): Promise<T> {
     const running = this.#inFlight.get(key);
     if (running !== undefined) {
-      return running as Promise<T>;
+      try {
+        return await (running as Promise<T>);
+      } catch (error) {
+        // A refusal is the client's whose request asked first (ADR-0165): whoever joined its
+        // question asks for itself.
+        if (!(error instanceof RequestLimitedError)) {
+          throw error;
+        }
+        return this.#singleFlight(key, work);
+      }
     }
     const started = work().finally(() => {
       this.#inFlight.delete(key);

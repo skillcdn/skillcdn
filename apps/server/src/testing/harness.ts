@@ -17,6 +17,7 @@ import { parseCidr } from "../http/client-address.js";
 import type { AppEnv } from "../http/request-context.js";
 import type { WebBundle } from "../http/web.js";
 import type { SnapshotService } from "../indexer/snapshot-service.js";
+import type { RateLimits } from "../limits/limits.js";
 import type { OperatorImages } from "../operator/images.js";
 import type { LegalDocuments } from "../operator/legal.js";
 import type { OperatorLists } from "../operator/lists.js";
@@ -62,7 +63,15 @@ export interface Harness {
     address: string,
     options?: { readonly peer?: string; readonly revision?: "current" },
   ): Promise<Client>;
-  request(path: string, init?: RequestInit): Promise<Response>;
+  /**
+   * A request to the app, from `peer` (the socket address) when given. Without one the request
+   * has no client address: nothing places it, and nothing limits it (ADR-0165).
+   */
+  request(
+    path: string,
+    init?: RequestInit,
+    options?: { readonly peer?: string },
+  ): Promise<Response>;
   /**
    * Signs a person of the fixture login in as their browser would, and answers with the Cookie
    * header that carries the session.
@@ -92,6 +101,8 @@ export interface HarnessOptions {
   readonly clientIpHeader?: string;
   /** Where a trusted proxy names the visitor's country; left out, no visitor is placed. */
   readonly clientCountryHeader?: string;
+  /** What one client may ask in a time (ADR-0165); left out, the defaults. */
+  readonly rateLimits?: RateLimits;
   /** The admin API's bearer token. Left out, there is no admin API. */
   readonly adminToken?: string;
   /** A loaded web build. Left out, the server has no UI. */
@@ -179,6 +190,7 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
         requestIdHeader: "x-request-id",
         accessLog: true,
       },
+      rateLimits: options.rateLimits,
       admin: { token: options.adminToken },
       indexing: {
         waitMs: options.indexWaitMs ?? 10_000,
@@ -230,8 +242,11 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
         }),
     },
   );
-  const request = async (path: string, init?: RequestInit) =>
-    app.fetch(new Request(`${origin}${path}`, init));
+  /** What the server is told of the socket a request arrived on: the address at its other end. */
+  const socketOf = (peer: string | undefined) =>
+    peer === undefined ? undefined : { incoming: { socket: { remoteAddress: peer } } };
+  const request = async (path: string, init?: RequestInit, from: { readonly peer?: string } = {}) =>
+    app.fetch(new Request(`${origin}${path}`, init), socketOf(from.peer));
   return {
     app,
     host,
@@ -254,10 +269,7 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
           ? { versionNegotiation: { mode: { pin: CURRENT_REVISION } } }
           : {},
       );
-      const env =
-        options.peer === undefined
-          ? undefined
-          : { incoming: { socket: { remoteAddress: options.peer } } };
+      const env = socketOf(options.peer);
       await client.connect(
         new StreamableHTTPClientTransport(new URL(`${origin}${address}`), {
           fetch: async (input, init) => app.fetch(new Request(input, init), env),

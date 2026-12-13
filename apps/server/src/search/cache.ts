@@ -1,4 +1,4 @@
-import { type Clock, normalizeSearchTerm } from "@skillcdn/core";
+import { type Clock, normalizeSearchTerm, RequestLimitedError } from "@skillcdn/core";
 import { answeredInFull, type HubSearch } from "./hub.js";
 
 // What stands between the search across every pack and whoever asks for it (ADR-0075): the
@@ -72,7 +72,7 @@ export function withSearchCache(hub: HubSearch, options: SearchCacheOptions): Hu
     }
   };
 
-  return {
+  const cached: HubSearch = {
     packs: () => hub.packs(),
     forget() {
       generation += 1;
@@ -94,7 +94,16 @@ export function withSearchCache(hub: HubSearch, options: SearchCacheOptions): Hu
       }
       const running = pending.get(key);
       if (running !== undefined) {
-        return running;
+        try {
+          return await running;
+        } catch (error) {
+          // A search refused to the client that asked first (ADR-0165) is that client's
+          // refusal: whoever waited on it asks for itself.
+          if (!(error instanceof RequestLimitedError)) {
+            throw error;
+          }
+          return cached.search(query, limit);
+        }
       }
       if (active >= concurrency) {
         throw new SearchBusyError();
@@ -123,4 +132,5 @@ export function withSearchCache(hub: HubSearch, options: SearchCacheOptions): Hu
       }
     },
   };
+  return cached;
 }

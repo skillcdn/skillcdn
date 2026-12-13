@@ -23,6 +23,7 @@ import {
   REST_MOUNT_LIST_LIMIT,
   REST_ROUTES,
   type RepoPath,
+  RequestLimitedError,
   type RestFailure,
   type RestMount,
   rowsBody,
@@ -232,9 +233,17 @@ export function registerAddressRoutes<E extends Env, M extends ServedMount>(
     );
   };
 
-  /** Failures of the git host are the caller's to retry; anything else is ours to look at. */
+  /**
+   * Failures of the git host are the caller's to retry, and so is a request past what its
+   * client may ask in a time, where an app limits that; anything else is ours to look at.
+   */
   const failure = (c: Context<E>, error: unknown): Response => {
     if (error instanceof ReaderInputError) return c.json(errorBody(error.code, error.message), 400);
+    if (error instanceof RequestLimitedError) {
+      c.header("retry-after", String(error.retryAfterSeconds));
+      c.header("cache-control", "no-store");
+      return c.json(errorBody(error.code, error.message), 429);
+    }
     const known = hostFailure(error);
     if (known !== undefined) {
       if (known.retryAfterSeconds !== undefined) {

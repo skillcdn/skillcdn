@@ -67,6 +67,7 @@ import { Janitor } from "../janitor.js";
 import { ensureJobQueues } from "../jobs/queues.js";
 import { EmbeddingReads } from "../jobs/reads.js";
 import { createEmbedTriggers } from "../jobs/triggers.js";
+import { Limits } from "../limits/limits.js";
 import type { Logger } from "../logger.js";
 import { MountService } from "../mounts/mount-service.js";
 import { createMountReader, type MountMeaning } from "../mounts/reader.js";
@@ -159,6 +160,8 @@ export type ApiConfig = Pick<Config, "mounts" | "indexing"> & {
     | undefined;
   /** Left out, there is no admin API. */
   readonly admin?: Config["admin"];
+  /** What one client may ask in a time (ADR-0165); left out, the defaults. */
+  readonly rateLimits?: Config["rateLimits"] | undefined;
   /** Left out, the deployment proves its hostname to no app directory. */
   readonly openaiAppsChallenge?: Config["openaiAppsChallenge"];
   /** Left out, no proxy is trusted and every request is logged. */
@@ -188,6 +191,9 @@ export function createApi(
   // The host is asked nothing more with a credential it said is spent, until the time it named,
   // by anything in this process (ADR-0156).
   const paused = new LeftAlone(clock);
+  // What one client may ask of this process in a time (ADR-0165): counted where a request is
+  // received and where it turns into a question to the git host, an indexing or a search.
+  const rateLimits = new Limits({ clock, limits: config.rateLimits });
   const remoteHost = pauseOnRateLimit(ports.gitHost, paused);
   // The packs of the deployment's own directory are read through the same port as a git host's
   // repositories, by the host key of the address (ADR-0071).
@@ -214,29 +220,42 @@ export function createApi(
   // Behind its cache and its bound (ADR-0075): the same question is answered once for a while,
   // and only so many at once.
   const hubConfig = config.hub ?? HUB_DEFAULTS;
-  const hub = hubConfig.enabled
-    ? withSearchCache(
-        createHubSearch({
-          database,
-          blobStore,
-          meaning: ports.meaning,
-          lists,
-          timeoutMs: hubConfig.timeoutMs,
-          candidates: hubConfig.candidates,
-          parts: hubConfig.parts,
-          // Asked when a result is to be shown, by when the mounts are made.
-          publicRepository: (name) => mounts.publicRepository(name),
-          clock,
-          logger,
-        }),
-        {
-          ttlMs: hubConfig.cacheMs,
-          entries: hubConfig.cacheEntries,
-          concurrency: hubConfig.concurrency,
-          clock,
-        },
-      )
+  const searched = hubConfig.enabled
+    ? createHubSearch({
+        database,
+        blobStore,
+        meaning: ports.meaning,
+        lists,
+        timeoutMs: hubConfig.timeoutMs,
+        candidates: hubConfig.candidates,
+        parts: hubConfig.parts,
+        // Asked when a result is to be shown, by when the mounts are made.
+        publicRepository: (name) => mounts.publicRepository(name),
+        clock,
+        logger,
+      })
     : undefined;
+  // A search that is run, not one answered from what was kept or by a search under way, is
+  // counted for the client whose request asked for it.
+  const hub =
+    searched === undefined
+      ? undefined
+      : withSearchCache(
+          {
+            packs: () => searched.packs(),
+            forget: () => searched.forget(),
+            search: async (query, limit) => {
+              await rateLimits.admit("search");
+              return searched.search(query, limit);
+            },
+          },
+          {
+            ttlMs: hubConfig.cacheMs,
+            entries: hubConfig.cacheEntries,
+            concurrency: hubConfig.concurrency,
+            clock,
+          },
+        );
   // The commits this process indexes, and the snapshots a search asks for that were never
   // embedded, are queued for the worker within the scope and the entitlements (ADR-0064).
   const queue = ports.embedding?.jobs;
@@ -308,6 +327,7 @@ export function createApi(
       clock,
       logger,
       fetchDocument: ports.fetchClientDocument ?? fetchPublicDocument,
+      rateLimits,
       ...(config.auth.maxUnusedClients === undefined
         ? {}
         : { maxUnusedClients: config.auth.maxUnusedClients }),
@@ -384,6 +404,7 @@ export function createApi(
     servesLocal: config.packs !== undefined,
     localByToken: config.packs?.access === "token",
     publicUrl: config.web?.publicUrl,
+    rateLimits,
   });
   const owners =
     ports.directory === undefined
@@ -396,6 +417,7 @@ export function createApi(
           clock,
           ttlMs: config.mounts.repoTtlMs,
           publicRepository: (coordinates) => mounts.publicRepository(coordinates),
+          rateLimits,
         });
   const snapshots = new SnapshotService({
     database,
@@ -413,6 +435,7 @@ export function createApi(
     newLeaseOwner: randomUUID,
     onIndexed:
       triggers === undefined ? undefined : (mount, snapshot) => triggers.onIndexed(mount, snapshot),
+    rateLimits,
   });
 
   const reader = createMountReader({
@@ -421,6 +444,7 @@ export function createApi(
     gitHost,
     snapshots,
     limits,
+    rateLimits,
     meaning:
       ports.meaning === undefined
         ? undefined
@@ -456,6 +480,7 @@ export function createApi(
   const app = createApp({
     database,
     auth,
+    rateLimits,
     hub,
     search: { cacheMs: hubConfig.cacheMs, sitemapTerms: hubConfig.sitemapTerms },
     rawFile:

@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import {
   HUB_DEFAULT_LIMIT,
   type HubResult,
+  RequestLimitedError,
   renderHubInstructions,
   renderHubResult,
   searchPacksTool,
@@ -80,6 +81,8 @@ export async function createHubServer(options: HubServerOptions): Promise<McpSer
         }
         return answer;
       } catch (error) {
+        // Past what one client may ask in a time: the answer says when to ask again.
+        if (error instanceof RequestLimitedError) return problem(error.message);
         logger.error({ err: error, tool: searchPacksTool.name }, "tool call failed");
         return problem("The search failed on the server side. Try again later.");
       }

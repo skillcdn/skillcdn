@@ -25,7 +25,7 @@ The entry points, and what each is for. The table names what you start from, not
 | `ServedMount` | A `MountContext` with what the edges need besides the reads: `trustedUntil` and `visibility`. |
 | `localMountBody`, `mountOf`, `errorBody`, `hostFailure`, the replies | What the pieces above are made of, for an app that composes them its own way. |
 
-Node.js 24 or newer. Nothing here signs anyone in or keeps anything: who may read an address, and what is counted, is the composing app's.
+Node.js 24 or newer. Nothing here signs anyone in or keeps anything: who may read an address, and what is counted, is the composing app's. So is how much one client may ask: an app that limits it raises `RequestLimitedError` of `@skillcdn/core` from its reader or its search, and the routes answer it `429` with `retry-after`, a tool with an error result that says when to ask again.
 
 ## Rules
 
