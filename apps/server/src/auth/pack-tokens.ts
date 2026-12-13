@@ -1,6 +1,7 @@
 import {
   type Clock,
   LOCAL_HOST_KEY,
+  MANAGE_ENDING_SOON_DAYS,
   PACK_TOKEN_MAX_DAYS,
   PACK_TOKEN_MAX_LABEL_LENGTH,
 } from "@skillcdn/core";
@@ -13,11 +14,14 @@ import {
   findPackToken,
   type GrantScope,
   type ListedPackToken,
+  listEndingPackTokens,
   listPackTokensMadeBy,
+  type PackTokenCounts,
   type PackTokenMaker,
   type PackTokenMay,
   type PackTokenPosition,
   type PackTokenRecord,
+  packTokenCounts,
   pagePackTokens,
   touchPackToken,
 } from "@skillcdn/db";
@@ -246,6 +250,24 @@ export class PackTokens {
           : undefined,
       total,
     };
+  }
+
+  /**
+   * The tokens at a glance (ADR-0183): how many have not ended, may publish and end within
+   * `MANAGE_ENDING_SOON_DAYS`, and the first `limit` of those that end so, soonest first.
+   */
+  async summary(limit: number): Promise<{
+    readonly counts: PackTokenCounts;
+    readonly ending: readonly ListedPackToken[];
+  }> {
+    const { database, clock } = this.#options;
+    const now = clock.now();
+    const by = new Date(now.getTime() + MANAGE_ENDING_SOON_DAYS * 86_400_000);
+    const [counts, ending] = await Promise.all([
+      packTokenCounts(database, now, by),
+      listEndingPackTokens(database, now, by, limit),
+    ]);
+    return { counts, ending };
   }
 
   /** The tokens an account made that have not ended. */

@@ -55,6 +55,51 @@ export interface RepoScope {
 }
 
 /** The repository an `owner/name` spelling was last seen to mean, however long ago that was. */
+/** The state of the index of a repository named under a host, at the commit its default resolves to. */
+export interface AliasIndexState {
+  readonly owner: string;
+  readonly name: string;
+  readonly status: "pending" | "indexing" | "ready" | "failed";
+  readonly errorCode: string | null;
+}
+
+/**
+ * The state of the index of every repository named under `host` whose default ref is known, at
+ * the commit it resolves to: what the list of the directory's packs says pack by pack, read for
+ * all of them at once (ADR-0183). A repository whose commit has no snapshot is not in it.
+ */
+export async function listAliasIndexStates(
+  database: Database,
+  host: AddressHost,
+): Promise<AliasIndexState[]> {
+  return drizzleOf(database)
+    .select({
+      owner: repoAliases.owner,
+      name: repoAliases.name,
+      status: snapshots.status,
+      errorCode: snapshots.errorCode,
+    })
+    .from(repoAliases)
+    .innerJoin(repos, eq(repos.id, repoAliases.repoId))
+    .innerJoin(
+      repoRefs,
+      and(
+        eq(repoRefs.accountId, repos.accountId),
+        eq(repoRefs.repoId, repos.id),
+        eq(repoRefs.ref, ""),
+      ),
+    )
+    .innerJoin(
+      snapshots,
+      and(
+        eq(snapshots.accountId, repos.accountId),
+        eq(snapshots.repoId, repos.id),
+        eq(snapshots.commitSha, repoRefs.commitSha),
+      ),
+    )
+    .where(eq(repoAliases.host, host));
+}
+
 export async function findRepoByAlias(
   database: Database,
   alias: RepoAlias,

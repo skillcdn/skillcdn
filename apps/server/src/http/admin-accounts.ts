@@ -80,7 +80,7 @@ function shownGrant(grant: AccountGrantRecord) {
 }
 
 /** An account as the list shows it: everything but what it signs in with. */
-function shownAccount(account: ListedLocalAccount) {
+export function shownAccount(account: ListedLocalAccount) {
   return {
     id: account.user.id,
     email: account.email,

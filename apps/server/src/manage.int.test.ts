@@ -7,6 +7,8 @@ import {
   restErrorSchema,
   restLocalAccountPasswordSchema,
   restLocalAccountsSchema,
+  restManageSummarySchema,
+  restPackOwnersSchema,
   restPackSchema,
   restPackTokensSchema,
   restPublicationsSchema,
@@ -712,11 +714,130 @@ describe("the operations an administrator is given", () => {
     }
   });
 
+  it("sums the installation up for the overview, and lists the owners a page at a time (ADR-0183)", async () => {
+    // A directory of its own: its owners are no other test's.
+    const own = mkdtempSync(join(tmpdir(), "skillcdn-owners-"));
+    try {
+      for (const [owner, name] of [
+        ["fen", "reeds"],
+        ["fen", "tides"],
+        ["moor", "charts"],
+      ] as const) {
+        const pack = join(own, owner, name);
+        mkdirSync(join(pack, "docs"), { recursive: true });
+        writeFileSync(
+          join(pack, "SKILLCDN.md"),
+          `---\nname: ${name}\ndescription: The ${name} of the valley, as a pack of documents.\ndocuments:\n  - docs\n---\n`,
+        );
+        writeFileSync(join(pack, "docs", "README.md"), `# ${name}\n`);
+      }
+      const h = harness({ packsRoot: own });
+      const admin = await account(h, fresh("summing-admin"), "admin");
+      const mine = { cookie: admin.cookie };
+      const waiting = fresh("summing-waiting");
+      expect(
+        (
+          await ask(
+            h,
+            { method: "POST", path: "/accounts", body: { email: waiting, role: "member" } },
+            mine,
+          )
+        ).status,
+      ).toBe(201);
+      const soon = `summing soon ${made}`;
+      for (const [label, expiresInDays] of [
+        [soon, 3],
+        [`summing later ${made}`, 30],
+      ] as const) {
+        const making = await ask(
+          h,
+          {
+            method: "POST",
+            path: "/pack-tokens",
+            body: { address: "/local/fen", label, expiresInDays },
+          },
+          mine,
+        );
+        expect(making.status).toBe(201);
+      }
+      // An owner set apart with no pack, and a pack with a setting of its own.
+      for (const [path, visibility] of [
+        ["/packs/local/quarry/visibility", "private"],
+        ["/packs/local/moor/charts/visibility", "private"],
+      ] as const) {
+        expect((await ask(h, { method: "PUT", path, body: { visibility } }, mine)).status).toBe(
+          200,
+        );
+      }
+
+      const summed = restManageSummarySchema.parse(
+        await (await ask(h, { method: "GET", path: "/summary" }, mine)).json(),
+      );
+      // The people and tokens of the other tests of this file are counted too: what is checked
+      // is what each count holds.
+      expect(summed.people?.total).toBeGreaterThanOrEqual(2);
+      expect(summed.people?.waiting).toBeGreaterThanOrEqual(1);
+      expect(summed.attention.waiting.length).toBe(Math.min(20, summed.people?.waiting ?? 0));
+      expect(
+        summed.attention.waiting.every((one) => one.passwordMustChange && one.disabledAt === null),
+      ).toBe(true);
+      expect(summed.tokens?.ending).toBeGreaterThanOrEqual(1);
+      const ends = summed.attention.ending.map((one) => one.expiresAt ?? "");
+      expect(ends).toEqual([...ends].sort());
+      expect(summed.attention.ending.some((one) => one.label === soon)).toBe(
+        (summed.tokens?.ending ?? 0) <= 20,
+      );
+      expect(summed.attention.ending.every((one) => !one.label.startsWith("summing later"))).toBe(
+        true,
+      );
+      // Nothing read yet: three packs, none indexed.
+      expect(summed.packs).toEqual({ total: 3, ready: 0, indexing: 0, failed: 0 });
+      // The same handler answers the operator.
+      const operators = restManageSummarySchema.parse(
+        await (await h.request("/admin/v1/summary", { headers: operator })).json(),
+      );
+      expect([operators.people?.total, operators.packs]).toEqual([
+        summed.people?.total,
+        summed.packs,
+      ]);
+
+      const owners = async (query: string) =>
+        restPackOwnersSchema.parse(
+          await (await ask(h, { method: "GET", path: `/pack-owners?${query}` }, mine)).json(),
+        );
+      const all = await owners("");
+      expect(all).toEqual({
+        items: [
+          { owner: "fen", visibility: null, packs: 2, apart: 0 },
+          { owner: "moor", visibility: null, packs: 1, apart: 1 },
+          { owner: "quarry", visibility: "private", packs: 0, apart: 0 },
+        ],
+        nextCursor: null,
+        total: 3,
+        default: "private",
+      });
+      const first = await owners("limit=2");
+      expect([first.items.map((item) => item.owner), first.total]).toEqual([["fen", "moor"], 3]);
+      const next = await owners(`limit=2&cursor=${encodeURIComponent(first.nextCursor ?? "")}`);
+      expect([next.items.map((item) => item.owner), next.nextCursor]).toEqual([["quarry"], null]);
+      expect((await owners("query=OO")).items.map((item) => item.owner)).toEqual(["moor"]);
+      const packCursor = Buffer.from("fen/reeds").toString("base64url");
+      for (const query of ["limit=0", "cursor=!", `cursor=${packCursor}`]) {
+        const refused = await ask(h, { method: "GET", path: `/pack-owners?${query}` }, mine);
+        expect([query, refused.status]).toEqual([query, 400]);
+      }
+    } finally {
+      rmSync(own, { recursive: true, force: true });
+    }
+  });
+
   it("holds the last administrator as one, and lets an account that is none in no longer", async () => {
     const h = harness();
     // Every administrator another test left is disabled first: this one is then the last.
     const before = (await (
-      await h.request("/admin/v1/accounts", { headers: operator })
+      await h.request("/admin/v1/accounts?role=admin&disabled=false&limit=100", {
+        headers: operator,
+      })
     ).json()) as {
       items: { id: string; role: string; disabledAt: string | null }[];
     };

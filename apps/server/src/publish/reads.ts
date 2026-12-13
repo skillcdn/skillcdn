@@ -1,17 +1,20 @@
-import type {
-  PackName,
-  PackVisibility as PackVisibilityValue,
-  RestDirectoryPack,
-  RestPackVersion,
-  RestPublication,
-  RestPublications,
-  RestPublisher,
+import {
+  LOCAL_HOST_KEY,
+  type PackName,
+  type PackVisibility as PackVisibilityValue,
+  type RestDirectoryPack,
+  type RestPackOwner,
+  type RestPackVersion,
+  type RestPublication,
+  type RestPublications,
+  type RestPublisher,
 } from "@skillcdn/core";
 import {
   type Database,
   findSnapshotOfCommit,
   getSnapshotEmbedding,
   lastPublications,
+  listAliasIndexStates,
   listPublications,
   type PublicationCursor,
   type PublicationRecord,
@@ -59,6 +62,25 @@ export interface DirectoryPacksPage {
       readonly visibility: PackVisibilityValue;
     }[];
   };
+}
+
+/** A page of the owners of the directory's packs, by name, with the installation's default. */
+export interface PackOwnersPage {
+  readonly items: readonly RestPackOwner[];
+  /** The owner the next page starts after, where there is one. */
+  readonly next: string | undefined;
+  readonly total: number;
+  readonly default: PackVisibilityValue;
+}
+
+/** The directory's packs by the state of their index, and the first of those whose index failed. */
+export interface PackIndexSummary {
+  readonly total: number;
+  readonly ready: number;
+  /** Waiting to be indexed or being indexed. */
+  readonly indexing: number;
+  readonly failed: number;
+  readonly failures: readonly { readonly address: string; readonly errorCode: string | null }[];
 }
 
 /** Whether `pack` comes after `other` in the order of the directory: by owner, then by name. */
@@ -163,6 +185,80 @@ export class PublishReads {
           ? `${last.createdAt.toISOString()}~${last.id}`
           : null,
     };
+  }
+
+  /**
+   * The owners of the packs on disk, and those given a setting that have no pack, by name, of
+   * those whose name holds `query` (ADR-0183): a page of them, each with its own setting, how
+   * many packs it has and how many of those have a setting of their own.
+   */
+  async owners(query: {
+    readonly query?: string | undefined;
+    readonly after?: string | undefined;
+    readonly limit: number;
+  }): Promise<PackOwnersPage> {
+    const view = await this.#options.visibility.view();
+    const counted = new Map<string, { packs: number; apart: number }>();
+    for (const pack of await listDirectoryPacks(this.#options.root, MANAGED_PACKS_LIMIT)) {
+      const owner = counted.get(pack.owner) ?? { packs: 0, apart: 0 };
+      owner.packs += 1;
+      owner.apart += view.facts(pack).own === null ? 0 : 1;
+      counted.set(pack.owner, owner);
+    }
+    const settings = new Map(view.owners.map((entry) => [entry.owner, entry.visibility]));
+    const wanted = query.query?.toLowerCase();
+    const matching = [...new Set([...counted.keys(), ...settings.keys()])]
+      .filter((owner) => wanted === undefined || owner.toLowerCase().includes(wanted))
+      .sort();
+    const { after } = query;
+    const rest = after === undefined ? matching : matching.filter((owner) => owner > after);
+    const page = rest.slice(0, query.limit);
+    return {
+      items: page.map((owner) => ({
+        owner,
+        visibility: settings.get(owner) ?? null,
+        packs: counted.get(owner)?.packs ?? 0,
+        apart: counted.get(owner)?.apart ?? 0,
+      })),
+      next: rest.length > query.limit ? page.at(-1) : undefined,
+      total: matching.length,
+      default: view.fallback,
+    };
+  }
+
+  /**
+   * The packs on disk by the state of their index at the commit each was last read at, read for
+   * all of them at once, and the first `limit` whose index failed, by owner and then by name
+   * (ADR-0183). A pack not indexed yet is in the total alone.
+   */
+  async indexSummary(limit: number): Promise<PackIndexSummary> {
+    const { root, database } = this.#options;
+    const [onDisk, states] = await Promise.all([
+      listDirectoryPacks(root, MANAGED_PACKS_LIMIT),
+      listAliasIndexStates(database, LOCAL_HOST_KEY),
+    ]);
+    const stateOf = new Map(states.map((state) => [`${state.owner}/${state.name}`, state]));
+    let ready = 0;
+    let indexing = 0;
+    const failures: { address: string; errorCode: string | null }[] = [];
+    let failed = 0;
+    for (const pack of onDisk) {
+      const state = stateOf.get(`${pack.owner}/${pack.name}`);
+      if (state?.status === "ready") {
+        ready += 1;
+      } else if (state?.status === "pending" || state?.status === "indexing") {
+        indexing += 1;
+      } else if (state?.status === "failed") {
+        failed += 1;
+        if (failures.length < limit) {
+          failures.push({
+            address: `/local/${pack.owner}/${pack.name}`,
+            errorCode: state.errorCode,
+          });
+        }
+      }
+    }
+    return { total: onDisk.length, ready, indexing, failed, failures };
   }
 
   /**

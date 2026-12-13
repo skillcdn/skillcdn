@@ -380,6 +380,25 @@ export async function countLocalAccounts(
   return row?.count ?? 0;
 }
 
+/** How many accounts there are, of them administrators, disabled, and waiting: in one read. */
+export async function localAccountCounts(database: Database): Promise<LocalAccountCounts> {
+  const [row] = await drizzleOf(database)
+    .select({
+      total: count(),
+      admins: sql<number>`count(*) filter (where ${localAccounts.role} = 'admin')`.mapWith(Number),
+      disabled:
+        sql<number>`count(*) filter (where ${localAccounts.disabledAt} is not null)`.mapWith(
+          Number,
+        ),
+      waiting:
+        sql<number>`count(*) filter (where ${localAccounts.disabledAt} is null and ${localAccounts.passwordMustChange})`.mapWith(
+          Number,
+        ),
+    })
+    .from(localAccounts);
+  return row ?? { total: 0, admins: 0, disabled: 0, waiting: 0 };
+}
+
 /** One account as the list shows it; nothing when the id names none. */
 export async function findListedLocalAccount(
   database: Database,

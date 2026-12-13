@@ -19,8 +19,11 @@ import {
   findSession,
   findUser,
   type GrantScope,
+  listEndingPackTokens,
   listPackTokensMadeBy,
   listSessions,
+  localAccountCounts,
+  packTokenCounts,
   pageLocalAccounts,
   pagePackTokens,
   rehashLocalPassword,
@@ -270,6 +273,24 @@ describe("an account of the installation", () => {
       `${prefix}-ben@example.test`,
       `${prefix}-dan_x@example.test`,
     ]);
+  });
+
+  it("are counted in one read: administrators, the disabled and those waiting among them", async () => {
+    const before = await localAccountCounts(database);
+    await make("counted-ada@example.test", { role: "admin" });
+    const ben = await make("counted-ben@example.test");
+    await setLocalAccountDisabled(database, ben.user.id, {
+      disabled: true,
+      now,
+      keepSessions: false,
+    });
+    const after = await localAccountCounts(database);
+    expect({
+      total: after.total - before.total,
+      admins: after.admins - before.admins,
+      disabled: after.disabled - before.disabled,
+      waiting: after.waiting - before.waiting,
+    }).toEqual({ total: 2, admins: 1, disabled: 1, waiting: 1 });
   });
 });
 
@@ -754,5 +775,43 @@ describe("the tokens an account makes (ADR-0178)", () => {
     expect(await countPackTokens(database, seen, "paged")).toBe(4);
     expect(await countPackTokens(database, seen, "_")).toBe(0);
     expect(made).toHaveLength(4);
+  });
+
+  it("that end soon are listed soonest first, and counted with those that publish", async () => {
+    const day = (days: number) => new Date(now.getTime() + days * 86_400_000);
+    const seen = day(100);
+    const before = await packTokenCounts(database, seen, day(107));
+    for (const [index, [label, ends, may]] of (
+      [
+        ["ending later", day(106), "read"],
+        ["ending sooner", day(101), "publish"],
+        ["ending past the week", day(120), "read"],
+        ["ending never", undefined, "read"],
+        ["ending already", day(99), "read"],
+      ] as const
+    ).entries()) {
+      const one = await createPackToken(
+        database,
+        {
+          ...token(null, String.fromCharCode(112 + index).repeat(64)),
+          label,
+          may,
+          expiresAt: ends,
+        },
+        { all: LIMIT },
+      );
+      expect(typeof one).not.toBe("string");
+    }
+    const ending = await listEndingPackTokens(database, seen, day(107), 10);
+    expect(ending.filter((one) => one.label.startsWith("ending ")).map((one) => one.label)).toEqual(
+      ["ending sooner", "ending later"],
+    );
+    expect(await listEndingPackTokens(database, seen, day(107), 1)).toHaveLength(1);
+    const after = await packTokenCounts(database, seen, day(107));
+    expect({
+      total: after.total - before.total,
+      publish: after.publish - before.publish,
+      ending: after.ending - before.ending,
+    }).toEqual({ total: 4, publish: 1, ending: 2 });
   });
 });

@@ -1033,6 +1033,26 @@ describe("what an administrator of the installation manages (ADR-0175)", () => {
       if (path === "/api/v1/manage/audit") {
         return json({ items: [event], nextCursor: null });
       }
+      if (path === "/api/v1/manage/summary") {
+        return json({
+          people: { total: 1, admins: 0, disabled: 0, waiting: 1 },
+          tokens: null,
+          packs: { total: 2, ready: 1, indexing: 0, failed: 1 },
+          attention: {
+            waiting: [account],
+            ending: [],
+            failed: [{ address: "/local/harbour/tides", errorCode: "index.too_large" }],
+          },
+        });
+      }
+      if (path === "/api/v1/manage/pack-owners") {
+        return json({
+          items: [{ owner: "harbour", visibility: null, packs: 2, apart: 1 }],
+          nextCursor: null,
+          total: 1,
+          default: "public",
+        });
+      }
       if (path === "/api/v1/manage/accounts") {
         return init.method === "POST"
           ? json({ password: madePassword, item: account }, 201)
@@ -1063,6 +1083,14 @@ describe("what an administrator of the installation manages (ADR-0175)", () => {
     const page = await manage.auditEvents({ action: "account.", from: "2026-05-01", limit: 20 });
     expect(page.items[0]?.actor).toEqual(event.actor);
     await manage.directoryPacks(undefined).catch(() => undefined);
+    const summary = await manage.summary();
+    expect([summary.people?.waiting, summary.tokens, summary.attention.failed.length]).toEqual([
+      1,
+      null,
+      1,
+    ]);
+    const owners = await manage.packOwners({ query: "har", limit: 5, cursor: "y" });
+    expect(owners.items[0]).toEqual({ owner: "harbour", visibility: null, packs: 2, apart: 1 });
     expect(
       calls.map((call) => [
         call.init.method,
@@ -1098,6 +1126,8 @@ describe("what an administrator of the installation manages (ADR-0175)", () => {
       ],
       ["GET", "/api/v1/manage/audit?action=account.&from=2026-05-01&limit=20", undefined],
       ["GET", "/api/v1/manage/packs", undefined],
+      ["GET", "/api/v1/manage/summary", undefined],
+      ["GET", "/api/v1/manage/pack-owners?query=har&limit=5&cursor=y", undefined],
     ]);
     for (const call of calls) {
       expect((call.init.headers as Record<string, string>).authorization).toBeUndefined();

@@ -1,4 +1,18 @@
-import { and, count, desc, eq, gt, ilike, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  ilike,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  or,
+  sql,
+} from "drizzle-orm";
 import { type Database, drizzleOf } from "../client.js";
 import { accountGrants, localAccounts, packTokens, users } from "../schema.js";
 import { type AccountRole, containing, type GrantScope } from "./local-accounts.js";
@@ -209,6 +223,33 @@ export interface PackTokenPosition {
 const labelled = (query: string | undefined) =>
   query === undefined || query === "" ? undefined : ilike(packTokens.label, containing(query));
 
+/** The tokens with the account that made each, as an administrator's lists read them. */
+const selectListed = (database: Database) =>
+  drizzleOf(database)
+    .select({
+      ...columns,
+      authorId: localAccounts.userId,
+      authorEmail: localAccounts.email,
+      authorName: users.name,
+    })
+    .from(packTokens)
+    .leftJoin(localAccounts, eq(localAccounts.userId, packTokens.madeBy))
+    .leftJoin(users, eq(users.id, localAccounts.userId));
+
+/** A row of `selectListed` as the lists show it. */
+const listedOf = ({
+  authorId,
+  authorEmail,
+  authorName,
+  ...record
+}: Awaited<ReturnType<typeof selectListed>>[number]): ListedPackToken => ({
+  ...record,
+  author:
+    authorId === null || authorEmail === null
+      ? null
+      : { id: authorId, email: authorEmail, name: authorName },
+});
+
 /**
  * A page of the tokens that have not ended, newest first, each with the account that made it:
  * at most `limit`, after `after` where it is given, and only those whose label holds `query`.
@@ -223,16 +264,7 @@ export async function pagePackTokens(
   },
 ): Promise<ListedPackToken[]> {
   const { after } = query;
-  const rows = await drizzleOf(database)
-    .select({
-      ...columns,
-      authorId: localAccounts.userId,
-      authorEmail: localAccounts.email,
-      authorName: users.name,
-    })
-    .from(packTokens)
-    .leftJoin(localAccounts, eq(localAccounts.userId, packTokens.madeBy))
-    .leftJoin(users, eq(users.id, localAccounts.userId))
+  const rows = await selectListed(database)
     .where(
       and(
         live(now),
@@ -247,13 +279,48 @@ export async function pagePackTokens(
     )
     .orderBy(desc(packTokens.createdAt), desc(packTokens.id))
     .limit(query.limit);
-  return rows.map(({ authorId, authorEmail, authorName, ...record }) => ({
-    ...record,
-    author:
-      authorId === null || authorEmail === null
-        ? null
-        : { id: authorId, email: authorEmail, name: authorName },
-  }));
+  return rows.map(listedOf);
+}
+
+/** The tokens that have not ended and end by `by`, soonest first, at most `limit`. */
+export async function listEndingPackTokens(
+  database: Database,
+  now: Date,
+  by: Date,
+  limit: number,
+): Promise<ListedPackToken[]> {
+  const rows = await selectListed(database)
+    .where(and(gt(packTokens.expiresAt, now), lte(packTokens.expiresAt, by)))
+    .orderBy(asc(packTokens.expiresAt), asc(packTokens.id))
+    .limit(limit);
+  return rows.map(listedOf);
+}
+
+/** How many tokens have not ended: in all, those that may publish, and those that end by then. */
+export interface PackTokenCounts {
+  readonly total: number;
+  readonly publish: number;
+  readonly ending: number;
+}
+
+/** The counts of the tokens that have not ended at `now`, those ending by `by` among them. */
+export async function packTokenCounts(
+  database: Database,
+  now: Date,
+  by: Date,
+): Promise<PackTokenCounts> {
+  const [row] = await drizzleOf(database)
+    .select({
+      total: count(),
+      publish: sql<number>`count(*) filter (where ${packTokens.may} = 'publish')`.mapWith(Number),
+      ending:
+        sql<number>`count(*) filter (where ${packTokens.expiresAt} <= ${by.toISOString()}::timestamptz)`.mapWith(
+          Number,
+        ),
+    })
+    .from(packTokens)
+    .where(live(now));
+  return row ?? { total: 0, publish: 0, ending: 0 };
 }
 
 /** How many tokens have not ended, of those whose label holds `query` where it is given. */

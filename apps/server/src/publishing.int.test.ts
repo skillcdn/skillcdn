@@ -6,6 +6,7 @@ import { gzipSync } from "node:zlib";
 import {
   PUBLISH_OTHERS_NAMED,
   restDirectoryPacksSchema,
+  restManageSummarySchema,
   restMountSchema,
   restPackSchema,
   restPacksSchema,
@@ -1390,6 +1391,17 @@ describe("what the operator reads of what was published", () => {
       await (await h.request("/admin/v1/packs", { headers: bearer(ADMIN) })).json(),
     );
     expect([packs.total, packs.nextCursor]).toEqual([1, null]);
+    // The summary of the overview counts the pack by the state of its index, read for every pack
+    // at once (ADR-0183); an installation without accounts has no people to count.
+    const summary = restManageSummarySchema.parse(
+      await (await h.request("/admin/v1/summary", { headers: bearer(ADMIN) })).json(),
+    );
+    expect([summary.people, summary.packs, summary.attention.failed]).toEqual([
+      null,
+      { total: 1, ready: 1, indexing: 0, failed: 0 },
+      [],
+    ]);
+    expect(summary.attention.waiting).toEqual([]);
     expect(packs.items).toEqual([
       {
         address,

@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import {
   formatAddress,
   LOCAL_HOST_KEY,
+  MANAGE_ATTENTION_MAX,
   MANAGE_PAGE_MAX,
   MANAGE_QUERY_MAX_LENGTH,
   MAX_MEDIA_BYTES,
@@ -53,7 +54,7 @@ import {
   type UsageRange,
   type UsageReads,
 } from "../stats/usage-reads.js";
-import { registerAccountOperations } from "./admin-accounts.js";
+import { registerAccountOperations, shownAccount } from "./admin-accounts.js";
 import { auditing, clientOf, noted, records } from "./audited.js";
 import { refusalOf } from "./limited.js";
 import {
@@ -257,6 +258,22 @@ function operatorOnly(
     await next();
   });
 }
+
+/** A pack token as the lists show it: never its secret. */
+const shownPackToken = (record: PackTokenRecord, author: ListedPackToken["author"]) => ({
+  id: record.id,
+  // What the token reaches: one pack, the packs of one owner, or the host alone for every
+  // pack of the directory.
+  address: record.pack === null ? `/${LOCAL_HOST_KEY}` : `/${LOCAL_HOST_KEY}/${record.pack}`,
+  may: record.may,
+  madeBy: record.madeBy,
+  // Who made it, as people know an account (ADR-0178): null for the operator's.
+  maker: author === null ? null : { email: author.email, name: author.name },
+  label: record.label,
+  createdAt: record.createdAt.toISOString(),
+  expiresAt: record.expiresAt?.toISOString() ?? null,
+  lastUsedAt: record.lastUsedAt?.toISOString() ?? null,
+});
 
 /**
  * The admin API where the operator reaches it: every operation under {@link ADMIN_PREFIX},
@@ -570,20 +587,6 @@ export function registerAdminOperations(
       expiresInDays: z.number().int().min(1).max(PACK_TOKEN_MAX_DAYS).nullable().optional(),
       may: z.enum(["read", "publish"]).optional(),
     });
-    const shown = (record: PackTokenRecord, author: ListedPackToken["author"]) => ({
-      id: record.id,
-      // What the token reaches: one pack, the packs of one owner, or the host alone for every
-      // pack of the directory.
-      address: record.pack === null ? `/${LOCAL_HOST_KEY}` : `/${LOCAL_HOST_KEY}/${record.pack}`,
-      may: record.may,
-      madeBy: record.madeBy,
-      // Who made it, as people know an account (ADR-0178): null for the operator's.
-      maker: author === null ? null : { email: author.email, name: author.name },
-      label: record.label,
-      createdAt: record.createdAt.toISOString(),
-      expiresAt: record.expiresAt?.toISOString() ?? null,
-      lastUsedAt: record.lastUsedAt?.toISOString() ?? null,
-    });
 
     // A page of the tokens that have not ended, newest first (ADR-0183).
     const tokensQuery = z.object({
@@ -610,7 +613,7 @@ export function registerAdminOperations(
         limit: parsed.data.limit,
       });
       return c.json({
-        items: page.items.map((token) => shown(token, token.author)),
+        items: page.items.map((token) => shownPackToken(token, token.author)),
         nextCursor: page.next === undefined ? null : momentCursor(page.next),
         total: page.total,
       });
@@ -693,7 +696,7 @@ export function registerAdminOperations(
       return c.json(
         {
           token: made.token,
-          item: shown(
+          item: shownPackToken(
             made.record,
             author === undefined
               ? null
@@ -771,6 +774,44 @@ export function registerAdminOperations(
           page.next === undefined ? null : textCursor(`${page.next.owner}/${page.next.name}`),
         total: page.total,
         visibility: page.visibility,
+      });
+    });
+
+    // The owners of the packs, and those given a setting, by name, a page at a time: who reads
+    // the packs of each, and how many of them its setting decides for (ADR-0180, ADR-0183).
+    const ownersQuery = z.object({
+      limit: pageLimit,
+      cursor: z.string().optional(),
+      query: pageSearch.optional(),
+    });
+    app.get(`${prefix}/pack-owners`, async (c) => {
+      const parsed = ownersQuery.safeParse(c.req.query());
+      const cursor = parsed.data?.cursor;
+      const after = cursor === undefined ? undefined : keyOfTextCursor(cursor);
+      const reach = after === undefined ? undefined : reachOf(`${local}${after}`);
+      if (
+        !parsed.success ||
+        (cursor !== undefined &&
+          (reach === undefined || reach === "invalid" || reach.name !== undefined))
+      ) {
+        return c.json(
+          errorBody(
+            "pack.invalid_query",
+            `limit is a number from 1 to ${MANAGE_PAGE_MAX}; cursor is the nextCursor of the page before; query is a text of up to ${MANAGE_QUERY_MAX_LENGTH} characters in an owner's name.`,
+          ),
+          400,
+        );
+      }
+      const page = await packs.reads.owners({
+        query: parsed.data.query,
+        after,
+        limit: parsed.data.limit,
+      });
+      return c.json({
+        items: page.items,
+        nextCursor: page.next === undefined ? null : textCursor(page.next),
+        total: page.total,
+        default: page.default,
       });
     });
   }
@@ -963,6 +1004,35 @@ export function registerAdminOperations(
   if (dependencies.accounts !== undefined) {
     registerAccountOperations(app, prefix, { accounts: dependencies.accounts, logger });
   }
+
+  // The installation at a glance, for the overview of the administrators' pages (ADR-0183): the
+  // counts of what the sections list, and the first of what needs a look, each part `null`
+  // where the server has none of it.
+  app.get(`${prefix}/summary`, async (c) => {
+    const [people, tokens, index] = await Promise.all([
+      dependencies.accounts?.summary(MANAGE_ATTENTION_MAX),
+      packTokens?.summary(MANAGE_ATTENTION_MAX),
+      packs?.reads.indexSummary(MANAGE_ATTENTION_MAX),
+    ]);
+    return c.json({
+      people: people?.counts ?? null,
+      tokens: tokens?.counts ?? null,
+      packs:
+        index === undefined
+          ? null
+          : {
+              total: index.total,
+              ready: index.ready,
+              indexing: index.indexing,
+              failed: index.failed,
+            },
+      attention: {
+        waiting: people?.waiting.map(shownAccount) ?? [],
+        ending: tokens?.ending.map((token) => shownPackToken(token, token.author)) ?? [],
+        failed: index?.failures ?? [],
+      },
+    });
+  });
 
   app.get(`${prefix}/legal`, async (c) => c.json({ items: await legal.all() }));
 

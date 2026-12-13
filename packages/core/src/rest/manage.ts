@@ -1,6 +1,7 @@
 // The mini build of zod, as in contracts.ts: these schemas also run in the browser.
 import * as z from "zod/mini";
 import { ACCOUNT_ROLES } from "./account.js";
+import { restPackTokenSchema } from "./packs.js";
 
 // What an administrator of an installation manages (ADR-0172, ADR-0175): the accounts of the
 // installation and what each may read, and the audit record, as the operations of the admin API
@@ -159,6 +160,32 @@ export interface RestAuditQuery {
   readonly cursor?: string | undefined;
 }
 
+/** How many days before its end a token is said to end soon, on the overview and in Tokens. */
+export const MANAGE_ENDING_SOON_DAYS = 7;
+
+/** How many of each kind of thing that needs a look the summary names (ADR-0183). */
+export const MANAGE_ATTENTION_MAX = 20;
+
+/**
+ * `GET <prefix>/summary`: the installation at a glance, for the overview of the administrators'
+ * pages (ADR-0183). The counts of the people, the tokens that have not ended and the directory's
+ * packs, each `null` where the server has none of them; and what needs a look, each kind at most
+ * `MANAGE_ATTENTION_MAX`: the enabled people who have not chosen a password, by email, the
+ * tokens that end within `MANAGE_ENDING_SOON_DAYS`, soonest first, and the packs whose index
+ * failed, by owner and then by name. The counts say how many there are past those named.
+ */
+export const restManageSummarySchema = z.object({
+  people: z.nullable(z.object({ total: count, admins: count, disabled: count, waiting: count })),
+  tokens: z.nullable(z.object({ total: count, publish: count, ending: count })),
+  packs: z.nullable(z.object({ total: count, ready: count, indexing: count, failed: count })),
+  attention: z.object({
+    waiting: z.array(restLocalAccountSchema),
+    ending: z.array(restPackTokenSchema),
+    failed: z.array(z.object({ address: z.string(), errorCode: z.nullable(z.string()) })),
+  }),
+});
+
+export type RestManageSummary = z.infer<typeof restManageSummarySchema>;
 export type RestAccountGrant = z.infer<typeof restAccountGrantSchema>;
 export type RestLocalAccount = z.infer<typeof restLocalAccountSchema>;
 export type RestLocalAccounts = z.infer<typeof restLocalAccountsSchema>;

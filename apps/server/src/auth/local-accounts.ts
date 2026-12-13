@@ -25,8 +25,10 @@ import {
   type GrantScope,
   type ListedLocalAccount,
   type LocalAccess,
+  type LocalAccountCounts,
   type LocalAccountRecord,
   type LocalAccountsFilter,
+  localAccountCounts,
   noteLocalSignIn,
   pageLocalAccounts,
   rehashLocalPassword,
@@ -366,6 +368,22 @@ export class LocalAccounts {
       next: found.length > page.limit ? items.at(-1)?.email : undefined,
       total,
     };
+  }
+
+  /**
+   * The accounts at a glance (ADR-0183): how many there are, administrators, disabled and
+   * waiting for their own password, and the first `limit` of those waiting, by email.
+   */
+  async summary(limit: number): Promise<{
+    readonly counts: LocalAccountCounts;
+    readonly waiting: readonly ListedLocalAccount[];
+  }> {
+    const { database } = this.#options;
+    const [counts, waiting] = await Promise.all([
+      localAccountCounts(database),
+      pageLocalAccounts(database, { waiting: true, limit }),
+    ]);
+    return { counts, waiting };
   }
 
   find(userId: string): Promise<ListedLocalAccount | undefined> {

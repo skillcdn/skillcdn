@@ -52,6 +52,7 @@ import {
   type RestLocalPasswordRequest,
   type RestLocalSignIn,
   type RestLocalSignInRequest,
+  type RestManageSummary,
   type RestMe,
   type RestMount,
   type RestMyIndex,
@@ -61,6 +62,8 @@ import {
   type RestNewRepoToken,
   type RestOwner,
   type RestPack,
+  type RestPackOwners,
+  type RestPackOwnersQuery,
   type RestPacks,
   type RestPackTokens,
   type RestPackTokensQuery,
@@ -103,6 +106,7 @@ import {
   restLocalAccountsSchema,
   restLocalPasswordSchema,
   restLocalSignInSchema,
+  restManageSummarySchema,
   restMeSchema,
   restMountSchema,
   restMyIndexSchema,
@@ -111,6 +115,7 @@ import {
   restNewPackTokenSchema,
   restNewRepoTokenSchema,
   restOwnerSchema,
+  restPackOwnersSchema,
   restPackSchema,
   restPacksSchema,
   restPackTokensSchema,
@@ -433,6 +438,11 @@ export interface AdminOperations {
     signal?: AbortSignal,
   ): Promise<RestDirectoryPacks>;
   /**
+   * A page of the owners of the directory's packs, by name, each with its own setting and how
+   * many packs it has (ADR-0180, ADR-0183).
+   */
+  packOwners(query?: RestPackOwnersQuery, signal?: AbortSignal): Promise<RestPackOwners>;
+  /**
    * Sets who reads every pack of an owner (`name` left out) or one pack (ADR-0180): `public`,
    * `private`, or `null` to take it from the level above.
    */
@@ -466,6 +476,8 @@ export interface AdminOperations {
   removeAccountGrant(id: string, grantId: string): Promise<RestLocalAccountItem>;
   /** A page of the audit record, newest first. */
   auditEvents(query: RestAuditQuery, signal?: AbortSignal): Promise<RestAuditEvents>;
+  /** The installation at a glance: the counts and the first of what needs a look (ADR-0183). */
+  summary(signal?: AbortSignal): Promise<RestManageSummary>;
 }
 
 /** What a pack token is made from: what it reaches, whose it is, what it may do and for how long. */
@@ -721,6 +733,12 @@ export function createClient(options: ClientOptions): SkillCdnClient {
           restDirectoryPacksSchema,
           signal,
         ),
+      packOwners: (query = {}, signal) =>
+        read(
+          `${prefix}/pack-owners${queryOf({ query: query.query, limit: query.limit, cursor: query.cursor })}`,
+          restPackOwnersSchema,
+          signal,
+        ),
       setPackVisibility: (pack, visibility) =>
         answered(
           write(
@@ -782,6 +800,7 @@ export function createClient(options: ClientOptions): SkillCdnClient {
           restAuditEventsSchema,
           signal,
         ),
+      summary: (signal) => read(`${prefix}/summary`, restManageSummarySchema, signal),
     };
   };
 

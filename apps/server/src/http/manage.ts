@@ -51,6 +51,8 @@ const GIVEN: readonly Given[] = [
   // The packs of the directory, listed; and a published one with its kept versions, a version
   // put back, the pack withdrawn, and the record of publications (ADR-0175).
   { methods: ["GET"], path: /^\/packs$/ },
+  // The owners of those packs, for who reads each owner's (ADR-0180, ADR-0183).
+  { methods: ["GET"], path: /^\/pack-owners$/ },
   { methods: ["GET", "DELETE"], path: new RegExp(`^/packs/${LOCAL_HOST_KEY}/${NAME}/${NAME}$`) },
   {
     methods: ["POST"],
@@ -69,6 +71,8 @@ const GIVEN: readonly Given[] = [
   },
   // The audit record, which nothing here changes.
   { methods: ["GET"], path: /^\/audit$/ },
+  // The installation at a glance, for the overview (ADR-0183).
+  { methods: ["GET"], path: /^\/summary$/ },
 ];
 
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);

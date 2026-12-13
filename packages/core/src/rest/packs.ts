@@ -425,6 +425,43 @@ export interface RestDirectoryPacksQuery {
   readonly cursor?: string | undefined;
 }
 
+/**
+ * An owner of the directory's packs as the administrators set who reads its packs (ADR-0180,
+ * ADR-0183): its own setting, `null` where it follows the installation's default, how many
+ * packs it has, and how many of them have a setting of their own, which the owner's leaves as
+ * they are.
+ */
+export const restPackOwnerSchema = z.object({
+  owner: z.string(),
+  visibility: z.nullable(restPackVisibilityValueSchema),
+  packs: count,
+  apart: count,
+});
+
+/**
+ * `GET <prefix>/pack-owners`: the owners of the directory's packs, and those given a setting
+ * that have none, by name, a page at a time as the packs are (ADR-0183), with the installation's
+ * `default`.
+ */
+export const restPackOwnersSchema = z.object({
+  items: z.array(restPackOwnerSchema),
+  nextCursor: z.nullable(z.string()),
+  total: count,
+  default: restPackVisibilityValueSchema,
+});
+
+/** What a page of the owners is asked for with: every key may be left out. */
+export interface RestPackOwnersQuery {
+  /** Only the owners whose name holds this text, in any case. */
+  readonly query?: string | undefined;
+  /** 20 unless said, 100 at most. */
+  readonly limit?: number | undefined;
+  /** The `nextCursor` of the page before. */
+  readonly cursor?: string | undefined;
+}
+
+export type RestPackOwner = z.infer<typeof restPackOwnerSchema>;
+export type RestPackOwners = z.infer<typeof restPackOwnersSchema>;
 export type RestPublisher = z.infer<typeof restPublisherSchema>;
 export type RestPackChangeList = z.infer<typeof restPackChangeListSchema>;
 export type RestPackChanges = z.infer<typeof restPackChangesSchema>;
