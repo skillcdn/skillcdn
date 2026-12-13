@@ -70,7 +70,7 @@ export interface LocalFile {
 export const WORKING_TREE_COMMIT = "0".repeat(40);
 
 /** Entries a working tree has and a git tree does not, or that are never served anyway. */
-function isSkipped(name: string): boolean {
+export function isLeftOut(name: string): boolean {
   return name === ".git" || name === "node_modules";
 }
 
@@ -112,7 +112,7 @@ export async function readWorkingTree(
     const entries = await readdir(directory, { withFileTypes: true });
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const entry of entries) {
-      if (isSkipped(entry.name)) {
+      if (isLeftOut(entry.name)) {
         skipped += 1;
         continue;
       }

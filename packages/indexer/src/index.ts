@@ -7,10 +7,14 @@ export {
   MIN_SERVABLE_INDEX_VERSION,
 } from "./build-index.js";
 export {
+  type CheckNote,
   type CheckOptions,
+  type CheckWarning,
   checkDirectory,
+  type DirectoryReview,
   type PackReferenceAsked,
   type PackReferenceVerdict,
+  reviewDirectory,
 } from "./check.js";
 export { gitBlobHash, sha256Hex } from "./git-hash.js";
 export {
@@ -31,3 +35,21 @@ export {
   WORKING_TREE_COMMIT,
   type WorkingTreeFile,
 } from "./read-directory.js";
+export {
+  listPackedFiles,
+  type PackedFile,
+  packFiles,
+  packTar,
+  TAR_NAMED_FAILURES,
+  TAR_NAMED_LEFT_OUT,
+  type TarFailure,
+  type TarFailureCode,
+  type TarFile,
+  TarFileChangedError,
+  type TarLimits,
+  type TarRefusal,
+  type UnpackedFile,
+  type UnpackedTar,
+  type UnpackTarOptions,
+  unpackTar,
+} from "./tar.js";

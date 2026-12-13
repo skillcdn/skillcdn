@@ -73,6 +73,40 @@ export interface PackReferenceVerdict {
   readonly detail?: string | undefined;
 }
 
+/** Something an author may want to know of a pack and nothing is wrong with: it never fails a check. */
+export interface CheckNote {
+  /** What the note is of: `skills`, or the path of a document. */
+  readonly subject: string;
+  /** `skill_large`, `served_large`, `page_cut` or `section_large`. */
+  readonly code: string;
+  readonly message: string;
+}
+
+/** A warning the reading rules give of a manifest's or a skill's front matter. */
+export interface CheckWarning {
+  readonly path: string;
+  readonly message: string;
+}
+
+/**
+ * What a check finds in a directory, as data: what `checkDirectory` prints as its diagnostics,
+ * its notes and its warnings, for a caller that answers with them (ADR-0173).
+ */
+export interface DirectoryReview {
+  /** What fails a check, as the report names it: path, code and message. */
+  readonly diagnostics: readonly IndexDiagnostic[];
+  readonly notes: readonly CheckNote[];
+  readonly warnings: readonly CheckWarning[];
+  /** Whether the directory has a manifest at its root. */
+  readonly manifest: boolean;
+  readonly skills: number;
+  /** The documents outside the skills. */
+  readonly documents: number;
+  readonly fileCount: number;
+  /** Whether the directory is over the indexing limits, so that its index is partial. */
+  readonly truncated: boolean;
+}
+
 /** How many not-served paths the report names. */
 const NAMED_NOT_SERVED = 12;
 /** How many notes the report lists in full. */
@@ -103,13 +137,36 @@ function translationsLine(entry: IndexEntry, indent: string): string {
  * directory cannot be read at all.
  */
 export async function checkDirectory(options: CheckOptions): Promise<number> {
-  const { limits, write } = options;
   const root = resolve(options.directory);
   const info = await stat(root).catch(() => undefined);
   if (info === undefined || !info.isDirectory()) {
-    write(`${options.directory}: not a directory that can be read\n`);
+    options.write(`${options.directory}: not a directory that can be read\n`);
     return 2;
   }
+  return (await report(options, root)).exit;
+}
+
+/**
+ * Reads `directory` as {@link checkDirectory} does and gives what it finds as data, writing
+ * nothing; `undefined` when the directory cannot be read at all.
+ */
+export async function reviewDirectory(
+  options: Pick<CheckOptions, "directory" | "limits">,
+): Promise<DirectoryReview | undefined> {
+  const root = resolve(options.directory);
+  const info = await stat(root).catch(() => undefined);
+  if (info === undefined || !info.isDirectory()) {
+    return undefined;
+  }
+  return (await report({ ...options, write: () => undefined }, root)).review;
+}
+
+/** The report of a directory that can be read: written, and what it found as data. */
+async function report(
+  options: CheckOptions,
+  root: string,
+): Promise<{ readonly exit: number; readonly review: DirectoryReview }> {
+  const { limits, write } = options;
   const read = await readDirectory({ directory: root, limits });
   const { index, blobs, fileCount, skipped, commit } = read;
 
@@ -215,7 +272,11 @@ export async function checkDirectory(options: CheckOptions): Promise<number> {
     `Skills: ${skills.length}${skills.length === 0 ? "" : ` (${listed.length} listed through the MCP skills extension${copies === 0 ? "" : `; ${copies} hidden or duplicate copies, loadable by exact path only`})`}\n`,
   );
   // What an author may want to know and nothing is wrong with: a note never fails the check.
-  const notes: string[] = [];
+  const notes: CheckNote[] = [];
+  const warnings: CheckWarning[] = (manifest?.frontMatter?.warnings ?? []).map((message) => ({
+    path: manifest?.path ?? "",
+    message,
+  }));
   const bytesOf = (text: string): number => Buffer.byteLength(text, "utf8");
   let large = 0;
   // The skills the extension serves as a document that is more than a tool result holds
@@ -317,6 +378,9 @@ export async function checkDirectory(options: CheckOptions): Promise<number> {
     // model, so none of theirs is compared with here (docs/specs/tools.md names those measured).
     const servedOver = skill.listed === true && (skill.servedSize ?? 0) > MCP_RESULT_MAX_BYTES;
     if (servedOver) servedLarge += 1;
+    for (const message of skill.frontMatter?.warnings ?? []) {
+      warnings.push({ path: skill.path, message });
+    }
     write(
       `- ${skill.name ?? "?"} (${directory === "" ? "." : directory})\n` +
         `  ${skill.description ?? ""}\n` +
@@ -342,19 +406,25 @@ export async function checkDirectory(options: CheckOptions): Promise<number> {
   // the author sees how many a document has.
   write(`Documents outside the skills: ${documents.length}\n`);
   if (large > 0) {
-    notes.push(
-      `skills (skill_large): ${large} of ${skills.length} hold more than ${SKILL_PAGE_BYTES} bytes of instructions and included files, what a skill is read in at once; each says under its name what it is made of. An agent reads every page before it starts: what not every run needs is linked from the step that needs it, not included`,
-    );
+    notes.push({
+      subject: "skills",
+      code: "skill_large",
+      message: `${large} of ${skills.length} hold more than ${SKILL_PAGE_BYTES} bytes of instructions and included files, what a skill is read in at once; each says under its name what it is made of. An agent reads every page before it starts: what not every run needs is linked from the step that needs it, not included`,
+    });
   }
   if (servedLarge > 0) {
-    notes.push(
-      `skills (served_large): ${servedLarge} of ${listed.length} listed through the skills extension ${servedLarge === 1 ? "is" : "are"} served as a document of more than ${MCP_RESULT_MAX_BYTES} bytes, what a tool result is kept within; each says so under its name. A host is handed that document in one piece, and its model gets it cut where that is more than the host gives it of one read, where load_skill gives the same text in pages. The document holds the rules above the skill, its instructions and the files it includes, as the context line of each weighs them: what not every run needs is linked from the step that needs it, not included`,
-    );
+    notes.push({
+      subject: "skills",
+      code: "served_large",
+      message: `${servedLarge} of ${listed.length} listed through the skills extension ${servedLarge === 1 ? "is" : "are"} served as a document of more than ${MCP_RESULT_MAX_BYTES} bytes, what a tool result is kept within; each says so under its name. A host is handed that document in one piece, and its model gets it cut where that is more than the host gives it of one read, where load_skill gives the same text in pages. The document holds the rules above the skill, its instructions and the files it includes, as the context line of each weighs them: what not every run needs is linked from the step that needs it, not included`,
+    });
   }
   if (cutPages > 0) {
-    notes.push(
-      `skills (page_cut): ${cutPages} ${cutPages === 1 ? "page" : "pages"} of ${cutSkills} ${cutSkills === 1 ? "skill ends" : "skills end"} inside a code block or a line; each says where under its name. A page ends before a code block of no more than ${CONTEXT_BLOCK_REACH} bytes, the line that announces it counted, and before a line of no more than ${SKILL_PAGE_BYTES}: a longer one is read in two pieces wherever a page ends in it, and where that is moves with everything above it`,
-    );
+    notes.push({
+      subject: "skills",
+      code: "page_cut",
+      message: `${cutPages} ${cutPages === 1 ? "page" : "pages"} of ${cutSkills} ${cutSkills === 1 ? "skill ends" : "skills end"} inside a code block or a line; each says where under its name. A page ends before a code block of no more than ${CONTEXT_BLOCK_REACH} bytes, the line that announces it counted, and before a line of no more than ${SKILL_PAGE_BYTES}: a longer one is read in two pieces wherever a page ends in it, and where that is moves with everything above it`,
+    });
   }
   for (const document of documents) {
     const text = document.kind === "markdown" ? await blobs.read(document.blobSha) : undefined;
@@ -368,9 +438,11 @@ export async function checkDirectory(options: CheckOptions): Promise<number> {
     for (const section of text === undefined ? [] : sectionsOf(text, outline)) {
       if (section.length > READ_FILE_DEFAULT_LIMIT) {
         const heading = section.heading.at(-1);
-        notes.push(
-          `${document.path} (section_large): ${heading === undefined ? "the text before the first heading" : `the section ${JSON.stringify(heading)}`} is ${section.length} characters, more than one read carries (${READ_FILE_DEFAULT_LIMIT}); a long table stands in sections of a few dozen rows, a long text under more headings, a long code block in blocks of a few hundred lines under headings that name what each holds`,
-        );
+        notes.push({
+          subject: document.path,
+          code: "section_large",
+          message: `${heading === undefined ? "the text before the first heading" : `the section ${JSON.stringify(heading)}`} is ${section.length} characters, more than one read carries (${READ_FILE_DEFAULT_LIMIT}); a long table stands in sections of a few dozen rows, a long text under more headings, a long code block in blocks of a few hundred lines under headings that name what each holds`,
+        });
       }
     }
   }
@@ -378,7 +450,7 @@ export async function checkDirectory(options: CheckOptions): Promise<number> {
   if (notes.length > 0) {
     write(`Notes: ${notes.length}\n`);
     for (const note of notes.slice(0, NAMED_NOTES)) {
-      write(`- ${note}\n`);
+      write(`- ${note.subject} (${note.code}): ${note.message}\n`);
     }
     if (notes.length > NAMED_NOTES) {
       write(`- ... (${notes.length - NAMED_NOTES} more)\n`);
@@ -552,5 +624,17 @@ export async function checkDirectory(options: CheckOptions): Promise<number> {
       ? "ok: no index diagnostics\n"
       : `${diagnostics.length} index issue(s) found\n`,
   );
-  return diagnostics.length === 0 && absent === 0 ? 0 : 1;
+  return {
+    exit: diagnostics.length === 0 && absent === 0 ? 0 : 1,
+    review: {
+      diagnostics,
+      notes,
+      warnings,
+      manifest: manifest !== undefined,
+      skills: skills.length,
+      documents: documents.length,
+      fileCount,
+      truncated: index.truncated,
+    },
+  };
 }

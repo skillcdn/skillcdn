@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { INDEX_VERSION } from "./build-index.js";
-import { checkDirectory } from "./check.js";
+import { checkDirectory, reviewDirectory } from "./check.js";
 import { INDEX_LIMIT_DEFAULTS } from "./limits.js";
 
 async function check(directory: string, limits = INDEX_LIMIT_DEFAULTS) {
@@ -368,5 +368,53 @@ describe("checking a working tree", () => {
     // A pack whose sections are all read at once has no notes to show.
     await writeFile(join(root, "docs", "codes.md"), ["# Codes", "", "Short.", ""].join("\n"));
     expect((await check(root)).report).not.toContain("Notes:");
+  });
+
+  it("gives what the report says as data, in the report's own words (ADR-0173)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "skillcdn-check-review-"));
+    await mkdir(join(root, "docs"));
+    await mkdir(join(root, "skills", "hello"), { recursive: true });
+    await writeFile(
+      join(root, "SKILLCDN.md"),
+      "---\ndescription: A pack.\ndocuments: [docs]\n---\n",
+    );
+    await writeFile(
+      join(root, "skills", "hello", "SKILL.md"),
+      "---\nname: hello\ndescription: Says hello.\n---\n# Hello\n",
+    );
+    await writeFile(
+      join(root, "docs", "long.md"),
+      [
+        "# Long",
+        "",
+        ...Array.from({ length: 1400 }, () => "| AA | a code and what it means |"),
+      ].join("\n"),
+    );
+    await writeFile(
+      join(root, "docs", "links.md"),
+      Array.from({ length: 201 }, (_, i) => `[Reference](/shared/${i}.md)`).join("\n"),
+    );
+    const { code, report } = await check(root);
+    const review = await reviewDirectory({ directory: root, limits: INDEX_LIMIT_DEFAULTS });
+    if (review === undefined) throw new Error("the directory was not read");
+    expect(code).toBe(1);
+    expect(review).toMatchObject({ manifest: true, skills: 1, documents: 2 });
+    expect(review.diagnostics.map((diagnostic) => diagnostic.code).sort()).toEqual([
+      "link_missing",
+      "reference_limit",
+    ]);
+    // Every diagnostic and every note is a line of the report, spelled as the report spells it.
+    for (const { path, code: name, message } of review.diagnostics) {
+      expect(report).toContain(`- ${path} (${name}): ${message}\n`);
+    }
+    expect(review.notes.map((note) => [note.subject, note.code])).toEqual([
+      ["docs/long.md", "section_large"],
+    ]);
+    for (const note of review.notes) {
+      expect(report).toContain(`- ${note.subject} (${note.code}): ${note.message}\n`);
+    }
+    expect(
+      await reviewDirectory({ directory: join(root, "nowhere"), limits: INDEX_LIMIT_DEFAULTS }),
+    ).toBe(undefined);
   });
 });
