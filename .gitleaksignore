@@ -1,0 +1,7 @@
+# Findings of the secret scan (gitleaks) that are no secrets and stay in the history, each by its
+# fingerprint, with what it is. A line is added here only for a value that never was a
+# credential of anything; a real one is rotated, not listed (AGENTS.md, rule 1).
+
+# A made-up publish token in a test of the command, written out with varied characters. The
+# test builds it from one repeated character since.
+04da991358bf748bd7a0cc9be8a84aea0b77a23b:packages/cli/src/publish.test.ts:generic-api-key:20

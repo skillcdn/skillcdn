@@ -20,8 +20,10 @@ import { sizeOf } from "./publish.js";
 
 const ORIGIN = "https://packs.example";
 const ADMIN_ORIGIN = "http://127.0.0.1:11187";
-const PUBLISH_TOKEN = "scdn_pub_0123456789abcdefghijklmnopqrstuv";
-const ADMIN_TOKEN = "operator-token-0123456789abcdefghijklmnop";
+// Made of one repeated character each: the secret scan of CI takes a constant named for a
+// token with a varied value for a real one (docs/agreement/gotchas.md).
+const PUBLISH_TOKEN = `scdn_pub_${"p".repeat(32)}`;
+const ADMIN_TOKEN = `operator-${"o".repeat(32)}`;
 const COMMIT_ONE = "1111111111111111111111111111111111111111";
 const COMMIT_TWO = "2222222222222222222222222222222222222222";
 const VERSION_ONE = "20260501T101500123Z-0000000a";
