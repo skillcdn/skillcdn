@@ -7,7 +7,7 @@ An installation without a git host, on one machine or in a closed network, serve
 - **The origin of the installation**, as you reach it: `https://skills.example.com` on this page.
 - **The address of the pack**, `local/<owner>/<name>`: two names of letters, digits, `.`, `_` and `-`. The operator says which you may publish at.
 - **A token made to publish there.** Where the installation keeps accounts of its own and you were granted publishing at the address, the command gets one with your account, below. Otherwise the operator, or an administrator on the installation's pages, gives you one, once. It begins `scdn_pub_` and reaches one pack, every pack of one owner, or the whole directory. Keep it as you keep a password: in the environment your agent runs in, or in the command's own store. Never in a pack, a script or an argument.
-- **The `skillcdn` command**: `npm install -g @skillcdn/cli`, or `npx @skillcdn/cli@latest` in place of `skillcdn` in the lines below. A machine without the command publishes with [one line of `tar` and `curl`](#in-one-line-without-the-command).
+- **The `skillcdn` command**: `npm install -g @skillcdn/cli`, or `npx @skillcdn/cli@latest` in place of `skillcdn` in the lines below. Both need a registry: a network without internet takes the command in as a folder installed where there is one, which runs with Node.js 24 or newer ([how](../../deploy/README.md#an-installation-without-internet)). A machine without the command publishes with [one line of `tar` and `curl`](#in-one-line-without-the-command).
 
 ## Make the pack, and check it
 
