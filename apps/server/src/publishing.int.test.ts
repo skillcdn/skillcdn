@@ -431,6 +431,20 @@ describe("publishing a pack to the deployment's directory", () => {
     expect(refusal.error.failures).toEqual([
       expect.objectContaining({ path: "docs/broken.md", code: "link_missing" }),
     ]);
+    // The publish and the refusal are both events of the audit record, as the token (ADR-0182).
+    expect(
+      (await audited()).filter(
+        (event) => event.target === address && event.action === "pack.published",
+      ),
+    ).toMatchObject([
+      {
+        actorKind: "token",
+        actorLabel: PUBLISHER,
+        outcome: "done",
+        details: { version: first.version, unchanged: false },
+      },
+      { actorKind: "token", outcome: "refused", details: { code: "publish.check_failed" } },
+    ]);
 
     const hostile = await put(
       h,
@@ -1205,7 +1219,18 @@ describe("the operator's token, at the admin API alone", () => {
     // record holds the same as the pack's history.
     const operators = { actorKind: "operator", actorId: null, actorLabel: null };
     const events = await audited();
-    expect(events.filter((event) => event.target === address)).toMatchObject([
+    // The publishes before were the token's (ADR-0182).
+    expect(
+      events
+        .filter((event) => event.target === address && event.action === "pack.published")
+        .map((event) => [event.actorKind, event.actorId, event.outcome]),
+    ).toEqual([
+      ["token", made.id, "done"],
+      ["token", made.id, "done"],
+    ]);
+    expect(
+      events.filter((event) => event.target === address && event.actorKind === "operator"),
+    ).toMatchObject([
       {
         ...operators,
         action: "pack.restored",

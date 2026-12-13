@@ -99,6 +99,8 @@ const sentence = (event: RecordEvent): string => {
       return on === null
         ? either("토큰 하나의 연결을 끊었어요", "토큰의 연결을 끊으려 했어요")
         : either(`토큰 ‘${on}’의 연결을 끊었어요`, `토큰 ‘${on}’의 연결을 끊으려 했어요`);
+    case "pack.published":
+      return either(`${pack}을 게시했어요`, `${pack}을 게시하려 했어요`);
     case "pack.restored":
       return either(`${pack}의 이전 버전을 되돌렸어요`, `${pack}의 이전 버전을 되돌리려 했어요`);
     case "pack.withdrawn":
@@ -637,6 +639,7 @@ export const manageKo: ManageMessages = {
       "legal_document.removed": "약관이나 정책 문서 삭제",
       "pack_token.made": "토큰 생성",
       "pack_token.ended": "토큰 연결 끊기",
+      "pack.published": "팩 게시",
       "pack.restored": "팩 되돌리기",
       "pack.withdrawn": "팩 내리기",
       "pack.visibility_set": "공개 범위 설정",

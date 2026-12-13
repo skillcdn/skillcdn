@@ -107,6 +107,8 @@ const sentence = (event: RecordEvent): string => {
       return either(`made ${token}`, `make ${token}`);
     case "pack_token.ended":
       return either(`disconnected ${token}`, `disconnect ${token}`);
+    case "pack.published":
+      return either(`published ${pack}`, `publish ${pack}`);
     case "pack.restored":
       return either(`put back a version of ${pack}`, `put back a version of ${pack}`);
     case "pack.withdrawn":
@@ -658,6 +660,7 @@ export const manageEn = {
       "legal_document.removed": "Removed a legal page",
       "pack_token.made": "Made a token",
       "pack_token.ended": "Disconnected a token",
+      "pack.published": "Published a pack",
       "pack.restored": "Put a version back",
       "pack.withdrawn": "Withdrew a pack",
       "pack.visibility_set": "Set who reads packs",

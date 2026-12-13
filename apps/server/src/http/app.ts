@@ -1218,6 +1218,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       tokens: dependencies.publishing.tokens,
       rateLimits,
       maxBytes: dependencies.publishing.maxBytes,
+      audit: dependencies.audit,
       logger,
     });
   }

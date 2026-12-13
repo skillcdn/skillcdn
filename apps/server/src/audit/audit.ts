@@ -39,6 +39,8 @@ export const AUDIT_ACTIONS = [
   "legal_document.removed",
   "pack_token.made",
   "pack_token.ended",
+  /** A pack published to the directory, or an upload refused for what it held (ADR-0182). */
+  "pack.published",
   "pack.restored",
   "pack.withdrawn",
   /** Who reads an owner's packs or one pack, set or taken back to the level above (ADR-0180). */

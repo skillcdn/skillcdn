@@ -11,6 +11,7 @@ import {
 } from "@skillcdn/core";
 import { packFiles } from "@skillcdn/indexer";
 import type { Context, Hono } from "hono";
+import { type Audit, type AuditActor, OPERATOR } from "../audit/audit.js";
 import type { PackTokens } from "../auth/pack-tokens.js";
 import type { Limits } from "../limits/limits.js";
 import type { Logger } from "../logger.js";
@@ -20,6 +21,7 @@ import type {
   PublishOutcome,
   WithdrawOutcome,
 } from "../publish/publishing.js";
+import { clientOf } from "./audited.js";
 import { refusalOf } from "./limited.js";
 import type { AppEnv } from "./request-context.js";
 import { errorBody } from "./rest.js";
@@ -43,7 +45,14 @@ export interface PacksDependencies {
   readonly rateLimits: Limits;
   /** The most bytes of a body that are received, as sent: what an upload may unpack to. */
   readonly maxBytes: number;
+  /** Where a publish is written down beside the record of publications (ADR-0182). */
+  readonly audit: Audit;
   readonly logger: Logger;
+}
+
+/** Who published, as the audit record names them. */
+function actorOf(by: Publisher): AuditActor {
+  return by.kind === "operator" ? OPERATOR : { kind: by.kind, id: by.id, label: by.label };
 }
 
 const PREFIX = `${REST_ROUTES.packs}/${LOCAL_HOST_KEY}`;
@@ -263,6 +272,22 @@ export function registerPacks(app: Hono<AppEnv>, dependencies: PacksDependencies
     // far as an upload may go.
     if (!(await body.drain(dependencies.maxBytes))) {
       c.header("connection", "close");
+    }
+    // A publish, or an upload refused for what it held, is an event of the audit record too, so
+    // that the administrators read it among what was done (ADR-0182); a publish that could not
+    // begin, busy or under way, is said to its client alone, as the record of publications has it.
+    if (outcome.status === "done" || outcome.status === "refused") {
+      await dependencies.audit.record({
+        actor: actorOf(who.by),
+        client: clientOf(c),
+        action: "pack.published",
+        target: packAddress(who.pack),
+        outcome: outcome.status,
+        details:
+          outcome.status === "done"
+            ? { version: outcome.body.version, unchanged: outcome.body.unchanged }
+            : { code: outcome.code },
+      });
     }
     return packAnswer(c, outcome);
   });
