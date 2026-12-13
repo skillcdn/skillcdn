@@ -120,6 +120,7 @@ import {
   sizeOf,
   tokensText,
   versionsText,
+  visibilitySetText,
   withdrawnText,
 } from "./publish.js";
 import {
@@ -787,6 +788,7 @@ REST API's answer.
        skillcdn admin tokens new <reach> --label <label> [--may read|publish] [--days <n>]
        skillcdn admin tokens end <id>
        skillcdn admin packs [--limit <n>]
+       skillcdn admin visibility <address> public|private|inherit
        skillcdn admin publications [<address>] [--limit <n>] [--before <cursor>]
        skillcdn admin index <address>
        skillcdn admin versions <address>
@@ -799,20 +801,20 @@ http://127.0.0.1:11187 on the host (the port of SKILLCDN_ADMIN_PORT); the server
 address where no ADMIN_PORT is set. The operator's token is taken there alone:
 SKILLCDN_ADMIN_TOKEN, or --token-stdin reads it; never an argument, never kept.
 
-tokens lists the tokens of the directory's packs, never a token itself. tokens new makes one
-and prints it once: <reach> is local/<owner>/<name> for one pack, local/<owner> for an
-owner's packs, local for all; --may publish lets it publish and read (read alone when left
-out); --days ends it after that many days. Give each agent its own, of the narrowest reach
-that does its work; to publish, the operator makes one too. tokens end removes one.
+tokens lists the pack tokens, never a token itself. tokens new makes one and prints it
+once: <reach> is local/<owner>/<name> for one pack, local/<owner> for an owner's packs,
+local for all; --may publish lets it publish too; --days ends it after n days. Give each
+agent its own, of the narrowest reach; to publish, the operator makes one too. tokens end
+removes one.
 
-packs lists the directory's packs: commit, index, when and by whom each was published, and
-the versions kept. publications is the record, newest first, of one pack when an address is
-given: who published what, from where, and what it changed for agents; a page ends with the
-line that reads the next. index asks the worker to index an address now.
+packs lists the directory's packs: who reads each, commit, index, who published each and
+when, the versions kept. visibility makes a pack or an owner's packs public or private;
+inherit leaves them to the level above. publications is the record, newest first, of one
+pack when given: who published what, from where, what it changed for agents; a page ends
+with the line for the next. index has the worker index an address now.
 
-versions shows a pack's tree in place and the ones kept. restore puts a kept one back.
-withdraw takes a pack out of the directory: its address is nothing from then on and its
-index is removed; its tree and its versions stay on disk.
+versions shows a pack's trees, in place and kept. restore puts a kept one back. withdraw
+takes a pack out: its address is nothing, its index removed; its trees stay on disk.
 `,
   status: `usage: skillcdn status
 
@@ -2495,7 +2497,16 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
     return 0;
   }
   const [verb, ...words] = parsed.positionals;
-  const VERBS = ["tokens", "packs", "publications", "index", "versions", "restore", "withdraw"];
+  const VERBS = [
+    "tokens",
+    "packs",
+    "visibility",
+    "publications",
+    "index",
+    "versions",
+    "restore",
+    "withdraw",
+  ];
   if (verb === undefined || !VERBS.includes(verb)) {
     throw new Misuse(
       `${verb === undefined ? "Say what to do" : `Not a verb of skillcdn admin: ${verb}`}. The verbs are ${VERBS.join(", ")}.`,
@@ -2594,6 +2605,34 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
       work = async (client) => {
         const packs = await client.directoryPacks(limit);
         return { json: packs, text: packsText(packs) };
+      };
+      break;
+    }
+    case "visibility": {
+      taking("visibility", [], 2);
+      const [given, value] = words;
+      const named =
+        given === undefined
+          ? undefined
+          : /^\/local\/([^/]+)(?:\/([^/]+))?$/.exec(`/${given.replace(/^\/+/, "")}`);
+      const owner = named?.[1];
+      if (owner === undefined) {
+        throw new Misuse(
+          "Say which packs: local/<owner>/<name> for one pack, or local/<owner> for an owner's.",
+        );
+      }
+      if (value !== "public" && value !== "private" && value !== "inherit") {
+        throw new Misuse(
+          "Say who reads them: public, private, or inherit to take it from the level above.",
+        );
+      }
+      const name = named?.[2];
+      work = async (client) => {
+        const set = await client.setPackVisibility(
+          { owner, ...(name === undefined ? {} : { name }) },
+          value === "inherit" ? null : value,
+        );
+        return { json: set, text: visibilitySetText(set) };
       };
       break;
     }

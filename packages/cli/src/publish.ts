@@ -7,6 +7,8 @@ import type {
   RestPackChanges,
   RestPackTokens,
   RestPackVersion,
+  RestPackVisibility,
+  RestPackVisibilitySet,
   RestPublications,
   RestPublished,
   RestPublisher,
@@ -221,10 +223,42 @@ export function newTokenText(made: RestNewPackToken): string {
   ].join("\n");
 }
 
+/**
+ * Who reads a pack, and what decided it where the pack's own setting did not (ADR-0180), then
+ * the two spaces before the next column; nothing from a server that does not say.
+ */
+function readBy(visibility: RestPackVisibility | undefined): string {
+  return visibility === undefined
+    ? ""
+    : `${visibility.effective}${visibility.from === "pack" ? "" : visibility.from === "owner" ? " (owner's)" : " (default)"}  `;
+}
+
+/** What is set above the packs: the installation's default, and each owner set otherwise. */
+function settingsText(packs: RestDirectoryPacks): string | undefined {
+  if (packs.visibility === undefined) {
+    return undefined;
+  }
+  const { owners } = packs.visibility;
+  return `A pack with no setting of its own is ${packs.visibility.default}${owners.length === 0 ? "" : `, or as its owner is set: ${owners.map((entry) => `${entry.owner} ${entry.visibility}`).join(", ")}`}.`;
+}
+
+/** What a visibility set says, in words: for a pack, what it is now; for an owner, its packs. */
+export function visibilitySetText(set: RestPackVisibilitySet): string {
+  const owner = set.address.split("/").length === 3;
+  const where = owner ? `The packs of ${bare(set.address)}` : bare(set.address);
+  const is = owner ? "are" : "is";
+  const now =
+    set.visibility === null
+      ? `${is} ${set.effective} now, from ${owner ? "the installation's default" : "the level above"}`
+      : `${is} ${set.effective}`;
+  return `${where} ${now}${owner ? ", where a pack has no setting of its own" : ""}.`;
+}
+
 /** The packs of the directory, a line each. */
 export function packsText(packs: RestDirectoryPacks): string {
   if (packs.items.length === 0) {
-    return "The directory holds no pack.";
+    const settings = settingsText(packs);
+    return `The directory holds no pack.${settings === undefined ? "" : ` ${settings}`}`;
   }
   const lines = packs.items.map((pack) => {
     const index =
@@ -237,10 +271,14 @@ export function packsText(packs: RestDirectoryPacks): string {
       pack.published === null || pack.published.publishedAt === null
         ? by(null)
         : `published ${minute(pack.published.publishedAt)} ${by(pack.published.publishedBy)}`;
-    return `${bare(pack.address)}  ${pack.commit === null ? "not read yet" : `commit ${pack.commit}`}  ${index}${embedding}  ${published}  ${counted(pack.versions.length, "version")} kept`;
+    return `${bare(pack.address)}  ${readBy(pack.visibility)}${pack.commit === null ? "not read yet" : `commit ${pack.commit}`}  ${index}${embedding}  ${published}  ${counted(pack.versions.length, "version")} kept`;
   });
   if (packs.truncated) {
     lines.push("The directory holds more packs than are listed: --limit takes up to 500.");
+  }
+  const settings = settingsText(packs);
+  if (settings !== undefined) {
+    lines.push(settings);
   }
   return lines.join("\n");
 }

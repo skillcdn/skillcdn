@@ -336,6 +336,7 @@ async function deployment(): Promise<Deployment> {
               published: tree(VERSION_TWO, COMMIT_TWO, 4, 300),
               versions: [tree(VERSION_ONE, COMMIT_ONE, 3, 250)],
               lastPublication: null,
+              visibility: { own: "private", owner: "public", effective: "private", from: "pack" },
             },
             {
               address: "/local/harbour/charts",
@@ -345,9 +346,24 @@ async function deployment(): Promise<Deployment> {
               published: null,
               versions: [],
               lastPublication: null,
+              visibility: { own: null, owner: "public", effective: "public", from: "owner" },
             },
           ],
           truncated: true,
+          visibility: { default: "private", owners: [{ owner: "harbour", visibility: "public" }] },
+        });
+      }
+      const visibilityAt = /^\/admin\/v1\/packs(\/local\/[^/]+(?:\/[^/]+)?)\/visibility$/.exec(
+        path,
+      );
+      if (visibilityAt?.[1] !== undefined && method === "PUT") {
+        const { visibility } = JSON.parse(String(init.body)) as {
+          visibility: "public" | "private" | null;
+        };
+        return json({
+          address: visibilityAt[1],
+          visibility,
+          effective: visibility ?? "private",
         });
       }
       if (path === "/admin/v1/publications") {
@@ -1090,9 +1106,16 @@ describe("skillcdn admin", () => {
       [["versions"], "Say the address of the pack: local/<owner>/<name>."],
       [["versions", "gh/acme/skills"], "local/<owner>/<name>"],
       [["restore", "local/harbour/handbook"], "as skillcdn admin versions lists it."],
+      [["visibility", "local/harbour"], "Say who reads them: public, private, or inherit"],
+      [["visibility", "local/harbour", "hidden"], "Say who reads them"],
+      [["visibility", "gh/acme/skills", "public"], "Say which packs: local/<owner>/<name>"],
+      [["visibility", "local", "public"], "Say which packs"],
+      [["visibility", "local/harbour/handbook/docs", "public"], "Say which packs"],
+      [["visibility", "local/harbour", "public", "extra"], 'takes no "extra".'],
+      [["visibility", "local/harbour", "public", "--limit", "2"], "takes no --limit."],
       [
         ["grant"],
-        "Not a verb of skillcdn admin: grant. The verbs are tokens, packs, publications, index, versions, restore, withdraw.",
+        "Not a verb of skillcdn admin: grant. The verbs are tokens, packs, visibility, publications, index, versions, restore, withdraw.",
       ],
       [[], "Say what to do. The verbs are tokens"],
     ] as const) {
@@ -1118,9 +1141,10 @@ describe("skillcdn admin", () => {
     expect(at.requests.at(-1)).toMatchObject({ path: "/admin/v1/packs", query: "?limit=2" });
     expect(packs.out).toBe(
       [
-        `local/harbour/handbook  commit ${COMMIT_TWO}  index ready, embedding under way  published 2026-05-01 10:15 by the token "the author"  1 version kept`,
-        "local/harbour/charts  not read yet  no index  placed by other means  0 versions kept",
+        `local/harbour/handbook  private  commit ${COMMIT_TWO}  index ready, embedding under way  published 2026-05-01 10:15 by the token "the author"  1 version kept`,
+        "local/harbour/charts  public (owner's)  not read yet  no index  placed by other means  0 versions kept",
         "The directory holds more packs than are listed: --limit takes up to 500.",
+        "A pack with no setting of its own is private, or as its owner is set: harbour public.",
         "",
       ].join("\n"),
     );
@@ -1143,6 +1167,30 @@ describe("skillcdn admin", () => {
     const last = await admin(["publications", "--before", "2026-05-01T09:00:00.000Z~7777"], at);
     expect(last.out).not.toContain("The rows before these");
     expect(JSON.parse((await admin(["packs", "--json"], at)).out).truncated).toBe(true);
+  });
+
+  it("sets who reads an owner's packs or one pack, and takes a setting back (ADR-0180)", async () => {
+    const at = await deployment();
+    const owner = await admin(["visibility", "local/harbour", "private"], at);
+    expect(owner.code).toBe(0);
+    expect(owner.out).toBe(
+      "The packs of local/harbour are private, where a pack has no setting of its own.\n",
+    );
+    expect(at.requests.at(-1)).toEqual({
+      method: "PUT",
+      path: "/admin/v1/packs/local/harbour/visibility",
+      query: "",
+      authorization: `Bearer ${ADMIN_TOKEN}`,
+    });
+    const pack = await admin(["visibility", "/local/harbour/handbook", "public"], at);
+    expect(pack.out).toBe("local/harbour/handbook is public.\n");
+    expect(at.requests.at(-1)?.path).toBe("/admin/v1/packs/local/harbour/handbook/visibility");
+    const back = await admin(["visibility", "local/harbour/handbook", "inherit"], at);
+    expect(back.out).toBe("local/harbour/handbook is private now, from the level above.\n");
+    const json = JSON.parse(
+      (await admin(["visibility", "local/harbour", "inherit", "--json"], at)).out,
+    );
+    expect(json).toEqual({ address: "/local/harbour", visibility: null, effective: "private" });
   });
 
   it("indexes an address now, shows a pack's versions, puts one back and withdraws a pack", async () => {
