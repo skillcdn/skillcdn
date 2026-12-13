@@ -434,10 +434,11 @@ Exit codes: 0 done; 1 the pack does not have it, or refuses it; 2 the pack canno
 64 a usage error; 78 a variable that cannot be read; 70 a failure. -v prints the version.
 `;
 
+// Which origins are read over plain HTTP is said where a token is kept for one (skillcdn help
+// login) and by the misuse an origin that is not read so ends with, not on every read's page.
 const READ_OPTIONS = `  --url <origin>  The deployment an address is read at; else SKILLCDN_URL, else the one this
                   directory is bound to, else ${DEFAULT_ORIGIN}. The token kept for it and for the
-                  repository is sent, or SKILLCDN_TOKEN beside SKILLCDN_URL. An origin is
-                  https://<host>, or http://<host> on this machine or a private network.
+                  repository is sent, or SKILLCDN_TOKEN beside SKILLCDN_URL.
   --as <address>  Address a directory as local/<owner>/<name> instead of its parent's and its own name.
   --json          Print the JSON the REST API answers instead of the words a model is given.`;
 
