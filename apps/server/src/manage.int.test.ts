@@ -3,7 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   AUTH_ROUTES,
+  restAuditEventsSchema,
   restErrorSchema,
+  restLocalAccountPasswordSchema,
+  restLocalAccountsSchema,
   restPackSchema,
   restPublicationsSchema,
   restPublishedSchema,
@@ -573,6 +576,9 @@ describe("the operations an administrator is given", () => {
     };
     expect(seen).toEqual(theirs);
     expect(seen.items.some((item) => item.id === body.item.id && item.email === email)).toBe(true);
+    // In the shapes of the contract the pages read them with.
+    restLocalAccountPasswordSchema.parse(body);
+    restLocalAccountsSchema.parse(seen);
 
     // A token an administrator made reads the pack.
     const token = await ask(
@@ -595,6 +601,7 @@ describe("the operations an administrator is given", () => {
     const events = (await audit.json()) as {
       items: { action: string; actor: { kind: string; id: string; label: string } }[];
     };
+    restAuditEventsSchema.parse(events);
     expect(events.items[0]).toMatchObject({
       action: "account.made",
       actor: { kind: "account", id: admin.id, label: admin.email },

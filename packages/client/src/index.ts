@@ -1,6 +1,7 @@
 // Public surface of @skillcdn/client. Other workspaces import from this entry point only.
 
 export {
+  type AdminOperations,
   ApiError,
   type ByteSource,
   type ClientOptions,

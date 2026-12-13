@@ -1,6 +1,6 @@
 import { parseAddress, type RestMount, type RestSkill } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
-import { createClient, type FetchLike } from "./client.js";
+import { ApiError, createClient, type FetchLike } from "./client.js";
 import { skillPages, whenIndexed } from "./reads.js";
 
 function address(input: string) {
@@ -938,5 +938,141 @@ describe("publishing to the deployment's directory (ADR-0173)", () => {
     for (const call of calls) {
       expect((call.init.headers as Record<string, string>).authorization).toBe("Bearer admin");
     }
+  });
+});
+
+describe("what an administrator of the installation manages (ADR-0175)", () => {
+  const account = {
+    id: "99999999-9999-4999-8999-999999999999",
+    email: "ada@example.test",
+    name: "Ada",
+    role: "member",
+    disabledAt: null,
+    passwordMustChange: true,
+    passwordSetAt: "2026-05-01T10:00:00.000Z",
+    createdAt: "2026-05-01T10:00:00.000Z",
+    grants: [],
+  };
+  const event = {
+    id: "22222222-2222-4222-8222-222222222222",
+    createdAt: "2026-05-01T10:00:00.000Z",
+    actor: { kind: "account", id: account.id, label: account.email },
+    client: { address: "192.0.2.7", country: null },
+    action: "account.made",
+    target: account.email,
+    outcome: "done",
+    details: { role: "member", grants: 0 },
+  };
+  const madePassword = "p".repeat(23);
+
+  it("manages the accounts and reads the record under /api/v1/manage, with the page's session and no token", async () => {
+    const { fetch, calls } = fakeFetch((url, init) => {
+      const path = new URL(url, "https://skillcdn.example").pathname;
+      if (path === "/api/v1/manage/audit") {
+        return json({ items: [event], nextCursor: null });
+      }
+      if (path === "/api/v1/manage/accounts") {
+        return init.method === "POST"
+          ? json({ password: madePassword, item: account }, 201)
+          : json({ items: [account] });
+      }
+      if (path.endsWith("/password")) {
+        return json({ password: madePassword, item: account });
+      }
+      return json({ item: account }, path.endsWith("/grants") ? 201 : 200);
+    });
+    // A page of the deployment: its own origin, its own session, no token.
+    const { manage } = createClient({ baseUrl: "", fetch });
+    expect((await manage.accounts()).items).toEqual([account]);
+    const made = await manage.makeAccount({
+      email: account.email,
+      role: "member",
+      name: "Ada",
+      grants: [{ address: "/local/harbour" }],
+    });
+    expect(made.password).toBe(madePassword);
+    await manage.changeAccount(account.id, { name: null, role: "admin" });
+    expect((await manage.resetAccountPassword(account.id)).password).toBe(madePassword);
+    await manage.disableAccount(account.id);
+    await manage.enableAccount(account.id);
+    await manage.addAccountGrant(account.id, { address: "/local/harbour/tides" });
+    await manage.removeAccountGrant(account.id, "11111111-1111-4111-8111-111111111111");
+    const page = await manage.auditEvents({ action: "account.", from: "2026-05-01", limit: 20 });
+    expect(page.items[0]?.actor).toEqual(event.actor);
+    await manage.directoryPacks(undefined).catch(() => undefined);
+    expect(
+      calls.map((call) => [
+        call.init.method,
+        call.url,
+        call.init.body === undefined ? undefined : JSON.parse(String(call.init.body)),
+      ]),
+    ).toEqual([
+      ["GET", "/api/v1/manage/accounts", undefined],
+      [
+        "POST",
+        "/api/v1/manage/accounts",
+        {
+          email: account.email,
+          role: "member",
+          name: "Ada",
+          grants: [{ address: "/local/harbour" }],
+        },
+      ],
+      ["PATCH", `/api/v1/manage/accounts/${account.id}`, { name: null, role: "admin" }],
+      ["POST", `/api/v1/manage/accounts/${account.id}/password`, undefined],
+      ["POST", `/api/v1/manage/accounts/${account.id}/disable`, undefined],
+      ["POST", `/api/v1/manage/accounts/${account.id}/enable`, undefined],
+      ["POST", `/api/v1/manage/accounts/${account.id}/grants`, { address: "/local/harbour/tides" }],
+      [
+        "DELETE",
+        `/api/v1/manage/accounts/${account.id}/grants/11111111-1111-4111-8111-111111111111`,
+        undefined,
+      ],
+      ["GET", "/api/v1/manage/audit?action=account.&from=2026-05-01&limit=20", undefined],
+      ["GET", "/api/v1/manage/packs", undefined],
+    ]);
+    for (const call of calls) {
+      expect((call.init.headers as Record<string, string>).authorization).toBeUndefined();
+    }
+  });
+
+  it("has the same operations at the admin API, with the operator's token", async () => {
+    const { fetch, calls } = fakeFetch(() => json({ items: [event], nextCursor: "c" }));
+    const client = createClient({ baseUrl: "http://127.0.0.1:11187", fetch, token: "admin" });
+    expect((await client.auditEvents({ cursor: "c" })).nextCursor).toBe("c");
+    expect(calls[0]?.url).toBe("http://127.0.0.1:11187/admin/v1/audit?cursor=c");
+  });
+
+  it("says what the server refused, and refuses an answer that is not the contract's", async () => {
+    const refusing = fakeFetch(() =>
+      json(
+        {
+          error: {
+            code: "account.last_admin",
+            message: "This is the last enabled administrator. Make another one first.",
+          },
+        },
+        409,
+      ),
+    );
+    const refused = await createClient({ baseUrl: "", fetch: refusing.fetch })
+      .manage.disableAccount(account.id)
+      .catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(ApiError);
+    expect(refused).toMatchObject({ status: 409, code: "account.last_admin" });
+
+    // An account without its grants, or an event whose details nest, is not read in part.
+    for (const answer of [{ items: [{ ...account, grants: undefined }] }]) {
+      const odd = fakeFetch(() => json(answer));
+      await expect(
+        createClient({ baseUrl: "", fetch: odd.fetch }).manage.accounts(),
+      ).rejects.toMatchObject({ code: "invalid_response" });
+    }
+    const nested = fakeFetch(() =>
+      json({ items: [{ ...event, details: { deeper: { still: 1 } } }], nextCursor: null }),
+    );
+    await expect(
+      createClient({ baseUrl: "", fetch: nested.fetch }).manage.auditEvents({}),
+    ).rejects.toMatchObject({ code: "invalid_response" });
   });
 });

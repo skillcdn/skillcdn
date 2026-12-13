@@ -4,8 +4,12 @@ import {
   CONSENT_REQUEST_PARAM,
   type LegalDocumentKind,
   legalPath,
+  MANAGE_API_PREFIX,
   ownerRestPath,
   REST_ROUTES,
+  type RestAccountGrantRequest,
+  type RestAuditEvents,
+  type RestAuditQuery,
   type RestAuthorization,
   type RestAutoConnectChange,
   type RestAutoConnectIssuerRequest,
@@ -30,6 +34,11 @@ import {
   type RestLegalDocument,
   type RestListed,
   type RestListing,
+  type RestLocalAccountChange,
+  type RestLocalAccountItem,
+  type RestLocalAccountPassword,
+  type RestLocalAccountRequest,
+  type RestLocalAccounts,
   type RestLocalPassword,
   type RestLocalPasswordRequest,
   type RestLocalSignIn,
@@ -55,6 +64,7 @@ import {
   type RestShowcase,
   type RestSkill,
   type RestWithdrawn,
+  restAuditEventsSchema,
   restAuthorizationDecisionSchema,
   restAuthorizationSchema,
   restAutoConnectItemSchema,
@@ -75,6 +85,9 @@ import {
   restLegalDocumentSchema,
   restListedSchema,
   restListingSchema,
+  restLocalAccountItemSchema,
+  restLocalAccountPasswordSchema,
+  restLocalAccountsSchema,
   restLocalPasswordSchema,
   restLocalSignInSchema,
   restMeSchema,
@@ -196,7 +209,7 @@ function queryOf(params: Readonly<Record<string, string | number | undefined>>):
   return text.length === 0 ? "" : `?${text}`;
 }
 
-export interface SkillCdnClient {
+export interface SkillCdnClient extends AdminOperations {
   /** What the address serves: the pack, its index when ready, its skills and documents. */
   mount(address: Address, signal?: AbortSignal): Promise<RestMount>;
   /** `browse_repo`: what a folder holds, a page of it. */
@@ -361,9 +374,21 @@ export interface SkillCdnClient {
    * it: the bytes are a deployment's, and nothing here reads them.
    */
   packArchive(address: Address, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>>;
-  // The operator's (the admin API): by the deployment's admin token as the bearer, with the
-  // address the admin API answers at as `baseUrl`, which is a port of its own where the
-  // deployment gives it one.
+  /**
+   * The operations an administrator of an installation is given (ADR-0172, ADR-0175), under
+   * `/api/v1/manage`: by the page's own session, which the browser sends, from the deployment's
+   * own pages. The same operations as those at the admin API, which the client itself has.
+   */
+  readonly manage: AdminOperations;
+}
+
+/**
+ * The operations of the admin API: the operator's at `/admin/v1`, by the deployment's admin
+ * token as the bearer, with the address the admin API answers at as `baseUrl`, which is a port
+ * of its own where the deployment gives it one; and an administrator's part of them under
+ * `/api/v1/manage` (`manage`), which a path not given to one answers as nothing.
+ */
+export interface AdminOperations {
   /** One pack of the directory, as its publisher sees it: the tree in place and the ones kept. */
   directoryPack(address: Address, signal?: AbortSignal): Promise<RestPack>;
   /** Puts a kept version back in place. */
@@ -388,6 +413,19 @@ export interface SkillCdnClient {
   ): Promise<RestPublications>;
   /** Asks the worker to index an address now; answers whether it was queued. */
   indexAddressNow(address: Address): Promise<RestIndexNow>;
+  // The accounts of the installation (ADR-0171, ADR-0172), where it keeps its own.
+  accounts(signal?: AbortSignal): Promise<RestLocalAccounts>;
+  /** Makes an account and answers with the password the server made, this once. */
+  makeAccount(request: RestLocalAccountRequest): Promise<RestLocalAccountPassword>;
+  changeAccount(id: string, change: RestLocalAccountChange): Promise<RestLocalAccountItem>;
+  /** Gives the account a new password the server made, this once; its sessions end. */
+  resetAccountPassword(id: string): Promise<RestLocalAccountPassword>;
+  disableAccount(id: string): Promise<RestLocalAccountItem>;
+  enableAccount(id: string): Promise<RestLocalAccountItem>;
+  addAccountGrant(id: string, grant: RestAccountGrantRequest): Promise<RestLocalAccountItem>;
+  removeAccountGrant(id: string, grantId: string): Promise<RestLocalAccountItem>;
+  /** A page of the audit record, newest first. */
+  auditEvents(query: RestAuditQuery, signal?: AbortSignal): Promise<RestAuditEvents>;
 }
 
 /** What a pack token is made from: what it reaches, whose it is, what it may do and for how long. */
@@ -593,6 +631,95 @@ export function createClient(options: ClientOptions): SkillCdnClient {
   };
   const AUTO_CONNECT_ROUTE = `${REST_ROUTES.me}/auto-connect`;
   const autoConnectPath = (id: string): string => `${AUTO_CONNECT_ROUTE}/${encodeURIComponent(id)}`;
+
+  /** The operations of the admin API under a prefix: the operator's, or an administrator's. */
+  const operationsAt = (prefix: string): AdminOperations => {
+    const accountPath = (id: string): string => `${prefix}/accounts/${encodeURIComponent(id)}`;
+    return {
+      directoryPack: (address, signal) =>
+        read(`${prefix}/packs${formatAddress(address)}`, restPackSchema, signal),
+      restorePack: async (address, version) =>
+        shaped(
+          await exchange(
+            "POST",
+            `${prefix}/packs${formatAddress(address)}/versions/${encodeURIComponent(version)}/restore`,
+            undefined,
+            undefined,
+          ),
+          restPublishedSchema,
+        ),
+      withdrawPack: async (address) =>
+        shaped(
+          await exchange(
+            "DELETE",
+            `${prefix}/packs${formatAddress(address)}`,
+            undefined,
+            undefined,
+          ),
+          restWithdrawnSchema,
+        ),
+      packTokens: (signal) => read(`${prefix}/pack-tokens`, restPackTokensSchema, signal),
+      makePackToken: (request) =>
+        answered(write("POST", `${prefix}/pack-tokens`, request, restNewPackTokenSchema)),
+      endPackToken: async (id) => {
+        await write(
+          "DELETE",
+          `${prefix}/pack-tokens/${encodeURIComponent(id)}`,
+          undefined,
+          undefined,
+        );
+      },
+      directoryPacks: (limit, signal) =>
+        read(`${prefix}/packs${queryOf({ limit })}`, restDirectoryPacksSchema, signal),
+      publications: (query, signal) =>
+        read(
+          `${prefix}/publications${queryOf({ address: query.address, limit: query.limit, before: query.before })}`,
+          restPublicationsSchema,
+          signal,
+        ),
+      indexAddressNow: (address) =>
+        answered(
+          write(
+            "POST",
+            `${prefix}/embeddings/index${formatAddress(address)}`,
+            undefined,
+            restIndexNowSchema,
+          ),
+        ),
+      accounts: (signal) => read(`${prefix}/accounts`, restLocalAccountsSchema, signal),
+      makeAccount: (request) =>
+        answered(write("POST", `${prefix}/accounts`, request, restLocalAccountPasswordSchema)),
+      changeAccount: (id, change) =>
+        answered(write("PATCH", accountPath(id), change, restLocalAccountItemSchema)),
+      resetAccountPassword: (id) =>
+        answered(
+          write("POST", `${accountPath(id)}/password`, undefined, restLocalAccountPasswordSchema),
+        ),
+      disableAccount: (id) =>
+        answered(
+          write("POST", `${accountPath(id)}/disable`, undefined, restLocalAccountItemSchema),
+        ),
+      enableAccount: (id) =>
+        answered(write("POST", `${accountPath(id)}/enable`, undefined, restLocalAccountItemSchema)),
+      addAccountGrant: (id, grant) =>
+        answered(write("POST", `${accountPath(id)}/grants`, grant, restLocalAccountItemSchema)),
+      removeAccountGrant: (id, grantId) =>
+        answered(
+          write(
+            "DELETE",
+            `${accountPath(id)}/grants/${encodeURIComponent(grantId)}`,
+            undefined,
+            restLocalAccountItemSchema,
+          ),
+        ),
+      auditEvents: (query, signal) =>
+        read(
+          `${prefix}/audit${queryOf({ action: query.action, from: query.from, to: query.to, limit: query.limit, cursor: query.cursor })}`,
+          restAuditEventsSchema,
+          signal,
+        ),
+    };
+  };
 
   return {
     mount: (address, signal) => read(restPath("mounts", address), restMountSchema, signal),
@@ -829,45 +956,7 @@ export function createClient(options: ClientOptions): SkillCdnClient {
       }
       return response.body;
     },
-    directoryPack: (address, signal) =>
-      read(`${ADMIN}/packs${formatAddress(address)}`, restPackSchema, signal),
-    restorePack: async (address, version) =>
-      shaped(
-        await exchange(
-          "POST",
-          `${ADMIN}/packs${formatAddress(address)}/versions/${encodeURIComponent(version)}/restore`,
-          undefined,
-          undefined,
-        ),
-        restPublishedSchema,
-      ),
-    withdrawPack: async (address) =>
-      shaped(
-        await exchange("DELETE", `${ADMIN}/packs${formatAddress(address)}`, undefined, undefined),
-        restWithdrawnSchema,
-      ),
-    packTokens: (signal) => read(`${ADMIN}/pack-tokens`, restPackTokensSchema, signal),
-    makePackToken: (request) =>
-      answered(write("POST", `${ADMIN}/pack-tokens`, request, restNewPackTokenSchema)),
-    endPackToken: async (id) => {
-      await write("DELETE", `${ADMIN}/pack-tokens/${encodeURIComponent(id)}`, undefined, undefined);
-    },
-    directoryPacks: (limit, signal) =>
-      read(`${ADMIN}/packs${queryOf({ limit })}`, restDirectoryPacksSchema, signal),
-    publications: (query, signal) =>
-      read(
-        `${ADMIN}/publications${queryOf({ address: query.address, limit: query.limit, before: query.before })}`,
-        restPublicationsSchema,
-        signal,
-      ),
-    indexAddressNow: (address) =>
-      answered(
-        write(
-          "POST",
-          `${ADMIN}/embeddings/index${formatAddress(address)}`,
-          undefined,
-          restIndexNowSchema,
-        ),
-      ),
+    ...operationsAt(ADMIN),
+    manage: operationsAt(MANAGE_API_PREFIX),
   };
 }
