@@ -1444,12 +1444,14 @@ export const packTokens = pgTable(
 
 /** What a publication changes for the agents that read the pack, as the answer to it says it. */
 export interface PublicationChanges {
+  /** Whether nothing was in place before it, so that every file is added. */
+  readonly first: boolean;
   readonly rules: PublicationChangeList;
   readonly skills: PublicationChangeList;
   /** Files under a skill's folder that a skill could have an agent run, added or changed. */
   readonly scripts: { readonly items: string[]; readonly total: number };
-  /** How many other files were added, changed or removed. */
-  readonly otherFiles: number;
+  /** The other files added, changed and removed, the first of them in path order by name. */
+  readonly others: PublicationChangeList;
 }
 
 /** Paths added, changed and removed: the first of each by name, and how many in all. */

@@ -58,11 +58,14 @@ function named(paths: readonly string[], total: number, root = "."): string {
   return total > paths.length ? `${shown}, and ${total - paths.length} more` : shown;
 }
 
-/** What a publish changes for the agents that read the pack, a line a kind. */
+/**
+ * What a publish changes for the agents that read the pack, a line a kind and a way: the rule
+ * files, skills and scripts an agent takes as instructions, then the other files.
+ */
 export function changesLines(changes: RestPackChanges): string[] {
   const lines: string[] = [];
   const of = (what: string, list: RestPackChangeList): void => {
-    // The total counts the three together; each list names the first of its own.
+    // The total counts the three together, of which the lists name what the answer names.
     const more = list.total - list.added.length - list.changed.length - list.removed.length;
     for (const [how, paths] of [
       ["added", list.added],
@@ -84,19 +87,18 @@ export function changesLines(changes: RestPackChanges): string[] {
       `  scripts added or changed: ${named(changes.scripts.items, changes.scripts.total)}`,
     );
   }
-  const others =
-    changes.otherFiles === 0
-      ? undefined
-      : `${counted(changes.otherFiles, "other file")} added, changed or removed`;
-  if (lines.length === 0) {
-    return [
-      `Nothing changes in its rule files, skills or scripts${others === undefined ? "." : `; ${others}.`}`,
-    ];
+  if (lines.length === 0 && changes.others.total === 0) {
+    return ["Nothing changes in its files."];
   }
+  if (lines.length === 0 && !changes.first) {
+    lines.push("  no rule file, skill or script");
+  }
+  of("other files", changes.others);
   return [
-    "What changes for the agents that read it:",
+    changes.first
+      ? "The first tree in place: nothing was there before it, so every file is added:"
+      : "What changes for the agents that read it:",
     ...lines,
-    ...(others === undefined ? [] : [`  ${others}`]),
   ];
 }
 
@@ -245,7 +247,7 @@ export function publicationsText(record: RestPublications): string {
       const changes =
         row.changes === null
           ? ""
-          : `  rule files ${row.changes.rules.total}, skills ${row.changes.skills.total}, scripts ${row.changes.scripts.total}, other files ${row.changes.otherFiles}`;
+          : `  rule files ${row.changes.rules.total}, skills ${row.changes.skills.total}, scripts ${row.changes.scripts.total}, other files ${row.changes.others.total}`;
       return `${minute(row.createdAt)}  ${bare(row.address)}  ${row.outcome}${row.reason === null ? "" : ` (${row.reason}${row.diagnostics === 0 ? "" : `, ${row.diagnostics}`})`}  ${by(row.by)}${row.clientAddress === null ? "" : ` from ${row.clientAddress}`}${row.commitAfter === null ? "" : `  commit ${row.commitAfter}`}${changes}`;
     })
     .join("\n");

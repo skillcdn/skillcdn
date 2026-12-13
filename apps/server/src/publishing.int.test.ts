@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import {
+  PUBLISH_OTHERS_NAMED,
   restDirectoryPacksSchema,
   restMountSchema,
   restPackSchema,
@@ -267,10 +268,17 @@ describe("publishing a pack to the deployment's directory", () => {
       truncated: false,
       index: `/api/v1/mounts${address}`,
       changes: {
+        // Nothing was there before it, and what it adds is named (ADR-0174).
+        first: true,
         rules: { added: ["SKILLCDN.md"], changed: [], removed: [], total: 1 },
         skills: { added: [], changed: [], removed: [], total: 0 },
         scripts: { items: [], total: 0 },
-        otherFiles: 3,
+        others: {
+          added: ["docs/README.md", "docs/sources/tides.pdf", "docs/tides.md"],
+          changed: [],
+          removed: [],
+          total: 3,
+        },
       },
     });
     expect(answer.commit).toMatch(/^[0-9a-f]{40}$/);
@@ -316,9 +324,10 @@ describe("publishing a pack to the deployment's directory", () => {
     expect(second.commit).not.toBe(first.commit);
     expect(second.previousCommit).toBe(first.commit);
     expect(second.changes).toMatchObject({
+      first: false,
       rules: { total: 0 },
       skills: { total: 0 },
-      otherFiles: 1,
+      others: { added: [], changed: ["docs/tides.md"], removed: [], total: 1 },
     });
     // The address resolves to the new commit from the next request on.
     const now = await mountOf(h, address);
@@ -358,7 +367,7 @@ describe("publishing a pack to the deployment's directory", () => {
       commit: first.commit,
       previousCommit: first.commit,
       version: first.version,
-      changes: { rules: { total: 0 }, skills: { total: 0 }, otherFiles: 0 },
+      changes: { first: false, rules: { total: 0 }, skills: { total: 0 }, others: { total: 0 } },
     });
     expect(cornerOf(h.root, "versions", "harbour")).toEqual([]);
     expect(cornerOf(h.root, "staging")).toEqual([]);
@@ -495,11 +504,45 @@ describe("publishing a pack to the deployment's directory", () => {
     expect(existsSync(join(h.root, "harbour", "berths", "node_modules"))).toBe(false);
     // What an agent would take as instructions, or run, is named apart from the other files.
     expect(answer.changes).toEqual({
+      first: true,
       rules: { added: ["SKILLCDN.md"], changed: [], removed: [], total: 1 },
       skills: { added: ["skills/mooring"], changed: [], removed: [], total: 1 },
       scripts: { items: ["skills/mooring/scripts/lines.sh"], total: 1 },
-      otherFiles: 3,
+      others: {
+        added: ["docs/README.md", "docs/sources/tides.pdf", "docs/tides.md"],
+        changed: [],
+        removed: [],
+        total: 3,
+      },
     });
+  });
+
+  it("names the other files a publish changes as far as their bound, and counts the rest", async () => {
+    const h = publishing();
+    const address = "/local/harbour/buoys";
+    const page = (index: number): string => `docs/buoy-${String(index).padStart(2, "0")}.md`;
+    const buoys = (count: number, colour: string): Record<string, string> =>
+      Object.fromEntries(
+        Array.from({ length: count }, (_, index) => [
+          page(index),
+          `# Buoy ${index}\n\nIt is ${colour}.\n`,
+        ]),
+      );
+    await published(h, address, pack("Buoys", "Buoys mark the channel.", buoys(10, "red")));
+    const answer = await published(
+      h,
+      address,
+      pack("Buoys", "Buoys mark the channel.", buoys(PUBLISH_OTHERS_NAMED + 5, "green")),
+    );
+    const { others } = answer.changes;
+    // Ten changed and fifteen added, named in path order across both lists as far as the bound.
+    expect(others.total).toBe(PUBLISH_OTHERS_NAMED + 5);
+    expect(others.changed).toEqual(Array.from({ length: 10 }, (_, index) => page(index)));
+    expect(others.added).toEqual(
+      Array.from({ length: PUBLISH_OTHERS_NAMED - 10 }, (_, index) => page(index + 10)),
+    );
+    expect(others.removed).toEqual([]);
+    expect(answer.changes.first).toBe(false);
   });
 });
 
@@ -952,7 +995,7 @@ describe("the trees before, going back, and withdrawing", () => {
       outcome: "restored",
       commit: commits[1],
       previousCommit: commits[3],
-      changes: { otherFiles: 1 },
+      changes: { first: false, others: { changed: ["docs/tides.md"], total: 1 } },
     });
     expect(restored.version).not.toBe(versions[1]);
     await served(h, address, commits[1] ?? "");
@@ -1047,6 +1090,11 @@ describe("the trees before, going back, and withdrawing", () => {
     // The name is free: a pack published there again is served as any other.
     const anew = await published(h, address, pack("Wrecks", "A new wreck lies south of the bar."));
     expect(anew.outcome).toBe("published");
+    // Nothing was in place before it, so that it is the first again.
+    expect(anew.changes).toMatchObject({
+      first: true,
+      others: { added: ["docs/README.md", "docs/sources/tides.pdf", "docs/tides.md"] },
+    });
     await served(h, address, anew.commit ?? "");
     expect(await chapter(h, address)).toContain("A new wreck lies south of the bar.");
   });
@@ -1062,7 +1110,11 @@ describe("the trees before, going back, and withdrawing", () => {
     const before = await mountOf(h, address);
     const answer = await published(h, address, pack("By hand", "Published over it."));
     expect(answer.previousCommit).toBe(before.newest?.commit ?? before.commit);
-    expect(answer.changes).toMatchObject({ rules: { total: 0 }, otherFiles: 1 });
+    expect(answer.changes).toMatchObject({
+      first: false,
+      rules: { total: 0 },
+      others: { changed: ["docs/tides.md"], total: 1 },
+    });
     const back = await readBack(h, address);
     // The tree that was there is a version like any other, published by nobody.
     expect(back.versions).toHaveLength(1);

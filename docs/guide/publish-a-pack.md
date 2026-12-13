@@ -31,13 +31,13 @@ skillcdn publish ./handbook local/acme/handbook --wait
 
 ```
 Published local/acme/handbook at https://skills.example.com: commit 61615fad…, 4 files, 502 bytes, version 20261213T071306778Z-f8989c9e.
-What changes for the agents that read it:
+The first tree in place: nothing was there before it, so every file is added:
   rule files added: SKILLCDN.md
-  3 other files added, changed or removed
+  other files added: docs/README.md, docs/berths.md, docs/tides.md
 It is served. Read it: skillcdn skills local/acme/handbook
 ```
 
-The command checks the directory, sends every file a reader of it reads as one archive (`.git` and `node_modules` stay behind), and the installation checks it again before anything changes: it is put in place whole, or refused with what is wrong and nothing changed. `--wait` returns when the new commit is the one served, which takes seconds. Read what it says changes for agents: the rule files, skills and scripts of a pack are what the agents that read it act on.
+The command checks the directory, sends every file a reader of it reads as one archive (`.git` and `node_modules` stay behind), and the installation checks it again before anything changes: it is put in place whole, or refused with what is wrong and nothing changed. `--wait` returns when the new commit is the one served, which takes seconds. Read what it says changes for agents: the rule files, skills and scripts of a pack are what the agents that read it act on, and the other files follow them, twenty by name and the rest counted, so that you see what you sent arrive.
 
 Two other ways to hand the token over, where the environment is not the place:
 

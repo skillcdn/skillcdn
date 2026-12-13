@@ -458,6 +458,7 @@ export {
   type PackName,
   PUBLISH_CHANGES_NAMED,
   PUBLISH_NOTES_NAMED,
+  PUBLISH_OTHERS_NAMED,
   PUBLISH_SCRIPT_EXTENSIONS,
   packAddress,
   packArchivePath,

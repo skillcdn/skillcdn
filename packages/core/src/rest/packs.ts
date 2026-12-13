@@ -10,6 +10,11 @@ import { REST_ROUTES, restDiagnosticSchema } from "./contracts.js";
 
 /** How many paths each list of what a publication changes names; the rest are counted. */
 export const PUBLISH_CHANGES_NAMED = 50;
+/**
+ * How many of the other files a publication changes it names in all, the first in path order
+ * across added, changed and removed; the rest are counted.
+ */
+export const PUBLISH_OTHERS_NAMED = 20;
 /** How many notes, warnings and left-out paths an answer names. */
 export const PUBLISH_NOTES_NAMED = 50;
 /**
@@ -73,13 +78,16 @@ export const restPackChangeListSchema = z.object({
 /**
  * What a publication changes for the agents that read the pack, compared with the tree before:
  * the rule files (`SKILLCDN.md`, anywhere), the skills by their folders, the script files under
- * a skill's folder added or changed, and how many other files were added, changed or removed.
+ * a skill's folder added or changed, and the other files added, changed and removed, of which
+ * {@link PUBLISH_OTHERS_NAMED} are named in all. `first` is true where there was no tree before,
+ * so that everything is added.
  */
 export const restPackChangesSchema = z.object({
+  first: z.boolean(),
   rules: restPackChangeListSchema,
   skills: restPackChangeListSchema,
   scripts: z.object({ items: z.array(z.string()), total: count }),
-  otherFiles: count,
+  others: restPackChangeListSchema,
 });
 
 /** A note of the check: what an author may want to know and nothing is wrong with. */

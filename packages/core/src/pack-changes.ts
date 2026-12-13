@@ -1,6 +1,7 @@
 import { REPO_MANIFEST_FILE, SKILL_MANIFEST_FILE } from "./repo-layout.js";
 import {
   PUBLISH_CHANGES_NAMED,
+  PUBLISH_OTHERS_NAMED,
   PUBLISH_SCRIPT_EXTENSIONS,
   type RestPackChangeList,
   type RestPackChanges,
@@ -10,7 +11,9 @@ import {
 // takes as instructions, told apart from everything else by their paths alone. A rule file is a
 // `SKILLCDN.md` anywhere in the tree; a skill is the folder of a `SKILL.md`, and changed when any
 // file under it is; a script is a file under a skill's folder that a skill could have an agent
-// run, by its extension. Nothing is read: two trees are compared by path and digest.
+// run, by its extension. The other files are named too, fewer of them and counted across their
+// three lists, so that a publisher sees what it sent arrive (ADR-0174). Nothing is read: two trees
+// are compared by path and digest.
 
 /** A file of a tree: its path from the root, and a digest of its bytes. */
 export interface TreeFile {
@@ -59,8 +62,26 @@ function listOf(added: string[], changed: string[], removed: string[]): RestPack
 }
 
 /**
- * What a tree changes compared with the one before it; `before` left out, everything is added.
- * A skill is named by its folder, the one at the root by `.`.
+ * The other files added, changed and removed: the first {@link PUBLISH_OTHERS_NAMED} of them in
+ * path order are named, whichever list each is in, and all are counted.
+ */
+function othersOf(added: string[], changed: string[], removed: string[]): RestPackChangeList {
+  const named = new Set(
+    [...added, ...changed, ...removed].sort(byPath).slice(0, PUBLISH_OTHERS_NAMED),
+  );
+  const kept = (paths: string[]): string[] => paths.filter((path) => named.has(path)).sort(byPath);
+  return {
+    total: added.length + changed.length + removed.length,
+    added: kept(added),
+    changed: kept(changed),
+    removed: kept(removed),
+  };
+}
+
+/**
+ * What a tree changes compared with the one before it; `before` left out, nothing was in place,
+ * so that everything is added and `first` is true. A skill is named by its folder, the one at the
+ * root by `.`.
  */
 export function packChanges(
   before: readonly TreeFile[] | undefined,
@@ -93,14 +114,15 @@ export function packChanges(
     .filter((path) => isScript(path) && foldersHolding(path, skillsAfter).length > 0)
     .sort(byPath);
 
-  const otherFiles = touched.filter(
-    (path) => !isRule(path) && foldersHolding(path, everySkill).length === 0,
-  ).length;
+  const isOther = (path: string): boolean =>
+    !isRule(path) && foldersHolding(path, everySkill).length === 0;
+  const others = othersOf(added.filter(isOther), changed.filter(isOther), removed.filter(isOther));
 
   return {
+    first: before === undefined,
     rules,
     skills,
     scripts: { items: scripts.slice(0, PUBLISH_CHANGES_NAMED), total: scripts.length },
-    otherFiles,
+    others,
   };
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { packChanges, type TreeFile } from "./pack-changes.js";
 import {
   PUBLISH_CHANGES_NAMED,
+  PUBLISH_OTHERS_NAMED,
   packArchivePath,
   packPath,
   restPackChangesSchema,
@@ -11,10 +12,11 @@ const tree = (files: Record<string, string>): TreeFile[] =>
   Object.entries(files).map(([path, sha256]) => ({ path, sha256 }));
 
 const NOTHING = {
+  first: false,
   rules: { added: [], changed: [], removed: [], total: 0 },
   skills: { added: [], changed: [], removed: [], total: 0 },
   scripts: { items: [], total: 0 },
-  otherFiles: 0,
+  others: { added: [], changed: [], removed: [], total: 0 },
 };
 
 describe("what a publication changes for the agents that read the pack", () => {
@@ -37,11 +39,13 @@ describe("what a publication changes for the agents that read the pack", () => {
       }),
     );
     expect(changes).toEqual({
+      // Nothing was in place before it.
+      first: true,
       rules: { added: ["SKILLCDN.md", "team/SKILLCDN.md"], changed: [], removed: [], total: 2 },
       skills: { added: ["skills/review"], changed: [], removed: [], total: 1 },
       // A script is a file under a skill's folder: the one beside the documents is a file.
       scripts: { items: ["skills/review/scripts/run.sh"], total: 1 },
-      otherFiles: 2,
+      others: { added: ["docs/guide.md", "docs/tool.py"], changed: [], removed: [], total: 2 },
     });
     expect(restPackChangesSchema.safeParse(changes).success).toBe(true);
   });
@@ -73,6 +77,7 @@ describe("what a publication changes for the agents that read the pack", () => {
       "docs/d.md": "l",
     });
     expect(packChanges(before, after)).toEqual({
+      first: false,
       rules: {
         added: ["new/SKILLCDN.md"],
         changed: ["SKILLCDN.md"],
@@ -88,8 +93,7 @@ describe("what a publication changes for the agents that read the pack", () => {
       },
       // By extension, whatever its case; an unchanged script is not named.
       scripts: { items: ["skills/review/added.ps1", "skills/review/check.PY"], total: 2 },
-      // docs/a.md changed, docs/c.md went, docs/d.md came.
-      otherFiles: 3,
+      others: { added: ["docs/d.md"], changed: ["docs/a.md"], removed: ["docs/c.md"], total: 3 },
     });
   });
 
@@ -114,6 +118,34 @@ describe("what a publication changes for the agents that read the pack", () => {
     expect(changes.skills.added).toHaveLength(PUBLISH_CHANGES_NAMED);
     expect(changes.skills.added[0]).toBe("skills/s000");
     expect(changes.skills.total).toBe(PUBLISH_CHANGES_NAMED + 7);
+  });
+
+  it("names the first of the other files in path order across their lists, and counts them all", () => {
+    const page = (index: number): string => `docs/p${String(index).padStart(3, "0")}.md`;
+    const count = PUBLISH_OTHERS_NAMED + 5;
+    // The even pages were there and change, the odd ones are new, and one page before them went.
+    const before = tree({
+      "docs/a.md": "a",
+      ...Object.fromEntries(
+        Array.from({ length: count }, (_, index) => [page(index), "a"]).filter(
+          (_, index) => index % 2 === 0,
+        ),
+      ),
+    });
+    const after = tree(
+      Object.fromEntries(Array.from({ length: count }, (_, index) => [page(index), "b"])),
+    );
+    const { others } = packChanges(before, after);
+    expect(others.total).toBe(count + 1);
+    expect(others.removed).toEqual(["docs/a.md"]);
+    const named = [...others.added, ...others.changed, ...others.removed].sort();
+    expect(named).toHaveLength(PUBLISH_OTHERS_NAMED);
+    expect(named).toEqual([
+      "docs/a.md",
+      ...Array.from({ length: PUBLISH_OTHERS_NAMED - 1 }, (_, index) => page(index)),
+    ]);
+    expect(others.changed[0]).toBe(page(0));
+    expect(others.added[0]).toBe(page(1));
   });
 });
 

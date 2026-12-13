@@ -588,10 +588,11 @@ describe("publishing to the deployment's directory (ADR-0173)", () => {
     warningsTotal: 0,
     truncated: false,
     changes: {
+      first: true,
       rules: { added: ["SKILLCDN.md"], changed: [], removed: [], total: 1 },
       skills: { added: [], changed: [], removed: [], total: 0 },
       scripts: { items: [], total: 0 },
-      otherFiles: 2,
+      others: { added: ["docs/berths.md", "docs/tides.md"], changed: [], removed: [], total: 2 },
     },
     index: "/api/v1/mounts/local/acme/handbook",
   };
@@ -641,6 +642,11 @@ describe("publishing to the deployment's directory (ADR-0173)", () => {
     const answer = await client.publishPack(pack, archive);
     expect(answer.commit).toBe(COMMIT);
     expect(answer.changes.rules.added).toEqual(["SKILLCDN.md"]);
+    // A first publish says so, and names the other files it adds.
+    expect(answer.changes).toMatchObject({
+      first: true,
+      others: { added: ["docs/berths.md", "docs/tides.md"], total: 2 },
+    });
     const [call] = calls;
     expect(call?.url).toBe(route);
     expect(call?.init.method).toBe("PUT");

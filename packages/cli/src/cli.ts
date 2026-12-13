@@ -730,8 +730,9 @@ of it reads is sent as one archive (.git and node_modules are left out); the dep
 checks it again and puts it in place whole, or refuses it and changes nothing.
 
 Prints the commit, what changes for the agents that read the pack (rule files, skills,
-scripts), the notes, and the line that reads it. The pack is served once it is indexed,
-usually within seconds: --wait waits for that. Publishing what is in place changes nothing.
+scripts, then the other files, twenty by name), the notes, and the line that reads it. It is
+served once indexed, usually within seconds: --wait waits for that. Publishing what is in
+place changes nothing.
 
 To change a published pack: skillcdn pull <address> <directory> fetches it into a new
 directory; change the files there; publish that directory to the same address. The trees

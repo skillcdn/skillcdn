@@ -3,12 +3,12 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FetchLike } from "@skillcdn/client";
-import type { RestPublished } from "@skillcdn/core";
+import { PUBLISH_OTHERS_NAMED, type RestPublished } from "@skillcdn/core";
 import { listPackedFiles, packFiles, unpackTar, WHAT_MAKES_A_PACK } from "@skillcdn/indexer";
 import { describe, expect, it } from "vitest";
 import { EXIT_CONFIG, EXIT_MISSING, EXIT_UNREADABLE, EXIT_USAGE, runCli } from "./cli.js";
 import { createMemoryStore } from "./credentials.js";
-import { sizeOf } from "./publish.js";
+import { changesLines, sizeOf } from "./publish.js";
 
 // The commands that publish to a deployment's directory (ADR-0173), against a deployment as far
 // as the command can tell: a fake fetch that takes an archive as the routes under
@@ -104,10 +104,11 @@ const publishedBody = (files: number, bytes: number, leftOut: string[]): RestPub
   warningsTotal: 0,
   truncated: false,
   changes: {
+    first: false,
     rules: { added: [], changed: ["SKILLCDN.md"], removed: [], total: 1 },
     skills: { added: ["tides"], changed: [], removed: [], total: 1 },
     scripts: { items: ["tides/scripts/table.sh"], total: 1 },
-    otherFiles: 1,
+    others: { added: [], changed: ["docs/berths.md"], removed: [], total: 1 },
   },
   index: "/api/v1/mounts/local/harbour/handbook",
 });
@@ -462,7 +463,7 @@ describe("skillcdn publish", () => {
         "  rule files changed: SKILLCDN.md",
         "  skills added: tides",
         "  scripts added or changed: tides/scripts/table.sh",
-        "  1 other file added, changed or removed",
+        "  other files changed: docs/berths.md",
         "Notes, which fail nothing (1):",
         "- docs/berths.md (long_section): A long section.",
         "It is served once indexed, usually within seconds (--wait waits for it). Read it: skillcdn skills local/harbour/handbook",
@@ -678,6 +679,62 @@ describe("skillcdn publish", () => {
       commit: COMMIT_TWO,
       changes: { skills: { added: ["tides"] } },
     });
+  });
+});
+
+describe("what a publish says it changes (ADR-0174)", () => {
+  const none = { added: [], changed: [], removed: [], total: 0 };
+  const changes = {
+    first: false,
+    rules: none,
+    skills: none,
+    scripts: { items: [], total: 0 },
+    others: none,
+  };
+
+  it("names the other files, says where no instruction changes, and counts past the bound", () => {
+    expect(
+      changesLines({
+        ...changes,
+        others: { added: ["docs/new.md"], changed: ["docs/kiln log.md"], removed: [], total: 2 },
+      }),
+    ).toEqual([
+      "What changes for the agents that read it:",
+      "  no rule file, skill or script",
+      "  other files added: docs/new.md",
+      "  other files changed: docs/kiln log.md",
+    ]);
+    const added = Array.from({ length: PUBLISH_OTHERS_NAMED }, (_, index) => `docs/p${index}.md`);
+    expect(
+      changesLines({
+        ...changes,
+        others: { added, changed: [], removed: [], total: PUBLISH_OTHERS_NAMED + 7 },
+      }).slice(-2),
+    ).toEqual([
+      `  other files added: ${added.join(", ")}`,
+      "  and 7 more other files than are named",
+    ]);
+    expect(changesLines(changes)).toEqual(["Nothing changes in its files."]);
+  });
+
+  it("says a first publish is the first, instead of what changes", () => {
+    expect(
+      changesLines({
+        ...changes,
+        first: true,
+        rules: { added: ["SKILLCDN.md"], changed: [], removed: [], total: 1 },
+        others: {
+          added: ["docs/glazes.md", "docs/kiln log.md"],
+          changed: [],
+          removed: [],
+          total: 2,
+        },
+      }),
+    ).toEqual([
+      "The first tree in place: nothing was there before it, so every file is added:",
+      "  rule files added: SKILLCDN.md",
+      "  other files added: docs/glazes.md, docs/kiln log.md",
+    ]);
   });
 });
 
