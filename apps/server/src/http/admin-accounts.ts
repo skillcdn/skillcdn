@@ -1,0 +1,241 @@
+import { ACCOUNT_ROLES, hasForbiddenCodePoint } from "@skillcdn/core";
+import type { ListedLocalAccount } from "@skillcdn/db";
+import type { Context, Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import * as z from "zod";
+import {
+  ACCOUNT_EMAIL_MAX_LENGTH,
+  ACCOUNT_NAME_MAX_LENGTH,
+  accountEmailOf,
+  type LocalAccounts,
+  MAX_LOCAL_ACCOUNTS,
+} from "../auth/local-accounts.js";
+import { PasswordsBusyError } from "../auth/passwords.js";
+import type { Logger } from "../logger.js";
+import { noted, records } from "./audited.js";
+import type { AppEnv } from "./request-context.js";
+import { errorBody } from "./rest.js";
+
+// The accounts of the installation as whoever manages them sees them (ADR-0171): made, listed,
+// renamed, given another role, given a new password, disabled and enabled. Nobody registers;
+// these operations are how an account comes to be. They check no credential themselves: the
+// operator reaches them on the admin API, behind the operator's door.
+
+/** A few short texts; far more than any body here is. */
+const MAX_BODY_BYTES = 16 * 1024;
+
+const nameSchema = z
+  .string()
+  .transform((value) => value.trim())
+  .pipe(z.string().min(1).max(ACCOUNT_NAME_MAX_LENGTH))
+  .refine((value) => !hasForbiddenCodePoint(value));
+const roleSchema = z.enum(ACCOUNT_ROLES);
+const newAccountSchema = z.object({
+  email: z.string().max(ACCOUNT_EMAIL_MAX_LENGTH * 2),
+  name: nameSchema.optional(),
+  role: roleSchema,
+});
+const changeSchema = z
+  .object({ name: nameSchema.nullable().optional(), role: roleSchema.optional() })
+  .refine((change) => change.name !== undefined || change.role !== undefined);
+
+/** An account as the list shows it: everything but what it signs in with. */
+function shownAccount(account: ListedLocalAccount) {
+  return {
+    id: account.user.id,
+    email: account.email,
+    name: account.user.name ?? null,
+    role: account.role,
+    disabledAt: account.disabledAt?.toISOString() ?? null,
+    /** True while the password is one the server made, which the account has yet to replace. */
+    passwordMustChange: account.passwordMustChange,
+    passwordSetAt: account.passwordSetAt.toISOString(),
+    createdAt: account.createdAt.toISOString(),
+  };
+}
+
+export function registerAccountOperations(
+  app: Hono<AppEnv>,
+  prefix: string,
+  dependencies: { readonly accounts: LocalAccounts; readonly logger: Logger },
+): void {
+  const { accounts, logger } = dependencies;
+  const smallJson = bodyLimit({
+    maxSize: MAX_BODY_BYTES,
+    onError: (c) => c.json(errorBody("request.too_large", "The request body is too large."), 413),
+  });
+  const idOf = (c: Context<AppEnv>) => c.req.param("id");
+  /** The account a path names, or nothing: an id that is no id names none. */
+  const found = async (c: Context<AppEnv>): Promise<ListedLocalAccount | undefined> => {
+    const id = z.uuid().safeParse(c.req.param("id"));
+    const account = id.success ? await accounts.find(id.data.toLowerCase()) : undefined;
+    if (account !== undefined) {
+      // People know an account by its email; the event names it so, and keeps the id beside.
+      noted(c, { target: account.email, details: { id: account.user.id } });
+    }
+    return account;
+  };
+  const noSuchAccount = (c: Context<AppEnv>): Response =>
+    c.json(errorBody("account.not_found", "No such account."), 404);
+  const lastAdministrator = (c: Context<AppEnv>): Response =>
+    c.json(
+      errorBody(
+        "account.last_admin",
+        "This is the last enabled administrator. Make another one first.",
+      ),
+      409,
+    );
+  const busy = (c: Context<AppEnv>): Response => {
+    c.header("retry-after", "2");
+    return c.json(errorBody("account.busy", "Too many passwords are being made at once."), 503);
+  };
+  /** Who makes an account, when it is an administrator: the operator is nobody of the accounts. */
+  const madeBy = (c: Context<AppEnv>): string | undefined => {
+    const actor = c.get("actor");
+    return actor?.kind === "account" ? actor.id : undefined;
+  };
+  const shownAgain = async (c: Context<AppEnv>, id: string): Promise<Response> => {
+    const account = await accounts.find(id);
+    return account === undefined ? noSuchAccount(c) : c.json({ item: shownAccount(account) });
+  };
+
+  app.get(`${prefix}/accounts`, async (c) =>
+    c.json({ items: (await accounts.list()).map(shownAccount) }),
+  );
+
+  app.post(`${prefix}/accounts`, records("account.made"), smallJson, async (c) => {
+    const parsed = newAccountSchema.safeParse(await c.req.json().catch(() => undefined));
+    const email = parsed.success ? accountEmailOf(parsed.data.email) : undefined;
+    if (!parsed.success || email === undefined) {
+      return c.json(
+        errorBody(
+          "account.invalid",
+          `An account takes an email, a role (${ACCOUNT_ROLES.join(" or ")}) and optionally a name of up to ${ACCOUNT_NAME_MAX_LENGTH} characters.`,
+        ),
+        400,
+      );
+    }
+    noted(c, { target: email, details: { role: parsed.data.role } });
+    let made: Awaited<ReturnType<LocalAccounts["make"]>>;
+    try {
+      made = await accounts.make({
+        email,
+        name: parsed.data.name,
+        role: parsed.data.role,
+        by: madeBy(c),
+      });
+    } catch (error) {
+      if (error instanceof PasswordsBusyError) {
+        return busy(c);
+      }
+      throw error;
+    }
+    if (made.status !== "made") {
+      return made.status === "email_taken"
+        ? c.json(errorBody("account.exists", "An account has this email already."), 409)
+        : c.json(
+            errorBody(
+              "account.limit",
+              `The installation holds as many accounts as it may, ${MAX_LOCAL_ACCOUNTS}.`,
+            ),
+            409,
+          );
+    }
+    noted(c, { details: { id: made.account.user.id } });
+    logger.info(
+      { account: made.account.user.id, role: made.account.role, requestId: c.get("requestId") },
+      "account made",
+    );
+    // The password is in this answer and nowhere else: not in a log line, not in an event, and
+    // the database holds only what it was hashed to.
+    return c.json({ password: made.password, item: shownAccount(made.account) }, 201);
+  });
+
+  app.patch(`${prefix}/accounts/:id`, records("account.changed", idOf), smallJson, async (c) => {
+    const parsed = changeSchema.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) {
+      return c.json(
+        errorBody(
+          "account.invalid",
+          `A change takes a name of up to ${ACCOUNT_NAME_MAX_LENGTH} characters, or null for none, a role (${ACCOUNT_ROLES.join(" or ")}), or both.`,
+        ),
+        400,
+      );
+    }
+    const account = await found(c);
+    if (account === undefined) {
+      return noSuchAccount(c);
+    }
+    const { name, role } = parsed.data;
+    noted(c, {
+      details: {
+        ...(name === undefined ? {} : { name: name !== null }),
+        ...(role === undefined ? {} : { role, was: account.role }),
+      },
+    });
+    const outcome = await accounts.change(account.user.id, { name, role });
+    if (outcome === "last_admin") {
+      return lastAdministrator(c);
+    }
+    if (outcome === "not_found") {
+      return noSuchAccount(c);
+    }
+    logger.info({ account: account.user.id, requestId: c.get("requestId") }, "account changed");
+    return shownAgain(c, account.user.id);
+  });
+
+  app.post(
+    `${prefix}/accounts/:id/password`,
+    records("account.password_reset", idOf),
+    async (c) => {
+      const account = await found(c);
+      if (account === undefined) {
+        return noSuchAccount(c);
+      }
+      let password: string | undefined;
+      try {
+        password = await accounts.resetPassword(account.user.id);
+      } catch (error) {
+        if (error instanceof PasswordsBusyError) {
+          return busy(c);
+        }
+        throw error;
+      }
+      const after = password === undefined ? undefined : await accounts.find(account.user.id);
+      if (password === undefined || after === undefined) {
+        return noSuchAccount(c);
+      }
+      logger.info(
+        { account: account.user.id, requestId: c.get("requestId") },
+        "account password reset",
+      );
+      // As with a new account: the password is in this answer and nowhere else.
+      return c.json({ password, item: shownAccount(after) });
+    },
+  );
+
+  for (const [verb, action] of [
+    ["disable", "account.disabled"],
+    ["enable", "account.enabled"],
+  ] as const) {
+    app.post(`${prefix}/accounts/:id/${verb}`, records(action, idOf), async (c) => {
+      const account = await found(c);
+      if (account === undefined) {
+        return noSuchAccount(c);
+      }
+      const outcome = await accounts.setDisabled(account.user.id, verb === "disable");
+      if (outcome === "last_admin") {
+        return lastAdministrator(c);
+      }
+      if (outcome === "not_found") {
+        return noSuchAccount(c);
+      }
+      noted(c, { details: { changed: outcome === "changed" } });
+      logger.info(
+        { account: account.user.id, outcome, requestId: c.get("requestId") },
+        verb === "disable" ? "account disabled" : "account enabled",
+      );
+      return shownAgain(c, account.user.id);
+    });
+  }
+}

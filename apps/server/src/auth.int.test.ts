@@ -102,6 +102,7 @@ describe("signing in", () => {
         login: "Alice",
         name: "Alice Example",
         avatar: "https://avatars.githubusercontent.com/u/1001?s=160&v=4",
+        role: null,
       },
     });
     expect(restMeSchema.parse(await (await request("/api/v1/me")).json())).toEqual({ user: null });

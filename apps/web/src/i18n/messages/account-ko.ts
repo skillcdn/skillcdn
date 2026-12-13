@@ -171,7 +171,7 @@ export const accountKo: typeof accountEn = {
       signedIn: (iso: string) => `${dayTime(iso)} 로그인`,
       signedInWith: (iso: string, host: string) => `${dayTime(iso)} ${host}로 로그인`,
       signedInFrom: (place: string) => `로그인한 곳 ${place}`,
-      hosts: { gh: "GitHub" },
+      hosts: { gh: "GitHub", local: "이메일과 비밀번호" },
       end: "로그아웃",
       endLabel: (name: string) => `${name} 로그아웃`,
       ended: "로그아웃했어요. 그 브라우저는 다시 로그인해야 해요.",

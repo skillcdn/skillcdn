@@ -885,6 +885,71 @@ describe("signing in", () => {
       "PERMISSION_TTL_SECONDS",
     );
   });
+
+  describe("as an account of the installation (ADR-0171)", () => {
+    const accounts = {
+      DATABASE_URL,
+      LOCAL_ACCOUNTS: "true",
+      PUBLIC_URL: "https://skills.example.test",
+      AUTH_SECRET: signIn.AUTH_SECRET,
+    };
+
+    it("is off unless asked for, and then keeps the secret and the sessions' lifetimes", () => {
+      expect(loadConfig({ DATABASE_URL }, noFiles).accounts).toBeUndefined();
+      expect(
+        loadConfig({ DATABASE_URL, LOCAL_ACCOUNTS: "false" }, noFiles).accounts,
+      ).toBeUndefined();
+      const config = loadConfig({ ...accounts, SESSION_TTL_DAYS: "7" }, noFiles);
+      expect(config.accounts).toEqual({
+        secret: signIn.AUTH_SECRET,
+        sessionTtlMs: 7 * 86_400_000,
+        sessionHistoryMs: 90 * 86_400_000,
+      });
+      // Nobody signs in at a git host then, whatever git host the packs come from.
+      expect(config.auth).toBeUndefined();
+      expect(config.gitHosts).toEqual(["gh"]);
+    });
+
+    it("works without a git host, whose refusal of the secret it lifts", () => {
+      const config = loadConfig(
+        { ...accounts, GIT_HOSTS: "none", PACKS_DIR: "/srv/packs" },
+        noFiles,
+      );
+      expect(config.gitHosts).toEqual([]);
+      expect(config.accounts?.secret).toBe(signIn.AUTH_SECRET);
+    });
+
+    it("says which of the secret and the origin is missing", () => {
+      expect(problemsOf({ DATABASE_URL, LOCAL_ACCOUNTS: "true" }).problems).toEqual([
+        "AUTH_SECRET: required when LOCAL_ACCOUNTS is true: the passwords of the accounts are hashed under it",
+        "PUBLIC_URL: required when LOCAL_ACCOUNTS is true: signing in needs one origin, which does not change with the request",
+      ]);
+      const { PUBLIC_URL: _url, ...withoutOrigin } = accounts;
+      expect(problemsOf(withoutOrigin).problems).toEqual([
+        "PUBLIC_URL: required when LOCAL_ACCOUNTS is true: signing in needs one origin, which does not change with the request",
+      ]);
+      const { AUTH_SECRET: _secret, ...withoutSecret } = accounts;
+      expect(problemsOf(withoutSecret).problems).toEqual([
+        "AUTH_SECRET: required when LOCAL_ACCOUNTS is true: the passwords of the accounts are hashed under it",
+      ]);
+      expect(problemsOf({ ...accounts, LOCAL_ACCOUNTS: "yes" }).problems[0]).toContain(
+        "LOCAL_ACCOUNTS",
+      );
+    });
+
+    it("is not configured together with signing in at a git host", () => {
+      const refused = problemsOf({ ...signIn, LOCAL_ACCOUNTS: "true" });
+      expect(refused.problems).toEqual([
+        "LOCAL_ACCOUNTS: cannot be true together with GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET: people sign in at a git host or as accounts of the installation, not both",
+      ]);
+      expect(refused.message).not.toContain(signIn.AUTH_SECRET);
+      expect(refused.message).not.toContain(signIn.GITHUB_APP_CLIENT_SECRET);
+      // One setting of the app is as much of a mistake as all of them.
+      expect(problemsOf({ ...accounts, GITHUB_APP_ID: "123456" }).problems).toEqual([
+        "LOCAL_ACCOUNTS: cannot be true together with GITHUB_APP_ID: people sign in at a git host or as accounts of the installation, not both",
+      ]);
+    });
+  });
 });
 
 describe("the search by meaning", () => {

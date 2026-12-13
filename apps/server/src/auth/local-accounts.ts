@@ -1,0 +1,309 @@
+import {
+  ACCOUNT_PASSWORD_MAX_LENGTH,
+  ACCOUNT_PASSWORD_MIN_LENGTH,
+  type AccountRole,
+  type Clock,
+  hasForbiddenCodePoint,
+  LOCAL_HOST_KEY,
+} from "@skillcdn/core";
+import {
+  changeLocalAccount,
+  createLocalAccount,
+  type Database,
+  findListedLocalAccount,
+  findLocalAccess,
+  findLocalCredential,
+  findLocalCredentialOf,
+  type ListedLocalAccount,
+  type LocalAccess,
+  type LocalAccountRecord,
+  listLocalAccounts,
+  noteLocalSignIn,
+  rehashLocalPassword,
+  setLocalAccountDisabled,
+  setLocalPassword,
+} from "@skillcdn/db";
+import type { Logger } from "../logger.js";
+import { newOneTimePassword, oneTimePasswordAsTyped, type Passwords } from "./passwords.js";
+import type { SessionClient, Sessions } from "./sessions.js";
+
+// The accounts of an installation (ADR-0171): people it was told of, who sign in with an email
+// and a password. Nobody registers: an account is made for a person with a password the server
+// makes and shows once, which the person replaces by their own before anything is answered to
+// them. No password, of either kind, is logged, kept or returned by anything here but the one
+// answer that shows a new one.
+
+/** How many accounts an installation holds: far more than the people of one, and a bound. */
+export const MAX_LOCAL_ACCOUNTS = 1000;
+/** An address of the mail system is at most this long. */
+export const ACCOUNT_EMAIL_MAX_LENGTH = 254;
+export const ACCOUNT_NAME_MAX_LENGTH = 80;
+
+/**
+ * An email as an account is kept under: trimmed and in lower case. Nothing when it is not one
+ * address of a plain shape; whether mail reaches it is nobody's question here, since none is
+ * sent.
+ */
+export function accountEmailOf(text: string): string | undefined {
+  const email = text.trim().toLowerCase();
+  return email.length <= ACCOUNT_EMAIL_MAX_LENGTH &&
+    /^[^\s@]+@[^\s@]+$/u.test(email) &&
+    !hasForbiddenCodePoint(email)
+    ? email
+    : undefined;
+}
+
+/** Why a password is not one an account may set, or nothing. */
+export type PasswordProblem = "length" | "email" | "same";
+
+/** How long a password is, in characters as a person counts them, not in code units. */
+const lengthOf = (text: string): number => Array.from(text).length;
+
+export type SignInOutcome =
+  /** The browser is signed in by the cookie. */
+  | { readonly status: "signed_in"; readonly account: LocalAccountRecord; readonly cookie: string }
+  /** The password is the one the server made: the account sets its own first, and has no session. */
+  | { readonly status: "password_change_required"; readonly account: LocalAccountRecord }
+  /** The email is no account's, or the password is not the account's: `account` says which. */
+  | { readonly status: "refused"; readonly account: LocalAccountRecord | undefined }
+  /** The password is right and the account is disabled. */
+  | { readonly status: "disabled"; readonly account: LocalAccountRecord };
+
+export type PasswordOutcome =
+  | {
+      readonly status: "changed";
+      readonly account: LocalAccountRecord;
+      /** How many other sessions of the account ended. */
+      readonly ended: number;
+      /** The cookie of the session that began, for an account that had none. */
+      readonly cookie: string | undefined;
+    }
+  | { readonly status: "refused"; readonly account: LocalAccountRecord | undefined }
+  | { readonly status: "disabled"; readonly account: LocalAccountRecord }
+  | {
+      readonly status: "unacceptable";
+      readonly account: LocalAccountRecord | undefined;
+      readonly problem: PasswordProblem;
+    };
+
+export interface LocalAccountsOptions {
+  readonly database: Database;
+  readonly clock: Clock;
+  readonly logger: Logger;
+  readonly passwords: Passwords;
+  readonly sessions: Sessions;
+  /** Whether a session that ends stays as a past sign-in. */
+  readonly keepPastSessions: boolean;
+}
+
+export class LocalAccounts {
+  readonly #options: LocalAccountsOptions;
+
+  constructor(options: LocalAccountsOptions) {
+    this.#options = options;
+  }
+
+  /**
+   * Checks an email and a password. An email that is no account costs what a wrong password
+   * costs, so that neither the answer nor the time it takes says which it was. A disabled
+   * account is told so only with its right password.
+   */
+  async signIn(
+    input: { readonly email: string; readonly password: string },
+    client: SessionClient,
+  ): Promise<SignInOutcome> {
+    const { database, clock, passwords, sessions, logger } = this.#options;
+    const email = accountEmailOf(input.email);
+    const found = email === undefined ? undefined : await findLocalCredential(database, email);
+    if (found === undefined) {
+      await passwords.spend(input.password);
+      return { status: "refused", account: undefined };
+    }
+    // A password the server made is read back from a screen or a note: its case, hyphens and
+    // spaces are not what is asked.
+    const password = found.passwordMustChange
+      ? oneTimePasswordAsTyped(input.password)
+      : input.password;
+    const verdict = await passwords.verify(password, found.passwordHash);
+    if (!verdict.ok) {
+      return { status: "refused", account: found };
+    }
+    if (found.disabledAt !== undefined) {
+      return { status: "disabled", account: found };
+    }
+    if (found.passwordMustChange) {
+      return { status: "password_change_required", account: found };
+    }
+    if (verdict.stale) {
+      // The hash was made at another cost than a new one is: made again now that the password
+      // is here. A sign-in does not fail for it.
+      try {
+        await rehashLocalPassword(database, found.user.id, {
+          from: found.passwordHash,
+          to: await passwords.hash(password),
+        });
+      } catch (error) {
+        logger.warn({ err: error, user: found.user.id }, "a password was not hashed again");
+      }
+    }
+    await noteLocalSignIn(database, found.user.id, clock.now());
+    const cookie = await sessions.start(found.user, { ...client, signedInWith: LOCAL_HOST_KEY });
+    return { status: "signed_in", account: found, cookie };
+  }
+
+  /**
+   * Sets the password of an account: for a session, another one for the account it is, which
+   * ends its other sessions; for an email, the first one of an account that signs in with the
+   * password the server made, which begins its session. Either way the current password is
+   * asked.
+   */
+  async setPassword(
+    input: {
+      readonly who:
+        | { readonly userId: string; readonly sessionId: string }
+        | { readonly email: string };
+      readonly current: string;
+      readonly password: string;
+    },
+    client: SessionClient,
+  ): Promise<PasswordOutcome> {
+    const { database, clock, passwords, sessions, keepPastSessions } = this.#options;
+    const length = lengthOf(input.password);
+    if (length < ACCOUNT_PASSWORD_MIN_LENGTH || length > ACCOUNT_PASSWORD_MAX_LENGTH) {
+      return { status: "unacceptable", account: undefined, problem: "length" };
+    }
+    let found: Awaited<ReturnType<typeof findLocalCredential>>;
+    if ("email" in input.who) {
+      const email = accountEmailOf(input.who.email);
+      found = email === undefined ? undefined : await findLocalCredential(database, email);
+    } else {
+      found = await findLocalCredentialOf(database, input.who.userId);
+    }
+    if (found === undefined) {
+      await passwords.spend(input.current);
+      return { status: "refused", account: undefined };
+    }
+    const current = found.passwordMustChange
+      ? oneTimePasswordAsTyped(input.current)
+      : input.current;
+    if (!(await passwords.verify(current, found.passwordHash)).ok) {
+      return { status: "refused", account: found };
+    }
+    if (found.disabledAt !== undefined) {
+      return { status: "disabled", account: found };
+    }
+    if (input.password.trim().toLowerCase() === found.email) {
+      return { status: "unacceptable", account: found, problem: "email" };
+    }
+    if (input.password === input.current || input.password === current) {
+      return { status: "unacceptable", account: found, problem: "same" };
+    }
+    const now = clock.now();
+    const sessionId = "email" in input.who ? undefined : input.who.sessionId;
+    const ended = await setLocalPassword(database, found.user.id, {
+      passwordHash: await passwords.hash(input.password),
+      mustChange: false,
+      now,
+      // The person's own doing, as ending a session from the list is.
+      sessions: { by: "ended", keep: keepPastSessions, exceptSessionId: sessionId },
+    });
+    if (ended === undefined) {
+      return { status: "refused", account: undefined };
+    }
+    let cookie: string | undefined;
+    if (sessionId === undefined) {
+      await noteLocalSignIn(database, found.user.id, now);
+      cookie = await sessions.start(found.user, { ...client, signedInWith: LOCAL_HOST_KEY });
+    }
+    return { status: "changed", account: found, ended, cookie };
+  }
+
+  /** What a signed-in user is as an account of the installation: its role, and whether it is disabled. */
+  access(userId: string): Promise<LocalAccess | undefined> {
+    return findLocalAccess(this.#options.database, userId);
+  }
+
+  list(): Promise<ListedLocalAccount[]> {
+    return listLocalAccounts(this.#options.database);
+  }
+
+  find(userId: string): Promise<ListedLocalAccount | undefined> {
+    return findListedLocalAccount(this.#options.database, userId);
+  }
+
+  /**
+   * Makes an account for a person, with a password made here that the answer holds and nothing
+   * else does: the account replaces it when it first signs in.
+   */
+  async make(input: {
+    /** As {@link accountEmailOf} gave it. */
+    readonly email: string;
+    readonly name: string | undefined;
+    readonly role: AccountRole;
+    /** The administrator who makes it; left out for the operator. */
+    readonly by: string | undefined;
+  }): Promise<
+    | {
+        readonly status: "made";
+        readonly account: ListedLocalAccount;
+        readonly password: string;
+      }
+    | { readonly status: "email_taken" | "limit" }
+  > {
+    const { database, clock, passwords } = this.#options;
+    const password = newOneTimePassword();
+    const made = await createLocalAccount(
+      database,
+      {
+        email: input.email,
+        name: input.name,
+        role: input.role,
+        passwordHash: await passwords.hash(password),
+        createdBy: input.by,
+        grants: [],
+        now: clock.now(),
+      },
+      MAX_LOCAL_ACCOUNTS,
+    );
+    return made.status === "made" ? { ...made, password } : made;
+  }
+
+  /** Changes what an account is called, or its role; the last enabled administrator stays one. */
+  change(
+    userId: string,
+    change: { readonly name?: string | null | undefined; readonly role?: AccountRole | undefined },
+  ): Promise<"changed" | "not_found" | "last_admin"> {
+    const { database, clock } = this.#options;
+    return changeLocalAccount(database, userId, { ...change, now: clock.now() });
+  }
+
+  /**
+   * Replaces the password of an account by one made here, which the answer holds and nothing
+   * else does, and ends every session of the account. Nothing for an id that names no account.
+   */
+  async resetPassword(userId: string): Promise<string | undefined> {
+    const { database, clock, passwords, keepPastSessions } = this.#options;
+    const password = newOneTimePassword();
+    const ended = await setLocalPassword(database, userId, {
+      passwordHash: await passwords.hash(password),
+      mustChange: true,
+      now: clock.now(),
+      // Not the person's doing: what the sessions stood on is gone.
+      sessions: { by: "access", keep: keepPastSessions },
+    });
+    return ended === undefined ? undefined : password;
+  }
+
+  /** Disables an account, which ends its sessions at once, or enables it again. */
+  setDisabled(
+    userId: string,
+    disabled: boolean,
+  ): Promise<"changed" | "unchanged" | "not_found" | "last_admin"> {
+    const { database, clock, keepPastSessions } = this.#options;
+    return setLocalAccountDisabled(database, userId, {
+      disabled,
+      now: clock.now(),
+      keepSessions: keepPastSessions,
+    });
+  }
+}

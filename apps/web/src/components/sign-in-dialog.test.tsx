@@ -13,6 +13,7 @@ const USER: RestUser = {
   login: "octo-dev",
   name: null,
   avatar: "https://avatars.example/octo-dev.png",
+  role: null,
 };
 
 /** A page as the server sent the browser to it, for whoever the session says is there. */

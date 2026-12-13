@@ -70,6 +70,7 @@ import type { Audit } from "../audit/audit.js";
 import type { AutoConnect } from "../auth/auto-connect.js";
 import type { Connections } from "../auth/connections.js";
 import { CredentialsLostError, type UserCredentials } from "../auth/credentials.js";
+import type { LocalAccounts } from "../auth/local-accounts.js";
 import type { Login } from "../auth/login.js";
 import {
   type AuthorizationServer,
@@ -112,6 +113,7 @@ import type { BrowserRules } from "./browser-rules.js";
 import type { ClientAddressResolver } from "./client-address.js";
 import { isCrawler } from "./crawlers.js";
 import { limitedResponse } from "./limited.js";
+import { registerLocalAuth } from "./local-auth.js";
 import { createPackListing, type PacksQuery } from "./pack-listing.js";
 import { registerPacks } from "./packs.js";
 import { type AppEnv, clientPlaceOf, requestContext } from "./request-context.js";
@@ -155,10 +157,26 @@ export interface AppAuth {
   readonly index: Pick<EmbeddingReads, "designate">;
 }
 
+/**
+ * What the accounts of an installation sign in with, where it keeps its own (ADR-0171): an email
+ * and a password, checked here and not at a git host.
+ */
+export interface AppAccounts {
+  /** The origin people use, which every request that signs in or changes something comes from. */
+  readonly origin: string;
+  readonly sessions: Sessions;
+  readonly accounts: LocalAccounts;
+}
+
 export interface AppDependencies {
   readonly database: Database;
   /** Signing in and what stands on it. Left out, nobody signs in and every request is nobody's. */
   readonly auth: AppAuth | undefined;
+  /**
+   * The accounts of the installation and their sign-in (ADR-0171). Left out, it keeps none.
+   * Never beside `auth`: people sign in at a git host or as accounts of the installation.
+   */
+  readonly accounts?: AppAccounts | undefined;
   /** What one client may ask in a time, and the request it is counted for (ADR-0165). */
   readonly rateLimits: Limits;
   /** The record of what was done through the doors of the deployment (ADR-0170). */
@@ -360,6 +378,8 @@ export function createOperatorApp(
 export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
   const { database, mounts, snapshots, reader, tools, logger, isShuttingDown, web } = dependencies;
   const { auth, rateLimits } = dependencies;
+  /** The sessions of whoever signs in here: people of a git host, or accounts of the installation. */
+  const sessions = auth?.sessions ?? dependencies.accounts?.sessions;
   /** Where the pages of this deployment are, as far as a request can tell. */
   const originOf = (url: string): string => tools.publicUrl ?? new URL(url).origin;
   const webRequestOf = (c: Context<AppEnv>): WebRequest => ({
@@ -393,8 +413,8 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       {
         address: c.get("clientAddress"),
         person:
-          auth?.sessions.carriedBy(cookie) === true
-            ? async () => (await auth.sessions.resolve(cookie))?.id
+          sessions?.carriedBy(cookie) === true
+            ? async () => (await sessions.resolve(cookie))?.id
             : undefined,
       },
       next,
@@ -1005,6 +1025,14 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       open: (address, user) => resolveFor(address, async () => user),
     });
   }
+  if (dependencies.accounts !== undefined) {
+    registerLocalAuth(app, {
+      ...dependencies.accounts,
+      rateLimits,
+      audit: dependencies.audit,
+      logger,
+    });
+  }
   if (dependencies.webhooks !== undefined) {
     registerWebhooks(app, { ...dependencies.webhooks, logger });
   }
@@ -1028,6 +1056,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
         dependencies.packReads === undefined
           ? undefined
           : { reads: dependencies.packReads, publishing: dependencies.publishing?.service },
+      accounts: dependencies.accounts?.accounts,
       logger,
     });
   }
@@ -1891,6 +1920,12 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
         CONNECT_PAGE_PATH,
         `${CONNECT_PAGE_PATH}/*`,
       ]) {
+        app.on(["GET", "HEAD"], path, async (c) => bundle.view(await pageRequestOf(c)));
+      }
+    } else if (dependencies.accounts !== undefined) {
+      // An account of the installation has its own pages too. No client asks it for anything,
+      // and no command connects with a code: those pages are nothing here (ADR-0171).
+      for (const path of [ACCOUNT_PAGE_PATH, `${ACCOUNT_PAGE_PATH}/*`]) {
         app.on(["GET", "HEAD"], path, async (c) => bundle.view(await pageRequestOf(c)));
       }
     }

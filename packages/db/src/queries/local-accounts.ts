@@ -430,7 +430,7 @@ export async function setLocalAccountDisabled(
  * Replaces the password of an account by the hash of another, and ends its sessions with it:
  * every one, or every one but `exceptSessionId`, the session that changed the password. A
  * password the server made (`mustChange`) is one the account replaces before anything else.
- * False when the id names no account.
+ * Answers how many sessions ended; nothing when the id names no account.
  */
 export async function setLocalPassword(
   database: Database,
@@ -445,7 +445,7 @@ export async function setLocalPassword(
       readonly exceptSessionId?: string | undefined;
     };
   },
-): Promise<boolean> {
+): Promise<number | undefined> {
   const { now } = change;
   return drizzleOf(database).transaction(async (tx) => {
     const rows = await tx
@@ -459,14 +459,13 @@ export async function setLocalPassword(
       .where(eq(localAccounts.userId, userId))
       .returning({ userId: localAccounts.userId });
     if (rows.length === 0) {
-      return false;
+      return undefined;
     }
-    await endUserSessions(
+    return endUserSessions(
       tx,
       { userId, exceptSessionId: change.sessions.exceptSessionId },
       { now, by: change.sessions.by, keep: change.sessions.keep },
     );
-    return true;
   });
 }
 

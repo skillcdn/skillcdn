@@ -1,11 +1,12 @@
 // The mini build of zod, as in contracts.ts: these schemas also run in the browser.
 import * as z from "zod/mini";
-import { formatOwnerPath, GIT_HOST_KEYS, type OwnerPath } from "../address.js";
+import { ADDRESS_HOST_KEYS, formatOwnerPath, GIT_HOST_KEYS, type OwnerPath } from "../address.js";
 import { REST_ROUTES, restRepositoryCardSchema } from "./contracts.js";
 
-// People (docs/specs/permissions.md): signing in through the git host, what a signed-in person
-// has here, the page of an account, and the consent a client asks a person for. Contract:
-// docs/specs/rest.md. Absent values are `null` on the wire, never missing keys.
+// People (docs/specs/permissions.md): signing in through the git host or as an account of the
+// installation, what a signed-in person has here, the page of an account, and the consent a
+// client asks a person for. Contract: docs/specs/rest.md. Absent values are `null` on the wire,
+// never missing keys.
 
 /** Where a browser signs in and out. These are navigations and one form post, not the REST API. */
 export const AUTH_ROUTES = {
@@ -15,6 +16,13 @@ export const AUTH_ROUTES = {
   callback: "/auth/gh/callback",
   /** A POST from the pages that ends the session. */
   logout: "/auth/logout",
+  /**
+   * A POST from the sign-in dialog of an installation that keeps accounts of its own (ADR-0171):
+   * an email and a password, answered with a session or with what stands in its way.
+   */
+  localLogin: "/auth/local/login",
+  /** A POST that sets the password of such an account: its first, or another for the one it has. */
+  localPassword: "/auth/local/password",
 } as const;
 
 /** The parameter of the login route naming the page to come back to: a path of this origin. */
@@ -37,7 +45,8 @@ export type SignInRequest = (typeof SIGN_IN_REQUESTS)[number];
 
 /**
  * How a page learns that people can sign in on this deployment: a meta tag the server writes
- * into the head, naming the git host they sign in through. Without it there is no sign-in.
+ * into the head, naming the git host they sign in through, or `local` where they sign in with
+ * an email and a password as accounts of the installation. Without it there is no sign-in.
  */
 export const AUTH_META_NAME = "skillcdn-auth";
 
@@ -74,16 +83,64 @@ export function ownerRestPath(owner: OwnerPath): string {
 const count = z.int().check(z.nonnegative());
 const accountKind = z.enum(["organization", "user"]);
 
+/** What an account of the installation is there (ADR-0172): an administrator, or a member. */
+export const ACCOUNT_ROLES = ["admin", "member"] as const;
+export type AccountRole = (typeof ACCOUNT_ROLES)[number];
+
 /** A person who signed in, as the pages show them. Nothing here is a secret. */
 export const restUserSchema = z.object({
-  host: z.enum(GIT_HOST_KEYS),
+  /** The git host the person signed in through, or `local` for an account of the installation. */
+  host: z.enum(ADDRESS_HOST_KEYS),
+  /** The login at the git host; the email of an account of the installation. */
   login: z.string(),
-  /** The name the account goes by at the host, or `null`. */
+  /** The name the account goes by, or `null`. */
   name: z.nullable(z.string()),
-  /** The account's picture as the host serves it: an https URL, loaded by the browser. */
+  /**
+   * The account's picture as the git host serves it: an https URL, loaded by the browser. Empty
+   * for an account of the installation, which has none.
+   */
   avatar: z.string(),
+  /** What an account of the installation is there; `null` for a person of a git host. */
+  role: z.nullable(z.enum(ACCOUNT_ROLES)),
 });
 export type RestUser = z.infer<typeof restUserSchema>;
+
+/**
+ * The bounds of a password of an account of the installation (ADR-0171), counted in characters:
+ * there is no rule about which characters.
+ */
+export const ACCOUNT_PASSWORD_MIN_LENGTH = 10;
+export const ACCOUNT_PASSWORD_MAX_LENGTH = 256;
+
+/** The body of `POST /auth/local/login`. */
+export const restLocalSignInRequestSchema = z.object({ email: z.string(), password: z.string() });
+export type RestLocalSignInRequest = z.infer<typeof restLocalSignInRequestSchema>;
+
+/**
+ * The answer to `POST /auth/local/login`: the browser is signed in, or the password is one the
+ * server made and the account sets its own first (`POST /auth/local/password`), until when no
+ * session begins.
+ */
+export const restLocalSignInSchema = z.object({
+  status: z.enum(["signed_in", "password_change_required"]),
+});
+export type RestLocalSignIn = z.infer<typeof restLocalSignInSchema>;
+
+/**
+ * The body of `POST /auth/local/password`. A signed-in account changes its password and sends no
+ * email. An account that has to set its first sends its email, with the password it was given as
+ * `current`.
+ */
+export const restLocalPasswordRequestSchema = z.object({
+  email: z.optional(z.string()),
+  current: z.string(),
+  password: z.string(),
+});
+export type RestLocalPasswordRequest = z.infer<typeof restLocalPasswordRequestSchema>;
+
+/** The answer to `POST /auth/local/password`: how many other sessions of the account ended. */
+export const restLocalPasswordSchema = z.object({ ended: count });
+export type RestLocalPassword = z.infer<typeof restLocalPasswordSchema>;
 
 /** `GET /api/v1/me`: who is signed in, or nobody. */
 export const restMeSchema = z.object({ user: z.nullable(restUserSchema) });
@@ -109,8 +166,10 @@ export type SessionDevice = (typeof SESSION_DEVICES)[number];
 
 /**
  * How a session ended (ADR-0166): the person signed out there (`sign_out`), ended it from
- * another session of theirs (`ended`), did not use it for the idle time (`expired`), or the git
- * host stopped vouching for them, which ends every session they had (`access`).
+ * another session of theirs (`ended`), which changing the password of an account of the
+ * installation does to every other one, did not use it for the idle time (`expired`), or lost
+ * what it stood on (`access`): the git host stopped vouching for them, or an administrator
+ * disabled the account or reset its password, which ends every session they had.
  */
 export const SESSION_ENDS = ["sign_out", "ended", "expired", "access"] as const;
 export type SessionEnd = (typeof SESSION_ENDS)[number];
@@ -134,8 +193,8 @@ const sessionFacts = {
   platformVersion: z.nullable(z.string()),
   /** The device's model, where the browser states one. */
   model: z.nullable(z.string()),
-  /** The git host the person signed in through. */
-  signedInWith: z.nullable(z.enum(GIT_HOST_KEYS)),
+  /** The git host the person signed in through, or `local` for an email and a password. */
+  signedInWith: z.nullable(z.enum(ADDRESS_HOST_KEYS)),
   signedInFrom: restClientPlaceSchema,
   lastSeenFrom: restClientPlaceSchema,
 };

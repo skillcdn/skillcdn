@@ -41,6 +41,18 @@ export const AUDIT_ACTIONS = [
   "pack_token.ended",
   "pack.restored",
   "pack.withdrawn",
+  /** An account of the installation signed in (ADR-0171). */
+  "account.signed_in",
+  /** A sign-in that was refused: a wrong email or password, or the right one of a disabled account. */
+  "account.sign_in_refused",
+  /** An account set a password of its own: its first, or another. */
+  "account.password_changed",
+  "account.made",
+  "account.changed",
+  /** An account was given a password the server made, which ended its sessions. */
+  "account.password_reset",
+  "account.disabled",
+  "account.enabled",
   "index.requested",
   "vectors.imported",
   /** A route that changes something and has not said what: the event names its method and path. */

@@ -41,12 +41,14 @@ import { Audit } from "../audit/audit.js";
 import { AutoConnect } from "../auth/auto-connect.js";
 import { Connections } from "../auth/connections.js";
 import { UserCredentials } from "../auth/credentials.js";
+import { LocalAccounts } from "../auth/local-accounts.js";
 import { LOGIN_HOST, Login } from "../auth/login.js";
 import { AuthorizationServer } from "../auth/oauth/authorization-server.js";
 import { OAuthClients } from "../auth/oauth/clients.js";
 import { type DocumentFetcher, fetchPublicDocument } from "../auth/oauth/document-fetch.js";
 import { IssuerKeys } from "../auth/oauth/identity-assertions.js";
 import { PackTokens } from "../auth/pack-tokens.js";
+import { createPasswords, type PasswordCost } from "../auth/passwords.js";
 import { Permissions } from "../auth/permissions.js";
 import { RepoTokens } from "../auth/repo-tokens.js";
 import { createSecrets } from "../auth/secrets.js";
@@ -61,7 +63,7 @@ import {
 import { createDirectoryHost, openPackFile, routeGitHosts } from "../directory/directory-host.js";
 import { PackLocks, packLockKey } from "../directory/pack-locks.js";
 import { HostEvents } from "../events/host-events.js";
-import { type AppAuth, createApp, createOperatorApp } from "../http/app.js";
+import { type AppAccounts, type AppAuth, createApp, createOperatorApp } from "../http/app.js";
 import { createClientAddressResolver } from "../http/client-address.js";
 import type { AppEnv } from "../http/request-context.js";
 import { boundRequestTime, isPublishRequest } from "../http/request-time.js";
@@ -174,6 +176,13 @@ export type ApiConfig = Pick<Config, "mounts" | "indexing"> & {
         readonly maxUnusedClients?: number;
       })
     | undefined;
+  /** The accounts of the installation (ADR-0171). Left out, it keeps none. */
+  readonly accounts?:
+    | (NonNullable<Config["accounts"]> & {
+        /** In place of what a password's hash costs; for tests. */
+        readonly passwordCost?: PasswordCost;
+      })
+    | undefined;
   /** Left out, there is no admin API. */
   readonly admin?: Config["admin"];
   /** What one client may ask in a time (ADR-0165); left out, the defaults. */
@@ -215,6 +224,8 @@ export function createApi(
   readonly legal: LegalDocuments;
   /** What signing in is made of, when people can. */
   readonly auth: AppAuth | undefined;
+  /** The accounts of the installation, where it keeps its own (ADR-0171). */
+  readonly accounts: LocalAccounts | undefined;
 } {
   const { database, clock, usage, logger } = ports;
   const blobStore = createBlobStore(database);
@@ -365,6 +376,7 @@ export function createApi(
       ttlMs: config.auth.sessionTtlMs,
       historyMs: config.auth.sessionHistoryMs,
       secure,
+      accounts: "git-host",
     });
     const clients = new OAuthClients({
       database,
@@ -430,6 +442,45 @@ export function createApi(
         accessTokenTtlMs: config.auth.accessTokenTtlMs,
         refreshTokenTtlMs: config.auth.refreshTokenTtlMs,
         autoConnect,
+      }),
+    };
+  }
+
+  // An installation that keeps accounts of its own signs them in itself, with an email and a
+  // password (ADR-0171). Such an account is nobody to a git host: nothing of `auth` is made
+  // for it, so no private repository of a host is ever resolved for one.
+  let accounts: AppAccounts | undefined;
+  if (config.accounts !== undefined) {
+    const origin = config.web?.publicUrl;
+    if (auth !== undefined || origin === undefined) {
+      throw new ConfigError([
+        auth !== undefined
+          ? "LOCAL_ACCOUNTS: cannot be true where people sign in at a git host"
+          : "PUBLIC_URL: required when LOCAL_ACCOUNTS is true: signing in needs one origin, which does not change with the request",
+      ]);
+    }
+    const sessions = new Sessions({
+      database,
+      clock,
+      logger,
+      ttlMs: config.accounts.sessionTtlMs,
+      historyMs: config.accounts.sessionHistoryMs,
+      secure: origin.startsWith("https://"),
+      accounts: "local",
+    });
+    accounts = {
+      origin,
+      sessions,
+      accounts: new LocalAccounts({
+        database,
+        clock,
+        logger,
+        passwords: createPasswords({
+          secret: config.accounts.secret,
+          cost: config.accounts.passwordCost,
+        }),
+        sessions,
+        keepPastSessions: config.accounts.sessionHistoryMs > 0,
       }),
     };
   }
@@ -577,6 +628,7 @@ export function createApi(
   const app = createApp({
     database,
     auth,
+    accounts,
     rateLimits,
     audit,
     hub,
@@ -658,7 +710,18 @@ export function createApi(
       version: config.version ?? UNRELEASED_VERSION,
     },
   });
-  return { app, operator, audit, snapshots, lists, showcase, images, legal, auth };
+  return {
+    app,
+    operator,
+    audit,
+    snapshots,
+    lists,
+    showcase,
+    images,
+    legal,
+    auth,
+    accounts: accounts?.accounts,
+  };
 }
 
 /** The `api` role as it runs: where it listens, and how it is stopped. */
@@ -741,7 +804,12 @@ export async function startApi(config: Config, logger: Logger): Promise<RunningA
         // where the deployment searches across its packs (ADR-0075).
         tags: {
           ...config.web.tags,
-          signIn: config.auth === undefined ? undefined : LOGIN_HOST,
+          signIn:
+            config.auth !== undefined
+              ? LOGIN_HOST
+              : config.accounts !== undefined
+                ? LOCAL_HOST_KEY
+                : undefined,
           search: (config.hub ?? HUB_DEFAULTS).enabled,
           // Whether there is a git host, and who reads the packs of the directory (ADR-0168).
           gitHost: config.gitHosts.length > 0,
@@ -764,7 +832,7 @@ export async function startApi(config: Config, logger: Logger): Promise<RunningA
     );
   }
 
-  if (config.auth !== undefined && web === undefined) {
+  if ((config.auth !== undefined || config.accounts !== undefined) && web === undefined) {
     // Signing in and agreeing to a client happen on pages; without them a person has nowhere
     // to do either, and a client would be sent to a page that is not there.
     throw new ConfigError(["WEB_ROOT: required for signing in, which happens on the web UI"]);
@@ -841,7 +909,7 @@ export async function startApi(config: Config, logger: Logger): Promise<RunningA
     database,
     clock: systemClock,
     logger,
-    sessionHistoryMs: config.auth?.sessionHistoryMs ?? 0,
+    sessionHistoryMs: config.auth?.sessionHistoryMs ?? config.accounts?.sessionHistoryMs ?? 0,
     auditRetentionMs: config.audit.retentionMs,
     publishing:
       packStore === undefined || publish === undefined

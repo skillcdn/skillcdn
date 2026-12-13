@@ -16,6 +16,7 @@ const USER: RestUser = {
   login: "octo-dev",
   name: null,
   avatar: "https://avatars.example/octo-dev.png",
+  role: null,
 };
 
 const SEOUL = { address: "203.0.113.7", country: "KR", region: "Seoul", city: "Gangnam-gu" };

@@ -1,13 +1,13 @@
 # Spec: people, private repositories and access
 
 - Status: **Draft.** Signing in, private repositories on the pages, over REST and over MCP, the authorization server, the git host's events that end an answer early, tokens for agents with nobody to sign in, and a command connecting with a code a person approves are implemented.
-- Implemented by: `apps/server/src/auth/`, `apps/server/src/mounts/` and `apps/server/src/events/`, the GitHub App, login and webhook adapters in `packages/github`, the queries in `packages/db`, and the page contracts in `packages/core/src/rest/account.ts`. Decisions: [ADR-0035](../adr/0035-people-sign-in-through-the-git-hosts-app.md), [ADR-0036](../adr/0036-the-deployment-is-the-authorization-server-of-its-addresses.md), [ADR-0038](../adr/0038-the-git-hosts-events-end-what-is-remembered.md), [ADR-0040](../adr/0040-a-token-for-an-agent-reads-one-repository-as-its-maker.md), [ADR-0052](../adr/0052-the-rest-api-takes-the-tokens-the-mcp-endpoint-takes.md).
+- Implemented by: `apps/server/src/auth/`, `apps/server/src/mounts/` and `apps/server/src/events/`, the GitHub App, login and webhook adapters in `packages/github`, the queries in `packages/db`, and the page contracts in `packages/core/src/rest/account.ts`. Decisions: [ADR-0035](../adr/0035-people-sign-in-through-the-git-hosts-app.md), [ADR-0036](../adr/0036-the-deployment-is-the-authorization-server-of-its-addresses.md), [ADR-0038](../adr/0038-the-git-hosts-events-end-what-is-remembered.md), [ADR-0040](../adr/0040-a-token-for-an-agent-reads-one-repository-as-its-maker.md), [ADR-0052](../adr/0052-the-rest-api-takes-the-tokens-the-mcp-endpoint-takes.md), [ADR-0171](../adr/0171-an-installation-keeps-accounts-of-its-own-which-are-made-for-people-and-sign-in-with-an-email-and-a-password.md).
 
-Everything here exists only on a deployment that is configured for signing in ([deploy](../../deploy/README.md#signing-in-and-private-repositories)). Without that configuration there are no people, no private repositories and none of these routes: the deployment serves public repositories to everyone, as before.
+Everything here exists only on a deployment that is configured for signing in ([deploy](../../deploy/README.md#signing-in-and-private-repositories)). Without that configuration there are no people, no private repositories and none of these routes: the deployment serves public repositories to everyone, as before. A deployment may instead keep [accounts of its own](#accounts-of-the-installation), which have nothing to do with a git host: that section says what such a deployment has, and the sections before it are about people of a git host.
 
 ## The model
 
-- **The git host owns permissions.** A person is an account of the git host that signed in. There are no users, teams or roles of our own: whether someone can see a repository is asked of the git host, as that person, and only its yes or no is kept, for a short while.
+- **The git host owns the permissions of its repositories.** A person who signs in through a git host is an account of that host. Whether someone can see a repository of a git host is asked of the host, as that person, and only its yes or no is kept, for a short while: no user, team or role of our own says otherwise. The [accounts an installation keeps itself](#accounts-of-the-installation) are another matter: they are nobody to a git host, and what they have is about the installation's own directory of packs.
 - **Nothing is required for what is public.** A public repository is served to everyone, signed in or not, with or without a token, and what is served does not depend on who asks.
 - **What is not public is served to exactly the people the host shows it to**, and only where the git host's app is installed on the repository. To everyone else it does not exist, in the same words and after the same work as a name that really does not.
 - **Fail closed.** No answer is no access. When the git host cannot be asked whether a person can see a repository, the request fails; an answer about a person that has run out is never stretched.
@@ -258,6 +258,29 @@ The app sets a grant up from its own pages, with one approval of an administrato
 
 The requests behind the account pages are in the [REST API](rest.md#people).
 
+## Accounts of the installation
+
+A deployment may keep accounts of its own (`LOCAL_ACCOUNTS=true`, [ADR-0171](../adr/0171-an-installation-keeps-accounts-of-its-own-which-are-made-for-people-and-sign-in-with-an-email-and-a-password.md)), with a git host or without one: people it was told of, who sign in with an email and a password. It needs `AUTH_SECRET` and `PUBLIC_URL`, and it is not configured together with signing in at a git host. To a git host such an account is nobody, so no private repository of a host is served to one, whatever the account is here.
+
+| Route | What it does |
+|---|---|
+| `POST /auth/local/login` | Checks an email and a password sent from the sign-in dialog and starts a session, or says that the account sets a password of its own first ([REST](rest.md#post-authlocallogin-and-post-authlocalpassword)). |
+| `POST /auth/local/password` | Sets an account's password: another one for whoever is signed in, or the first one, with the password the server made. |
+| `POST /auth/logout` | Ends the session of this browser, as [above](#signing-in). |
+
+- **Nobody registers.** An account is made for a person by whoever manages the accounts, through the operator's operations ([deploy](../../deploy/README.md#people-of-the-installation)): an email, a role (`admin` or `member`) and optionally a name. The same operations list the accounts, rename one, change its role, make it a new password, and disable and enable it. No account is removed: one that is no longer wanted is disabled.
+- **The first password is the server's, and it signs nobody in.** It is made from the system's random numbers, twenty characters of an alphabet without the ones read for each other, and is in the one answer that makes it: the database holds its hash, and no log line or audit event holds any of it. Signing in with it starts no session. The account sets a password of its own with it, and that signs it in, so nothing is answered to an account before it has a password only its person knows. A password made anew for an account works the same way, and ends every session the account had.
+- **Nothing is mailed.** There is no way to ask for a new password without a person: the sign-in dialog says to ask an administrator.
+- **A password** is 10 to 256 characters, is not the account's email, and has no rule about which characters. It is kept as one string that says how it was made: scrypt over the HMAC of the password under a key derived from `AUTH_SECRET`, with a salt of its own. A string made at an earlier cost is made again when its account signs in. Only a few are computed at once.
+- **A wrong email and a wrong password are one answer**, `401 sign_in.refused`, after the same work: a hash is computed for an email that is no account's too. A disabled account is told so only with its right password.
+- **A wrong password counts for the client address, never for the account**: the bucket `sign-in` ([REST](rest.md#limits-per-client)). Past the count every request of that address to these two routes is refused before anything is compared, until the time is over. Nobody locks another person out of their account by guessing at it.
+- **Changing a password asks for the current one** and ends every other session of the account. Disabling an account ends every session at once.
+- **The last enabled administrator stays one**: it is neither disabled nor made a member.
+- **Every request here comes from the deployment's own pages**: its `origin` is the deployment's, on top of the cookie not travelling with other sites' requests.
+- **A session is what it is for anyone** ([above](#signing-in)): the same cookie, the list of the browsers the person is signed in on and their past sign-ins, each of which says it signed in with an email and a password. A session of a person of a git host, begun before the deployment kept accounts of its own, is nobody's there, and the reverse.
+- **No app is authorized for such an account.** The deployment has no authorization server, no connecting with a code and no token an account makes: an agent reads a pack of the directory with a [pack token](#packs-of-the-deployments-own-directory). A client that asks a `local` address for its authorization server is answered as on any deployment.
+- **Every sign-in, every refusal that was counted and every change of an account is an event of the audit record** ([deploy](../../deploy/README.md#the-audit-record)). Of an email that is no account's nothing is kept.
+
 ## Packs of the deployment's own directory
 
 A pack of the directory a deployment serves at `local` addresses is public to everyone the deployment serves, unless the deployment reads its directory with a token only (`PACKS_ACCESS=token`, [ADR-0088](../adr/0088-the-packs-of-a-directory-may-be-read-with-a-token-only-and-a-password-is-used-once.md)). There is no git host to ask who may see such a pack: the operator says it, with tokens, and the git host people sign in at is never asked about a `local` address, whoever asks. This needs no signing in and exists without it.
@@ -297,5 +320,5 @@ Whoever may publish a pack decides what the agents that read it take as instruct
 ## Not yet
 
 - **Other git hosts.** Signing in goes through GitHub, the one adapter there is.
-- **People, without a git host.** A deployment whose packs are in its own directory knows no people: its packs are read with tokens, by agents. Signing in against an identity provider of the installation is not decided.
+- **Signing in against an identity provider of the installation.** The [accounts an installation keeps](#accounts-of-the-installation) sign in with a password it keeps itself; signing them in through a provider of its own is not decided.
 - **Asserted client keys.** A client's metadata document may name `private_key_jwt`; such a client is treated as a public client, protected by PKCE alone. ChatGPT's document names it as what it would rather use and `none` as what it also can, and the server's metadata offers `none`.

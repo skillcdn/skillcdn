@@ -365,7 +365,13 @@ describe("a command connecting with a code", () => {
         command: { version: "0.7.0", platform: "Linux" },
         sameAddress: false,
         approved: false,
-        user: { host: "gh", login: "alice", name: null, avatar: "https://avatars.example/a" },
+        user: {
+          host: "gh",
+          login: "alice",
+          name: null,
+          avatar: "https://avatars.example/a",
+          role: null,
+        },
         visible: true,
         installUrl: null,
       });
@@ -476,6 +482,65 @@ describe("the sessions of whoever is signed in", () => {
       code: "session.not_found",
     });
     await expect(client.endOtherSessions()).rejects.toMatchObject({ code: "invalid_response" });
+  });
+});
+
+describe("an account of the installation", () => {
+  const base = "https://skillcdn.example";
+
+  it("signs in with its email and its password, and sets its password, where the pages do", async () => {
+    const { fetch, calls } = fakeFetch((url) =>
+      url.endsWith("/login") ? json({ status: "password_change_required" }) : json({ ended: 1 }),
+    );
+    const client = createClient({ baseUrl: base, fetch });
+    expect(
+      await client.signInWithPassword({
+        email: "mina@example.test",
+        password: "what she was given",
+      }),
+    ).toEqual({ status: "password_change_required" });
+    expect(
+      await client.setPassword({
+        email: "mina@example.test",
+        current: "what she was given",
+        password: "one of her own making",
+      }),
+    ).toEqual({ ended: 1 });
+    expect(
+      calls.map((call) => [
+        call.init.method,
+        call.url.slice(base.length),
+        JSON.parse(String(call.init.body)),
+      ]),
+    ).toEqual([
+      ["POST", "/auth/local/login", { email: "mina@example.test", password: "what she was given" }],
+      [
+        "POST",
+        "/auth/local/password",
+        {
+          email: "mina@example.test",
+          current: "what she was given",
+          password: "one of her own making",
+        },
+      ],
+    ]);
+  });
+
+  it("says what was refused, and after too many tries when to try again", async () => {
+    const { fetch } = fakeFetch((url) =>
+      url.endsWith("/login")
+        ? json({ error: { code: "request.limited", message: "Too many requests." } }, 429, {
+            "retry-after": "240",
+          })
+        : json({ error: { code: "sign_in.refused", message: "Wrong email or password." } }, 401),
+    );
+    const client = createClient({ baseUrl: base, fetch });
+    await expect(
+      client.signInWithPassword({ email: "mina@example.test", password: "a guess" }),
+    ).rejects.toMatchObject({ status: 429, code: "request.limited", retryAfterSeconds: 240 });
+    await expect(
+      client.setPassword({ current: "a guess", password: "one of her own making" }),
+    ).rejects.toMatchObject({ status: 401, code: "sign_in.refused" });
   });
 });
 

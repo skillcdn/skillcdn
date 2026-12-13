@@ -20,6 +20,7 @@ import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
 import * as z from "zod";
 import { type Audit, NOBODY, OPERATOR, parseAuditCursor } from "../audit/audit.js";
+import type { LocalAccounts } from "../auth/local-accounts.js";
 import {
   PACK_TOKEN_MAX_DAYS,
   PACK_TOKEN_MAX_LABEL_LENGTH,
@@ -44,6 +45,7 @@ import {
   type UsageRange,
   type UsageReads,
 } from "../stats/usage-reads.js";
+import { registerAccountOperations } from "./admin-accounts.js";
 import { auditing, clientOf, noted, records } from "./audited.js";
 import { refusalOf } from "./limited.js";
 import { notAPack, packAnswer, packNamed } from "./packs.js";
@@ -87,6 +89,8 @@ export interface AdminDependencies {
   readonly packs?:
     | { readonly reads: PublishReads; readonly publishing?: Publishing | undefined }
     | undefined;
+  /** The accounts of the installation, where it keeps its own (ADR-0171). */
+  readonly accounts?: LocalAccounts | undefined;
   readonly logger: Logger;
 }
 
@@ -748,6 +752,9 @@ export function registerAdminOperations(
       }
       return packAnswer(c, outcome);
     });
+  }
+  if (dependencies.accounts !== undefined) {
+    registerAccountOperations(app, prefix, { accounts: dependencies.accounts, logger });
   }
 
   app.get(`${prefix}/legal`, async (c) => c.json({ items: await legal.all() }));

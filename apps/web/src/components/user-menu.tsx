@@ -61,10 +61,15 @@ export function UserMenu() {
     }
   };
   const links = [
-    {
-      href: ownerHref({ host: user.host, owner: user.login.toLowerCase() }),
-      label: t.auth.profile,
-    },
+    // The page of the person's account at the git host; an account of the installation has none.
+    ...(user.host === "local"
+      ? []
+      : [
+          {
+            href: ownerHref({ host: user.host, owner: user.login.toLowerCase() }),
+            label: t.auth.profile,
+          },
+        ]),
     { href: accountHref("overview"), label: t.auth.account },
     { href: accountHref("repositories"), label: t.auth.repositories },
     { href: accountHref("apps"), label: t.auth.apps },

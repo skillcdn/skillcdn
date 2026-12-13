@@ -21,7 +21,13 @@ const VIEW: RestConnectView = {
   command: { version: "0.7.0", platform: "Linux" },
   sameAddress: true,
   approved: false,
-  user: { host: "gh", login: "alice", name: null, avatar: "https://avatars.example/alice.png" },
+  user: {
+    host: "gh",
+    login: "alice",
+    name: null,
+    avatar: "https://avatars.example/alice.png",
+    role: null,
+  },
   visible: true,
   installUrl: null,
 };

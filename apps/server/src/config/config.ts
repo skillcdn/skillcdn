@@ -275,6 +275,7 @@ const environmentSchema = z.object({
     .string()
     .min(MIN_SECRET_LENGTH, `must be at least ${MIN_SECRET_LENGTH} characters`)
     .optional(),
+  LOCAL_ACCOUNTS: flag(false),
   SESSION_TTL_DAYS: integer(30, 1, 365),
   SESSION_HISTORY_DAYS: integer(90, 0, 3650),
   ACCESS_TOKEN_TTL_SECONDS: integer(3600, 60, 86_400),
@@ -451,6 +452,16 @@ export interface AuthConfig {
   readonly permissionTtlMs: number;
 }
 
+/** The accounts of the installation (`LOCAL_ACCOUNTS`, ADR-0171), which sign in with an email and a password. */
+export interface LocalAccountsConfig {
+  /** What the passwords are hashed under, beside their salts. */
+  readonly secret: string;
+  /** How long a browser stays signed in without being used. */
+  readonly sessionTtlMs: number;
+  /** How long a session that ended stays listed as a past sign-in. 0: none is kept. */
+  readonly sessionHistoryMs: number;
+}
+
 /**
  * Which repositories are embedded (ADR-0064, point 4): none, the public ones, or every one the
  * deployment indexes, private ones included, whose text then goes to the embedding server too.
@@ -583,6 +594,11 @@ export interface Config {
    * (docs/specs/permissions.md). Unset: nobody signs in, and only public repositories exist.
    */
   readonly auth: AuthConfig | undefined;
+  /**
+   * The accounts the installation keeps itself (ADR-0171). Unset: it keeps none. Never together
+   * with `auth`: people sign in at a git host or as accounts of the installation, not both.
+   */
+  readonly accounts: LocalAccountsConfig | undefined;
   readonly web: {
     /** Directory of a web UI build to serve. Left out, there is no UI. */
     readonly root: string | undefined;
@@ -791,7 +807,8 @@ function withBuiltVersion(
  * What a deployment without a git host (`GIT_HOSTS=none`, ADR-0168) cannot be configured with:
  * its packs are those of its directory, so it needs one; people sign in at a git host and its
  * events come from one, so the app's settings mean nothing; and the landing presents packs read
- * from a git host, so it shows no section of it.
+ * from a git host, so it shows no section of it. The secret is the exception where the
+ * installation keeps accounts of its own, whose passwords are hashed under it.
  */
 function withoutGitHost(env: z.infer<typeof environmentSchema>, problems: string[]): void {
   if (env.PACKS_DIR === undefined) {
@@ -800,7 +817,7 @@ function withoutGitHost(env: z.infer<typeof environmentSchema>, problems: string
     );
   }
   const app = ([...SIGN_IN_NAMES, "GITHUB_APP_WEBHOOK_SECRET"] as const).filter(
-    (name) => env[name] !== undefined,
+    (name) => env[name] !== undefined && !(name === "AUTH_SECRET" && env.LOCAL_ACCOUNTS),
   );
   if (app.length > 0) {
     problems.push(
@@ -812,6 +829,47 @@ function withoutGitHost(env: z.infer<typeof environmentSchema>, problems: string
       "LANDING_SECTIONS: must be none or unset when GIT_HOSTS is none: the landing presents the reference packs, which are read from a git host",
     );
   }
+}
+
+/**
+ * What the accounts of the installation are configured with (`LOCAL_ACCOUNTS=true`, ADR-0171):
+ * the secret their passwords are hashed under, and an origin that does not change with the
+ * request, which a sign-in is held to. People then sign in here and not at a git host, so the
+ * app's settings mean nothing beside it.
+ */
+function accountsOf(
+  env: z.infer<typeof environmentSchema>,
+  gitHost: boolean,
+  problems: string[],
+): LocalAccountsConfig | undefined {
+  if (env.AUTH_SECRET === undefined) {
+    problems.push(
+      "AUTH_SECRET: required when LOCAL_ACCOUNTS is true: the passwords of the accounts are hashed under it",
+    );
+  }
+  if (env.PUBLIC_URL === undefined) {
+    problems.push(
+      "PUBLIC_URL: required when LOCAL_ACCOUNTS is true: signing in needs one origin, which does not change with the request",
+    );
+  }
+  // Without a git host the app's settings were refused already, for that reason.
+  const app = gitHost
+    ? ([...SIGN_IN_NAMES, "GITHUB_APP_WEBHOOK_SECRET"] as const).filter(
+        (name) => name !== "AUTH_SECRET" && env[name] !== undefined,
+      )
+    : [];
+  if (app.length > 0) {
+    problems.push(
+      `LOCAL_ACCOUNTS: cannot be true together with ${app.join(", ")}: people sign in at a git host or as accounts of the installation, not both`,
+    );
+  }
+  return env.AUTH_SECRET === undefined
+    ? undefined
+    : {
+        secret: env.AUTH_SECRET,
+        sessionTtlMs: env.SESSION_TTL_DAYS * 86_400_000,
+        sessionHistoryMs: env.SESSION_HISTORY_DAYS * 86_400_000,
+      };
 }
 
 /**
@@ -1002,7 +1060,9 @@ export function loadConfig(
   if (gitHosts.length === 0) {
     withoutGitHost(env, problems);
   }
-  const auth = gitHosts.length === 0 ? undefined : authOf(env, problems);
+  // People sign in at a git host or as accounts of the installation, never both.
+  const auth = gitHosts.length === 0 || env.LOCAL_ACCOUNTS ? undefined : authOf(env, problems);
+  const accounts = env.LOCAL_ACCOUNTS ? accountsOf(env, gitHosts.length > 0, problems) : undefined;
   const meaning = meaningOf(env, problems);
   if (env.ADMIN_PORT === env.PORT) {
     problems.push("ADMIN_PORT: must be another port than PORT");
@@ -1048,6 +1108,7 @@ export function loadConfig(
     gitHosts,
     github: { apiUrl: env.GITHUB_API_URL, token: env.GITHUB_TOKEN },
     auth,
+    accounts,
     web: {
       root: env.WEB_ROOT,
       // Unset, pages are written for whatever origin the request came in on. No default names

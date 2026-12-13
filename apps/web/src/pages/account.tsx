@@ -60,8 +60,11 @@ interface SectionProps {
   readonly origin: string;
 }
 
-const profileHref = (user: RestUser): string =>
-  ownerHref({ host: user.host, owner: user.login.toLowerCase() });
+/** The page of the person's account at the git host; an account of the installation has none. */
+const profileHref = (user: RestUser): string | undefined =>
+  user.host === "local"
+    ? undefined
+    : ownerHref({ host: user.host, owner: user.login.toLowerCase() });
 
 /**
  * A session that ended somewhere else (signed out in another tab, or the git host took the
@@ -84,8 +87,11 @@ function Overview({ user }: SectionProps) {
   const { t } = useI18n();
   const { signOut } = useSession();
   const o = t.account.overview;
+  const profile = profileHref(user);
   const ways = [
-    { title: o.profile, body: o.profileBody, href: profileHref(user), action: o.profileAction },
+    ...(profile === undefined
+      ? []
+      : [{ title: o.profile, body: o.profileBody, href: profile, action: o.profileAction }]),
     {
       title: t.account.sections.repositories,
       body: o.repositoriesBody,

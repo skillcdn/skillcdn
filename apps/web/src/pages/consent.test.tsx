@@ -19,7 +19,13 @@ function consentPage(
     client,
     address: "/gh/acme/private-skills",
     scope: [...scope],
-    user: { host: "gh", login: "alice", name: null, avatar: "https://avatars.example/alice.png" },
+    user: {
+      host: "gh",
+      login: "alice",
+      name: null,
+      avatar: "https://avatars.example/alice.png",
+      role: null,
+    },
     visible,
     installUrl: null,
   };

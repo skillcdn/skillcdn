@@ -739,6 +739,7 @@ export const FIXTURE_USER: RestUser = {
   login: "octo-dev",
   name: "Octo Developer",
   avatar: FIXTURE_AVATAR,
+  role: null,
 };
 
 /** Where the git host's app is added to repositories: a page of the host that everyone has. */

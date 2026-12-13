@@ -188,8 +188,8 @@ export const accountEn = {
       signedInWith: (iso: string, host: string) => `Signed in with ${host} ${dayTime(iso)}`,
       /** Before the place and the address a session signed in from, where it was seen elsewhere since. */
       signedInFrom: (place: string) => `Signed in from ${place}`,
-      /** The sign-ins a session may name, by the git host's key. */
-      hosts: { gh: "GitHub" },
+      /** The sign-ins a session may name: a git host by its key, or the installation's own accounts. */
+      hosts: { gh: "GitHub", local: "email and password" },
       end: "Sign out",
       endLabel: (name: string) => `Sign out of ${name}`,
       ended: "Signed out. That browser has to sign in again.",

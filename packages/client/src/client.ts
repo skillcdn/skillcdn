@@ -30,6 +30,10 @@ import {
   type RestLegalDocument,
   type RestListed,
   type RestListing,
+  type RestLocalPassword,
+  type RestLocalPasswordRequest,
+  type RestLocalSignIn,
+  type RestLocalSignInRequest,
   type RestMe,
   type RestMount,
   type RestMyIndex,
@@ -71,6 +75,8 @@ import {
   restLegalDocumentSchema,
   restListedSchema,
   restListingSchema,
+  restLocalPasswordSchema,
+  restLocalSignInSchema,
   restMeSchema,
   restMountSchema,
   restMyIndexSchema,
@@ -314,6 +320,18 @@ export interface SkillCdnClient {
     request: RestAutoConnectIssuerRequest,
   ): Promise<RestAutoConnectItem>;
   removeAutoConnectIssuer(id: string, issuerId: string): Promise<RestAutoConnectItem>;
+  /**
+   * Signs an account of the installation in with its email and its password, on a deployment
+   * that keeps accounts of its own (ADR-0171): the answer's cookie signs the browser in, or the
+   * answer says that the account sets a password of its own first.
+   */
+  signInWithPassword(request: RestLocalSignInRequest): Promise<RestLocalSignIn>;
+  /**
+   * Sets the password of an account of the installation: another one for whoever is signed in,
+   * or the first, with the email and the password the account was given, which signs the
+   * browser in. Answers how many other sessions of the account ended.
+   */
+  setPassword(request: RestLocalPasswordRequest): Promise<RestLocalPassword>;
   signOut(): Promise<void>;
   /** What a client asked a person to allow, for the consent page. */
   authorization(request: string, signal?: AbortSignal): Promise<RestAuthorization>;
@@ -713,6 +731,10 @@ export function createClient(options: ClientOptions): SkillCdnClient {
           restAutoConnectItemSchema,
         ),
       ),
+    signInWithPassword: (request) =>
+      answered(write("POST", AUTH_ROUTES.localLogin, request, restLocalSignInSchema)),
+    setPassword: (request) =>
+      answered(write("POST", AUTH_ROUTES.localPassword, request, restLocalPasswordSchema)),
     signOut: async () => {
       await write("POST", AUTH_ROUTES.logout, undefined, undefined);
     },

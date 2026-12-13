@@ -5,9 +5,9 @@ import { extname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import {
+  type AddressHost,
   AUTH_META_NAME,
   FEATURE_META_NAMES,
-  type GitHostKey,
   LEGAL_PAGE_PATHS,
   type LegalDocumentKind,
   type SocialCard,
@@ -128,10 +128,11 @@ export interface PageTags {
   readonly privacyUrl?: string | undefined;
   readonly contactEmail?: string | undefined;
   /**
-   * The git host people sign in through, when they can sign in on this deployment
-   * (specs/permissions.md). The pages offer signing in only when they are told so.
+   * The git host people sign in through, or `local` where they sign in as accounts of the
+   * installation, when they can sign in on this deployment (specs/permissions.md). The pages
+   * offer signing in only when they are told so.
    */
-  readonly signIn?: GitHostKey | undefined;
+  readonly signIn?: AddressHost | undefined;
   /**
    * The sections the front page shows after its first screen (ADR-0075), in order; left out,
    * every section. Written into the head of every page, where the pages read it.

@@ -214,7 +214,7 @@ describe("the password of an account", () => {
         now: later,
         sessions: { by: "ended", keep: true, exceptSessionId: kept },
       }),
-    ).toBe(true);
+    ).toBe(1);
     expect(await findLocalCredential(database, "pass@example.test")).toMatchObject({
       passwordHash: "own-hash",
       passwordMustChange: false,
@@ -224,12 +224,14 @@ describe("the password of an account", () => {
     expect(await findSession(database, "pass-other", later)).toBeUndefined();
 
     // A reset ends every session, and is a password to replace again.
-    await setLocalPassword(database, account.user.id, {
-      passwordHash: "one-time-hash",
-      mustChange: true,
-      now: later,
-      sessions: { by: "access", keep: true },
-    });
+    expect(
+      await setLocalPassword(database, account.user.id, {
+        passwordHash: "one-time-hash",
+        mustChange: true,
+        now: later,
+        sessions: { by: "access", keep: true },
+      }),
+    ).toBe(1);
     expect(await findSession(database, "pass-kept", later)).toBeUndefined();
     const listed = await listSessions(database, account.user.id, {
       now: later,
@@ -244,7 +246,7 @@ describe("the password of an account", () => {
     });
   });
 
-  it("answers false for a user that is no account", async () => {
+  it("answers nothing for a user that is no account", async () => {
     expect(
       await setLocalPassword(database, "0198a1b2-0000-7000-8000-000000000001", {
         passwordHash: "hash",
@@ -252,7 +254,7 @@ describe("the password of an account", () => {
         now,
         sessions: { by: "ended", keep: true },
       }),
-    ).toBe(false);
+    ).toBeUndefined();
   });
 
   it("is hashed again only while the row holds the hash that was compared", async () => {

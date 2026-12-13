@@ -25,32 +25,25 @@ import {
   type RestAuthorization,
   type RestAutoConnectItem,
   type RestAutoConnects,
-  type RestClientPlace,
   type RestConnectClaimed,
   type RestConnectDecided,
   type RestConnectStarted,
   type RestConnectView,
   type RestGrants,
   type RestIndexNow,
-  type RestMe,
   type RestMyIndex,
   type RestMyRepositories,
   type RestNewRepoToken,
   type RestRepoTokens,
-  type RestSessions,
-  type RestSessionsEnded,
-  type RestUser,
   ROOT_PATH,
   signInPath,
 } from "@skillcdn/core";
 import {
   type AutoConnectGrantRecord,
-  type ClientPlace,
   type Database,
   deleteOAuthGrant,
   listOAuthGrants,
   type RepoTokenRecord,
-  type SessionListing,
   type UserRecord,
 } from "@skillcdn/db";
 import type { Context, Hono } from "hono";
@@ -73,16 +66,17 @@ import {
 } from "../auth/oauth/authorization-server.js";
 import { ClientLimitError, ClientMetadataError, type OAuthClients } from "../auth/oauth/clients.js";
 import { MAX_REPO_TOKENS_PER_USER, type RepoTokens } from "../auth/repo-tokens.js";
-import type { Sessions, SignedIn } from "../auth/sessions.js";
+import type { Sessions } from "../auth/sessions.js";
 import type { EmbeddingReads } from "../jobs/reads.js";
 import { type Limits, personKey } from "../limits/limits.js";
 import type { Logger } from "../logger.js";
 import { type Mount, MountError } from "../mounts/mount-service.js";
 import type { CrossOrigin } from "./browser-guard.js";
-import { browserSaidOf, deviceFactsOf } from "./client-device.js";
+import { browserSaidOf } from "./client-device.js";
 import { limitedResponse, refusalOf } from "./limited.js";
 import { type AppEnv, clientPlaceOf } from "./request-context.js";
 import { errorBody, hostFailure } from "./rest.js";
+import { AVATAR_SIZE, registerSessionRoutes, restPlace, restUser } from "./session-routes.js";
 
 /**
  * Everything people sign in with (docs/specs/permissions.md): the sign-in itself, what a
@@ -129,8 +123,6 @@ export interface AuthDependencies {
   readonly index: Pick<EmbeddingReads, "designate">;
 }
 
-/** The size of the pictures the pages ask the host for: 80 CSS pixels on a 2x screen. */
-const AVATAR_SIZE = 160;
 /** A token request is a few fields; a registration a few more. */
 const MAX_FORM_BYTES = 64 * 1024;
 /** A sealed request is a few hundred characters; this is far more than any is. */
@@ -240,41 +232,6 @@ function gitHostOf(user: UserRecord): GitHostKey {
   return user.host;
 }
 
-export function restUser(user: UserRecord): RestUser {
-  const host = gitHostOf(user);
-  return {
-    host,
-    login: user.login,
-    name: user.name ?? null,
-    avatar: accountAvatarUrl(host, user.hostAccountId, AVATAR_SIZE),
-  };
-}
-
-const restPlace = (place: ClientPlace): RestClientPlace => ({
-  address: place.address ?? null,
-  country: place.country ?? null,
-  region: place.region ?? null,
-  city: place.city ?? null,
-});
-
-/**
- * What the list says of a session, living or past (ADR-0166): what its browser stated of
- * itself, read now from what was kept, and where it was seen. Never the user agent as it was
- * sent.
- */
-const restSessionFacts = (session: SessionListing) => ({
-  id: session.id,
-  createdAt: session.createdAt.toISOString(),
-  lastSeenAt: session.lastSeenAt.toISOString(),
-  ...deviceFactsOf(session.browser),
-  signedInWith:
-    session.signedInWith !== undefined && isGitHostKey(session.signedInWith)
-      ? session.signedInWith
-      : null,
-  signedInFrom: restPlace(session.signedInFrom),
-  lastSeenFrom: restPlace(session.lastSeenFrom),
-});
-
 /**
  * Whether two addresses are the same one, as the server saw each: `null` when either is not
  * known. Addresses are compared as written, without their case: two machines behind one router
@@ -294,10 +251,6 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
 
   const sessionUser = (c: Context<AppEnv>): Promise<UserRecord | undefined> =>
     sessions.resolve(c.req.header("cookie"), clientPlaceOf(c));
-
-  /** Who is signed in and in which of their sessions, for the routes about the sessions. */
-  const signedIn = (c: Context<AppEnv>): Promise<SignedIn | undefined> =>
-    sessions.signedIn(c.req.header("cookie"), clientPlaceOf(c));
 
   const signInRequired = (c: Context<AppEnv>): Response =>
     c.json(errorBody("auth.required", "Sign in to continue."), 401);
@@ -365,21 +318,8 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
     );
   });
 
-  app.post(AUTH_ROUTES.logout, async (c) => {
-    if (!fromOwnPages(c)) {
-      return foreignOrigin(c);
-    }
-    c.header("set-cookie", await sessions.end(c.req.header("cookie")));
-    c.header("cache-control", "no-store");
-    return c.body(null, 204);
-  });
-
-  // Whoever is signed in, for the pages. Nobody is an answer too.
-  app.get(REST_ROUTES.me, async (c) => {
-    const user = await sessionUser(c);
-    const body: RestMe = { user: user === undefined ? null : restUser(user) };
-    return c.json(body);
-  });
+  // Signing out, who is signed in, and their sessions: as for anyone who signs in here.
+  registerSessionRoutes(app, { origin, sessions, logger, shown: (user) => restUser(user) });
 
   app.get(`${REST_ROUTES.me}/repositories`, async (c) => {
     const user = await sessionUser(c);
@@ -476,83 +416,6 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
     return removed
       ? c.json({ id, removed: true })
       : c.json(errorBody("grant.not_found", "No such grant."), 404);
-  });
-
-  // The browsers a person is signed in on, and their past sign-ins (ADR-0166). Only a session
-  // reads or ends sessions: no token of any kind is taken here.
-  app.get(`${REST_ROUTES.me}/sessions`, async (c) => {
-    c.header("cache-control", "no-store");
-    const who = await signedIn(c);
-    if (who === undefined) {
-      return signInRequired(c);
-    }
-    const listed = await sessions.list(who.user.id, who.sessionId);
-    const body: RestSessions = {
-      items: listed.live.map((session) => ({
-        ...restSessionFacts(session),
-        current: session.id === who.sessionId,
-        expiresAt: session.expiresAt.toISOString(),
-      })),
-      past: listed.past.flatMap((session) =>
-        session.ended === undefined
-          ? []
-          : [
-              {
-                ...restSessionFacts(session),
-                endedAt: session.ended.at.toISOString(),
-                endedBy: session.ended.by,
-              },
-            ],
-      ),
-      idleDays: sessions.idleDays,
-      historyDays: sessions.historyDays,
-    };
-    return c.json(body);
-  });
-
-  // Registered before the route of one session, which would take `others` for an id.
-  app.delete(`${REST_ROUTES.me}/sessions/others`, async (c) => {
-    c.header("cache-control", "no-store");
-    if (!fromOwnPages(c)) {
-      return foreignOrigin(c);
-    }
-    const who = await signedIn(c);
-    if (who === undefined) {
-      return signInRequired(c);
-    }
-    const ended = await sessions.endOthers(who.user.id, who.sessionId);
-    logger.info(
-      { user: who.user.id, ended, requestId: c.get("requestId") },
-      "other sessions ended",
-    );
-    const body: RestSessionsEnded = { ended };
-    return c.json(body);
-  });
-
-  app.delete(`${REST_ROUTES.me}/sessions/:id`, async (c) => {
-    c.header("cache-control", "no-store");
-    if (!fromOwnPages(c)) {
-      return foreignOrigin(c);
-    }
-    const who = await signedIn(c);
-    if (who === undefined) {
-      return signInRequired(c);
-    }
-    const id = c.req.param("id");
-    // Another person's session and one that ended already are the same nothing.
-    const ended = UUID.test(id) && (await sessions.endOne(who.user.id, id.toLowerCase()));
-    logger.info(
-      { user: who.user.id, ended, requestId: c.get("requestId") },
-      "session ended from the list",
-    );
-    if (!ended) {
-      return c.json(errorBody("session.not_found", "No such session."), 404);
-    }
-    if (id.toLowerCase() === who.sessionId) {
-      // The browser that asked ended its own session: it keeps no cookie for it.
-      c.header("set-cookie", sessions.clear());
-    }
-    return c.json({ id: id.toLowerCase(), ended: true });
   });
 
   // The tokens a person makes for agents that have nobody to sign in (ADR-0040).

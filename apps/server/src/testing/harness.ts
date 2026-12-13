@@ -11,7 +11,9 @@ import type { TestDatabase } from "@skillcdn/db/testing";
 import type { Hono } from "hono";
 import { pino } from "pino";
 import type { Audit } from "../audit/audit.js";
+import type { LocalAccounts } from "../auth/local-accounts.js";
 import type { DocumentFetcher } from "../auth/oauth/document-fetch.js";
+import type { PasswordCost } from "../auth/passwords.js";
 import type { HubConfig, PublishConfig } from "../config/config.js";
 import type { AppAuth } from "../http/app.js";
 import { browserRulesOf, type CorsOrigins } from "../http/browser-rules.js";
@@ -59,6 +61,8 @@ export interface Harness {
   readonly legal: LegalDocuments;
   /** What signing in is made of; `undefined` in a harness without it. */
   readonly auth: AppAuth | undefined;
+  /** The accounts of the installation; `undefined` in a harness that keeps none. */
+  readonly accounts: LocalAccounts | undefined;
   readonly usage: UsageEvent[];
   /**
    * An MCP client connected to an address, from `peer` (the socket address) when given. It
@@ -94,6 +98,15 @@ export interface Harness {
    */
   signIn(
     person: string,
+    browser?: { readonly headers?: Record<string, string>; readonly peer?: string },
+  ): Promise<string>;
+  /**
+   * Signs an account of the installation in as its browser would, with its email and its
+   * password, and answers with the Cookie header that carries the session.
+   */
+  signInAccount(
+    email: string,
+    password: string,
     browser?: { readonly headers?: Record<string, string>; readonly peer?: string },
   ): Promise<string>;
 }
@@ -171,6 +184,13 @@ export interface HarnessOptions {
   readonly socialConcurrency?: number;
   /** The git host's side of signing in. Given, people can sign in; left out, nobody can. */
   readonly login?: FixtureLogin;
+  /**
+   * True for an installation that keeps accounts of its own (ADR-0171), which sign in with an
+   * email and a password. Not together with `login`.
+   */
+  readonly localAccounts?: boolean;
+  /** What the hash of a password costs there; left out, next to nothing, so that tests are quick. */
+  readonly passwordCost?: PasswordCost;
   /** What reads the git host's deliveries. Given, the harness receives the host's events. */
   readonly events?: GitHostEventSource;
   /** The time everything is told; the system's when left out. */
@@ -209,123 +229,136 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
   const host = options.host ?? createFixtureHost();
   const usage: UsageEvent[] = [];
   const logs: Record<string, unknown>[] = [];
-  const origin = options.login === undefined ? BASE_URL : SIGN_IN_URL;
+  const signsIn = options.login !== undefined || options.localAccounts === true;
+  const origin = signsIn ? SIGN_IN_URL : BASE_URL;
   const ttlMs = options.ttlMs ?? 60_000;
-  const publicUrl = options.publicUrl ?? (options.login === undefined ? undefined : origin);
+  const publicUrl = options.publicUrl ?? (signsIn ? origin : undefined);
   const hostless = options.gitHosts === "none";
-  const { app, operator, audit, snapshots, lists, showcase, images, legal, auth } = createApi(
-    {
-      version: options.version,
-      openaiAppsChallenge: options.openaiAppsChallenge,
-      mounts: { repoTtlMs: ttlMs, refTtlMs: ttlMs },
-      hub: options.hub,
-      packs:
-        options.packsRoot === undefined
-          ? undefined
+  const { app, operator, audit, snapshots, lists, showcase, images, legal, auth, accounts } =
+    createApi(
+      {
+        version: options.version,
+        openaiAppsChallenge: options.openaiAppsChallenge,
+        mounts: { repoTtlMs: ttlMs, refTtlMs: ttlMs },
+        hub: options.hub,
+        packs:
+          options.packsRoot === undefined
+            ? undefined
+            : {
+                root: options.packsRoot,
+                access: options.packsAccess ?? "public",
+                ...(options.packsPublish === undefined
+                  ? {}
+                  : {
+                      publish: {
+                        maxBytes: 8 * 1024 * 1024,
+                        maxFileBytes: 1024 * 1024,
+                        maxFiles: 200,
+                        keep: 3,
+                        timeoutMs: 900_000,
+                        recordMs: undefined,
+                        ...options.packsPublish,
+                      },
+                    }),
+              },
+        web: {
+          ...(publicUrl === undefined ? {} : { publicUrl }),
+          socialConcurrency: options.socialConcurrency,
+          ...(options.landing === false ? { tags: { landingSections: [] } } : {}),
+        },
+        ...(options.login === undefined
+          ? {}
           : {
-              root: options.packsRoot,
-              access: options.packsAccess ?? "public",
-              ...(options.packsPublish === undefined
-                ? {}
-                : {
-                    publish: {
-                      maxBytes: 8 * 1024 * 1024,
-                      maxFileBytes: 1024 * 1024,
-                      maxFiles: 200,
-                      keep: 3,
-                      timeoutMs: 900_000,
-                      recordMs: undefined,
-                      ...options.packsPublish,
-                    },
-                  }),
-            },
-      web: {
-        ...(publicUrl === undefined ? {} : { publicUrl }),
-        socialConcurrency: options.socialConcurrency,
-        ...(options.landing === false ? { tags: { landingSections: [] } } : {}),
-      },
-      ...(options.login === undefined
-        ? {}
-        : {
-            auth: {
-              secret: "a secret for tests, long enough to be one",
-              sessionTtlMs: options.sessionTtlMs ?? 30 * 86_400_000,
-              sessionHistoryMs: options.sessionHistoryMs ?? 90 * 86_400_000,
-              accessTokenTtlMs: options.accessTokenTtlMs ?? 3_600_000,
-              refreshTokenTtlMs: options.refreshTokenTtlMs ?? 30 * 86_400_000,
-              permissionTtlMs: options.permissionTtlMs ?? 60_000,
-              ...(options.maxUnusedClients === undefined
-                ? {}
-                : { maxUnusedClients: options.maxUnusedClients }),
-            },
+              auth: {
+                secret: "a secret for tests, long enough to be one",
+                sessionTtlMs: options.sessionTtlMs ?? 30 * 86_400_000,
+                sessionHistoryMs: options.sessionHistoryMs ?? 90 * 86_400_000,
+                accessTokenTtlMs: options.accessTokenTtlMs ?? 3_600_000,
+                refreshTokenTtlMs: options.refreshTokenTtlMs ?? 30 * 86_400_000,
+                permissionTtlMs: options.permissionTtlMs ?? 60_000,
+                ...(options.maxUnusedClients === undefined
+                  ? {}
+                  : { maxUnusedClients: options.maxUnusedClients }),
+              },
+            }),
+        ...(options.localAccounts === true
+          ? {
+              accounts: {
+                secret: "a secret for tests, long enough to be one",
+                sessionTtlMs: options.sessionTtlMs ?? 30 * 86_400_000,
+                sessionHistoryMs: options.sessionHistoryMs ?? 90 * 86_400_000,
+                passwordCost: options.passwordCost ?? { ln: 4, r: 8, p: 1 },
+              },
+            }
+          : {}),
+        http: {
+          trustedProxies: (options.trustedProxies ?? []).flatMap((text) => parseCidr(text) ?? []),
+          clientIpHeader: options.clientIpHeader ?? "x-forwarded-for",
+          clientCountryHeader: options.clientCountryHeader,
+          clientRegionHeader: options.clientRegionHeader,
+          clientCityHeader: options.clientCityHeader,
+          requestIdHeader: "x-request-id",
+          accessLog: true,
+          ...browserRulesOf({
+            gitHost: !hostless,
+            corsOrigins: options.corsOrigins,
+            allowedHosts:
+              options.allowedHosts ?? (hostless ? [new URL(origin).hostname] : undefined),
+            publicUrl,
           }),
-      http: {
-        trustedProxies: (options.trustedProxies ?? []).flatMap((text) => parseCidr(text) ?? []),
-        clientIpHeader: options.clientIpHeader ?? "x-forwarded-for",
-        clientCountryHeader: options.clientCountryHeader,
-        clientRegionHeader: options.clientRegionHeader,
-        clientCityHeader: options.clientCityHeader,
-        requestIdHeader: "x-request-id",
-        accessLog: true,
-        ...browserRulesOf({
-          gitHost: !hostless,
-          corsOrigins: options.corsOrigins,
-          allowedHosts: options.allowedHosts ?? (hostless ? [new URL(origin).hostname] : undefined),
-          publicUrl,
-        }),
-      },
-      rateLimits: options.rateLimits,
-      admin: { token: options.adminToken, port: options.adminPort },
-      indexing: {
-        waitMs: options.indexWaitMs ?? 10_000,
-        concurrency: options.indexConcurrency ?? 2,
-        leaseMs: 60_000,
-        ahead: { scope: "none", intervalMs: 900_000, limit: 50 },
-        retentionMs: 0,
-        minServableIndexVersion: options.minServableIndexVersion,
-        limits: {
-          maxTreeEntries: 1000,
-          maxIndexedFiles: 100,
-          maxIndexedFileBytes: 262_144,
-          maxIndexedTotalBytes: 1_048_576,
-          maxReadableFileBytes: 4096,
-          maxArchiveBytes: 10_000_000,
+        },
+        rateLimits: options.rateLimits,
+        admin: { token: options.adminToken, port: options.adminPort },
+        indexing: {
+          waitMs: options.indexWaitMs ?? 10_000,
+          concurrency: options.indexConcurrency ?? 2,
+          leaseMs: 60_000,
+          ahead: { scope: "none", intervalMs: 900_000, limit: 50 },
+          retentionMs: 0,
+          minServableIndexVersion: options.minServableIndexVersion,
+          limits: {
+            maxTreeEntries: 1000,
+            maxIndexedFiles: 100,
+            maxIndexedFileBytes: 262_144,
+            maxIndexedTotalBytes: 1_048_576,
+            maxReadableFileBytes: 4096,
+            maxArchiveBytes: 10_000_000,
+          },
         },
       },
-    },
-    {
-      database: testDatabase.database,
-      gitHost: hostless ? undefined : host,
-      directory: hostless ? undefined : host,
-      login: options.login,
-      events: options.events,
-      clock: options.clock ?? { now: () => new Date() },
-      entitlements: options.entitlements ?? allowEverything,
-      usage: { record: (event) => usage.push(event) },
-      logger: pino(
-        { level: "info" },
-        { write: (line: string) => logs.push(JSON.parse(line) as Record<string, unknown>) },
-      ),
-      isShuttingDown: () => false,
-      web: options.web,
-      stats: options.stats,
-      embedding: options.embedding,
-      meaning: options.meaning,
-      // Tests never leave the process: a picture is found only when a test hands one in, and a
-      // client's document only when a test serves one.
-      fetch: options.fetch ?? (async () => new Response(null, { status: 404 })),
-      fetchClientDocument:
-        options.fetchClientDocument ??
-        (async () => {
-          throw new Error("no such document");
-        }),
-      fetchIssuerDocument:
-        options.fetchIssuerDocument ??
-        (async () => {
-          throw new Error("no such document");
-        }),
-    },
-  );
+      {
+        database: testDatabase.database,
+        gitHost: hostless ? undefined : host,
+        directory: hostless ? undefined : host,
+        login: options.login,
+        events: options.events,
+        clock: options.clock ?? { now: () => new Date() },
+        entitlements: options.entitlements ?? allowEverything,
+        usage: { record: (event) => usage.push(event) },
+        logger: pino(
+          { level: "info" },
+          { write: (line: string) => logs.push(JSON.parse(line) as Record<string, unknown>) },
+        ),
+        isShuttingDown: () => false,
+        web: options.web,
+        stats: options.stats,
+        embedding: options.embedding,
+        meaning: options.meaning,
+        // Tests never leave the process: a picture is found only when a test hands one in, and a
+        // client's document only when a test serves one.
+        fetch: options.fetch ?? (async () => new Response(null, { status: 404 })),
+        fetchClientDocument:
+          options.fetchClientDocument ??
+          (async () => {
+            throw new Error("no such document");
+          }),
+        fetchIssuerDocument:
+          options.fetchIssuerDocument ??
+          (async () => {
+            throw new Error("no such document");
+          }),
+      },
+    );
   /** What the server is told of the socket a request arrived on: the address at its other end. */
   const socketOf = (peer: string | undefined) =>
     peer === undefined ? undefined : { incoming: { socket: { remoteAddress: peer } } };
@@ -358,6 +391,7 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
     images,
     legal,
     auth,
+    accounts,
     usage,
     request,
     async operatorRequest(path, init, from = {}) {
@@ -400,6 +434,21 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
         browser.peer === undefined ? undefined : { peer: browser.peer },
       );
       return cookieOf(done, "skillcdn_session");
+    },
+    async signInAccount(email, password, browser = {}) {
+      const answered = await request(
+        AUTH_ROUTES.localLogin,
+        {
+          method: "POST",
+          headers: { ...browser.headers, origin, "content-type": "application/json" },
+          body: JSON.stringify({ email, password }),
+        },
+        browser.peer === undefined ? undefined : { peer: browser.peer },
+      );
+      if (answered.status !== 200) {
+        throw new Error(`the sign-in was answered ${answered.status}`);
+      }
+      return cookieOf(answered, "skillcdn_session");
     },
   };
 }

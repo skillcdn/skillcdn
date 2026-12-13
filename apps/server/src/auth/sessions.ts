@@ -1,4 +1,4 @@
-import type { Clock } from "@skillcdn/core";
+import { type Clock, LOCAL_HOST_KEY } from "@skillcdn/core";
 import {
   type ClientPlace,
   createSession,
@@ -75,11 +75,17 @@ export interface SessionsOptions {
   readonly historyMs: number;
   /** Whether the deployment is served over TLS, which is what the cookie is then bound to. */
   readonly secure: boolean;
+  /**
+   * Who signs in on this deployment: people of a git host, or the accounts of the installation
+   * (ADR-0171). A session of the other kind, begun before the deployment was configured as it
+   * is, is nobody's.
+   */
+  readonly accounts: "git-host" | "local";
 }
 
 /** What is known of the browser a session starts in. */
 export interface SessionClient {
-  /** The git host the person signed in with. */
+  /** The git host the person signed in with, or `local` for an email and a password. */
   readonly signedInWith?: string | undefined;
   readonly browser?: SessionBrowser | undefined;
   readonly from?: ClientPlace | undefined;
@@ -160,7 +166,10 @@ export class Sessions {
     const { database, clock, ttlMs, logger } = this.#options;
     const now = clock.now();
     const session = await findSession(database, hashToken(token), now);
-    if (session === undefined) {
+    if (
+      session === undefined ||
+      (session.user.host === LOCAL_HOST_KEY) !== (this.#options.accounts === "local")
+    ) {
       return undefined;
     }
     if (now.getTime() - session.lastSeenAt.getTime() >= TOUCH_INTERVAL_MS) {

@@ -1,6 +1,6 @@
 # ADR-0168: A deployment may have no git host, and its front page is its landing or its browse page, which lists the packs of its own directory
 
-- Status: Accepted
+- Status: Accepted; [ADR-0171](0171-an-installation-keeps-accounts-of-its-own-which-are-made-for-people-and-sign-in-with-an-email-and-a-password.md) takes `AUTH_SECRET` without a git host where the installation keeps accounts of its own (point 2)
 - Date: 2026-12-13
 - Builds on [ADR-0071](0071-a-deployment-serves-packs-from-a-directory-of-its-own.md) (packs from a directory of the deployment) and [ADR-0028](0028-the-front-page-and-the-explorer-are-operator-content.md) (the featured list and its default); amends point 5 of [ADR-0075](0075-a-search-across-the-packs-has-a-page-per-term-that-search-engines-may-list.md) (what `LANDING_SECTIONS=none` means), [ADR-0130](0130-the-first-screen-is-the-promise-alone-and-the-header-leads-to-the-start-page.md) (what the header leads to) and point 1 of [ADR-0088](0088-the-packs-of-a-directory-may-be-read-with-a-token-only-and-a-password-is-used-once.md) (no list names a pack read with a token).
 
