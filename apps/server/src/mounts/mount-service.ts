@@ -315,7 +315,7 @@ export class MountService {
    */
   async resolve(address: Address, viewer?: Viewer): Promise<Mount> {
     if (!this.#serves(address) || (await this.#privateLocal(address))) {
-      throw new MountError("repo_not_found", "The repository was not found.");
+      throw new MountError("repo_not_found", "Nothing was found at this address.");
     }
     const name: RepoCoordinates = { host: address.host, owner: address.owner, repo: address.repo };
     const repo = await this.#repositoryFor(name, viewer);
@@ -333,11 +333,11 @@ export class MountService {
     scope: { readonly accountId: string; readonly repoId: string },
   ): Promise<Mount> {
     if (!this.#serves(address)) {
-      throw new MountError("repo_not_found", "The repository was not found.");
+      throw new MountError("repo_not_found", "Nothing was found at this address.");
     }
     const repo = await getRepo(this.#options.database, scope);
     if (repo === undefined) {
-      throw new MountError("repo_not_found", "The repository was not found.");
+      throw new MountError("repo_not_found", "Nothing was found at this address.");
     }
     return this.#mountOf(
       address,
@@ -354,7 +354,7 @@ export class MountService {
    */
   async resolveGranted(address: Address): Promise<Mount> {
     if (address.host !== LOCAL_HOST_KEY || this.#options.servesLocal !== true) {
-      throw new MountError("repo_not_found", "The repository was not found.");
+      throw new MountError("repo_not_found", "Nothing was found at this address.");
     }
     const name: RepoCoordinates = { host: address.host, owner: address.owner, repo: address.repo };
     const repo = await this.#singleFlight(`granted ${name.owner}/${name.repo}`, () =>
@@ -446,7 +446,9 @@ export class MountService {
         if (known !== undefined) {
           await deleteRepoAlias(database, coordinates);
         }
-        throw new MountError("repo_not_found", "The repository was not found.", { cause: error });
+        throw new MountError("repo_not_found", "Nothing was found at this address.", {
+          cause: error,
+        });
       }
       if (known !== undefined && age !== undefined && age < repoTtlMs + staleGraceMs) {
         return known;
@@ -760,7 +762,7 @@ export class MountService {
     permissions: RepoPermissions,
   ): Promise<RepoRecord> {
     const { repoTtlMs } = this.#options;
-    const notFound = () => new MountError("repo_not_found", "The repository was not found.");
+    const notFound = () => new MountError("repo_not_found", "Nothing was found at this address.");
     // Nothing to everyone and nothing to them a moment ago: nothing again, and nobody is asked.
     if (permissions.missed(user, name)) {
       throw notFound();
@@ -824,7 +826,7 @@ export class MountService {
     const { database, gitHost, clock, repoTtlMs, staleGraceMs } = this.#options;
     const name = `${coordinates.host}/${coordinates.owner}/${coordinates.repo}`;
     if ((this.#missing.get(name) ?? 0) > clock.now().getTime()) {
-      throw new MountError("repo_not_found", "The repository was not found.");
+      throw new MountError("repo_not_found", "Nothing was found at this address.");
     }
     const known = await findRepoByAlias(database, coordinates);
     // What is known about a repository that is not public says nothing to the public: the host
@@ -842,7 +844,7 @@ export class MountService {
       const since = this.#ageOf(missedAt);
       if (since !== undefined && since < repoTtlMs) {
         this.#rememberMissing(name, missedAt.getTime() + repoTtlMs);
-        throw new MountError("repo_not_found", "The repository was not found.");
+        throw new MountError("repo_not_found", "Nothing was found at this address.");
       }
     }
     try {
@@ -865,7 +867,7 @@ export class MountService {
       if (remember) {
         await this.#noteMissing(coordinates, name);
       }
-      throw new MountError("repo_not_found", "The repository was not found.");
+      throw new MountError("repo_not_found", "Nothing was found at this address.");
     } catch (error) {
       if (!(error instanceof GitHostError)) {
         throw error;
@@ -885,7 +887,9 @@ export class MountService {
         if (remember) {
           await this.#noteMissing(coordinates, name);
         }
-        throw new MountError("repo_not_found", "The repository was not found.", { cause: error });
+        throw new MountError("repo_not_found", "Nothing was found at this address.", {
+          cause: error,
+        });
       }
       if (cached !== undefined && age !== undefined && age < repoTtlMs + staleGraceMs) {
         // What was read before the host was asked may have changed while it was asked: an event

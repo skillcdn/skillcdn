@@ -275,7 +275,7 @@ export function createLocalApp<M extends ServedMount>(options: LocalAppOptions<M
     const mount = mountOf(mounts, parsed.value);
     return mount === undefined
       ? new Response(
-          JSON.stringify(errorBody("mount.repo_not_found", "The repository was not found.")),
+          JSON.stringify(errorBody("mount.repo_not_found", "Nothing was found at this address.")),
           { status: 404, headers: { "content-type": "application/json" } },
         )
       : mountServedAt(mount, url.origin);

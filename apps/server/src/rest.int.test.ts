@@ -282,7 +282,7 @@ describe("GET /api/v1/mounts/<address>", () => {
       expect(missing.status).toBe(404);
       expect(await errorOf(missing)).toEqual({
         code: "mount.repo_not_found",
-        message: "The repository was not found.",
+        message: "Nothing was found at this address.",
       });
     }
     const noRef = await h.request("/api/v1/mounts/gh/acme/multi-skill@no-such-ref");

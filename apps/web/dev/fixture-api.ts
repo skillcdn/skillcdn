@@ -195,7 +195,7 @@ function resolve(
   const repository = FIXTURE_REPOSITORIES[key] ?? listedRepository(address.owner, address.repo);
   // A private repository is as missing as one that does not exist until its person signs in.
   if (repository === undefined || (repository.private === true && !signedIn)) {
-    return problem(404, "mount.repo_not_found", "The repository was not found.");
+    return problem(404, "mount.repo_not_found", "Nothing was found at this address.");
   }
   if (address.ref?.kind === "name" && address.ref.name.startsWith("missing")) {
     return problem(404, "mount.ref_not_found", "The ref was not found in this repository.");
@@ -916,7 +916,7 @@ function tokensAnswer(
       .installations.flatMap((installation) => installation.repositories)
       .find((candidate) => candidate.address === request.data.address);
     if (repository === undefined) {
-      return problem(404, "mount.repo_not_found", "The repository was not found.");
+      return problem(404, "mount.repo_not_found", "Nothing was found at this address.");
     }
     if (repository.visibility === "public") {
       return problem(400, "token.public_repository", "A public repository needs no token.");
@@ -999,7 +999,7 @@ function autoConnectAnswer(
       .installations.flatMap((installation) => installation.repositories)
       .find((candidate) => candidate.address === formatAddress(address.value));
     if (repository === undefined) {
-      return problem(404, "mount.repo_not_found", "The repository was not found.");
+      return problem(404, "mount.repo_not_found", "Nothing was found at this address.");
     }
     if (repository.visibility === "public") {
       return problem(400, "auto_connect.public_repository", "A public repository needs none.");
@@ -1280,7 +1280,7 @@ function connectAnswer(
       ? FIXTURE_REPOSITORIES[`${address.value.owner}/${address.value.repo}`]
       : undefined;
     if (repository === undefined) {
-      return problem(404, "mount.repo_not_found", "The repository was not found.");
+      return problem(404, "mount.repo_not_found", "Nothing was found at this address.");
     }
     if (repository.private !== true) {
       decidedConnections.set(code, "denied");

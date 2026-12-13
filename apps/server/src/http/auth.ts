@@ -756,7 +756,7 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
       return mount;
     }
     if (mount.repo.id !== grant.repoId) {
-      return c.json(errorBody("mount.repo_not_found", "The repository was not found."), 404);
+      return c.json(errorBody("mount.repo_not_found", "Nothing was found at this address."), 404);
     }
     return administratorRefusal(c, user, mount);
   };

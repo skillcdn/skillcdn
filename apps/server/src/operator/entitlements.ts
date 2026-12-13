@@ -16,7 +16,7 @@ export function createOperatorEntitlements(
       const { host, owner, name } = query.repository;
       const parsed = parseAddress(`/${host}/${owner}/${name}`);
       if (parsed.ok && (await lists.isBlocked(repositoryKey(parsed.value)))) {
-        return { allowed: false, reason: "The repository was not found.", hidden: true };
+        return { allowed: false, reason: "Nothing was found at this address.", hidden: true };
       }
       return inner.check(query);
     },

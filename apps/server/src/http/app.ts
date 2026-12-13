@@ -613,7 +613,9 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       return await mounts.resolve(address, viewer);
     } catch (error) {
       if (error instanceof CredentialsLostError) {
-        throw new MountError("repo_not_found", "The repository was not found.", { cause: error });
+        throw new MountError("repo_not_found", "Nothing was found at this address.", {
+          cause: error,
+        });
       }
       throw error;
     }
@@ -789,7 +791,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
         ? resolutionFailure(
             c,
             address,
-            new MountError("repo_not_found", "The repository was not found."),
+            new MountError("repo_not_found", "Nothing was found at this address."),
           )
         : refuse(
             "auth.required",
