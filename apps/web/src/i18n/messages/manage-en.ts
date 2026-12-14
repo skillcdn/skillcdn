@@ -217,8 +217,6 @@ export const manageEn = {
       code: (code: string) => `Reason: ${code}`,
       view: "View",
       viewLabel: (what: string) => `View: ${what}`,
-      notAll: (count: number) =>
-        `Only the first ${count.toLocaleString("en")} of each are listed here; the sections list them all.`,
     },
     latest: {
       title: "Latest in the record",

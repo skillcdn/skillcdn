@@ -27,7 +27,7 @@ import { LocationProvider } from "../../navigation.js";
 import { type ManageView, matchRoute } from "../../router.js";
 import { ManageGate } from "../manage-gate.js";
 import { ManagePage } from "./manage.js";
-import { attentionCut, attentionOf } from "./overview.js";
+import { attentionOf } from "./overview.js";
 import { publicationSentence, publisherText } from "./packs.js";
 import {
   lastAdministratorOf,
@@ -486,10 +486,6 @@ describe("Overview", () => {
     const items = attentionOf(summed, now);
     expect(items.map((item) => item.kind)).toEqual(["waiting", "ended", "ending", "failed"]);
     expect(attentionOf(SUMMARY, now)).toEqual([]);
-    expect(attentionCut(summed)).toBe(false);
-    expect(
-      attentionCut({ ...summed, people: { total: 30, admins: 1, disabled: 0, waiting: 25 } }),
-    ).toBe(true);
 
     const text = textOf(
       page(
@@ -515,11 +511,10 @@ describe("Overview", () => {
     expect(text).toContain(manageEn.overview.attention.failed("atlas/rivers"));
     expect(text).toContain(manageEn.overview.attention.code("index.too_large"));
     expect(text).not.toContain(manageEn.overview.attention.none);
-    // The tiles are the server's counts, and what was not named is said to be in the sections.
+    // The tiles are the server's counts.
     expect(text).toContain(manageEn.overview.people.count(30));
     expect(text).toContain(manageEn.overview.tokens.ending(2));
     expect(text).toContain(manageEn.overview.packs.failed(1));
-    expect(text).toContain(manageEn.overview.attention.notAll(20));
   });
 
   it("leaves out what the server does not have, and the record where it keeps none", () => {

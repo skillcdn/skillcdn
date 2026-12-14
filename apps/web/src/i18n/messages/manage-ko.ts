@@ -206,8 +206,6 @@ export const manageKo: ManageMessages = {
       code: (code: string) => `이유: ${code}`,
       view: "보기",
       viewLabel: (what: string) => `보기: ${what}`,
-      notAll: (count: number) =>
-        `종류마다 처음 ${count.toLocaleString("ko")}개만 보여 드려요. 전부는 각 메뉴에서 볼 수 있어요.`,
     },
     latest: {
       title: "최근 기록",

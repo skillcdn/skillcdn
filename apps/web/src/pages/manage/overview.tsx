@@ -1,5 +1,5 @@
 import type { RestLocalAccount, RestManageSummary, RestPackToken } from "@skillcdn/core";
-import { MANAGE_ATTENTION_MAX, parseAddress } from "@skillcdn/core";
+import { parseAddress } from "@skillcdn/core";
 import type { ReactNode } from "react";
 import { manageApi } from "../../api/client.js";
 import { resourceKeys } from "../../api/keys.js";
@@ -60,16 +60,6 @@ export function attentionOf(summary: RestManageSummary, now: Date): readonly Att
   });
   const failed = attention.failed.map((pack) => ({ kind: "failed", pack }) as const);
   return [...waiting, ...ending, ...failed];
-}
-
-/** Whether the summary names fewer of a kind than there are, which the sections list whole. */
-export function attentionCut(summary: RestManageSummary): boolean {
-  const { attention } = summary;
-  return (
-    (summary.people?.waiting ?? 0) > attention.waiting.length ||
-    (summary.tokens?.ending ?? 0) > attention.ending.length ||
-    (summary.packs?.failed ?? 0) > attention.failed.length
-  );
 }
 
 /** A tile of the server at a glance: what it counts, how many, a line under it, and the way in. */
@@ -162,7 +152,7 @@ export function Overview() {
               />
             )}
           </nav>
-          <Attentions items={attentionOf(summed, now)} cut={attentionCut(summed)} />
+          <Attentions items={attentionOf(summed, now)} />
         </>
       )}
       <Latest />
@@ -171,7 +161,7 @@ export function Overview() {
 }
 
 /** What needs a look, as rows each with the way to it; a quiet line where there is nothing. */
-function Attentions(props: { readonly items: readonly Attention[]; readonly cut: boolean }) {
+function Attentions(props: { readonly items: readonly Attention[] }) {
   const w = useManageWords();
   const a = w.overview.attention;
   const page = useFirstShown(props.items, ATTENTION_PAGE);
@@ -198,7 +188,6 @@ function Attentions(props: { readonly items: readonly Attention[]; readonly cut:
             ))}
           </Rows>
           {page.more}
-          {props.cut && <p className={account.hint}>{a.notAll(MANAGE_ATTENTION_MAX)}</p>}
         </>
       )}
     </section>
