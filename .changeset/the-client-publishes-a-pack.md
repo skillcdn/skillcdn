@@ -1,5 +1,0 @@
----
-"@skillcdn/client": patch
----
-
-The client publishes a pack to a deployment's own directory. `publishPack(address, archive)` sends a tar archive to `/api/v1/packs/local/<owner>/<name>`, whole or as a stream of bytes as they come; `pack` reads back the tree in place and the ones kept before it, and `packArchive` fetches the tree in place as a stream; the token is one made to publish at the address. An archive travels under `transferTimeoutMs`, a quarter of an hour unless said, apart from the time of an answer. A publish refused for what it held is an `ApiError` with `failures` and `failuresTotal`. `packTokens`, `makePackToken`, `endPackToken`, `directoryPacks`, `publications` and `indexAddressNow` read and change the operator's lists at the admin API, and `directoryPack`, `restorePack` and `withdrawPack` read one pack with its kept versions, put a version back and withdraw a pack there, all with the operator's token as the bearer: a client for them is made with the address the admin API answers at, which is a port of its own where the deployment gives it one.
