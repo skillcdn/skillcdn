@@ -610,7 +610,7 @@ export const manageKo: ManageMessages = {
         index: "색인",
         operator: "관리 API에서 거부된 요청",
       },
-      who: "한 사람",
+      who: "누가 했는지",
       find: "사람이나 토큰 찾기",
       everyone: "모두",
       operator: "서버 관리자",
