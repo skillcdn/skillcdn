@@ -620,7 +620,6 @@ export const manageKo: ManageMessages = {
       from: "시작 날짜",
       to: "끝 날짜",
       clear: "조건 지우기",
-      hint: "날짜 조건은 UTC 기준이고, 목록의 시각은 내 시간대로 보여 드려요.",
     },
     outcomes: { refused: "거부됨", failed: "실패" },
     actions: {

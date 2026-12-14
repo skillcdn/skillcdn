@@ -487,18 +487,10 @@
   font-weight: var(--weight-medium);
 }
 
-.filterFoot {
-  display: flex;
-  flex-basis: 100%;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.filterHint {
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
+/* Clearing the filters, at the end of their row, or of a row of its own where they wrap. */
+.filterClear {
+  flex: none;
+  margin-inline-start: auto;
 }
 
 /* Forms, in a dialog or a part of one. */

@@ -641,7 +641,6 @@ export const manageEn = {
       from: "From",
       to: "To",
       clear: "Clear filters",
-      hint: "The days of the filters are UTC days; the times in the list are in your own time zone.",
     },
     outcomes: { refused: "Refused", failed: "Failed" },
     actions: {

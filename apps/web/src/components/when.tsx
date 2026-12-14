@@ -16,6 +16,18 @@ export function dayKey(date: Date): string {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
+/**
+ * The moment a day begins in the reader's time zone, from its key (`2026-12-13`) as a date field
+ * gives it, or the day `after` days later: midnight there, whatever the offset is that day.
+ */
+export function dayStart(key: string, after = 0): Date {
+  const [year = 0, month = 1, day = 1] = key.split("-").map(Number);
+  const start = new Date(0);
+  start.setFullYear(year, month - 1, day + after);
+  start.setHours(0, 0, 0, 0);
+  return start;
+}
+
 const dayBefore = (date: Date): Date =>
   new Date(date.getFullYear(), date.getMonth(), date.getDate() - 1);
 

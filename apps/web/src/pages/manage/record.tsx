@@ -5,7 +5,7 @@ import { resourceKeys } from "../../api/keys.js";
 import { useMorePages } from "../../api/use-more-pages.js";
 import { useResource } from "../../api/use-resource.js";
 import { Badge, Button, cx, EmptyState, Skeleton } from "../../components/ui.js";
-import { When } from "../../components/when.js";
+import { dayStart, When } from "../../components/when.js";
 import { useI18n } from "../../i18n/index.js";
 import type { ManageMessages, RecordEvent, RecordWho } from "../../i18n/messages/manage-en.js";
 import account from "../account.module.css";
@@ -39,7 +39,8 @@ import {
 // Record (ADR-0175): the audit record, newest first, a page at a time, under a heading for each
 // day. Each event is a sentence, who did what to what, with the moment, where it came from and,
 // for what was refused or failed, a mark in the colour of danger. The filters are the route's
-// own: the kind of action, who acted, and a range of days.
+// own: the kind of action, who acted, and a range of days, the reader's days as the list's
+// headings are (ADR-0185).
 
 /** How many events a page holds. */
 const EVENTS_PAGE = 20;
@@ -230,13 +231,17 @@ export function EventRow(props: {
   );
 }
 
-/** The query a choice of filters asks: only what was chosen. */
+/**
+ * The query a choice of filters asks: only what was chosen, and the days as the moments they
+ * begin and end in the reader's time zone, the end being the start of the day after, which the
+ * route leaves out (ADR-0185).
+ */
 export function queryOf(kind: RecordKind, from: string, to: string, who = ""): RestAuditQuery {
   const prefix = RECORD_KINDS.find((candidate) => candidate.kind === kind)?.prefix;
   return {
     ...(prefix === undefined ? {} : { action: prefix }),
-    ...(from === "" ? {} : { from }),
-    ...(to === "" ? {} : { to }),
+    ...(from === "" ? {} : { from: dayStart(from).toISOString() }),
+    ...(to === "" ? {} : { to: dayStart(to, 1).toISOString() }),
     ...(who === "" ? {} : { actor: who }),
   };
 }
@@ -354,7 +359,6 @@ export function AuditRecord() {
               id={`${id}-from`}
               className={styles.control}
               type="date"
-              aria-describedby={`${id}-hint`}
               value={from}
               max={to === "" ? undefined : to}
               onChange={(event) => setFrom(event.target.value)}
@@ -366,33 +370,28 @@ export function AuditRecord() {
               id={`${id}-to`}
               className={styles.control}
               type="date"
-              aria-describedby={`${id}-hint`}
               value={to}
               min={from === "" ? undefined : from}
               onChange={(event) => setTo(event.target.value)}
             />
           </div>
         </div>
-        <div className={styles.filterFoot}>
-          <p id={`${id}-hint`} className={styles.filterHint}>
-            {f.hint}
-          </p>
-          {filtered && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setKind("all");
-                setWho("");
-                setFind("");
-                setFrom("");
-                setTo("");
-              }}
-            >
-              {f.clear}
-            </Button>
-          )}
-        </div>
+        {filtered && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className={styles.filterClear}
+            onClick={() => {
+              setKind("all");
+              setWho("");
+              setFind("");
+              setFrom("");
+              setTo("");
+            }}
+          >
+            {f.clear}
+          </Button>
+        )}
       </form>
       {/* A list of its own for each choice of filters, read from its first page. */}
       <Events key={JSON.stringify(query)} query={query} filtered={filtered} />

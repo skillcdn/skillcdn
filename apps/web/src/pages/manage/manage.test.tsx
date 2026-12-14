@@ -1129,11 +1129,10 @@ describe("Record", () => {
       expect(text).toContain(w.record.outcomes.refused);
       expect(html).toMatch(/<h3 id="[^"]+"[^>]*>[^<]+<\/h3>/);
       expect(text).toContain(w.record.more);
-      // The filters the route offers, and no other; the days are said to be UTC days.
+      // The filters the route offers, and no other.
       expect(text).toContain(w.record.filters.kinds.pack_token);
       expect(text).toContain(w.record.filters.who);
       expect(text).toContain(w.record.filters.from);
-      expect(text).toContain(w.record.filters.hint);
     },
   );
 
@@ -1308,11 +1307,20 @@ describe("Record", () => {
 
   it("asks only for the filters chosen", () => {
     expect(queryOf("all", "", "")).toEqual({});
+    // The days are the reader's: from the start of the first to the start of the day after the
+    // last, which the route leaves out.
     expect(queryOf("pack_token", "2026-12-01", "")).toEqual({
       action: "pack_token.",
-      from: "2026-12-01",
+      from: new Date(2026, 11, 1).toISOString(),
     });
-    expect(queryOf("pack", "", "2026-12-12")).toEqual({ action: "pack.", to: "2026-12-12" });
+    expect(queryOf("pack", "", "2026-12-12")).toEqual({
+      action: "pack.",
+      to: new Date(2026, 11, 13).toISOString(),
+    });
+    expect(queryOf("all", "2026-12-31", "2026-12-31")).toEqual({
+      from: new Date(2026, 11, 31).toISOString(),
+      to: new Date(2027, 0, 1).toISOString(),
+    });
     expect(queryOf("all", "", "", ADA_ACCOUNT.id)).toEqual({ actor: ADA_ACCOUNT.id });
     expect(actionText(manageKo, "account.made")).toBe(manageKo.record.actions["account.made"]);
     expect(actionText(manageKo, "widget.polished")).toBe("widget.polished");

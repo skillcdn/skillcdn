@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { messagesFor } from "../i18n/index.js";
-import { dateText, whenText } from "./when.js";
+import { dateText, dayKey, dayStart, whenText } from "./when.js";
 
 // Moments made in the local time zone, as the pages reckon them.
 const NOW = new Date(2026, 11, 13, 21, 0);
@@ -28,5 +28,15 @@ describe("a moment as the pages say it", () => {
     // A day of another kind keeps its own capitals.
     expect(dateText(en, "en", at(2026, 11, 11, 1, 0), NOW, true)).toBe("Dec 11");
     expect(dateText(ko, "ko", at(2026, 11, 13, 1, 0), NOW, true)).toBe("오늘");
+  });
+
+  it("begins a day the reader picks at their own midnight, as the day's key reads it back", () => {
+    expect(dayStart("2026-12-13").toISOString()).toBe(at(2026, 11, 13, 0, 0));
+    expect(dayStart("2026-12-13", 1).toISOString()).toBe(at(2026, 11, 14, 0, 0));
+    // The day after the last of a year is the first of the next.
+    expect(dayStart("2026-12-31", 1).toISOString()).toBe(at(2027, 0, 1, 0, 0));
+    expect(dayKey(dayStart("2026-03-08"))).toBe("2026-03-08");
+    // A year a date field may give that `Date` would otherwise read as one of the 1900s.
+    expect(dayStart("0050-06-01").getFullYear()).toBe(50);
   });
 });
