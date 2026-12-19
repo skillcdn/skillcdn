@@ -451,11 +451,15 @@ const LINK_ASIDE = /\s*\((?:\[[^\]\n]*\]\([^)\n]*\)(?:,\s*|\s+(?:and|or)\s+)?)+\
 const LIST_ITEM = /^\s{0,3}(?:[-*+]|\d{1,9}[.)])\s+/;
 /** A heading, a table, a code block or HTML: nothing a description is made from. */
 const NO_LEAD = /^\s{0,3}(?:#{1,6}\s|\||```|~~~|<)/;
+const TABLE_ROW = /^\s{0,3}\|/;
+const FENCE = /^\s{0,3}(```|~~~)/;
 
 /**
  * What a section opens with, as one paragraph of Markdown: its first paragraph; where that ends
  * with a colon, the items of the list it introduces as well; where the section opens with a
- * list, its items. Nothing where it opens with a heading, a table or a code block.
+ * list, its items. A table or a code block it opens with is passed over: what follows one is
+ * still the section's own. Nothing where a heading comes first, since a paragraph under a
+ * heading describes that heading's part.
  */
 export function leadOf(markdown: string): string | undefined {
   const lines = markdown.replaceAll("\r\n", "\n").split("\n");
@@ -488,7 +492,25 @@ export function leadOf(markdown: string): string | undefined {
     }
     return taken.map((item) => (/[.!?:;]$/.test(item) ? item : `${item}.`));
   };
-  skipBlank();
+  /** Passes over the tables and code blocks at the start; false where a code block never closes. */
+  const skipOpening = (): boolean => {
+    for (;;) {
+      skipBlank();
+      const line = lines[at] ?? "";
+      const fence = FENCE.exec(line)?.[1];
+      if (fence !== undefined) {
+        at += 1;
+        while (at < lines.length && !(lines[at] ?? "").trimStart().startsWith(fence)) at += 1;
+        if (at >= lines.length) return false;
+        at += 1;
+      } else if (TABLE_ROW.test(line)) {
+        while (at < lines.length && (lines[at] ?? "").trim() !== "") at += 1;
+      } else {
+        return true;
+      }
+    }
+  };
+  if (!skipOpening()) return undefined;
   const first = lines[at] ?? "";
   if (at >= lines.length || NO_LEAD.test(first)) return undefined;
   if (LIST_ITEM.test(first)) return items().join(" ");

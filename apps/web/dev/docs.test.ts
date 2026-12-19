@@ -670,6 +670,21 @@ describe("what describes a page", () => {
     }
   });
 
+  it("passes over a table or a code block a section opens with, to its paragraph before any heading", () => {
+    expect(
+      leadOf("| a | b |\n|---|---|\n| 1 | 2 |\n\nPaths start at the root.\n\n### Later\n\nMore.\n"),
+    ).toBe("Paths start at the root.");
+    expect(leadOf("```sh\ndocker build .\n```\n\nThe image runs as a non-root user.\n")).toBe(
+      "The image runs as a non-root user.",
+    );
+    // A paragraph under a heading describes that heading's part, not the section.
+    expect(
+      leadOf("| a | b |\n|---|---|\n\n### Writing the values\n\nThe front-matter is YAML.\n"),
+    ).toBeUndefined();
+    // A code block that is never closed leaves nothing after it.
+    expect(leadOf("```sh\nrun\n\nNot a paragraph.\n")).toBeUndefined();
+  });
+
   it("describes a part that opens with a list by the list, and one that opens with a heading by its headings", () => {
     const docs = loadDocs(
       repository({
