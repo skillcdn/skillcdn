@@ -3,7 +3,7 @@
   "version": "0.7.0",
   "description": "The reading rules of SkillCDN: a commit or a working tree read into an index, and what an agent would get from it.",
   "license": "FSL-1.1-ALv2",
-  "homepage": "https://skillcdn.ai",
+  "homepage": "https://skillcdn.ai/docs/format",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/skillcdn/skillcdn.git",
@@ -29,7 +29,8 @@
   },
   "files": [
     "dist",
-    "!dist/**/*.tsbuildinfo"
+    "!dist/**/*.tsbuildinfo",
+    "CHANGELOG.md"
   ],
   "publishConfig": {
     "access": "public"

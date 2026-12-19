@@ -3,7 +3,7 @@
   "version": "0.7.0",
   "description": "The contracts of SkillCDN: the address scheme, the skill-repo convention, tool and REST schemas, the types of an index, and the ports.",
   "license": "FSL-1.1-ALv2",
-  "homepage": "https://skillcdn.ai",
+  "homepage": "https://skillcdn.ai/docs/format",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/skillcdn/skillcdn.git",
@@ -37,7 +37,8 @@
   },
   "files": [
     "dist",
-    "!dist/**/*.tsbuildinfo"
+    "!dist/**/*.tsbuildinfo",
+    "CHANGELOG.md"
   ],
   "publishConfig": {
     "access": "public"

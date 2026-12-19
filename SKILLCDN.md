@@ -6,14 +6,73 @@ documents:
   - docs
   - deploy
   - packages/cli
+  - packages/core
+  - packages/indexer
+  - packages/inference
+  - packages/reader
+  - packages/client
+  - packages/serve
+  - packages/brand
+  - apps/web
 exclude:
   - deploy/AGENTS.md
   - packages/cli/AGENTS.md
-  - packages/cli/CHANGELOG.md
   - packages/cli/package.json
   - packages/cli/src
   - packages/cli/tsconfig.build.json
   - packages/cli/tsconfig.json
+  - packages/cli/vitest.config.ts
+  - packages/core/AGENTS.md
+  - packages/core/package.json
+  - packages/core/src
+  - packages/core/tsconfig.build.json
+  - packages/core/tsconfig.json
+  - packages/indexer/AGENTS.md
+  - packages/indexer/package.json
+  - packages/indexer/src
+  - packages/indexer/tsconfig.build.json
+  - packages/indexer/tsconfig.json
+  - packages/inference/AGENTS.md
+  - packages/inference/fixtures
+  - packages/inference/package.json
+  - packages/inference/src
+  - packages/inference/tsconfig.build.json
+  - packages/inference/tsconfig.json
+  - packages/reader/AGENTS.md
+  - packages/reader/package.json
+  - packages/reader/src
+  - packages/reader/tsconfig.build.json
+  - packages/reader/tsconfig.json
+  - packages/client/AGENTS.md
+  - packages/client/package.json
+  - packages/client/src
+  - packages/client/tsconfig.build.json
+  - packages/client/tsconfig.json
+  - packages/serve/AGENTS.md
+  - packages/serve/package.json
+  - packages/serve/src
+  - packages/serve/tsconfig.build.json
+  - packages/serve/tsconfig.json
+  - packages/brand/brand.test.ts
+  - packages/brand/package.json
+  - packages/brand/scripts
+  - packages/brand/tsconfig.json
+  - apps/web/AGENTS.md
+  - apps/web/bin
+  - apps/web/connect-guide.md
+  - apps/web/dev
+  - apps/web/direction.md
+  - apps/web/examples
+  - apps/web/gotchas.md
+  - apps/web/index.html
+  - apps/web/package.json
+  - apps/web/public
+  - apps/web/scripts
+  - apps/web/src
+  - apps/web/tsconfig.json
+  - apps/web/tsconfig.node.json
+  - apps/web/tsconfig.types.json
+  - apps/web/vite.config.ts
 language: en
 translations:
   ko:
@@ -22,4 +81,4 @@ translations:
 ---
 # Reading this pack
 
-The pack is SkillCDN's documentation: `docs/`, where `docs/README.md` says what each file is for, the self-hosting guide `deploy/README.md`, and the reference of the `skillcdn` command, `packages/cli/README.md`. The guides say how a pack is written and used, the specifications say what SkillCDN reads and serves today, and the decision records say why. A specification is current; a decision record may since have been superseded, so quote the specification for how something behaves now.
+The pack is SkillCDN's documentation: `docs/`, where `docs/README.md` says what each file is for, the self-hosting guide `deploy/README.md`, and of every published package its `README.md`, which says what the package is for and how it is used, and its `CHANGELOG.md`: `packages/cli`, whose README is the reference of the `skillcdn` command, `packages/core`, `indexer`, `inference`, `reader`, `client`, `serve` and `brand`, and `apps/web`. The guides say how a pack is written and used, the specifications say what SkillCDN reads and serves today, and the decision records say why. A specification is current; a decision record may since have been superseded, so quote the specification for how something behaves now. A changelog says what changed and in which version, and the packages share one version; for how something behaves now, quote the specification, never a changelog.

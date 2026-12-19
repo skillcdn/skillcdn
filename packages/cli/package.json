@@ -3,7 +3,7 @@
   "version": "0.7.0",
   "description": "The skillcdn command: check a pack before pushing, read a pack as an agent gets it over MCP, and serve a directory to MCP clients over stdio or HTTP.",
   "license": "FSL-1.1-ALv2",
-  "homepage": "https://skillcdn.ai",
+  "homepage": "https://skillcdn.ai/docs/cli",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/skillcdn/skillcdn.git",
@@ -37,7 +37,8 @@
   },
   "files": [
     "dist",
-    "!dist/**/*.tsbuildinfo"
+    "!dist/**/*.tsbuildinfo",
+    "CHANGELOG.md"
   ],
   "publishConfig": {
     "access": "public"

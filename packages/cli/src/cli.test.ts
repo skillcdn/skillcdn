@@ -1,13 +1,15 @@
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { formatAddress, parseAddress } from "@skillcdn/core";
 import { WHAT_MAKES_A_PACK } from "@skillcdn/indexer";
 import { describe, expect, it } from "vitest";
 import { EXIT_CONFIG, EXIT_USAGE, isLaterRelease, runCli } from "./cli.js";
+import { documentationAddress, documentationLine } from "./documentation.js";
 
 // What the help may cost whoever reads it (ADR-0131): the list with what holds for every
 // command, and one command's page. A command or a paragraph added past them makes room first.
-const HELP_MAX_BYTES = 2_600;
+const HELP_MAX_BYTES = 2_750;
 const COMMAND_HELP_MAX_BYTES = 1_900;
 // What a pack is made of is read whole by whoever writes one with no other page at hand
 // (ADR-0174): a topic of the help, held to what one read takes in.
@@ -167,7 +169,8 @@ describe("the skillcdn command", () => {
     // Each under one of the headings, on a line of its own.
     const listed = [...help.matchAll(/^ {2}([a-z]+)(?: |$)/gm)].map((match) => match[1]);
     expect(listed).toEqual(names);
-    expect([...help.matchAll(/^(\S[^\n]*):$/gm)].map((match) => match[1])).toEqual([
+    // A heading is a line that ends with a colon over the rows of its group.
+    expect([...help.matchAll(/^(\S[^\n]*):\n {2}/gm)].map((match) => match[1])).toEqual([
       "Read a pack",
       "Write a pack",
       "Publish a pack",
@@ -328,5 +331,41 @@ describe("the skillcdn command", () => {
     const version = await run(["-v"]);
     expect(version.code).toBe(0);
     expect(version.out).toMatch(/^\d+\.\d+\.\d+\S*\n$/);
+  });
+
+  it("says where the documentation of its version is, under the list and beside the version (ADR-0190)", async () => {
+    const version = (await run(["--version"])).out.trim();
+    const address = `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/cli@${version}:`;
+    expect(documentationAddress(version)).toBe(address);
+    // The address is one the command reads: the repository at the tag of the release, whose ref
+    // holds a slash and so ends with a colon.
+    const parsed = parseAddress(new URL(address).pathname);
+    expect(parsed.ok && parsed.value.ref).toEqual({
+      kind: "name",
+      name: `@skillcdn/cli@${version}`,
+    });
+    expect(parsed.ok && formatAddress(parsed.value)).toBe(new URL(address).pathname);
+    expect(parsed.ok && parsed.value.path).toBe("");
+    // Under the list, as its last lines, where the command is asked for its help or for nothing.
+    const line = `The documentation of this version is a pack, for skillcdn find or an MCP client:\n${address}\n`;
+    expect((await run(["help"])).out.endsWith(`\n\n${line}`)).toBe(true);
+    expect((await run(["--help"])).out.endsWith(line)).toBe(true);
+    const bare = await run([]);
+    expect(bare.out).toBe("");
+    expect(bare.err.endsWith(line)).toBe(true);
+    // Beside the version on standard error, so that what reads the version reads it alone.
+    for (const flag of ["--version", "-v"]) {
+      const asked = await run([flag]);
+      expect(asked.out).toBe(`${version}\n`);
+      expect(asked.err).toBe(line);
+    }
+    // A page of one command, and a topic, stay their own.
+    expect((await run(["help", "find"])).out).not.toContain(address);
+    // A version that is no release's has no tag to name: the documentation as it is now.
+    expect(documentationAddress(undefined)).toBe("https://skillcdn.ai/gh/skillcdn/skillcdn");
+    expect(documentationAddress("unknown")).toBe("https://skillcdn.ai/gh/skillcdn/skillcdn");
+    expect(documentationAddress("1.2.3-next.1")).toBe("https://skillcdn.ai/gh/skillcdn/skillcdn");
+    expect(documentationAddress("1.2.3: x")).toBe("https://skillcdn.ai/gh/skillcdn/skillcdn");
+    expect(documentationLine("1.2.3")).toContain("skillcdn@@skillcdn/cli@1.2.3:\n");
   });
 });

@@ -63,9 +63,12 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # Runs `changeset version`; the changelog links every entry to its commit.
+      # Runs `changeset version`, whose changelog links every entry to its commit, and then
+      # writes the new version into the address of its documentation in each package's README
+      # (ADR-0190): both travel in the version commit.
       - uses: changesets/action/version@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
+          script: pnpm run version-packages
           commit-message: "chore(repo): version packages"
           pr-title: "chore(repo): version packages"
 

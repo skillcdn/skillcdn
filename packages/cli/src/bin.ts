@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import process from "node:process";
+import { documentationLine } from "./documentation.js";
 import { guardBrokenPipe } from "./pipe.js";
 
 // The only place that touches the process: everything else takes what it needs as arguments.
@@ -152,9 +153,11 @@ async function run(args: readonly string[], version: string | undefined): Promis
 const version = versionOf();
 const args = process.argv.slice(2);
 // The version is printed before the command is loaded, which is most of what its start takes
-// (ADR-0140): the line `runCli` prints for it, from the same manifest.
+// (ADR-0140): the lines `runCli` prints for it, from the same manifest. The version alone goes
+// to standard output, and where its documentation is to standard error (ADR-0190).
 if (version !== undefined && (args[0] === "--version" || args[0] === "-v")) {
   process.stdout.write(`${version}\n`);
+  process.stderr.write(documentationLine(version));
 } else {
   process.exitCode = await run(args, version);
 }

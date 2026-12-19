@@ -23,7 +23,7 @@
     "test": "turbo run test",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
-    "check": "biome ci . && node scripts/check-text-safety.mjs && node scripts/check-agent-files.mjs && node scripts/check-licenses.mjs && turbo run build typecheck test",
+    "check": "biome ci . && node scripts/check-text-safety.mjs && node scripts/check-agent-files.mjs && node scripts/check-licenses.mjs && node scripts/stamp-documentation-version.mjs --check && turbo run build typecheck test",
     "dev": "turbo run dev dev:tsc --filter=!@skillcdn/web",
     "dev:web": "turbo run dev --filter=@skillcdn/web",
     "dev:web:api": "turbo run dev:api --filter=@skillcdn/web",
@@ -32,7 +32,9 @@
     "clean": "turbo run clean",
     "check:text": "node scripts/check-text-safety.mjs",
     "check:agents": "node scripts/check-agent-files.mjs",
-    "check:licenses": "node scripts/check-licenses.mjs"
+    "check:licenses": "node scripts/check-licenses.mjs",
+    "check:documentation": "node scripts/stamp-documentation-version.mjs --check",
+    "version-packages": "changeset version && node scripts/stamp-documentation-version.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

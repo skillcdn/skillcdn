@@ -3,7 +3,7 @@
   "version": "0.7.0",
   "description": "The pictures of the SkillCDN brand as files: the symbol, the wordmark, the lockup and the icons made from them, under the SkillCDN trademark policy.",
   "license": "SEE LICENSE IN LICENSE.md",
-  "homepage": "https://skillcdn.ai",
+  "homepage": "https://skillcdn.ai/docs",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/skillcdn/skillcdn.git",
@@ -50,7 +50,8 @@
     "apple-touch-icon.png",
     "icon-192.png",
     "icon-512.png",
-    "TRADEMARKS.md"
+    "TRADEMARKS.md",
+    "CHANGELOG.md"
   ],
   "publishConfig": {
     "access": "public"

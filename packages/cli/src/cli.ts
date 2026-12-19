@@ -93,6 +93,7 @@ import {
   type DirectorySettings,
   type DirectoryStore,
 } from "./directory.js";
+import { documentationLine } from "./documentation.js";
 import { lineWithout, readOnWithoutLine, shellLine } from "./line.js";
 import {
   type LocalMeaning,
@@ -416,7 +417,8 @@ const COMMAND_LIST = GROUPS.map(({ key, title }) => {
 }).join("\n\n");
 
 /**
- * What `skillcdn help` prints: the list, and what holds for every command. What one command
+ * What `skillcdn help` prints, before the line that says where the documentation of this
+ * version is ({@link usage}): the list, and what holds for every command. What one command
  * needs alone is on its own page, so that this one stays short for whoever reads it first.
  */
 export const USAGE = `usage: skillcdn <command> [arguments]
@@ -908,6 +910,14 @@ function version(): string {
       ? manifest.version
       : undefined;
   return typeof value === "string" ? value : "unknown";
+}
+
+/**
+ * What `skillcdn help` prints: the list, then where the documentation of this version is, which
+ * the command reads as it reads any pack (ADR-0190).
+ */
+function usage(): string {
+  return `${USAGE}\n${documentationLine(version())}`;
 }
 
 /** A usage error: what was wrong, and the command's help after it, as for a read not asked right. */
@@ -2810,7 +2820,10 @@ export async function runCli(args: readonly string[], given: CliIo): Promise<num
   const io = writtenAt({ ...given, fetch: transport });
   const [name, ...rest] = args;
   if (name === "--version" || name === "-v") {
+    // The version alone on standard output, for whatever reads it; where its documentation is
+    // beside it, on standard error (ADR-0190).
     io.stdout(`${version()}\n`);
+    io.stderr(documentationLine(version()));
     return 0;
   }
   if (name === undefined || name === "help" || name === "--help" || name === "-h") {
@@ -2830,10 +2843,10 @@ export async function runCli(args: readonly string[], given: CliIo): Promise<num
       return EXIT_USAGE;
     }
     if (name === undefined) {
-      io.stderr(USAGE);
+      io.stderr(usage());
       return EXIT_USAGE;
     }
-    io.stdout(USAGE);
+    io.stdout(usage());
     return 0;
   }
   if (!isCommand(name)) {
