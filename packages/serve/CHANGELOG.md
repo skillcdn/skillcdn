@@ -1,5 +1,25 @@
 # @skillcdn/serve
 
+## 0.7.2
+
+### Patch Changes
+
+- [`b3ed083`](https://github.com/skillcdn/skillcdn/commit/b3ed083d41728bfe017be7c13db75590bc881b1d) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The package carries the pages of the documentation it implements, as Markdown, in `docs/`. An agent that works in a project which installed the package reads the contract of this version where it reads the rest of the package, in `node_modules`, and needs no network for it.
+  
+  - `docs/README.md` lists the files, with what each says and how long it is. A long page is a map of its sections, and each section is a file of its own under a directory of the page's name.
+  - `@skillcdn/core` carries the SkillCDN Format, addresses, what an agent gets over MCP and the REST API; `@skillcdn/indexer` the format; `@skillcdn/reader` what an agent gets over MCP; `@skillcdn/client` the REST API and addresses; `@skillcdn/serve` what an agent gets over MCP and the REST API; `@skillcdn/cli` the format and addresses.
+  - The README names these files first, then the changelog, then the pack of this version for everything they do not hold.
+
+- [`b3ed083`](https://github.com/skillcdn/skillcdn/commit/b3ed083d41728bfe017be7c13db75590bc881b1d) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The README shows one use that runs, under "Usage": a whole module, on the reference pack where it reads one.
+  
+  - `@skillcdn/indexer`: checking a directory as `skillcdn check` does, and the same read as data.
+  - `@skillcdn/reader`: reading a directory, searching it and loading a skill page by page.
+  - `@skillcdn/serve`: serving a directory over MCP and the REST API.
+  - `@skillcdn/inference`: embedding documents and a query through an inference server.
+- Updated dependencies [[`b3ed083`](https://github.com/skillcdn/skillcdn/commit/b3ed083d41728bfe017be7c13db75590bc881b1d), [`b3ed083`](https://github.com/skillcdn/skillcdn/commit/b3ed083d41728bfe017be7c13db75590bc881b1d)]:
+  - @skillcdn/core@0.7.2
+  - @skillcdn/reader@0.7.2
+
 ## 0.7.1
 
 ### Patch Changes

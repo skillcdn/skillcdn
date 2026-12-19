@@ -1,5 +1,15 @@
 # @skillcdn/web
 
+## 0.7.2
+
+### Patch Changes
+
+- [`b3ed083`](https://github.com/skillcdn/skillcdn/commit/b3ed083d41728bfe017be7c13db75590bc881b1d) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The README tells an agent where the documentation is in the package: under `documentation/`, at the paths the files have in the repository, with `documentation/docs/nav.json` listing them and the page each one is.
+- Updated dependencies [[`b3ed083`](https://github.com/skillcdn/skillcdn/commit/b3ed083d41728bfe017be7c13db75590bc881b1d)]:
+  - @skillcdn/core@0.7.2
+  - @skillcdn/client@0.7.2
+  - @skillcdn/brand@0.7.2
+
 ## 0.7.1
 
 ### Patch Changes
