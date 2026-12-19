@@ -598,6 +598,40 @@ function turboInputs(task: string): readonly RegExp[] {
     .map((input) => globRegex(input.slice("../../".length)));
 }
 
+describe("a file that opens with an HTML header", () => {
+  it("is published without it: the page has its title, and the Markdown gets one in its place", () => {
+    const docs = loadDocs(
+      repository({
+        ...FILES,
+        [NAV_FILE]: nav([
+          {
+            id: "reference",
+            pages: [{ file: "packages/tool/README.md", slug: "tool", title: "The tool" }],
+          },
+        ]),
+        "packages/tool/README.md": [
+          '<p align="center">',
+          '  <a href="https://example.com"><img alt="Mark" src="https://example.com/mark.svg"></a>',
+          "</p>",
+          '<h1 align="center">@example/tool</h1>',
+          "",
+          "The tool reads a pack.",
+          "",
+          "## Use",
+          "",
+          "Run it.",
+          "",
+        ].join("\n"),
+      }),
+    );
+    expect(docs.content.tool?.body.startsWith("The tool reads a pack.")).toBe(true);
+    expect(docs.content.tool?.body).not.toContain("<p");
+    expect(docs.sources.pages.tool?.startsWith("# The tool\n\nThe tool reads a pack.")).toBe(true);
+    expect(docs.sources.pages.tool).not.toContain("align=");
+    expect(docs.catalog.sections[0]?.pages[0]?.description).toBe("The tool reads a pack.");
+  });
+});
+
 describe("what describes a page", () => {
   it("drops an aside that only links elsewhere, and keeps one that says something", () => {
     expect(

@@ -308,6 +308,11 @@ interface Heading {
 interface Parsed {
   readonly title: string | undefined;
   readonly titleSpan: readonly [number, number] | undefined;
+  /**
+   * The HTML a file opens with: the header a README shows at the git host and the registry, a
+   * mark, a title and badges, which is not text of the page.
+   */
+  readonly headerSpan: readonly [number, number] | undefined;
   /** Every heading after the title, in order. */
   readonly headings: readonly Heading[];
   /** Their ids: what a fragment of a link to the file names. */
@@ -340,9 +345,11 @@ function parse(text: string): Parsed {
       links.push({ node, url: node.url });
     }
   });
+  const opening = tree.children?.[0];
   return {
     title,
     titleSpan,
+    headerSpan: opening?.type === "html" ? offsetsOf(opening) : undefined,
     headings,
     ids: new Set(headings.map((heading) => heading.id)),
     links,
@@ -738,6 +745,15 @@ export function loadDocs(
       replacements.push({ from, to, body: "", source: text.slice(from, to) });
     }
     const title = page.title ?? parsed.title ?? "";
+    if (parsed.headerSpan !== undefined) {
+      // Markdown's HTML is shown as text here, never rendered: the page has its own title, and
+      // the Markdown served for agents gets one in the header's place.
+      const [from, end] = parsed.headerSpan;
+      let to = end;
+      while (to < text.length && (text[to] === "\n" || text[to] === "\r")) to += 1;
+      const heading = parsed.titleSpan === undefined ? `# ${literal(title)}\n\n` : "";
+      replacements.push({ from, to, body: "", source: heading });
+    }
     const description = page.description ?? descriptionOf(text) ?? "";
     if (description === "") {
       problems.push(`${page.file} has no paragraph to describe it by; give it a description`);
