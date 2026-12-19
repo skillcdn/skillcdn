@@ -432,6 +432,97 @@ function layOut(slug: string, text: string, parsed: Parsed): Layout {
   return { introEnd, sections, parts, places, headingsOf };
 }
 
+/** A description cut after a sentence keeps at least this many characters, else it ends on a word. */
+const DESCRIPTION_MIN_SENTENCE = 100;
+
+/**
+ * A parenthesis that holds nothing but links: an aside that leads elsewhere, and says nothing
+ * once its links are plain text.
+ */
+const LINK_ASIDE = /\s*\((?:\[[^\]\n]*\]\([^)\n]*\)(?:,\s*|\s+(?:and|or)\s+)?)+\)/g;
+
+const LIST_ITEM = /^\s{0,3}(?:[-*+]|\d{1,9}[.)])\s+/;
+/** A heading, a table, a code block or HTML: nothing a description is made from. */
+const NO_LEAD = /^\s{0,3}(?:#{1,6}\s|\||```|~~~|<)/;
+
+/**
+ * What a section opens with, as one paragraph of Markdown: its first paragraph; where that ends
+ * with a colon, the items of the list it introduces as well; where the section opens with a
+ * list, its items. Nothing where it opens with a heading, a table or a code block.
+ */
+export function leadOf(markdown: string): string | undefined {
+  const lines = markdown.replaceAll("\r\n", "\n").split("\n");
+  let at = 0;
+  const skipBlank = (): void => {
+    while (at < lines.length && (lines[at] ?? "").trim() === "") at += 1;
+  };
+  const paragraph = (): string => {
+    const taken: string[] = [];
+    for (; at < lines.length; at += 1) {
+      const line = lines[at] ?? "";
+      if (line.trim() === "" || LIST_ITEM.test(line) || NO_LEAD.test(line)) break;
+      taken.push(line.trim());
+    }
+    return taken.join(" ");
+  };
+  const items = (): string[] => {
+    const taken: string[] = [];
+    for (; at < lines.length; at += 1) {
+      const line = lines[at] ?? "";
+      if (LIST_ITEM.test(line)) {
+        taken.push(line.replace(LIST_ITEM, "").trim());
+      } else if (line.trim() === "" && LIST_ITEM.test(lines[at + 1] ?? "")) {
+        // A list with a blank line between its items.
+      } else if (line.trim() !== "" && /^\s/.test(line) && taken.length > 0) {
+        taken[taken.length - 1] = `${taken.at(-1)} ${line.trim()}`;
+      } else {
+        break;
+      }
+    }
+    return taken.map((item) => (/[.!?:;]$/.test(item) ? item : `${item}.`));
+  };
+  skipBlank();
+  const first = lines[at] ?? "";
+  if (at >= lines.length || NO_LEAD.test(first)) return undefined;
+  if (LIST_ITEM.test(first)) return items().join(" ");
+  const opening = paragraph();
+  if (!opening.endsWith(":")) return opening;
+  skipBlank();
+  return LIST_ITEM.test(lines[at] ?? "") ? [opening, ...items()].join(" ") : opening;
+}
+
+/**
+ * What describes a page, from the Markdown it opens with: in plain text, without the asides
+ * that only link elsewhere, and where it was cut, ended after its last whole sentence, or after
+ * its last whole word with an ellipsis. A search result, a card and `llms.txt` all show it.
+ */
+export function descriptionOf(markdown: string): string | undefined {
+  const cut = summarizeMarkdown(markdown.replace(LINK_ASIDE, "")).description;
+  if (cut === undefined || !cut.endsWith("…")) return cut;
+  const text = cut.slice(0, -1);
+  const sentence = [...text.matchAll(/[.!?](?=\s|$)/g)].at(-1)?.index;
+  if (sentence !== undefined && sentence + 1 >= DESCRIPTION_MIN_SENTENCE) {
+    return text.slice(0, sentence + 1);
+  }
+  const space = text.lastIndexOf(" ");
+  return `${(space > 0 ? text.slice(0, space) : text).replace(/[\s,;:([{-]+$/, "")}…`;
+}
+
+/** A part that opens with no text is described by what it is a part of and what it holds. */
+function describeByHeadings(title: string, part: string, headings: readonly string[]): string {
+  const said = `${title}: ${part}.`;
+  const names: string[] = [];
+  let length = said.length;
+  for (const heading of headings) {
+    // Room for the comma and space before a name, and for the ellipsis that ends a cut list.
+    if (length + heading.length + 4 > 200) break;
+    names.push(heading);
+    length += heading.length + 2;
+  }
+  if (names.length === 0) return said;
+  return `${said} ${names.join(", ")}${names.length < headings.length ? ", …" : "."}`;
+}
+
 /** Text as Markdown shows it literally: every character Markdown would read as markup, escaped. */
 function literal(text: string): string {
   return text.replace(/[\\`*_[\]<>&|~#]/g, (character) => `\\${character}`);
@@ -646,9 +737,8 @@ export function loadDocs(
       while (to < text.length && (text[to] === "\n" || text[to] === "\r")) to += 1;
       replacements.push({ from, to, body: "", source: text.slice(from, to) });
     }
-    const summary = summarizeMarkdown(text);
     const title = page.title ?? parsed.title ?? "";
-    const description = page.description ?? summary.description ?? "";
+    const description = page.description ?? descriptionOf(text) ?? "";
     if (description === "") {
       problems.push(`${page.file} has no paragraph to describe it by; give it a description`);
     }
@@ -692,10 +782,15 @@ export function loadDocs(
       }
       const { part } = section;
       const slug = `${draft.slug}/${part.slug}`;
-      const said =
-        summarizeMarkdown(text.slice(part.bodyFrom, part.to)).description ??
-        `${title}: ${part.title}.`;
       const headings = tocOf(slug);
+      const lead = leadOf(text.slice(part.bodyFrom, part.to));
+      const said =
+        (lead === undefined ? undefined : descriptionOf(lead)) ??
+        describeByHeadings(
+          title,
+          part.title,
+          headings.filter((heading) => heading.level === 2).map((heading) => heading.text),
+        );
       parts.push({
         slug,
         file: page.file,

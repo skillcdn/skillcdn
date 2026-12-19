@@ -4,7 +4,15 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
 import { afterEach, describe, expect, it } from "vitest";
-import { documentationRoot, loadDocs, MIN_PART_LENGTH, NAV_FILE, REPOSITORY_ROOT } from "./docs.js";
+import {
+  descriptionOf,
+  documentationRoot,
+  leadOf,
+  loadDocs,
+  MIN_PART_LENGTH,
+  NAV_FILE,
+  REPOSITORY_ROOT,
+} from "./docs.js";
 
 // A small repository to read the documentation from, written per test.
 let root: string | undefined;
@@ -589,6 +597,81 @@ function turboInputs(task: string): readonly RegExp[] {
     .filter((input) => input.startsWith("../../"))
     .map((input) => globRegex(input.slice("../../".length)));
 }
+
+describe("what describes a page", () => {
+  it("drops an aside that only links elsewhere, and keeps one that says something", () => {
+    expect(
+      descriptionOf(
+        "An address names a pack at a ref ([the format](format.md)). It serves it ([ADR-1](a.md), [ADR-2](b.md) and [ADR-3](c.md)) to anyone (see [the rules](rules.md)).",
+      ),
+    ).toBe("An address names a pack at a ref. It serves it to anyone (see the rules).");
+  });
+
+  it("ends a long one after its last whole sentence, or after a word with an ellipsis", () => {
+    const sentences = descriptionOf(
+      `${"A pack is a repository an agent connects to as one unit. ".repeat(2)}${"x".repeat(150)}`,
+    );
+    expect(sentences).toBe(
+      "A pack is a repository an agent connects to as one unit. A pack is a repository an agent connects to as one unit.",
+    );
+    // No sentence ends far enough in: the cut falls between two words, never inside one.
+    const words = descriptionOf(`Short. ${"several words then more ".repeat(12)}`) ?? "";
+    expect(words.length).toBeLessThanOrEqual(200);
+    expect(words).toMatch(/ (?:several|words|then|more)…$/);
+    expect(descriptionOf("Short and whole.")).toBe("Short and whole.");
+  });
+
+  it("reads what a section opens with: a paragraph, the list it introduces, or a list", () => {
+    expect(leadOf("\nA paragraph\nof two lines.\n\nAnother.\n")).toBe("A paragraph of two lines.");
+    expect(
+      leadOf("Do this, in this order:\n\n1. Migrate.\n2. Roll the image\n   out\n\nAfterwards.\n"),
+    ).toBe("Do this, in this order: Migrate. Roll the image out.");
+    expect(leadOf("- **First.** One thing.\n- Second\n\nA paragraph.\n")).toBe(
+      "**First.** One thing. Second.",
+    );
+    // A colon with no list after it is the paragraph alone.
+    expect(leadOf("The fields are:\n\n| Field | Meaning |\n|---|---|\n")).toBe("The fields are:");
+    for (const opening of ["### A heading\n\nText.", "| a | b |\n|---|---|", "```sh\nrun\n```"]) {
+      expect(leadOf(opening)).toBeUndefined();
+    }
+  });
+
+  it("describes a part that opens with a list by the list, and one that opens with a heading by its headings", () => {
+    const docs = loadDocs(
+      repository({
+        ...SPLIT_FILES,
+        "docs/specs/contract.md": [
+          "# Spec: the contract",
+          "",
+          "What the contract says.",
+          "",
+          "## Conventions",
+          "",
+          "- Base path `/api/v1`; UTF-8 JSON.",
+          `- ${long("Every path is a path of the repository.")}`,
+          "",
+          "## Endpoints",
+          "",
+          "### `GET /mounts`",
+          "",
+          long("The mount, in short:"),
+          "",
+          "### `GET /skills`",
+          "",
+          "The skills.",
+          "",
+        ].join("\n"),
+        "docs/guide/use.md": "# Use skills\n\nUse them.\n",
+      }),
+    );
+    const [conventions, endpoints] = docs.catalog.sections[1]?.pages[0]?.parts ?? [];
+    expect(conventions?.description.startsWith("Base path /api/v1; UTF-8 JSON. Every path")).toBe(
+      true,
+    );
+    expect(conventions?.description.endsWith("repository.")).toBe(true);
+    expect(endpoints?.description).toBe("The contract: Endpoints. GET /mounts, GET /skills.");
+  });
+});
 
 describe("the files the navigation publishes", () => {
   // Read once for the tests below: loading the documentation renders every page of it, and
