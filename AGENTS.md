@@ -27,7 +27,7 @@ Product shape
 Public repository hygiene
 
 7. **This repository is public; operations are not.** Never commit cloud account ids, ARNs, hostnames, IPs, DNS or CDN configuration, capacity or cost figures, production tuning values (rate limits, TTLs, abuse thresholds), customer names, incident details or runbooks, and do not say where any of that is kept. Code ships generic defaults; production values arrive through environment configuration.
-8. **Do not name other products** as inspiration or comparison in code, docs, commits or PRs. Describe what we do on its own terms. Naming something we interoperate with (a git host, an MCP client, a spec we follow) is fine.
+8. **Do not name other products** as inspiration or comparison in code, docs, commits or PRs. Describe what we do on its own terms. Naming something we interoperate with (a git host, an MCP client, a spec we follow) is fine. We aim at a standard: prefer open specs and conventions every client reads the same, and avoid settings or features tied to one outside service or platform.
 9. **Everything committed is in English** (code, comments, docs, commit messages, PR text), whatever language the conversation is in. The one exception is what users read in their own language: the language packs of the web UI and the images made from them.
 
 ## Repository map
