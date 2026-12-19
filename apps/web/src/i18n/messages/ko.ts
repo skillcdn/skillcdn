@@ -255,7 +255,7 @@ export const ko: Messages = {
 
   docs: {
     title: "문서",
-    lead: "AI를 전문가로 만드는 스킬 팩을 쓰고, 직접 만들어 보세요. 가이드부터 SkillCDN 표준, 직접 운영하는 법까지 모두 담았습니다.",
+    lead: "SkillCDN으로 AI를 전문가로 만드세요. 이 문서는 AI에 스킬과 문서를 제공하고 지속적으로 운영하기 위한 SkillCDN 표준을 설명합니다.",
     metaTitle: "문서 | SkillCDN",
     metaDescription:
       "팩을 쓰고 만드는 가이드와 SkillCDN이 구현하는 명세: 포맷, 주소, 에이전트가 MCP로 받는 것, REST API, 그리고 직접 운영하는 법.",
@@ -268,8 +268,7 @@ export const ko: Messages = {
     edit: "GitHub에서 이 페이지 수정하기",
     source: "Markdown 원문",
     pack: {
-      lead: "이 문서는 팩으로도 제공됩니다. 내 AI에 이 주소를 연결하면 문서를 섹션 단위로 검색하고 필요한 부분만 읽습니다.",
-      how: "연결 방법 보기",
+      lead: "내 AI에 다음 주소를 연결하면 즉시 내용을 습득할 수 있습니다.",
       llms: "MCP를 쓰는 에이전트는 이 주소를 연결해 문서를 낱말과 뜻으로 검색하고 한 섹션씩 읽습니다:",
     },
     guidesInOne: "가이드를 한 파일로",

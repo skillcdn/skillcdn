@@ -1606,7 +1606,8 @@ describe("the documentation", () => {
       for (const path of ["/docs", "/docs/use-skills", "/docs/format", "/docs/format/the-format"]) {
         const page = renderPage(path, language);
         expect(page.body, path).toContain(t.docs.pack.lead);
-        expect(page.body, path).toContain(`>${address}</a>`);
+        // The address is the one link of the line: the page it opens says how an app is connected.
+        expect(page.body, path).toContain(`>${address}</a></p>`);
         expect(page.body, path).toContain(`href="${DOCS_PACK_ADDRESS}"`);
         // A deployment with no git host serves no such address, and says nothing of it.
         const closed = renderSitePage(TEMPLATE, {

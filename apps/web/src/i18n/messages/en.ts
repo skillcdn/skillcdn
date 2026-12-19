@@ -302,7 +302,7 @@ export const en = {
   /** The documentation (ADR-0049): the frame around pages written in English. */
   docs: {
     title: "Documentation",
-    lead: "Use the skill packs that make an AI the expert, and write your own. From the guides to the SkillCDN standard and running it yourself, it is all here.",
+    lead: "Make your AI the expert with SkillCDN. This documentation explains the SkillCDN standard for giving an AI skills and documents, and for running them over time.",
     metaTitle: "Documentation | SkillCDN",
     metaDescription:
       "Guides for using and writing packs, and the specifications SkillCDN implements: the format, addresses, what an agent gets over MCP, the REST API, and how to run a deployment of your own.",
@@ -321,9 +321,11 @@ export const en = {
      * the deployment has a git host to serve it from.
      */
     pack: {
-      /** On the index and at the foot of every page; the address follows. */
-      lead: "This documentation is also a pack. Connect this address to your AI, and it searches the docs by section and reads only what it needs.",
-      how: "How to connect",
+      /**
+       * On the index and at the foot of every page; the address follows, as a link to the pack's
+       * page, which opens with how an app is connected.
+       */
+      lead: "Connect this address to your AI, and it can learn all of this right away.",
       /** In llms.txt, right after what the site is; the address follows. */
       llms: "Agents that speak MCP connect this address for the documentation, searched by words and meaning and read a section at a time:",
     },

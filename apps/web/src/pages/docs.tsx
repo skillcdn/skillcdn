@@ -8,7 +8,6 @@ import {
   docsPage,
   docsParent,
   docsSectionLabel,
-  USE_GUIDE_SLUG,
 } from "../docs/catalog.js";
 import type { DocsPage as DocsEntry, DocsHeading } from "../docs/types.js";
 import { useFeatures } from "../features.js";
@@ -293,8 +292,10 @@ function DocsArticle(props: { readonly page: DocsEntry; readonly origin: string 
 }
 
 /**
- * Where an agent reads the documentation as a pack: the address to connect, and the way to the
- * steps. Shown where the deployment has a git host, which is where it serves the address from.
+ * Where an agent reads the documentation as a pack: the address to connect, which is the link to
+ * the pack's page, and that page opens with how an app is connected (ADR-0189, point 6), so no
+ * second link stands beside it. Shown where the deployment has a git host, which is where it
+ * serves the address from.
  */
 function DocsPack(props: { readonly origin: string }) {
   const { t } = useI18n();
@@ -307,8 +308,7 @@ function DocsPack(props: { readonly origin: string }) {
       {t.docs.pack.lead}{" "}
       <Link href={DOCS_PACK_ADDRESS} className={styles.packAddress}>
         {`${props.origin}${DOCS_PACK_ADDRESS}`}
-      </Link>{" "}
-      <Link href={docsHref(USE_GUIDE_SLUG)}>{t.docs.pack.how}</Link>
+      </Link>
     </p>
   );
 }
