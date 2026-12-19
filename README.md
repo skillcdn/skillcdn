@@ -35,7 +35,7 @@ skillcdn.ai/gh/<owner>/<repo>@main/skills/ads    sub-path inside the repo
 
 - **An address is the whole setup.** No installer, no plugin, and for a public repository no account. Any client that adds a remote MCP server connects; an agent that has only a shell reads the same pack with the `skillcdn` command.
 - **Git stays the source of truth.** We read, index and serve. We never host your content. Review happens where it always did, and a pinned tag or commit serves exactly what was reviewed.
-- **Private stays private, on the permissions you already have.** A GitHub App on the repositories you choose, sign-in over standard MCP OAuth, and GitHub deciding who sees what on every request. No user table, no team table, nothing to keep in sync.
+- **Private stays private, on the permissions you already have.** A GitHub App on the repositories you choose, sign-in over standard MCP OAuth, and GitHub deciding who sees what on every request. No teams or roles of our own, nothing to keep in sync.
 - **Search that lands on the section.** An agent browses by folder and by a file's outline, searches by words and by meaning, and reads the section that answers instead of the whole file. A handbook or a body of specifications is a pack too, with no skill in it.
 - **One image, anywhere.** The same container and one PostgreSQL run the hosted service, a server of your own, and a network with no internet at all: packs from a directory, models beside the image, the whole installation carried in as one bundle.
 - **Declared, never executed.** A repository is Markdown and declarations. SkillCDN runs no third-party code, on the server or on anyone's machine.
@@ -62,15 +62,17 @@ Put together: an organization keeps its skills in git, SkillCDN hands them to ev
 npx @skillcdn/cli@latest check
 ```
 
-The guides say the rest: [a pack](docs/guide/write-a-repository.md), [its skills](docs/guide/write-skills.md), [its documents](docs/guide/write-documents.md).
+The guides say the rest: [a pack](docs/guide/write-a-repository.md), [its skills](docs/guide/write-skills.md), [its documents](docs/guide/write-documents.md). An installation without a git host takes a finished pack with `skillcdn publish` ([publishing a pack](docs/guide/publish-a-pack.md)).
 
 **Read from a shell, without MCP.** The command prints what an MCP client's model is given, from a deployment or from a folder on the machine:
 
 ```sh
 npx @skillcdn/cli@latest search release notes          # across every pack the deployment serves
-npx @skillcdn/cli@latest skills gh/skillcdn/skills     # what an agent is told on connect, then every skill and document
+npx @skillcdn/cli@latest skills gh/skillcdn/skills     # what an agent is told on connect, then every skill
 npx @skillcdn/cli@latest serve ./my-pack               # a folder as an MCP server on this machine: no deployment, no network
 ```
+
+**Ask an agent about SkillCDN itself.** This repository's documentation is a pack: connect `https://skillcdn.ai/gh/skillcdn/skillcdn`, and an agent searches the guides, the specifications and every decision by words and by meaning, and reads a section at a time. From a shell, `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn <words>` reads the same.
 
 **Run your own.** On a host with Docker, from `deploy/` of a checkout at a release:
 
@@ -96,7 +98,7 @@ One image, one PostgreSQL, secrets of the script's own making. [deploy/README.md
 3. On every request we ask GitHub whether this user can see this repo and cache the yes/no for a short time. Teams, outside collaborators, internal repos, SSO enforcement: GitHub decides, we relay. A repository someone may not see answers exactly like one that does not exist.
 4. Indexing uses the App installation token, never a user token. GitHub's webhooks end a cached answer at once: a repository made private, the App removed, a person who revoked it, and, where the App may read an organization's members, a change of collaborators, teams or members.
 
-Authorization is optional: a public repository never asks for it. An agent that has nobody to sign in, such as a scheduled job or a server, is given a **repository token**: made on their account pages by anyone who can read the repository, good for that one repository, read-only and revocable, with an end or without one. It reads as the person who made it, so GitHub still decides what it opens: there is no permission layer of our own. Both tokens are taken over MCP and by the REST API, so a program built on the API, a console or a job, reads a private repository as an agent does. The `skillcdn` command gets its token with a code a person approves in the browser, and never shows it.
+Authorization is optional: a public repository never asks for it. An agent that has nobody to sign in, such as a scheduled job or a server, is given a **repository token**: made on their account pages by anyone who can read the repository, good for that one repository, read-only and revocable, with an end or without one. It reads as the person who made it, so GitHub still decides what it opens: there is no permission layer of our own. Both tokens are taken over MCP and by the REST API, so a program built on the API, a console or a job, reads a private repository as an agent does. The `skillcdn` command gets its token with a code a person approves in the browser, and never shows it. For an organization whose AI app offers it, an administrator of the repository sets up **auto-connect**: the app presents an identity assertion that an issuer of the organization signs for the member who asks, and its members read the repository without each signing in ([auto-connect](docs/guide/auto-connect.md)).
 
 Every account has a page at `skillcdn.ai/gh/<owner>` with its public repositories as GitHub lists them, the ones already indexed with skills first.
 
@@ -109,7 +111,6 @@ Every account has a page at `skillcdn.ai/gh/<owner>` with its public repositorie
 | `load_skill` | load an exact `SKILL.md` path, its inherited rules and required files through bounded pages |
 | `read_repo_file` | read a text file by its repository-root path, whole or one section |
 | `search_packs` | at the root of a deployment: search every public pack it serves, to find the one to connect to |
-| `describe` / `run` | *(undecided)* composed tools declared in Markdown or YAML |
 
 One `use_skill(path)` prompt starts loading a skill. The server introduces the pack and its folders when an agent connects; browsing and search provide the rest. Names are display metadata, and every content path keeps its actual spelling from the repository root.
 
@@ -175,7 +176,7 @@ On npm, under the `@skillcdn` scope, released together at one version, each with
 | [`@skillcdn/reader`](https://www.npmjs.com/package/@skillcdn/reader) | [![npm](https://img.shields.io/npm/v/@skillcdn/reader)](https://www.npmjs.com/package/@skillcdn/reader) | the reads of a mount over an index, wherever the index is kept |
 | [`@skillcdn/indexer`](https://www.npmjs.com/package/@skillcdn/indexer) | [![npm](https://img.shields.io/npm/v/@skillcdn/indexer)](https://www.npmjs.com/package/@skillcdn/indexer) | the reading rules: a commit or a working tree read into an index |
 | [`@skillcdn/inference`](https://www.npmjs.com/package/@skillcdn/inference) | [![npm](https://img.shields.io/npm/v/@skillcdn/inference)](https://www.npmjs.com/package/@skillcdn/inference) | the adapters of the common embeddings and reranking APIs, for the search by meaning |
-| [`@skillcdn/core`](https://www.npmjs.com/package/@skillcdn/core) | [![npm](https://img.shields.io/npm/v/@skillcdn/core)](https://www.npmjs.com/package/@skillcdn/core) | the contracts: addresses, the convention, tool and REST schemas, the renderers, the ports |
+| [`@skillcdn/core`](https://www.npmjs.com/package/@skillcdn/core) | [![npm](https://img.shields.io/npm/v/@skillcdn/core)](https://www.npmjs.com/package/@skillcdn/core) | the contracts: addresses, the SkillCDN Format, tool and REST schemas, the renderers, the ports |
 | [`@skillcdn/web`](https://www.npmjs.com/package/@skillcdn/web) | [![npm](https://img.shields.io/npm/v/@skillcdn/web)](https://www.npmjs.com/package/@skillcdn/web) | the web UI of a deployment, with the command that builds it with pages of your own (`skillcdn-web build`) |
 | [`@skillcdn/brand`](https://www.npmjs.com/package/@skillcdn/brand) | [![npm](https://img.shields.io/npm/v/@skillcdn/brand)](https://www.npmjs.com/package/@skillcdn/brand) | the pictures of the brand as files, for the places the [trademark policy](TRADEMARKS.md) allows; not open source ([ADR-0048](docs/adr/0048-the-brand-files-are-a-package-of-their-own-under-the-trademark-policy.md)) |
 
