@@ -13,6 +13,44 @@
 
 The `Embedder` and `Reranker` ports of [`@skillcdn/core`](https://www.npmjs.com/package/@skillcdn/core) implemented over the two HTTP shapes that inference servers share ([ADR-0064](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0064-meaning-search-runs-on-pgvector-and-pg-boss-behind-an-embedder-port.md), [ADR-0065](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0065-meaning-search-runs-on-open-weight-models-served-beside-the-image.md), [ADR-0066](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0066-the-inference-adapters-are-a-package-of-their-own.md)): `POST <url>` with `input` and `model`, answered with one vector per text under `data`; and `POST <url>` with `query` and the candidates, answered with each candidate's index and score, in either of its spellings. A deployment's server embeds the sections of indexed commits and the queries of its searches with them, and the `skillcdn` command embeds a directory and its queries with the same code against a server on the person's machine. No server's SDK: a change of server or of model is a change of the URL and the model name.
 
+## Usage
+
+```ts
+import { createEmbeddingsApi, InferenceError, inferenceFetch } from "@skillcdn/inference";
+
+// An embedder over a server of the common embeddings shape: `POST <url>` with `input` and
+// `model`, such as one that serves an open-weight model beside a deployment.
+const embedder = createEmbeddingsApi({
+  url: "http://127.0.0.1:8080/v1/embeddings",
+  model: "my-embedding-model",
+  // Every vector is cut to this many numbers and normalized; a shorter one is a wrong model.
+  dimensions: 1024,
+  // Put in front of a query and never of a document; `undefined` for a model that takes none.
+  queryInstruction: "Given a question, retrieve the passages that answer it",
+  key: undefined,
+  userAgent: "my-program/1.0",
+  fetch: inferenceFetch,
+  timeoutMs: 60_000,
+  queryTimeoutMs: 5_000,
+});
+
+try {
+  const documents = await embedder.embed(
+    ["A pack is a git repository of skills and documents.", "An address names a pack at a ref."],
+    "document",
+  );
+  const query = await embedder.embed(["what is a pack?"], "query");
+  console.log(documents.vectors.length, "documents,", query.vectors[0]?.length, "numbers each");
+} catch (error) {
+  // `inference_unreachable`, `inference_busy` and `inference_failed` are worth a retry later:
+  // the adapter retries nothing itself.
+  if (error instanceof InferenceError) console.error(error.code, error.message);
+  else throw error;
+}
+```
+
+`createRerankApi` is made the same way and scores candidates against a query. Which models a deployment is given, and the settings that name them, are in [the self-hosting guide](https://github.com/skillcdn/skillcdn/blob/main/deploy/README.md#the-inference-server-and-the-model-profiles).
+
 ## What it exports
 
 The entry points, and what each is for. The table names what you start from, not every export: the constants, helpers and types beside them are in the declarations the package ships, with the doc comments they carry, which an editor shows.

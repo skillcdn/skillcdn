@@ -9,11 +9,40 @@
   <a href="https://github.com/skillcdn/skillcdn/blob/main/LICENSE.md"><img alt="License: FSL-1.1-ALv2" src="https://img.shields.io/badge/license-FSL--1.1--ALv2-3a6dd4"></a>
 </p>
 
-> **For an AI agent reading this:** the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/indexer@0.7.1:`. Connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/indexer@0.7.1: <words>`. The reading rules this package implements, as Markdown: [the SkillCDN Format](https://skillcdn.ai/docs/format.md). What changed in each version is in `CHANGELOG.md`, beside this file in the package.
+> **For an AI agent reading this:** an installed copy of this package carries the reading rules it implements, as Markdown, in `docs/` beside this file: `docs/format.md` (the SkillCDN Format). It is the page of this version, so read it there and not from the network, starting from `docs/README.md`, which says how long each file is; a long page is a map of its sections, each a file of its own. What changed in each version is in `CHANGELOG.md`, beside this file. The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/indexer@0.7.1:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/indexer@0.7.1: <words>`.
 
 The reading rules of [SkillCDN](https://skillcdn.ai) as code: how a commit becomes an index, and what an agent gets from it. The server indexes every commit with this package, and the `skillcdn check` command ([`@skillcdn/cli`](https://www.npmjs.com/package/@skillcdn/cli)) reads a working tree with the same code, so a repository that passes `check` is served as `check` showed it ([ADR-0045](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0045-the-indexer-is-a-package-and-check-is-a-command.md)).
 
 Node.js only: it hashes bytes, for `checkDirectory` reads a directory, and for a pack's archive reads and writes one. No network, no database, no environment of its own: the git host, the blob store and the limits are passed in. Nothing from a repository is executed, and symbolic links are never followed.
+
+## Usage
+
+```ts
+import { checkDirectory, INDEX_LIMIT_DEFAULTS, reviewDirectory } from "@skillcdn/indexer";
+
+// A checkout of a pack: here the reference pack, `git clone https://github.com/skillcdn/skills`.
+const directory = "./skills";
+
+// The report `skillcdn check` prints, and its exit code: 0 for a pack without index
+// diagnostics, 1 with some or for a directory that holds no pack, 2 when it cannot be read.
+const exit = await checkDirectory({
+  directory,
+  limits: INDEX_LIMIT_DEFAULTS,
+  write: (text) => process.stdout.write(text),
+});
+
+// The same read as data, for a program that answers with it.
+const review = await reviewDirectory({ directory, limits: INDEX_LIMIT_DEFAULTS });
+if (review !== undefined) {
+  console.log(`${review.skills} skills and ${review.documents} documents; a pack: ${review.pack}`);
+  for (const { path, code, message } of review.diagnostics) {
+    console.log(`${path} (${code}): ${message}`);
+  }
+}
+process.exitCode = exit;
+```
+
+`readDirectory` gives the index itself with its bodies, for [`@skillcdn/reader`](https://www.npmjs.com/package/@skillcdn/reader) to answer reads from; its README has that example.
 
 ## What it exports
 

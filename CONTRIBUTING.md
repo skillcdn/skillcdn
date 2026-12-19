@@ -34,6 +34,7 @@ Run everything from the repository root through pnpm. The everyday ones, `pnpm c
 | No control or invisible characters in tracked files (part of `pnpm check`) | `pnpm check:text` |
 | The files an agent is handed stay within their size (part of `pnpm check`) | `pnpm check:agents` |
 | Every published package names the documentation of its own version (part of `pnpm check`) | `pnpm check:documentation` |
+| The examples in the libraries' READMEs compile against the packages as built (part of `pnpm check`, after the build) | `pnpm check:examples` |
 | Watch mode (server) | `pnpm dev` |
 | The web UI on its own, against fixtures (no database, no server) | `pnpm dev:web` · against a running server: `pnpm dev:web:api` · against the hosted service: `pnpm dev:web:live` |
 | New migration | `pnpm --filter @skillcdn/db run generate --name <what-changed>` |

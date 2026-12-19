@@ -35,6 +35,7 @@
     "bin",
     "dev",
     "!dev/**/*.test.ts",
+    "!dev/package-docs.ts",
     "documentation",
     "examples",
     "index.html",

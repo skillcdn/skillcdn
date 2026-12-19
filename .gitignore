@@ -42,6 +42,11 @@ tmp/
 packages/*/LICENSE.md
 !packages/brand/LICENSE.md
 packages/brand/TRADEMARKS.md
+# The pages of the documentation a package carries while it is packed
+# (apps/web/scripts/package-documentation.mjs).
+packages/*/docs/
+# The examples of the READMEs while they are compiled (scripts/check-readme-examples.mjs).
+packages/cli/.readme-examples/
 # What the web package carries while it is packed (apps/web/scripts/pack-files.mjs).
 apps/web/LICENSE.md
 apps/web/TRADEMARKS.md

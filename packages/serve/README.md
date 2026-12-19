@@ -9,9 +9,75 @@
   <a href="https://github.com/skillcdn/skillcdn/blob/main/LICENSE.md"><img alt="License: FSL-1.1-ALv2" src="https://img.shields.io/badge/license-FSL--1.1--ALv2-3a6dd4"></a>
 </p>
 
-> **For an AI agent reading this:** the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/serve@0.7.1:`. Connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/serve@0.7.1: <words>`. What this package serves, as Markdown: [what an agent gets over MCP](https://skillcdn.ai/docs/tools.md) and [the REST API](https://skillcdn.ai/docs/rest-api.md). What changed in each version is in `CHANGELOG.md`, beside this file in the package.
+> **For an AI agent reading this:** an installed copy of this package carries what it serves, as Markdown, in `docs/` beside this file: `docs/tools.md` (what an agent gets over MCP) and `docs/rest-api.md` (the REST API). They are the pages of this version, so read them there and not from the network, starting from `docs/README.md`, which says how long each file is; a long page is a map of its sections, each a file of its own. What changed in each version is in `CHANGELOG.md`, beside this file. The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/serve@0.7.1:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/serve@0.7.1: <words>`.
 
 What a [SkillCDN](https://skillcdn.ai) address serves, as code that serves it anywhere: the four tools, the prompt and the MCP skills extension of [the MCP surface](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/tools.md), and the routes of [the REST API](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/rest.md) that read an address, over the reader of [`@skillcdn/reader`](https://www.npmjs.com/package/@skillcdn/reader). The server of a deployment composes it with its own mounts, its sign-in and its statistics; the `skillcdn` command serves a directory with it, over stdio to one agent or over HTTP to any ([ADR-0057](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0057-a-directory-is-served-by-the-command-over-stdio-and-http.md)).
+
+## Usage
+
+A checkout of a pack served on this machine, over MCP and the REST API, with [`@skillcdn/indexer`](https://www.npmjs.com/package/@skillcdn/indexer) and [`@skillcdn/reader`](https://www.npmjs.com/package/@skillcdn/reader): what `skillcdn serve` does.
+
+```ts
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { parseAddress } from "@skillcdn/core";
+import { INDEX_LIMIT_DEFAULTS, openWorkingTreeFile, readDirectory } from "@skillcdn/indexer";
+import { createMemoryIndex, Reader } from "@skillcdn/reader";
+import { createLocalApp, listenOn, type ServedMount } from "@skillcdn/serve";
+
+// A checkout of a pack, read into an index in memory as the server indexes a commit: here the
+// reference pack, `git clone https://github.com/skillcdn/skills`.
+const read = await readDirectory({
+  directory: "./skills",
+  limits: INDEX_LIMIT_DEFAULTS,
+  repository: { owner: "skillcdn", name: "skills" },
+});
+const index = createMemoryIndex({ index: read.index, blobs: read.blobs });
+const reader = new Reader<ServedMount>({
+  limits: INDEX_LIMIT_DEFAULTS,
+  // The index of the mount's commit, or that it is not ready yet; in memory it always is.
+  index: async () => ({ status: "ready", index }),
+});
+
+// The mount: what the reader needs of it, and what the edges need besides.
+const address = parseAddress("/local/skillcdn/skills");
+if (!address.ok) throw new Error(address.error.message);
+const fileUrl = (path: string): string => pathToFileURL(join(read.root, ...path.split("/"))).href;
+const mount: ServedMount = {
+  address: address.value,
+  commit: read.commit,
+  // Whoever runs this chose the directory, so the pack is served in full under its license.
+  verified: true,
+  limits: {},
+  repository: "skillcdn/skills",
+  description: undefined,
+  sourceUrl: fileUrl,
+  rawUrl: fileUrl,
+  // A working tree may change at any moment: a client keeps nothing of it.
+  trustedUntil: new Date(0),
+  visibility: "private",
+};
+
+// MCP at the mount's address and the REST routes under /api/v1/, on this machine alone.
+const host = "127.0.0.1";
+const app = createLocalApp({
+  mounts: [mount],
+  reader,
+  clock: { now: () => new Date() },
+  logger: {
+    warn: (fields, message) => console.warn(message, fields),
+    error: (fields, message) => console.error(message, fields),
+  },
+  server: { name: "my-server", version: "1.0.0" },
+  // Over HTTP the bytes of a file are sent from here.
+  rawFile: (_mount, path) => openWorkingTreeFile(read.root, path),
+  host,
+});
+const listening = await listenOn(app, { host, port: 11188 });
+console.log(`MCP at ${listening.url}/local/skillcdn/skills, REST under ${listening.url}/api/v1/`);
+```
+
+`serveOverStdio(mount, { reader, clock, logger, server, stdin: process.stdin, stdout: process.stdout })` serves the same mount to one client over standard input and output.
 
 ## What it exports
 
