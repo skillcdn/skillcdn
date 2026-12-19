@@ -293,6 +293,102 @@ describe("Markdown links by what they name", () => {
     expect(inspected.references.length).toBe(1);
     expect(inspected.files.length).toBe(1);
     expect(inspected.truncated).toBe(true);
+    expect(inspected.limits).toEqual([{ kind: "images", maximum: MAX_MARKDOWN_REFERENCES }]);
+  });
+});
+
+describe("what bounds the links of a document, and of a skill (ADR-0186)", () => {
+  const map = path("docs/harbour/README.md");
+  /** A map of `count` sections, each a file of its own. */
+  const rows = (count: number): string =>
+    Array.from({ length: count }, (_, at) => `- [Section ${at}](section-${at}.md)`).join("\n");
+
+  it("inspects a document's map whole, whatever number of files it names", () => {
+    const inspected = inspectMarkdownLinks(map, rows(250), { document: true });
+    expect(inspected.references).toHaveLength(250);
+    expect(inspected.references[249]).toEqual({
+      href: "section-249.md",
+      path: "docs/harbour/section-249.md",
+    });
+    expect(inspected.truncated).toBe(false);
+    expect(inspected.limits).toEqual([]);
+  });
+
+  it("still stops a skill at the files it names, and says which bound it passed", () => {
+    for (const options of [undefined, {}, { document: false }]) {
+      const inspected = inspectMarkdownLinks(path("skills/pilot/SKILL.md"), rows(250), options);
+      expect(inspected.references).toHaveLength(MAX_MARKDOWN_REFERENCES);
+      expect(inspected.truncated).toBe(true);
+      expect(inspected.limits).toEqual([{ kind: "files", maximum: MAX_MARKDOWN_REFERENCES }]);
+    }
+  });
+
+  it("stops a document at its links, of each kind on its own", () => {
+    const over = MAX_MARKDOWN_LINKS + 5;
+    const links = inspectMarkdownLinks(map, rows(over), { document: true });
+    expect(links.references).toHaveLength(MAX_MARKDOWN_LINKS);
+    expect(links.truncated).toBe(true);
+    expect(links.limits).toEqual([{ kind: "links", maximum: MAX_MARKDOWN_LINKS }]);
+
+    // The pictures and the other files of a document are counted as its references are.
+    const figures = (count: number): string =>
+      Array.from(
+        { length: count },
+        (_, at) => `![Figure ${at}](figures/${at}.png) [Original ${at}](sources/${at}.pdf)`,
+      ).join("\n");
+    const within = inspectMarkdownLinks(map, figures(MAX_MARKDOWN_REFERENCES + 50), {
+      document: true,
+    });
+    expect(within.images).toHaveLength(MAX_MARKDOWN_REFERENCES + 50);
+    expect(within.files).toHaveLength(MAX_MARKDOWN_REFERENCES + 50);
+    expect(within.limits).toEqual([]);
+    const beyond = inspectMarkdownLinks(map, figures(over), { document: true });
+    expect(beyond.images).toHaveLength(MAX_MARKDOWN_LINKS);
+    expect(beyond.files).toHaveLength(MAX_MARKDOWN_LINKS);
+    expect(beyond.truncated).toBe(true);
+    expect(beyond.limits).toEqual([
+      { kind: "images", maximum: MAX_MARKDOWN_LINKS },
+      { kind: "others", maximum: MAX_MARKDOWN_LINKS },
+    ]);
+  });
+
+  it("names every bound a skill passed once, in the order they were met", () => {
+    const body = [
+      ...Array.from({ length: MAX_MARKDOWN_REFERENCES + 3 }, (_, at) => `[o](data/${at}.csv)`),
+      rows(MAX_MARKDOWN_REFERENCES + 3),
+      ...Array.from({ length: MAX_MARKDOWN_LINKS }, (_, at) => `[x](section-0.md#${at})`),
+    ].join("\n");
+    const inspected = inspectMarkdownLinks(path("skills/pilot/SKILL.md"), body);
+    expect(inspected.limits).toEqual([
+      { kind: "others", maximum: MAX_MARKDOWN_REFERENCES },
+      { kind: "files", maximum: MAX_MARKDOWN_REFERENCES },
+      { kind: "links", maximum: MAX_MARKDOWN_LINKS },
+    ]);
+    expect(inspected.references).toHaveLength(MAX_MARKDOWN_LINKS);
+  });
+
+  it("stays bounded on hostile input: a file past the length, and one of nothing but links", () => {
+    for (const options of [{}, { document: true }]) {
+      expect(inspectMarkdownLinks(map, "a".repeat(MAX_LINK_MARKDOWN_LENGTH + 1), options)).toEqual({
+        references: [],
+        images: [],
+        files: [],
+        packs: [],
+        truncated: true,
+        limits: [{ kind: "length", maximum: MAX_LINK_MARKDOWN_LENGTH }],
+      });
+    }
+    // As many links as the length admits, each to a file of its own, a picture and an original.
+    const flood = Array.from(
+      { length: 6000 },
+      (_, at) => `[a](/${at}.md)![b](/${at}.png)[c](/${at}.pdf)`,
+    ).join("");
+    expect(flood.length).toBeLessThanOrEqual(MAX_LINK_MARKDOWN_LENGTH);
+    const inspected = inspectMarkdownLinks(map, flood, { document: true });
+    expect(inspected.references).toHaveLength(MAX_MARKDOWN_LINKS);
+    expect(inspected.images).toHaveLength(MAX_MARKDOWN_LINKS);
+    expect(inspected.files).toHaveLength(MAX_MARKDOWN_LINKS);
+    expect(inspected.limits.map((limit) => limit.kind)).toEqual(["links", "images", "others"]);
   });
 });
 

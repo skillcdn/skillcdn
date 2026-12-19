@@ -38,6 +38,7 @@ import {
   joinRepoPath,
   type LicenseFact,
   MAX_LICENSE_TEXT_LENGTH,
+  type MarkdownLinkLimit,
   nearestDirectoryAtOrAbove,
   type OmittedFile,
   outlineMarkdown,
@@ -106,8 +107,11 @@ import { gitBlobHash, sha256Hex } from "./git-hash.js";
  *     (ADR-0119).
  * 22: a link whose destination is a skill URI names a file of another pack, kept with the file
  *     that holds it; one under the scheme that is no skill URI is a diagnostic (ADR-0120).
+ * 23: the links of a document are bounded by their number alone, whatever number of files they
+ *     name; a file whose links were not all inspected is told which bound it passed, and leaves
+ *     the index whole unless it is a skill's links to Markdown files that were cut (ADR-0186).
  */
-export const INDEX_VERSION = 22;
+export const INDEX_VERSION = 23;
 
 /**
  * The lowest version of the reading rules whose index is still served while the commit is
@@ -131,6 +135,56 @@ const ARCHIVE_THRESHOLD = 4;
 const PER_FILE_FETCH_COST_BYTES = 1_048_576;
 /** Follow local Markdown references this many edges beyond an already served file. */
 const MAX_REFERENCE_DEPTH = 8;
+
+/** What passed a bound of the link inspection, as a diagnostic names it. */
+function passedBound({ kind, maximum }: MarkdownLinkLimit): string {
+  switch (kind) {
+    case "length":
+      return `more than ${maximum} characters`;
+    case "links":
+      return `more than ${maximum} links to Markdown files`;
+    case "files":
+      return `links to more than ${maximum} Markdown files`;
+    case "images":
+      return `more than ${maximum} pictures`;
+    case "others":
+      return `more than ${maximum} links to files that are not Markdown`;
+  }
+}
+
+/**
+ * Whether a bound cut links to Markdown files: the only links that make a file readable, so the
+ * only ones whose loss can leave a file out of what is served.
+ */
+const cutsReferences = (limit: MarkdownLinkLimit): boolean =>
+  limit.kind !== "images" && limit.kind !== "others";
+
+/**
+ * What a file is told whose links were not all inspected (ADR-0186): the bounds it passed, what
+ * that leaves undone, and what mends it. A document is told that the files of a document
+ * directory are indexed all the same, which they are whether or not a link names them; a skill
+ * is told what its links may have left unread, when the ones cut were links to Markdown files.
+ */
+function referenceLimitMessage(limits: readonly MarkdownLinkLimit[], skill: boolean): string {
+  const passed = limits.map(passedBound).join(" and ");
+  const whole = limits.some((limit) => limit.kind === "length");
+  const found = whole
+    ? `${passed}, so its links were not inspected: a dead link among them is not reported`
+    : `${passed}: the rest were not inspected, so a dead link among them is not reported`;
+  if (skill) {
+    const unread = limits.some(cutsReferences)
+      ? " and a file outside the skill's folder that only they name is not served"
+      : "";
+    const mend = whole
+      ? "split the file into smaller files"
+      : "split the list over several files of the skill, or name fewer files";
+    return `${found}${unread}; ${mend}`;
+  }
+  const mend = limits.some((limit) => limit.kind === "links")
+    ? "split the map into smaller maps"
+    : "split the file into smaller files";
+  return `${found}; every file under a document directory is still indexed; ${mend} to have every link inspected`;
+}
 
 export interface BuildIndexOptions {
   /** Only the reading side of the port: a tree, and bodies by hash. */
@@ -257,7 +311,8 @@ async function forEachConcurrently<T>(
  * Reads one commit into an index: lists the tree, fetches the bodies of the files that are
  * searched, and parses them with the convention parser. Repository content is data throughout:
  * nothing is executed, symlinks and submodules are not followed, and every limit turns "too
- * much" into a partial index that says so, never into a failure.
+ * much" into a partial index that says so, or into a diagnostic where no file is left out
+ * (ADR-0186), never into a failure.
  *
  * The bodies come in three rounds. The manifests (SKILLCDN.md) and the skills (SKILL.md) first,
  * because they decide which other files are served at all, and because when a repository is
@@ -474,19 +529,23 @@ export async function buildSnapshotIndex(options: BuildIndexOptions): Promise<Sn
    * which extend what is readable, are returned; a link to a file the repository does not have, a
    * picture without words, and a skill's reference to a file that is not text are reported. A
    * document links to its originals and its pictures by right: only a skill, which works from
-   * text, is told of a reference an agent can only fetch.
+   * text, is told of a reference an agent can only fetch. A document is bounded by the number of
+   * its links alone, a file of a skill by the files they name as well, and a file that passes a
+   * bound is told which (ADR-0186).
    */
   /** The links to files of other packs, by the file that holds them, as `referencesOf` finds them. */
   const packLinks = new Map<RepoPath, { href: string; pack: string; path: string }[]>();
   const referencesOf = (path: RepoPath, text: string, options: { readonly skill: boolean }) => {
-    const inspected = inspectMarkdownLinks(path, text);
-    if (inspected.truncated) {
-      truncated = true;
-      report(
-        path,
-        "reference_limit",
-        "Markdown reference extraction exceeded its input or reference limit; some links were not inspected",
-      );
+    const inspected = inspectMarkdownLinks(path, text, { document: !options.skill });
+    if (inspected.limits.length > 0) {
+      // The files of a document directory are indexed whether or not a link names them, so links
+      // that were not inspected make no index partial. A skill's links to Markdown files are what
+      // it may read beyond its folder: where those were cut, the index lacks what they would
+      // have made readable, and says so.
+      if (options.skill && inspected.limits.some(cutsReferences)) {
+        truncated = true;
+      }
+      report(path, "reference_limit", referenceLimitMessage(inspected.limits, options.skill));
     }
     const dead: string[] = [];
     const binary: string[] = [];

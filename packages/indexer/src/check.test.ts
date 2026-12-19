@@ -336,21 +336,89 @@ describe("checking a working tree", () => {
 
   it("reports reference limits as index issues instead of unreadable manifests", async () => {
     const root = await mkdtemp(join(tmpdir(), "skillcdn-check-references-"));
-    await mkdir(join(root, "docs"));
+    await mkdir(join(root, "skills", "pilot"), { recursive: true });
     await writeFile(
-      join(root, "docs", "guide.md"),
-      Array.from({ length: 201 }, (_, i) => `[Reference](/shared/${i}.md)`).join("\n"),
+      join(root, "skills", "pilot", "SKILL.md"),
+      `---\nname: pilot\ndescription: Brings a ship in.\n---\n${Array.from({ length: 201 }, (_, i) => `[Reference](/shared/${i}.md)`).join("\n")}\n`,
     );
     const { code, report } = await check(root);
     expect(code).toBe(1);
+    // A skill is bounded by the files it names, and what it could have made readable is cut.
+    expect(report).toContain("1 files; over the indexing limits, so the index is partial.");
     // The dead links are one issue, however many: the limit is the other.
     expect(report).toContain("Index diagnostics: 2");
-    expect(report).toContain("docs/guide.md (reference_limit)");
     expect(report).toContain(
-      "docs/guide.md (link_missing): 200 links name no file of the repository (/shared/0.md, /shared/1.md, /shared/2.md, ...)",
+      "skills/pilot/SKILL.md (reference_limit): links to more than 200 Markdown files: the rest were not inspected",
+    );
+    expect(report).toContain(
+      "skills/pilot/SKILL.md (link_missing): 200 links name no file of the repository (/shared/0.md, /shared/1.md, /shared/2.md, ...)",
     );
     expect(report).toContain("2 index issue(s) found");
     expect(report).not.toContain("1 manifest(s) could not be read");
+  });
+
+  it("passes a pack whose map links 250 documents, and says nothing of a partial index (ADR-0186)", async () => {
+    const root = await directoryOf({
+      "SKILLCDN.md": "---\ndescription: Tide tables by berth.\ndocuments: [docs]\n---\n",
+      "docs/README.md": [
+        "# Tide tables",
+        "",
+        ...Array.from({ length: 250 }, (_, i) => `- [Berth ${i}](berth-${i}.md): its table`),
+        "",
+      ].join("\n"),
+      ...Object.fromEntries(
+        Array.from({ length: 250 }, (_, i) => [
+          `docs/berth-${i}.md`,
+          `# Berth ${i}\n\nThe tide table of berth ${i}.\n`,
+        ]),
+      ),
+    });
+    const { code, report } = await check(root);
+    expect(code).toBe(0);
+    expect(report).toContain(`reading rules version ${INDEX_VERSION}): 252 files.\n`);
+    expect(report).not.toContain("the index is partial");
+    expect(report).toContain("Documents outside the skills: 251\n");
+    expect(report).toContain("Index diagnostics: 0\n");
+    expect(report).toContain("ok: no index diagnostics");
+  }, 30_000);
+
+  it("reports a map past the limit of links without calling the index partial", async () => {
+    // A lookup table of 2,001 codes, each row a link to the section that defines the code.
+    const tables = ["a", "b", "c"];
+    const codes = Array.from({ length: 2001 }, (_, i) => {
+      const table = tables[i % 3] ?? "a";
+      return { table, name: `${table}-${String(i).padStart(4, "0")}` };
+    });
+    const root = await directoryOf({
+      "docs/README.md": [
+        "# Codes",
+        "",
+        ...codes.map(({ table, name }) => `- [${name}](codes-${table}.md#${name})`),
+        "",
+      ].join("\n"),
+      ...Object.fromEntries(
+        tables.map((table) => [
+          `docs/codes-${table}.md`,
+          [
+            `# Codes ${table}`,
+            "",
+            ...codes
+              .filter((entry) => entry.table === table)
+              .map(({ name }) => `## ${name}\n\nWhat the code means.\n`),
+          ].join("\n"),
+        ]),
+      ),
+    });
+    const { code, report } = await check(root);
+    expect(code).toBe(1);
+    expect(report).toContain(`reading rules version ${INDEX_VERSION}): 4 files.\n`);
+    expect(report).not.toContain("the index is partial");
+    expect(report).toContain("Documents outside the skills: 4\n");
+    expect(report).toContain("Index diagnostics: 1\n");
+    expect(report).toContain(
+      "- docs/README.md (reference_limit): more than 2000 links to Markdown files: the rest were not inspected, so a dead link among them is not reported; every file under a document directory is still indexed; split the map into smaller maps to have every link inspected\n",
+    );
+    expect(report).toContain("1 index issue(s) found");
   });
 
   it("notes a section longer than one read carries, and fails nothing for it (ADR-0081)", async () => {
@@ -407,15 +475,23 @@ describe("checking a working tree", () => {
         ...Array.from({ length: 1400 }, () => "| AA | a code and what it means |"),
       ].join("\n"),
     );
+    // More links than a document has inspected, each to a file that is not there, in a section
+    // short enough to be read at once.
     await writeFile(
       join(root, "docs", "links.md"),
-      Array.from({ length: 201 }, (_, i) => `[Reference](/shared/${i}.md)`).join("\n"),
+      Array.from({ length: 2001 }, (_, i) => `[r](/s/${i}.md)`).join("\n"),
     );
     const { code, report } = await check(root);
     const review = await reviewDirectory({ directory: root, limits: INDEX_LIMIT_DEFAULTS });
     if (review === undefined) throw new Error("the directory was not read");
     expect(code).toBe(1);
-    expect(review).toMatchObject({ pack: true, manifest: true, skills: 1, documents: 2 });
+    expect(review).toMatchObject({
+      pack: true,
+      manifest: true,
+      skills: 1,
+      documents: 2,
+      truncated: false,
+    });
     expect(review.diagnostics.map((diagnostic) => diagnostic.code).sort()).toEqual([
       "link_missing",
       "reference_limit",

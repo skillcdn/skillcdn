@@ -126,6 +126,8 @@ export {
   MAX_PACK_LINKS,
   type MarkdownLink,
   type MarkdownLinkInspection,
+  type MarkdownLinkLimit,
+  type MarkdownLinkOptions,
   type MarkdownReference,
   type MarkdownReferenceInspection,
   type PackLink,

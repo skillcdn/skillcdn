@@ -8,6 +8,7 @@ import {
   type IndexLimits,
   MAX_LICENSE_TEXT_LENGTH,
   MAX_LINK_MARKDOWN_LENGTH,
+  MAX_MARKDOWN_LINKS,
   MAX_MARKDOWN_REFERENCES,
   parseRepoPath,
   type RepoPath,
@@ -670,44 +671,176 @@ describe("repository publication and link indexing", () => {
     expect(count.byPath.get("shared/2.md")?.visible).toBe(false);
   });
 
-  it.each(["SKILLCDN.md", "skills/read/SKILL.md", "docs/guide.md"])(
-    "reports incomplete reference extraction from %s",
+  it("indexes a map of 250 documents whole: no diagnostic, and an index that is not partial (ADR-0186)", async () => {
+    const sections = Object.fromEntries(
+      Array.from({ length: 250 }, (_, i) => [
+        `docs/tides/section-${i}.md`,
+        `# Section ${i}\n\nThe tide table of berth ${i}.\n`,
+      ]),
+    );
+    const map = [
+      "# Tide tables",
+      "",
+      ...Array.from({ length: 250 }, (_, i) => `- [Section ${i}](section-${i}.md): berth ${i}`),
+    ].join("\n");
+    const result = await index({ "docs/tides/README.md": map, ...sections });
+    expect(result.truncated).toBe(false);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.byPath.get("docs/tides/README.md")?.frontMatter?.references).toHaveLength(250);
+    for (const name of Object.keys(sections)) {
+      expect(result.byPath.get(name)).toMatchObject({ visible: true, searchable: true });
+    }
+  });
+
+  it.each(["SKILLCDN.md", "docs/guide.md"])(
+    "follows every link of %s, a document, within the limits of the index",
     async (source) => {
-      const links = Array.from(
-        { length: MAX_MARKDOWN_REFERENCES + 1 },
-        (_, i) => `[Reference](/shared/${i}.md)`,
-      ).join("\n");
-      const body =
-        source === "SKILLCDN.md"
-          ? manifest(links)
-          : source.endsWith("SKILL.md")
-            ? skill(links)
-            : links;
-      const result = await index({ [source]: body });
+      // The files a document links to outside the document directories are made readable, as many
+      // as it names: what bounds them is the index's own limit of files, which says so.
+      const shared = Object.fromEntries(
+        Array.from({ length: MAX_MARKDOWN_REFERENCES + 1 }, (_, i) => [
+          `shared/${i}.md`,
+          `# Shared ${i}\n`,
+        ]),
+      );
+      const links = Object.keys(shared)
+        .map((name) => `[Reference](/${name})`)
+        .join("\n");
+      const files = { [source]: source === "SKILLCDN.md" ? manifest(links) : links, ...shared };
+      const result = await index(files);
+      expect(result.truncated).toBe(false);
+      expect(result.diagnostics).toEqual([]);
+      expect(result.byPath.get(source)?.frontMatter?.references).toHaveLength(
+        MAX_MARKDOWN_REFERENCES + 1,
+      );
+      expect(result.byPath.get(`shared/${MAX_MARKDOWN_REFERENCES}.md`)).toMatchObject({
+        visible: true,
+        searchable: false,
+        frontMatter: { linkedOnly: true },
+      });
+      const bounded = await index(files, { limits: { maxIndexedFiles: 50 } });
+      expect(bounded.truncated).toBe(true);
+      expect(bounded.diagnostics).toEqual([]);
+      expect(bounded.entries.filter((entry) => entry.visible).length).toBeLessThanOrEqual(50);
+      expect(bounded.byPath.get(`shared/${MAX_MARKDOWN_REFERENCES}.md`)?.visible).toBe(false);
+    },
+  );
+
+  it("stops a skill at the 200 files it names, and marks the index partial", async () => {
+    const links = Array.from(
+      { length: MAX_MARKDOWN_REFERENCES + 1 },
+      (_, i) => `[Reference](/shared/${i}.md)`,
+    ).join("\n");
+    for (const source of ["skills/read/SKILL.md", "skills/read/references/list.md"]) {
+      const result = await index({
+        "skills/read/SKILL.md": skill(source.endsWith("SKILL.md") ? links : ""),
+        ...(source.endsWith("SKILL.md") ? {} : { [source]: links }),
+      });
       expect(result.truncated).toBe(true);
       expect(result.diagnostics).toContainEqual({
         path: source,
         code: "reference_limit",
-        message: expect.any(String),
+        message:
+          "links to more than 200 Markdown files: the rest were not inspected, so a dead link among them is not reported and a file outside the skill's folder that only they name is not served; split the list over several files of the skill, or name fewer files",
       });
       expect(result.byPath.get(source)?.frontMatter?.references).toHaveLength(
         MAX_MARKDOWN_REFERENCES,
       );
-    },
-  );
+    }
+  });
 
-  it("reports oversized reference input even when indexing permits the document", async () => {
+  it("leaves the index whole for a skill whose pictures were not all inspected", async () => {
+    const pictures = Array.from(
+      { length: MAX_MARKDOWN_REFERENCES + 1 },
+      (_, i) => `![Step ${i}](steps/${i}.png)`,
+    ).join("\n");
+    const result = await index({
+      "skills/read/SKILL.md": skill(pictures),
+      ...Object.fromEntries(
+        Array.from({ length: MAX_MARKDOWN_REFERENCES + 1 }, (_, i) => [
+          `skills/read/steps/${i}.png`,
+          "",
+        ]),
+      ),
+    });
+    // A picture extends nothing that is read: the links not inspected leave no file out.
+    expect(result.truncated).toBe(false);
+    expect(result.diagnostics).toEqual([
+      {
+        path: "skills/read/SKILL.md",
+        code: "reference_limit",
+        message:
+          "more than 200 pictures: the rest were not inspected, so a dead link among them is not reported; split the list over several files of the skill, or name fewer files",
+      },
+    ]);
+  });
+
+  it("reports a document past the limit of links, and leaves the index whole", async () => {
+    const count = MAX_MARKDOWN_LINKS + 1;
+    const sections = Object.fromEntries(
+      Array.from({ length: count }, (_, i) => [`docs/codes/code-${i}.md`, `# Code ${i}\n`]),
+    );
+    const map = Object.keys(sections)
+      .map((name) => `- [${name}](/${name})`)
+      .join("\n");
+    const result = await index(
+      { "docs/codes/README.md": `# Codes\n\n${map}\n`, ...sections },
+      { limits: { maxIndexedFiles: count + 10 } },
+    );
+    expect(result.truncated).toBe(false);
+    expect(result.diagnostics).toEqual([
+      {
+        path: "docs/codes/README.md",
+        code: "reference_limit",
+        message:
+          "more than 2000 links to Markdown files: the rest were not inspected, so a dead link among them is not reported; every file under a document directory is still indexed; split the map into smaller maps to have every link inspected",
+      },
+    ]);
+    expect(result.byPath.get("docs/codes/README.md")?.frontMatter?.references).toHaveLength(
+      MAX_MARKDOWN_LINKS,
+    );
+    // The file the last link names is indexed like the others, though the link was not inspected.
+    expect(result.byPath.get(`docs/codes/code-${count - 1}.md`)).toMatchObject({
+      visible: true,
+      searchable: true,
+    });
+    expect(result.entries.filter((entry) => entry.searchable)).toHaveLength(count + 1);
+  }, 30_000);
+
+  it("reports a document too long to have its links inspected, and leaves the index whole", async () => {
     const result = await index(
       { "docs/large.md": "a".repeat(MAX_LINK_MARKDOWN_LENGTH + 1) },
       { limits: { maxIndexedFileBytes: MAX_LINK_MARKDOWN_LENGTH + 100 } },
     );
+    expect(result.truncated).toBe(false);
+    expect(result.diagnostics).toEqual([
+      {
+        path: "docs/large.md",
+        code: "reference_limit",
+        message:
+          "more than 262144 characters, so its links were not inspected: a dead link among them is not reported; every file under a document directory is still indexed; split the file into smaller files to have every link inspected",
+      },
+    ]);
+    expect(result.byPath.get("docs/large.md")).toMatchObject({ visible: true, searchable: true });
+  });
+
+  it("marks the index partial for a file of a skill too long to have its links inspected", async () => {
+    const result = await index(
+      {
+        "skills/read/SKILL.md": skill("[Long](references/long.md)"),
+        "skills/read/references/long.md": "a".repeat(MAX_LINK_MARKDOWN_LENGTH + 1),
+      },
+      { limits: { maxIndexedFileBytes: MAX_LINK_MARKDOWN_LENGTH + 100 } },
+    );
     expect(result.truncated).toBe(true);
-    expect(result.diagnostics).toContainEqual({
-      path: "docs/large.md",
-      code: "reference_limit",
-      message: expect.any(String),
-    });
-    expect(result.byPath.get("docs/large.md")?.visible).toBe(true);
+    expect(result.diagnostics).toEqual([
+      {
+        path: "skills/read/references/long.md",
+        code: "reference_limit",
+        message:
+          "more than 262144 characters, so its links were not inspected: a dead link among them is not reported and a file outside the skill's folder that only they name is not served; split the file into smaller files",
+      },
+    ]);
   });
 });
 

@@ -1,6 +1,6 @@
 # ADR-0082: A link's fragment names a section, and a reference is resolved to it
 
-- Status: Accepted
+- Status: Accepted; point 5 (the limit counts the files) is amended by [ADR-0186](0186-a-documents-links-are-bounded-by-their-number-and-links-not-inspected-leave-the-index-whole.md), under which a document is bounded by the number of its links alone and a file of a skill keeps the count by files
 - Date: 2026-11-11
 - Builds on [ADR-0063](0063-packs-of-documents-are-served-to-agents-through-structure-words-and-meaning.md) and [ADR-0081](0081-a-long-original-is-laid-out-by-its-own-numbers-in-sections-read-at-once.md); changes the sentence "Fragments are removed" of the format's Markdown references and the count of their limit.
 

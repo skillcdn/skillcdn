@@ -4,17 +4,44 @@ import { MAX_REPO_PATH_LENGTH, type RepoPath, resolveRepoPath } from "./repo-pat
 import { parseSkillUri, SKILL_URI_SCHEME, skillUriPrefix } from "./skill-uri.js";
 
 /**
- * Work bounds for untrusted Markdown; these are independent of the repository size. A source
- * file names at most this many Markdown files, pictures and other files each: the references are
+ * Work bounds for untrusted Markdown; these are independent of the repository size. A file of a
+ * skill names at most this many Markdown files, pictures and other files each: its references are
  * counted by the files they name, so that an index whose every row links another section of the
- * same chapter counts that chapter once (ADR-0082).
+ * same chapter counts that chapter once (ADR-0082). A document is not bounded by the files it
+ * names (ADR-0186).
  */
 export const MAX_MARKDOWN_REFERENCES = 200;
-/** How many links to Markdown files one source file records, whatever number of files they name. */
+/**
+ * How many links to Markdown files one source file records, whatever number of files they name;
+ * for a document, how many pictures and how many other files as well.
+ */
 export const MAX_MARKDOWN_LINKS = 2000;
+/** How many characters of a source file are read for its links: a longer one has none inspected. */
 export const MAX_LINK_MARKDOWN_LENGTH = 262_144;
 /** How many links to files of other packs one source file records. */
 export const MAX_PACK_LINKS = 50;
+
+/** What a source file is, for the bounds its links are held to. */
+export interface MarkdownLinkOptions {
+  /**
+   * True for a document: its links are bounded by their number alone, {@link MAX_MARKDOWN_LINKS}
+   * of each kind, since a document is served whether or not a link names it and naming another
+   * file costs nothing more (ADR-0186). Left out, the file is held to the bounds of a skill, which
+   * count the files named as well, {@link MAX_MARKDOWN_REFERENCES} of each kind.
+   */
+  readonly document?: boolean;
+}
+
+/**
+ * A bound that kept links of a source file from being inspected, with the number it stands at:
+ * the `length` of the file in characters, past which none of its links are inspected; the
+ * `links` to Markdown files; the Markdown `files` those links name, for a file that is no
+ * document; the `images`; and the `others`, the links to files that are neither.
+ */
+export interface MarkdownLinkLimit {
+  readonly kind: "length" | "links" | "files" | "images" | "others";
+  readonly maximum: number;
+}
 
 export interface MarkdownReference {
   /** The author's destination, including any fragment. */
@@ -66,6 +93,11 @@ export interface MarkdownLinkInspection extends MarkdownReferenceInspection {
   readonly images: readonly MarkdownLink[];
   /** The links to files that are neither Markdown nor pictures: originals, data, scripts. */
   readonly files: readonly MarkdownLink[];
+  /**
+   * The bounds that kept a link from being inspected, each once, in the order they were met;
+   * empty unless `truncated`.
+   */
+  readonly limits: readonly MarkdownLinkLimit[];
 }
 
 /**
@@ -283,12 +315,28 @@ const isSkillUri = (href: string): boolean =>
  * Inline, full, collapsed and shortcut forms, for links and pictures alike. Code, external URLs,
  * malformed encodings and paths outside the repository are ignored. The pictures and the other
  * files stop at {@link MAX_MARKDOWN_REFERENCES} each; the references stop at that many files
- * named and at {@link MAX_MARKDOWN_LINKS} links to them, which `truncated` says.
+ * named and at {@link MAX_MARKDOWN_LINKS} links to them. A document (`options.document`) is held
+ * to the number of its links alone, {@link MAX_MARKDOWN_LINKS} of each kind (ADR-0186).
+ * `truncated` says that a bound was passed, and `limits` which.
  */
-export function inspectMarkdownLinks(source: RepoPath, markdown: string): MarkdownLinkInspection {
+export function inspectMarkdownLinks(
+  source: RepoPath,
+  markdown: string,
+  options: MarkdownLinkOptions = {},
+): MarkdownLinkInspection {
   if (markdown.length > MAX_LINK_MARKDOWN_LENGTH) {
-    return { references: [], images: [], files: [], packs: [], truncated: true };
+    return {
+      references: [],
+      images: [],
+      files: [],
+      packs: [],
+      truncated: true,
+      limits: [{ kind: "length", maximum: MAX_LINK_MARKDOWN_LENGTH }],
+    };
   }
+  const document = options.document === true;
+  /** How many pictures, and how many other files, the source file may name. */
+  const perKind = document ? MAX_MARKDOWN_LINKS : MAX_MARKDOWN_REFERENCES;
   const text = prose(markdown);
   const definitions = new Map<string, string>();
   const withoutDefinitions = text.replace(
@@ -307,7 +355,7 @@ export function inspectMarkdownLinks(source: RepoPath, markdown: string): Markdo
   const seen = new Set<string>();
   /** The Markdown files the references name: what their limit counts. */
   const referenced = new Set<string>();
-  let truncated = false;
+  const limits: MarkdownLinkLimit[] = [];
   for (const match of bracketedLabels(withoutDefinitions)) {
     const at = match.index;
     // The second bracket of a full reference link is the label of the first, not a link.
@@ -350,13 +398,18 @@ export function inspectMarkdownLinks(source: RepoPath, markdown: string): Markdo
       continue;
     }
     const list = image ? images : path.toLowerCase().endsWith(".md") ? references : files;
-    if (
-      list === references
-        ? references.length >= MAX_MARKDOWN_LINKS ||
-          (!referenced.has(path) && referenced.size >= MAX_MARKDOWN_REFERENCES)
-        : list.length >= MAX_MARKDOWN_REFERENCES
-    ) {
-      truncated = true;
+    /** The bound this link would pass, were it recorded. */
+    let passed: MarkdownLinkLimit | undefined;
+    if (list !== references) {
+      if (list.length >= perKind) passed = { kind: image ? "images" : "others", maximum: perKind };
+    } else if (references.length >= MAX_MARKDOWN_LINKS) {
+      passed = { kind: "links", maximum: MAX_MARKDOWN_LINKS };
+    } else if (!document && !referenced.has(path) && referenced.size >= MAX_MARKDOWN_REFERENCES) {
+      passed = { kind: "files", maximum: MAX_MARKDOWN_REFERENCES };
+    }
+    if (passed !== undefined) {
+      const { kind } = passed;
+      if (!limits.some((limit) => limit.kind === kind)) limits.push(passed);
       continue;
     }
     seen.add(key);
@@ -370,5 +423,5 @@ export function inspectMarkdownLinks(source: RepoPath, markdown: string): Markdo
       files.push({ href, path });
     }
   }
-  return { references, images, files, packs, truncated };
+  return { references, images, files, packs, truncated: limits.length > 0, limits };
 }
