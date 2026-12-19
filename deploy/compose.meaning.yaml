@@ -12,7 +12,7 @@ services:
   inference-embed:
     # Named by its digest, here and in the overlays beside this one: what runs is the build the
     # tag meant when the digest was last moved (ADR-0162). LLAMA_CPP_IMAGE names another.
-    image: ${LLAMA_CPP_IMAGE:-ghcr.io/ggml-org/llama.cpp:server@sha256:1eef6a3a759a0c400eb31cd67ce1a2b881be9fb5f0e1d35368909d2f14fd3316}
+    image: ${LLAMA_CPP_IMAGE:-ghcr.io/ggml-org/llama.cpp:server@sha256:5fc51507788384a3ff965ce5a9e970a26e6d2d8a869c10447834c320018f5f2a}
     command: >-
       -m /models/${EMBEDDING_GGUF:-Qwen3-Embedding-0.6B-Q8_0.gguf}
       --embeddings --pooling ${EMBEDDING_POOLING:-last} -c 8192 -b 8192 -ub 8192 --no-webui
