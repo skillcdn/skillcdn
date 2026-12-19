@@ -1,5 +1,18 @@
 # @skillcdn/inference
 
+## 0.7.2
+
+### Patch Changes
+
+- [`b3ed083`](https://github.com/skillcdn/skillcdn/commit/b3ed083d41728bfe017be7c13db75590bc881b1d) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The README shows one use that runs, under "Usage": a whole module, on the reference pack where it reads one.
+  
+  - `@skillcdn/indexer`: checking a directory as `skillcdn check` does, and the same read as data.
+  - `@skillcdn/reader`: reading a directory, searching it and loading a skill page by page.
+  - `@skillcdn/serve`: serving a directory over MCP and the REST API.
+  - `@skillcdn/inference`: embedding documents and a query through an inference server.
+- Updated dependencies [[`b3ed083`](https://github.com/skillcdn/skillcdn/commit/b3ed083d41728bfe017be7c13db75590bc881b1d)]:
+  - @skillcdn/core@0.7.2
+
 ## 0.7.1
 
 ### Patch Changes
