@@ -1,13 +1,15 @@
-import type { SessionDevice } from "@skillcdn/core";
+import type { SessionDevice } from "./account.js";
 
 // What a browser says it is (ADR-0166), read for the list of a person's sessions: its
 // low-entropy client hints where it sends them, else its user agent. Every fact is the
 // browser's own word and is shown only to the person the session belongs to; a fact the browser
 // does not state, or states in a form known to be frozen, is left out. Nothing here decides
-// anything.
+// anything. It is read here, and not in the server, so that a deployment and a program built on
+// the published packages read it alike (ADR-0187); the main entry point alone exports it.
 
-/** How much of a `user-agent`, a `sec-ch-ua` and a `sec-ch-ua-platform` header is kept. */
+/** How many characters of a `user-agent` header are kept. */
 export const MAX_USER_AGENT_LENGTH = 512;
+/** And of a `sec-ch-ua` and a `sec-ch-ua-platform` header. */
 const MAX_BRANDS_LENGTH = 512;
 const MAX_PLATFORM_LENGTH = 64;
 
@@ -38,10 +40,19 @@ const cut = (value: string | undefined, length: number): string | undefined => {
 };
 
 /**
- * What a request's headers say of the browser, to keep with a session. The hints are the ones a
+ * The part of the web's `Headers` that is read: a header by its name, in lower case here, or
+ * `null`. Typed here so that no platform library is needed.
+ */
+interface RequestHeaders {
+  get(name: string): string | null;
+}
+
+/**
+ * What a request's headers say of the browser, to keep with a session: the web's `Headers` of
+ * the request, or anything that answers for a header as it does. The hints are the ones a
  * browser sends unasked; the server asks for no others.
  */
-export function browserSaidOf(headers: Headers): BrowserSaid {
+export function browserSaidOf(headers: RequestHeaders): BrowserSaid {
   const mobile = headers.get("sec-ch-ua-mobile")?.trim();
   return {
     userAgent: cut(headers.get("user-agent") ?? undefined, MAX_USER_AGENT_LENGTH),
@@ -51,9 +62,13 @@ export function browserSaidOf(headers: Headers): BrowserSaid {
   };
 }
 
-/** The brands of `sec-ch-ua` a browser family is known by, in lower case. */
+/**
+ * The brands of `sec-ch-ua` a browser family is known by, in lower case. `HeadlessChrome` is the
+ * brand of a Chrome built to run without a window, which is Chrome here as in a user agent.
+ */
 const BRAND_FAMILIES: Readonly<Record<string, string>> = {
   "google chrome": "Chrome",
+  headlesschrome: "Chrome",
   "microsoft edge": "Edge",
   opera: "Opera",
   "opera gx": "Opera",
@@ -121,13 +136,17 @@ function browserOfBrands(brands: string | undefined): Named | undefined {
   return engine;
 }
 
-/** The tokens of a user agent a browser family is known by, the more specific first. */
+/**
+ * The tokens of a user agent a browser family is known by, the more specific first. A Chrome
+ * that runs without a window says `HeadlessChrome` where the others say `Chrome`, and is Chrome
+ * all the same: the list of sessions says what browser it is, not how it is run.
+ */
 const AGENT_BROWSERS: readonly (readonly [RegExp, string])[] = [
   [/\b(?:Edg|EdgA|EdgiOS)\/(\d{1,4})/, "Edge"],
   [/\b(?:OPR|OPT)\/(\d{1,4})/, "Opera"],
   [/\bSamsungBrowser\/(\d{1,4})/, "Samsung Internet"],
   [/\b(?:Firefox|FxiOS)\/(\d{1,4})/, "Firefox"],
-  [/\b(?:Chrome|CriOS)\/(\d{1,4})/, "Chrome"],
+  [/\b(?:Chrome|HeadlessChrome|CriOS)\/(\d{1,4})/, "Chrome"],
 ];
 /** Safari names its version apart from the token every WebKit browser carries. */
 const SAFARI = /\bVersion\/(\d{1,4})[\d.]* (?:Mobile\/\S+ )?Safari\//;
@@ -224,16 +243,19 @@ const DESKTOP_PLATFORMS = new Set(["Windows", "macOS", "Linux", "ChromeOS"]);
  * What a browser is, from what it said of itself: the hints first, since a browser that sends
  * them says less in its user agent, and the user agent for what they leave out. The version of
  * the system and the model of the device are stated by the user agent alone, and are taken only
- * when it names the system the hints name.
+ * when it names the system the hints name. What `browserSaidOf` kept is cut already; a text from
+ * elsewhere is read no further than it would have been kept.
  */
 export function deviceFactsOf(said: BrowserSaid): DeviceFacts {
-  const agent = said.userAgent ?? "";
-  const browser = browserOfBrands(said.brands) ?? browserOfAgent(agent);
+  const agent = said.userAgent?.slice(0, MAX_USER_AGENT_LENGTH) ?? "";
+  const browser =
+    browserOfBrands(said.brands?.slice(0, MAX_BRANDS_LENGTH)) ?? browserOfAgent(agent);
   const fromAgent = platformOfAgent(agent);
+  const stated = said.platform?.slice(0, MAX_PLATFORM_LENGTH);
   const hinted =
-    said.platform === undefined
+    stated === undefined
       ? undefined
-      : HINT_PLATFORMS[said.platform.trim().replace(/^"|"$/g, "").toLowerCase()];
+      : HINT_PLATFORMS[stated.trim().replace(/^"|"$/g, "").toLowerCase()];
   const platform = hinted ?? fromAgent?.name ?? null;
   const agrees = fromAgent !== undefined && fromAgent.name === platform;
   // A system of desks is a desktop; elsewhere a browser that asks for the mobile pages is on a

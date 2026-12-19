@@ -367,6 +367,13 @@ export {
   skillOutcome,
 } from "./rest/bodies.js";
 export {
+  type BrowserSaid,
+  browserSaidOf,
+  type DeviceFacts,
+  deviceFactsOf,
+  MAX_USER_AGENT_LENGTH,
+} from "./rest/client-device.js";
+export {
   REST_FEATURED_SKILL_NAMES,
   REST_MOUNT_LIST_LIMIT,
   REST_PACKS_DEFAULT_LIMIT,

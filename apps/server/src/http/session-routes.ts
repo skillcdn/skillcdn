@@ -3,6 +3,7 @@ import {
   type AddressHost,
   AUTH_ROUTES,
   accountAvatarUrl,
+  deviceFactsOf,
   isGitHostKey,
   LOCAL_HOST_KEY,
   REST_ROUTES,
@@ -16,7 +17,6 @@ import type { ClientPlace, SessionListing, UserRecord } from "@skillcdn/db";
 import type { Context, Hono } from "hono";
 import type { Sessions, SignedIn } from "../auth/sessions.js";
 import type { Logger } from "../logger.js";
-import { deviceFactsOf } from "./client-device.js";
 import { type AppEnv, clientPlaceOf } from "./request-context.js";
 import { errorBody } from "./rest.js";
 

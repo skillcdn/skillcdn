@@ -25,8 +25,16 @@ const NOTHING = {
   model: null,
 };
 
+// The web's `Headers`, which every runtime this package runs in provides; typed here because the
+// package loads no platform library.
+const { Headers } = globalThis as unknown as {
+  Headers: new (init?: Record<string, string>) => { get(name: string): string | null };
+};
+
 const CHROME_WINDOWS =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const CHROME_WINDOWS_WINDOWLESS =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36";
 const CHROME_ANDROID_REDUCED =
   "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
@@ -137,6 +145,53 @@ describe("what a session says of its browser", () => {
         ),
       ),
     ).toMatchObject({ device: "desktop", browser: "Chrome", platform: "ChromeOS" });
+  });
+
+  it("reads a Chrome that runs without a window as Chrome", () => {
+    // It names itself by a token of its own where the others say `Chrome/`.
+    expect(deviceFactsOf(said(CHROME_WINDOWS_WINDOWLESS))).toEqual({
+      device: "desktop",
+      browser: "Chrome",
+      browserVersion: "159",
+      platform: "Windows",
+      platformVersion: null,
+      model: null,
+    });
+    expect(deviceFactsOf(said(CHROME_WINDOWS_WINDOWLESS))).toEqual({
+      ...deviceFactsOf(said(CHROME_WINDOWS)),
+      browserVersion: "159",
+    });
+    // The build made to run that way says so among its brands too.
+    expect(
+      deviceFactsOf(
+        said(CHROME_WINDOWS_WINDOWLESS, {
+          brands: '"HeadlessChrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159"',
+          mobile: false,
+          platform: '"Windows"',
+        }),
+      ),
+    ).toMatchObject({ browser: "Chrome", browserVersion: "159", platform: "Windows" });
+    // A browser built on it still goes by its own token, wherever that stands.
+    expect(deviceFactsOf(said(`${CHROME_WINDOWS_WINDOWLESS} Edg/159.0.0.0`))).toMatchObject({
+      browser: "Edge",
+      browserVersion: "159",
+    });
+    expect(deviceFactsOf(said(`${CHROME_WINDOWS_WINDOWLESS} OPR/120.0.0.0`))).toMatchObject({
+      browser: "Opera",
+      browserVersion: "120",
+    });
+    expect(
+      deviceFactsOf(
+        said(
+          "Mozilla/5.0 (Linux; Android 13; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/23.0 HeadlessChrome/115.0.0.0 Mobile Safari/537.36",
+        ),
+      ),
+    ).toMatchObject({ browser: "Samsung Internet", browserVersion: "23" });
+    // No other token that holds the name is one of Chrome's.
+    for (const token of ["NotChrome", "XHeadlessChrome", "HeadlessChromeX", "Chromeless"]) {
+      const agent = CHROME_WINDOWS_WINDOWLESS.replace("HeadlessChrome", token);
+      expect(deviceFactsOf(said(agent)).browser, token).toBeNull();
+    }
   });
 
   it("states the version of a system only where the browser still tells it", () => {
@@ -281,6 +336,28 @@ describe("what a session says of its browser", () => {
     }
     expect(deviceFactsOf(said(undefined))).toEqual(NOTHING);
     expect(deviceFactsOf(said("curl/8.5.0"))).toEqual(NOTHING);
+  });
+
+  it("reads a text nobody cut no further than it would have been kept", () => {
+    const past = (text: string, length: number): string => `${" ".repeat(length)}${text}`;
+    expect(
+      deviceFactsOf(
+        said(past(CHROME_WINDOWS, MAX_USER_AGENT_LENGTH), {
+          brands: past('"Google Chrome";v="131"', 512),
+          platform: past('"Windows"', 64),
+        }),
+      ),
+    ).toEqual(NOTHING);
+    // A text that is all pattern, and one far longer than a header: the comment that names the
+    // system never ends in what is read of it.
+    expect(deviceFactsOf(said("Chrome/".repeat(20_000)))).toEqual(NOTHING);
+    expect(
+      deviceFactsOf(
+        said(`Mozilla/5.0 (Linux; Android 13${"; x".repeat(100_000)}) Chrome/115.0.0.0`, {
+          brands: '"a";v="1", '.repeat(100_000),
+        }),
+      ),
+    ).toEqual({ ...NOTHING, browser: "a", browserVersion: "1" });
   });
 
   it("shows no name a browser made of markup, and no model that is not a plain one", () => {

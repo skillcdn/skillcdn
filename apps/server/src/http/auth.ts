@@ -3,6 +3,7 @@ import {
   AUTH_ROUTES,
   AUTO_CONNECT_SETUP_SCOPE,
   accountAvatarUrl,
+  browserSaidOf,
   type Clock,
   CONNECT_AGENT_MAX_LENGTH,
   CONSENT_REQUEST_PARAM,
@@ -77,7 +78,6 @@ import { type Limits, personKey } from "../limits/limits.js";
 import type { Logger } from "../logger.js";
 import { type Mount, MountError, repositoryKey } from "../mounts/mount-service.js";
 import type { CrossOrigin } from "./browser-guard.js";
-import { browserSaidOf } from "./client-device.js";
 import { limitedResponse, refusalOf } from "./limited.js";
 import { type AppEnv, clientPlaceOf } from "./request-context.js";
 import { errorBody, hostFailure } from "./rest.js";

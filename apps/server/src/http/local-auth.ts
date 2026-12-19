@@ -2,6 +2,7 @@ import {
   ACCOUNT_PASSWORD_MAX_LENGTH,
   ACCOUNT_PASSWORD_MIN_LENGTH,
   AUTH_ROUTES,
+  browserSaidOf,
   type RestLocalPassword,
   type RestLocalSignIn,
 } from "@skillcdn/core";
@@ -16,7 +17,6 @@ import type { SessionClient, Sessions } from "../auth/sessions.js";
 import { addressKey, type Limits } from "../limits/limits.js";
 import type { Logger } from "../logger.js";
 import { clientOf } from "./audited.js";
-import { browserSaidOf } from "./client-device.js";
 import { refusalOf } from "./limited.js";
 import { type AppEnv, clientPlaceOf } from "./request-context.js";
 import { errorBody } from "./rest.js";
