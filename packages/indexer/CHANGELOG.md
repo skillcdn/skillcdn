@@ -1,5 +1,21 @@
 # @skillcdn/indexer
 
+## 0.7.1
+
+### Patch Changes
+
+- [`4f7c286`](https://github.com/skillcdn/skillcdn/commit/4f7c2866d97999996fd8e5815efe52538d284ee5) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A map that links more than 200 documents is read whole, and a pack that has one passes `skillcdn check` and can be published. A document, which is every file that is not a skill's, is now bounded by the number of its links alone: 2,000 links to Markdown files, 2,000 pictures and 2,000 links to other files, whatever number of files they name. A skill's `SKILL.md` and the Markdown files of its folder still name at most 200 files of each kind.
+  
+  A file that passes a bound is reported as `reference_limit`, as before, and the message now says which bound with its number, that the rest of the links were not inspected, so that a dead link among them is not reported, and how to mend it. A document that passes one no longer makes the index partial, since every file under a document directory is indexed whether a link names it or not: the first line of `check`, the page of a pack and the notice of a tool result say that files are missing only when some are, or when a skill's links to Markdown files were cut.
+  
+  The reading rules are version 23, so a deployment rebuilds each index as it is next asked for. In `@skillcdn/core`, `inspectMarkdownLinks` takes `{ document: true }` and answers `limits`, the bounds that were passed; `MarkdownLinkOptions` and `MarkdownLinkLimit` are new.
+
+- [`fa6886a`](https://github.com/skillcdn/skillcdn/commit/fa6886a6c7143eae990729415c549a78e77fcffa) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The package's README says, near its top, where the documentation of its own version is: the documentation pack pinned to the tag of the release, `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/<name>@<version>:`, which an MCP client connects and `skillcdn find` searches, so that an agent that meets the package on the registry or in `node_modules` reads what describes the version in front of it and not what is next. `CHANGELOG.md` is now among the files the package publishes, and its `homepage` is its page of the documentation.
+
+- [`2a20507`](https://github.com/skillcdn/skillcdn/commit/2a205075db099b827738a48f65a5b2ac75231cf8) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The packages call the format by its name. The description of `@skillcdn/core` that a registry shows, its README and the README of `@skillcdn/indexer` say "the SkillCDN Format" where they said "the skill-repo convention", the name the specification had before it was given one; so do the doc comments the declarations carry.
+- Updated dependencies [[`b250fb6`](https://github.com/skillcdn/skillcdn/commit/b250fb694831b56911f72940cb74141caba229c1), [`4f7c286`](https://github.com/skillcdn/skillcdn/commit/4f7c2866d97999996fd8e5815efe52538d284ee5), [`fa6886a`](https://github.com/skillcdn/skillcdn/commit/fa6886a6c7143eae990729415c549a78e77fcffa), [`26deb82`](https://github.com/skillcdn/skillcdn/commit/26deb82dfd6d00ff397f8984ee19718f865bec9c), [`2a20507`](https://github.com/skillcdn/skillcdn/commit/2a205075db099b827738a48f65a5b2ac75231cf8)]:
+  - @skillcdn/core@0.7.1
+
 ## 0.7.0
 
 ### Minor Changes

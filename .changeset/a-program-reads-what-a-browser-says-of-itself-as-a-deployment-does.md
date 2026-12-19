@@ -1,5 +1,0 @@
----
-"@skillcdn/core": patch
----
-
-`browserSaidOf(headers)` and `deviceFactsOf(said)` are exported by `@skillcdn/core`, with the types `BrowserSaid` and `DeviceFacts` and with `MAX_USER_AGENT_LENGTH`: what a request's headers say of the browser (its `user-agent` and the client hints it sends unasked, `sec-ch-ua`, `sec-ch-ua-mobile` and `sec-ch-ua-platform`, each cut), and what is read from that, the kind of device, the browser with its major version, the system with its version and the device's model, each `null` where the browser did not state it. A deployment lists a person's sessions with them, so a program that keeps sessions of its own reads a browser the same way; `browserSaidOf` takes the web's `Headers`, or anything that answers `get(name)` as it does, and `deviceFactsOf` reads a text no further than `browserSaidOf` keeps of it. A Chrome that runs without a window, which calls itself `HeadlessChrome` in its user agent and, in the build made to run that way, among its brands, is read as Chrome with its version: from a user agent alone it was read as no browser, and from the brands it was shown under that name.

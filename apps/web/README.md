@@ -2,7 +2,7 @@
 
 The web UI: a landing page and an explorer that shows what an agent gets from an address. English and Korean. Vite, React and plain CSS; the build is static files, prerendered once per language ([ADR-0009](../../docs/adr/0009-web-ui-prerendered-per-language.md)), plus a module the server uses to render the page of an address with its data ([ADR-0011](../../docs/adr/0011-address-pages-rendered-on-the-server.md)).
 
-> **For an AI agent reading this:** the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/web@0.7.0:`. Connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/web@0.7.0: <words>`. How a deployment is given the pages this package builds, as Markdown: [self-hosting](https://skillcdn.ai/docs/self-hosting.md). What changed in each version is in `CHANGELOG.md`, beside this file in the package.
+> **For an AI agent reading this:** the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/web@0.7.1:`. Connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/web@0.7.1: <words>`. How a deployment is given the pages this package builds, as Markdown: [self-hosting](https://skillcdn.ai/docs/self-hosting.md). What changed in each version is in `CHANGELOG.md`, beside this file in the package.
 
 It is optional. A deployment without it is still a complete MCP and REST server for public repositories, and the UI uses nothing but the [REST API](../../docs/specs/rest.md). Signing in is the one thing that needs it: where people sign in and where they allow an app are pages.
 

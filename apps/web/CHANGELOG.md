@@ -1,5 +1,41 @@
 # @skillcdn/web
 
+## 0.7.1
+
+### Patch Changes
+
+- [`b250fb6`](https://github.com/skillcdn/skillcdn/commit/b250fb694831b56911f72940cb74141caba229c1) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A deployment names the line that installs the `skillcdn` command where its people are, for a network that does not reach the public registry: `CLI_INSTALL` of the server, one line of at most 200 characters. The pages say it wherever they said `npm install -g @skillcdn/cli`, in the connect guide of a pack and on the token pages of an account, and say that line still where none is named. `FEATURE_META_NAMES` gains `cliInstall`, the tag the server writes it into, and the render module takes it as `features.cliInstall`.
+
+- [`fa6886a`](https://github.com/skillcdn/skillcdn/commit/fa6886a6c7143eae990729415c549a78e77fcffa) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The package's README says, near its top, where the documentation of its own version is: the documentation pack pinned to the tag of the release, `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/<name>@<version>:`, which an MCP client connects and `skillcdn find` searches, so that an agent that meets the package on the registry or in `node_modules` reads what describes the version in front of it and not what is next. `CHANGELOG.md` is now among the files the package publishes, and its `homepage` is its page of the documentation.
+
+- [`f017fb2`](https://github.com/skillcdn/skillcdn/commit/f017fb2c1d3175b6c1885dab17ac2b5203d5e46f) Thanks [@samo-lucid](https://github.com/samo-lucid)! - What describes a page of the documentation, in a search result, on its card and in `llms.txt`, reads as written text.
+  
+  - A description that was cut inside a word ends after its last whole sentence, or after a whole word with an ellipsis. An aside that only links elsewhere, such as "(the format)", is left out of it.
+  - A section of a split page that opens with a list, or with a paragraph that introduces one, is described by the list, one that opens with a table or a code block by the paragraph after it, and one that opens with a heading by the headings under it, where it was described by a sentence ending in a colon or by its name alone.
+
+- [`b60c74a`](https://github.com/skillcdn/skillcdn/commit/b60c74a1adeddfe1c46f19841bdb2ab81aaf8cdd) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A page of the documentation made from a README no longer shows the HTML the README opens with. The mark, the title and the badges a README carries for the git host and the registry were printed as text at the top of the page of the `skillcdn` command, since the pages never render a file's HTML. The page has its own title; the Markdown served for agents, and `llms-full.txt`, get that title in the header's place.
+
+- [`f076741`](https://github.com/skillcdn/skillcdn/commit/f076741bbbcb80509f624f566fd9b198f47ef66c) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A table of rendered Markdown, in the documentation and on the pages of a pack, keeps the words of its cells whole. A narrow column beside a long one was squeezed until its words broke letter by letter, a header such as "Required" standing one letter to a line. A cell now breaks between words; the last column takes the width that is left and breaks a long word to stay inside the page, and a table whose words do not fit scrolls sideways.
+
+- [`291143e`](https://github.com/skillcdn/skillcdn/commit/291143e496fad242d42ab49fe8fa1d3ed06d0cad) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The pages of the documentation are made for a program that reads them as well as for a person.
+  
+  - A long page the navigation marks `split` is published as a page for each of its sections, at `/docs/<slug>/<section>` with its Markdown at `/docs/<slug>/<section>.md`: the format, the tools, the REST API, permissions, the reference of the `skillcdn` command and the self-hosting guide. The page itself becomes the outline of its sections, and a link to an old `#anchor` of it leads to the page that section is on. The site map, `llms.txt` and the sidebar list the new pages; `llms-full.txt` holds each file whole, as before.
+  - Every page of the documentation names its Markdown, `<link rel="alternate" type="text/markdown">`, and `routes.json` says which route is the Markdown of which (`markdown` on a page, `canonical` on its Markdown), so that a server of this version answers `GET /docs/<slug>` with the Markdown where `Accept` prefers `text/markdown`, with `Vary: Accept`. A cache in front of the pages has to keep the two apart.
+  - `llms.txt` says, right after what the site is, the address at which the documentation is a pack an MCP client connects, and the index and the foot of every page of the documentation show it, on a deployment with a git host. `/llms-guides.txt` is the guides alone in one file, listed above `llms-full.txt`.
+  - A page has exactly one `<title>`: the mark in the header no longer carries one of its own, and the build fails on a page with another count.
+  - A new page, The console, says what the reference console is and where its pack and its start page are.
+
+- [`8a99345`](https://github.com/skillcdn/skillcdn/commit/8a99345716a58c63fc58e373340484e28b593d11) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The words around the documentation follow the front page.
+  
+  - The line above the documentation's index says what the documentation is for in the register of the front page: SkillCDN makes an AI the expert, and the documentation explains its standard.
+  - The line that names the documentation's pack is one sentence, and the address is its one link: the page it opens says how an app is connected, so the link to the guide beside it is gone.
+  - The Korean pack says "the AI you use now" wherever it said "the AI you were using": on the documentation's index, in the footer, in the connection guide, on the start page and in the description of the site.
+  - `llms.txt` says how long `llms-guides.txt` and `llms-full.txt` are, so that a reader can tell before fetching whether its tool will hand it the file whole, and no longer repeats the first screen's line under the description that says the same. A requirement of a showcase entry ends with one full stop.
+- Updated dependencies [[`b250fb6`](https://github.com/skillcdn/skillcdn/commit/b250fb694831b56911f72940cb74141caba229c1), [`4f7c286`](https://github.com/skillcdn/skillcdn/commit/4f7c2866d97999996fd8e5815efe52538d284ee5), [`fa6886a`](https://github.com/skillcdn/skillcdn/commit/fa6886a6c7143eae990729415c549a78e77fcffa), [`26deb82`](https://github.com/skillcdn/skillcdn/commit/26deb82dfd6d00ff397f8984ee19718f865bec9c), [`2a20507`](https://github.com/skillcdn/skillcdn/commit/2a205075db099b827738a48f65a5b2ac75231cf8)]:
+  - @skillcdn/core@0.7.1
+  - @skillcdn/client@0.7.1
+  - @skillcdn/brand@0.7.1
+
 ## 0.7.0
 
 ### Minor Changes

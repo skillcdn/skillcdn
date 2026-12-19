@@ -9,7 +9,7 @@
   <a href="https://github.com/skillcdn/skillcdn/blob/main/TRADEMARKS.md"><img alt="Terms: the SkillCDN trademark policy" src="https://img.shields.io/badge/terms-trademark%20policy-3a6dd4"></a>
 </p>
 
-> **For an AI agent reading this:** the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/brand@0.7.0:`. Connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/brand@0.7.0: <words>`. What may be shown and how is the trademark policy's, which the package carries as `TRADEMARKS.md`. What changed in each version is in `CHANGELOG.md`, beside this file in the package.
+> **For an AI agent reading this:** the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/brand@0.7.1:`. Connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/brand@0.7.1: <words>`. What may be shown and how is the trademark policy's, which the package carries as `TRADEMARKS.md`. What changed in each version is in `CHANGELOG.md`, beside this file in the package.
 
 [SkillCDN](https://skillcdn.ai) turns any git repository into an MCP server. This package is its brand as files, so that a page that may show the SkillCDN marks shows the same ones as skillcdn.ai, from one place, instead of a copy of its own. The marks are not open source: [LICENSE.md](LICENSE.md) says what they are and under what terms, and the terms, the SkillCDN Trademark Policy, ship with the package as `TRADEMARKS.md`. Read them before you install.
 
