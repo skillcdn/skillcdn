@@ -253,6 +253,7 @@ describe("the published packages", () => {
     }))
     .filter(({ manifest }) => manifest.private !== true);
 
+  // Reads the documentation of the repository whole, as the build does: seconds on a slow machine.
   it("carry the pages their READMEs name, and name none they are not packed with", () => {
     const docs = loadDocs(REPOSITORY_ROOT);
     const carrying: string[] = [];
@@ -289,5 +290,5 @@ describe("the published packages", () => {
       }
     }
     expect(carrying.length).toBeGreaterThan(0);
-  });
+  }, 30_000);
 });
