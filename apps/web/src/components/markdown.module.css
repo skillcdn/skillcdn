@@ -116,10 +116,15 @@
   font-size: var(--text-sm);
 }
 
+/* A cell breaks between words and not inside one, so that a column of names keeps each whole
+   however long the column beside it. The last column takes what is left: it breaks a long word
+   to stay inside the page, and keeps room to be read where the columns before it leave none,
+   the table then scrolling sideways. */
 .prose th,
 .prose td {
   padding: var(--space-2) var(--space-3);
   border: var(--border);
+  overflow-wrap: normal;
   text-align: left;
   vertical-align: top;
 }
@@ -127,6 +132,12 @@
 .prose th {
   background: var(--color-bg-subtle);
   font-weight: var(--weight-bold);
+}
+
+.prose th:last-child,
+.prose td:last-child {
+  min-width: var(--width-table-last);
+  overflow-wrap: anywhere;
 }
 
 /* Task lists: the checkbox is the marker. The class comes from the Markdown renderer. */

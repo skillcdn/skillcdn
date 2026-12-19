@@ -172,6 +172,8 @@
   /* Layout */
   --width-page: 68rem;
   --width-prose: 46rem;
+  /* The least a table of rendered Markdown leaves its last column, which holds the prose. */
+  --width-table-last: 12rem;
   /* The bar across the top of every page, and what it and the bars under it are painted with:
      the page's own dark, let through a little, over a blur of whatever scrolls under them. */
   --header-height: 3.75rem;
