@@ -1,7 +1,7 @@
 {
   "name": "@skillcdn/core",
   "version": "0.7.0",
-  "description": "The contracts of SkillCDN: the address scheme, the skill-repo convention, tool and REST schemas, the types of an index, and the ports.",
+  "description": "The contracts of SkillCDN: the address scheme, the SkillCDN Format, tool and REST schemas, the types of an index, and the ports.",
   "license": "FSL-1.1-ALv2",
   "homepage": "https://skillcdn.ai/docs/format",
   "repository": {

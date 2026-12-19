@@ -6,7 +6,7 @@
 
 | Workspace | Responsibility | May import |
 |---|---|---|
-| `packages/core` | Address scheme, skill-repo convention, permission rules, tool contracts and the renderers of their text, the REST bodies, the search word rules, and the ports everything else implements, the `IndexStore` among them ([ADR-0054](../adr/0054-the-reads-are-a-package-over-an-index-store-port.md)). Pure: no I/O, no Node APIs, usable in a browser. | nothing |
+| `packages/core` | Address scheme, the SkillCDN Format, permission rules, tool contracts and the renderers of their text, the REST bodies, the search word rules, and the ports everything else implements, the `IndexStore` among them ([ADR-0054](../adr/0054-the-reads-are-a-package-over-an-index-store-port.md)). Pure: no I/O, no Node APIs, usable in a browser. | nothing |
 | `packages/db` | PostgreSQL schema, migrations, query layer. | `core` |
 | `packages/github` | GitHub implementation of the git-host ports: contents, the app's installation tokens, signing in and what a person can see, the public listing of an account, and the deliveries of the app's webhook. | `core` |
 | `packages/indexer` | The reading rules ([ADR-0045](../adr/0045-the-indexer-is-a-package-and-check-is-a-command.md)): a commit read into an index through the git-host port, a working tree read the same way for `check`, `INDEX_VERSION`, and the limits with the variables they are read from. Node.js only: no database, no environment. | `core` |

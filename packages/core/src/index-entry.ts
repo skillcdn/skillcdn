@@ -22,7 +22,7 @@ export interface StoredTranslation {
 }
 
 /**
- * Front-matter of a skill manifest, as validated by the convention parser. A repository manifest
+ * Front-matter of a skill manifest, as validated by the parser of the format. A repository manifest
  * (`SKILLCDN.md`) stores its front-matter here too, with the document directories it declares.
  */
 export interface SkillFrontMatter {

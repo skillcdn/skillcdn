@@ -309,7 +309,7 @@ async function forEachConcurrently<T>(
 
 /**
  * Reads one commit into an index: lists the tree, fetches the bodies of the files that are
- * searched, and parses them with the convention parser. Repository content is data throughout:
+ * searched, and parses them with the parser of the format. Repository content is data throughout:
  * nothing is executed, symlinks and submodules are not followed, and every limit turns "too
  * much" into a partial index that says so, or into a diagnostic where no file is left out
  * (ADR-0186), never into a failure.

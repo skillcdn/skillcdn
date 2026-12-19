@@ -210,7 +210,7 @@ export interface MountSummary {
 }
 
 /**
- * A finding of the convention parser for the repository author: a manifest that could not be
+ * A finding of the parser of the format for the repository author: a manifest that could not be
  * read, so what it declares is not served, and why.
  */
 export interface IndexDiagnostic {

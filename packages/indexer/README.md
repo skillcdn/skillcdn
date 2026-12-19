@@ -40,7 +40,7 @@ The types of an index (`IndexEntry`, `SnapshotIndex`, `SkillFrontMatter`, `Snaps
 
 ## Status
 
-Pre-1.0: the surface may change between minor versions, and the changelog says what changed. The convention it implements is specified in [skill-repo.md](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/skill-repo.md).
+Pre-1.0: the surface may change between minor versions, and the changelog says what changed. The SkillCDN Format, which it implements, is specified in [skill-repo.md](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/skill-repo.md).
 
 ## Rules
 

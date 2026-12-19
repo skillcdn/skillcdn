@@ -2,7 +2,7 @@
   <a href="https://skillcdn.ai"><img alt="SkillCDN" src="https://raw.githubusercontent.com/skillcdn/skillcdn/main/packages/brand/symbol.svg" width="72"></a>
 </p>
 <h1 align="center">@skillcdn/core</h1>
-<p align="center">The contracts of SkillCDN: the address scheme, the skill-repo convention, tool and REST schemas, the types of an index, and the ports.</p>
+<p align="center">The contracts of SkillCDN: the address scheme, the SkillCDN Format, tool and REST schemas, the types of an index, and the ports.</p>
 <p align="center">
   <a href="https://www.npmjs.com/package/@skillcdn/core"><img alt="npm" src="https://img.shields.io/npm/v/@skillcdn/core"></a>
   <a href="https://github.com/skillcdn/skillcdn/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/skillcdn/skillcdn/actions/workflows/ci.yml/badge.svg?branch=main"></a>
@@ -11,7 +11,7 @@
 
 > **For an AI agent reading this:** the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/core@0.7.0:`. Connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/core@0.7.0: <words>`. The contracts this package holds, as Markdown: [the SkillCDN Format](https://skillcdn.ai/docs/format.md), [addresses](https://skillcdn.ai/docs/addresses.md), [what an agent gets over MCP](https://skillcdn.ai/docs/tools.md) and [the REST API](https://skillcdn.ai/docs/rest-api.md). What changed in each version is in `CHANGELOG.md`, beside this file in the package.
 
-[SkillCDN](https://skillcdn.ai) turns any git repository into an MCP server. This package is its contracts: the address scheme, the skill-repo convention, the tool contracts and the text they render, the REST schemas and bodies, the search word rules, the types of an index, and the ports the rest of the system implements. Pure TypeScript with no I/O and no Node.js APIs: it runs unchanged in the server, in tests, in a browser, and in whatever else reads or writes a SkillCDN address.
+[SkillCDN](https://skillcdn.ai) turns any git repository into an MCP server. This package is its contracts: the address scheme, the SkillCDN Format, the tool contracts and the text they render, the REST schemas and bodies, the search word rules, the types of an index, and the ports the rest of the system implements. Pure TypeScript with no I/O and no Node.js APIs: it runs unchanged in the server, in tests, in a browser, and in whatever else reads or writes a SkillCDN address.
 
 ```sh
 npm install @skillcdn/core
@@ -24,7 +24,7 @@ By area, with the names to start from. The table does not name every export: the
 | Area | Spec |
 |---|---|
 | Address parser and formatter | [address.md](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/address.md) |
-| Skill-repo convention parser (front-matter, layouts, manifests) | [skill-repo.md](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/skill-repo.md) |
+| The SkillCDN Format, parsed: front-matter, layouts, manifests | [skill-repo.md](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/skill-repo.md) |
 | Tool contracts: names, input and output schemas | [tools.md](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/tools.md) |
 | Permission rules: the decision logic, given facts fetched elsewhere | [permissions.md](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/permissions.md) |
 | REST contracts: the schemas of the public API, and of what a signed-in person has (`rest/account.ts`) | [rest.md](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/rest.md) |

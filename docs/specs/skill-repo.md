@@ -63,7 +63,7 @@ What the indexer does with a repository. These hold for every pack, whether or n
 
 - A manifest that breaks a rule for a required field, has no front-matter, or has front-matter that is not valid YAML is **skipped and reported**. It never fails the whole repo. The file stays readable, so that the author can see what was found; it is listed and searched only where a document would be.
 - A `name` that ignores the naming convention (lowercase letters, digits and single hyphens) or differs from its directory name is **served with a warning**. The directory rule does not apply to a manifest at the mounted root.
-- An optional field that cannot be used is ignored with a warning. Unknown fields are ignored silently, so the convention can grow.
+- An optional field that cannot be used is ignored with a warning. Unknown fields are ignored silently, so the format can grow.
 - Two skills may share a `name`; the exact repository-root `SKILL.md` path identifies a skill.
 
 ### Writing the values

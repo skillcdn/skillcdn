@@ -147,7 +147,7 @@ function pickSkillTranslation(fields: ReadonlyMap<unknown, unknown>): SkillTrans
 
 /**
  * Parses a `SKILL.md`. Total: every input yields a manifest with warnings, or the reason the
- * manifest is skipped. Unknown front-matter fields are ignored so the convention can grow.
+ * manifest is skipped. Unknown front-matter fields are ignored so the format can grow.
  */
 export function parseSkillManifest(
   text: string,
