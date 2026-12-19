@@ -195,6 +195,11 @@ export function docsHref(slug?: string): string {
   return slug === undefined ? PATHS.docs : `${PATHS.docs}/${slug}`;
 }
 
+/** Where the text of a page of the documentation is served as Markdown, for agents. */
+export function docsMarkdownHref(slug: string): string {
+  return `${docsHref(slug)}.md`;
+}
+
 /** The index at the heading of one of its sections: the step before a page in its breadcrumbs. */
 export function docsSectionHref(section: string): string {
   return `${PATHS.docs}#${section}`;

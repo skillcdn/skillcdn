@@ -31,6 +31,7 @@ const {
   TEMPLATE_MARKERS,
   renderDocument,
   renderLlmsFullTxt,
+  renderLlmsGuidesTxt,
   renderLlmsTxt,
   renderNotFound,
   renderPage,
@@ -63,7 +64,16 @@ function write(file, content) {
   writeFileSync(target, withOrigin(content));
 }
 
-const writePage = (file, page) => write(file, renderDocument(template, page));
+// A page has one `<title>`, its own: a reader that takes the first of the markup has to find
+// that one. A second, drawn inside a picture say, fails the build.
+const writePage = (file, page) => {
+  const html = renderDocument(template, page);
+  const titles = html.match(/<title[\s>]/g) ?? [];
+  if (titles.length !== 1) {
+    throw new Error(`${file} has ${titles.length} <title> elements, and a page has one`);
+  }
+  write(file, html);
+};
 
 const byLanguage = (fileOf) =>
   Object.fromEntries(LANGUAGES.map((language) => [language, fileOf(language)]));
@@ -81,7 +91,8 @@ for (const page of STATIC_PAGES) {
 }
 
 // The documentation (ADR-0049): a page per language around a text written in one, the text
-// itself as Markdown beside each page, and every page in one file for language models.
+// itself as Markdown beside each page, and every page in one file for language models, with
+// the guides alone in another that a tool fetching a page returns whole.
 for (const page of DOCS_ROUTES) {
   const files = byLanguage((language) => `${page.file}${suffixOf(language)}.html`);
   for (const language of LANGUAGES) {
@@ -92,6 +103,8 @@ for (const page of DOCS_ROUTES) {
     files,
     indexable: page.indexable,
     alternates: [...page.alternates],
+    // The same text as Markdown, which a request that prefers it gets at this path (ADR-0189).
+    ...(page.markdown === undefined ? {} : { markdown: page.markdown }),
   });
 }
 for (const source of DOCS_SOURCES) {
@@ -101,15 +114,22 @@ for (const source of DOCS_SOURCES) {
     files: { [DEFAULT_LANGUAGE]: source.file },
     indexable: false,
     contentType: "text/markdown; charset=utf-8",
+    // The page it is the text of: the one a search engine lists.
+    canonical: source.canonical,
   });
 }
-write("llms-full.txt", renderLlmsFullTxt());
-routes.push({
-  path: "/llms-full.txt",
-  files: { [DEFAULT_LANGUAGE]: "llms-full.txt" },
-  indexable: false,
-  contentType: "text/plain; charset=utf-8",
-});
+for (const [file, text] of [
+  ["llms-full.txt", renderLlmsFullTxt()],
+  ["llms-guides.txt", renderLlmsGuidesTxt()],
+]) {
+  write(file, text);
+  routes.push({
+    path: `/${file}`,
+    files: { [DEFAULT_LANGUAGE]: file },
+    indexable: false,
+    contentType: "text/plain; charset=utf-8",
+  });
+}
 
 const llms = byLanguage((language) => `llms${suffixOf(language)}.txt`);
 for (const language of LANGUAGES) {

@@ -260,14 +260,24 @@ export const ko: Messages = {
     metaDescription:
       "팩을 쓰고 만드는 가이드와 SkillCDN이 구현하는 명세: 포맷, 주소, 에이전트가 MCP로 받는 것, REST API, 그리고 직접 운영하는 법.",
     pageTitle: (title: string) => `${title} · 문서 | SkillCDN`,
-    sections: { guides: "가이드", reference: "레퍼런스", operate: "운영" },
+    sections: { guides: "가이드", console: "콘솔", reference: "레퍼런스", operate: "운영" },
     navLabel: "문서 목차",
     menu: "메뉴",
     onThisPage: "이 페이지에서",
     inEnglish: "이 페이지는 영어로 쓰여 있습니다.",
     edit: "GitHub에서 이 페이지 수정하기",
     source: "Markdown 원문",
+    pack: {
+      lead: "이 문서는 팩으로도 제공됩니다. 내 AI에 이 주소를 연결하면 문서를 섹션 단위로 검색하고 필요한 부분만 읽습니다.",
+      how: "연결 방법 보기",
+      llms: "MCP를 쓰는 에이전트는 이 주소를 연결해 문서를 낱말과 뜻으로 검색하고 한 섹션씩 읽습니다:",
+    },
+    guidesInOne: "가이드를 한 파일로",
+    guidesInOneNote:
+      "팩을 쓰고, 만들고, 게시하는 법. 통째로 읽기에 알맞은 길이이고, 명세는 들어 있지 않습니다.",
     allInOne: "전체 문서를 한 파일로",
+    allInOneNote:
+      "가이드와 명세를 모두 담아 깁니다. 명세는 위의 페이지나 팩에서 한 섹션씩 읽는 편이 좋습니다.",
     neighbours: "이전 페이지와 다음 페이지",
     previous: "이전",
     next: "다음",

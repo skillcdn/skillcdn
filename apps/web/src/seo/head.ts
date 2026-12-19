@@ -11,7 +11,7 @@ import {
   SOCIAL_ROUTE,
   showcaseCut,
 } from "@skillcdn/core";
-import { docsPage, docsSectionLabel } from "../docs/catalog.js";
+import { docsPage, docsParent, docsSectionLabel } from "../docs/catalog.js";
 import { messagesFor } from "../i18n/index.js";
 import {
   DEFAULT_LANGUAGE,
@@ -30,6 +30,7 @@ import {
 import { firstParagraph, legalTexts } from "../legal.js";
 import {
   docsHref,
+  docsMarkdownHref,
   docsSectionHref,
   localOwnerHref,
   mountHref,
@@ -57,6 +58,12 @@ export interface PageHead {
   readonly canonical: string | undefined;
   /** Every language of this page, plus `x-default`. Empty when the page is not indexable. */
   readonly alternates: readonly { readonly hreflang: string; readonly href: string }[];
+  /**
+   * Where the text of the page is served as Markdown: an agent that lands on the page reads
+   * that, which is the text without the frame around it (ADR-0189). Only a page of the
+   * documentation has one.
+   */
+  readonly markdown?: string | undefined;
   readonly image: { readonly url: string; readonly alt: string };
   readonly jsonLd: readonly Record<string, unknown>[];
 }
@@ -253,9 +260,15 @@ function docsText(
     return { title: t.docs.metaTitle, description: t.docs.metaDescription };
   }
   const page = docsPage(route.slug);
-  return page === undefined
-    ? t.meta.notFound
-    : { title: t.docs.pageTitle(page.title), description: clip(page.description) };
+  if (page === undefined) {
+    return t.meta.notFound;
+  }
+  // A part is named with the page it is a part of: its own name alone may be any page's.
+  const parent = docsParent(page);
+  return {
+    title: t.docs.pageTitle(parent === undefined ? page.title : `${page.title} · ${parent.title}`),
+    description: clip(page.description),
+  };
 }
 
 export function buildHead(
@@ -428,6 +441,7 @@ export function buildHead(
     // A page of the documentation is an article of the site, found by its breadcrumbs: the
     // documentation, its section, the page. The index is the collection of them.
     const page = route.slug === undefined ? undefined : docsPage(route.slug);
+    const parent = page === undefined ? undefined : docsParent(page);
     const site = { "@type": "WebSite", name: t.meta.siteName, url: `${origin}${PATHS.landing}` };
     const docsLanguage = LANGUAGE_INFO[DEFAULT_LANGUAGE].htmlLang;
     jsonLd.push(
@@ -444,7 +458,7 @@ export function buildHead(
         : {
             "@context": "https://schema.org",
             "@type": "TechArticle",
-            headline: page.title,
+            headline: parent === undefined ? page.title : `${parent.title}: ${page.title}`,
             description: page.description,
             url: canonical,
             mainEntityOfPage: canonical,
@@ -469,6 +483,9 @@ export function buildHead(
               name: docsSectionLabel(t, page.section),
               item: `${origin}${docsSectionHref(page.section)}`,
             },
+            ...(parent === undefined
+              ? []
+              : [{ name: parent.title, item: `${origin}${docsHref(parent.slug)}` }]),
             { name: page.title, item: canonical },
           ]),
     ];
@@ -539,6 +556,10 @@ export function buildHead(
     description: text.description,
     indexable: path !== undefined,
     canonical,
+    markdown:
+      route.name === "docs" && route.slug !== undefined && docsPage(route.slug) !== undefined
+        ? `${origin}${docsMarkdownHref(route.slug)}`
+        : undefined,
     alternates:
       path === undefined
         ? []
@@ -596,6 +617,11 @@ export function renderHead(head: PageHead): string {
   for (const alternate of head.alternates) {
     lines.push(
       `<link rel="alternate" hreflang="${escapeHtml(alternate.hreflang)}" href="${escapeHtml(alternate.href)}" ${MARK}>`,
+    );
+  }
+  if (head.markdown !== undefined) {
+    lines.push(
+      `<link rel="alternate" type="text/markdown" href="${escapeHtml(head.markdown)}" ${MARK}>`,
     );
   }
   lines.push(

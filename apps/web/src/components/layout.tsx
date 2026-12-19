@@ -89,7 +89,7 @@ export function Layout(props: {
               deployment has it. What the site promises sits under them, quietly. */}
           <div className={styles.footerTop}>
             <p className={styles.footerBrand}>
-              <BrandLogo className={styles.logo} title={t.meta.siteName} />
+              <BrandLogo className={styles.logo} label={t.meta.siteName} />
             </p>
             {(links.length > 0 || offersChoice) && (
               <ul className={styles.footerLinks}>

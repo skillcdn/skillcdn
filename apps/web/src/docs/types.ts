@@ -10,7 +10,10 @@ export interface DocsHeading {
 }
 
 export interface DocsPage {
-  /** The last segment of the page's URL: `/docs/<slug>`. */
+  /**
+   * What follows `/docs/` in the page's URL: one segment for a page, and for a part of a
+   * page that is split the page's slug, a slash and the part's own (`rest-api/endpoints`).
+   */
   readonly slug: string;
   /** The Markdown file the page is rendered from, as a path from the repository root. */
   readonly file: string;
@@ -20,10 +23,19 @@ export interface DocsPage {
   /** The id of the section of docs/nav.json the page is listed under. */
   readonly section: string;
   readonly headings: readonly DocsHeading[];
+  /** The slug of the page a part is a part of. Only a part has one. */
+  readonly parent?: string;
+  /**
+   * The parts of a page that is split (ADR-0188), in the order of the file: each second-level
+   * section long enough to stand alone, as a page of its own. Only a split page has them, and
+   * its own text is then what comes before them, their outline, and its short sections.
+   */
+  readonly parts?: readonly DocsPage[];
 }
 
 export interface DocsSection {
   readonly id: string;
+  /** The pages listed under the section; the parts of a split page hang under it. */
   readonly pages: readonly DocsPage[];
 }
 
@@ -32,7 +44,7 @@ export interface DocsCatalog {
   readonly sections: readonly DocsSection[];
 }
 
-/** The text of one page, in the two forms it is served in. */
+/** The text of one page or part, as the page renders it. */
 export interface DocsText {
   /**
    * The Markdown the page renders: without the title heading, which the page sets itself, and
@@ -41,10 +53,24 @@ export interface DocsText {
    */
   readonly body: string;
   /**
-   * The Markdown served beside the page for agents, whole, with every link resolved to an
-   * absolute URL: the Markdown of a published page, or the source at the git host.
+   * On a split page, where each heading that left it went: the id the heading had on the whole
+   * page, and the part it is on now, as what follows the page's path (`endpoints`,
+   * `endpoints#paging`), or `#<id>` for a heading that stayed under another id. A link
+   * written for the whole page is led on by it.
    */
-  readonly source: string;
+  readonly anchors?: Readonly<Record<string, string>>;
 }
 
 export type DocsContent = Readonly<Record<string, DocsText>>;
+
+/**
+ * The Markdown served beside the pages for agents, with every link resolved to an absolute URL:
+ * the Markdown of a published page, or the source at the git host. Read by the server's side
+ * alone, so that a browser does not download every page twice.
+ */
+export interface DocsSources {
+  /** What `/docs/<slug>.md` answers, for every page and part. */
+  readonly pages: Readonly<Record<string, string>>;
+  /** A split page whole, as its file has it; any other page's is its own Markdown. */
+  readonly whole: Readonly<Record<string, string>>;
+}

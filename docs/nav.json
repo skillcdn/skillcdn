@@ -12,16 +12,31 @@
       ]
     },
     {
+      "id": "console",
+      "pages": [{ "file": "docs/guide/console.md", "slug": "console" }]
+    },
+    {
       "id": "reference",
       "pages": [
-        { "file": "docs/specs/skill-repo.md", "slug": "format", "title": "The SkillCDN Format" },
+        {
+          "file": "docs/specs/skill-repo.md",
+          "slug": "format",
+          "title": "The SkillCDN Format",
+          "split": true
+        },
         { "file": "docs/specs/address.md", "slug": "addresses", "title": "Addresses" },
-        { "file": "docs/specs/tools.md", "slug": "tools", "title": "What an agent gets over MCP" },
-        { "file": "docs/specs/rest.md", "slug": "rest-api", "title": "REST API" },
+        {
+          "file": "docs/specs/tools.md",
+          "slug": "tools",
+          "title": "What an agent gets over MCP",
+          "split": true
+        },
+        { "file": "docs/specs/rest.md", "slug": "rest-api", "title": "REST API", "split": true },
         {
           "file": "docs/specs/permissions.md",
           "slug": "permissions",
-          "title": "People, private repositories and access"
+          "title": "People, private repositories and access",
+          "split": true
         },
         {
           "file": "packages/cli/README.md",
@@ -38,6 +53,7 @@
           "file": "deploy/README.md",
           "slug": "self-hosting",
           "title": "Self-hosting",
+          "split": true,
           "description": "Build the image, configure it through the environment and run a deployment of your own: the admin API, signing in, what a public deployment must show, a reverse proxy, and how a release is built."
         }
       ]

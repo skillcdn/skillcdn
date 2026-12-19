@@ -27,10 +27,12 @@ export function BrandSymbol(props: { readonly className?: string }) {
 }
 
 /**
- * The symbol and the wordmark together. With a `title` it is an image that names the site; without
- * one it is decorative, for a place that already has a name of its own.
+ * The symbol and the wordmark together. With a `label` it is an image that names the site; without
+ * one it is decorative, for a place that already has a name of its own. The name is an
+ * `aria-label` and never a `<title>` element: a page has one `<title>`, the one of its head, and
+ * a reader that takes the first it finds in the markup must find that one.
  */
-export function BrandLogo(props: { readonly className?: string; readonly title?: string }) {
+export function BrandLogo(props: { readonly className?: string; readonly label?: string }) {
   const paths = (
     <>
       <path fill={BRAND_SYMBOL_COLOR} d={BRAND_SYMBOL_PATH} />
@@ -42,13 +44,12 @@ export function BrandLogo(props: { readonly className?: string; readonly title?:
     width: BRAND_LOCKUP_WIDTH * 0.3,
     height: 30,
   };
-  return props.title === undefined ? (
+  return props.label === undefined ? (
     <svg className={props.className} {...size} aria-hidden="true">
       {paths}
     </svg>
   ) : (
-    <svg className={props.className} {...size} role="img" aria-label={props.title}>
-      <title>{props.title}</title>
+    <svg className={props.className} {...size} role="img" aria-label={props.label}>
       {paths}
     </svg>
   );

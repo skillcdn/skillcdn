@@ -36,18 +36,21 @@ export const WEB_BUILD_MANIFEST = {
       indexable: false,
       contentType: "text/plain; charset=utf-8",
     },
-    // A page of the documentation: the frame in every language around a text in one (ADR-0049).
+    // A page of the documentation: the frame in every language around a text in one (ADR-0049),
+    // and its Markdown beside it, each naming the other (ADR-0189).
     {
       path: "/docs/format",
       files: { en: "docs/format/index.html", ko: "docs/format/index.ko.html" },
       indexable: true,
       alternates: ["en"],
+      markdown: "/docs/format.md",
     },
     {
       path: "/docs/format.md",
       files: { en: "docs/format.md" },
       indexable: false,
       contentType: "text/markdown; charset=utf-8",
+      canonical: "/docs/format",
     },
   ],
   shell: { en: "shell.html", ko: "shell.ko.html" },

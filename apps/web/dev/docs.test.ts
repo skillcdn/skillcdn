@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
 import { afterEach, describe, expect, it } from "vitest";
-import { documentationRoot, loadDocs, NAV_FILE, REPOSITORY_ROOT } from "./docs.js";
+import { documentationRoot, loadDocs, MIN_PART_LENGTH, NAV_FILE, REPOSITORY_ROOT } from "./docs.js";
 
 // A small repository to read the documentation from, written per test.
 let root: string | undefined;
@@ -65,6 +65,44 @@ const FORMAT = [
   "",
 ].join("\n");
 
+/** A sentence repeated until it is long enough to be a page of its own. */
+const long = (sentence: string): string =>
+  Array.from({ length: Math.ceil(MIN_PART_LENGTH / sentence.length) + 1 }, () => sentence).join(
+    " ",
+  );
+
+// A page that is split: one short section, and two long ones that each hold a heading of one name.
+const CONTRACT = [
+  "# Spec: the contract",
+  "",
+  "What the contract says. See [the endpoints](#endpoints) and [a limit's errors](#errors-1).",
+  "",
+  "## Conventions",
+  "",
+  "Short: read [errors](#errors) first.",
+  "",
+  "## Endpoints",
+  "",
+  long("An endpoint answers a request."),
+  "",
+  "### Errors",
+  "",
+  "See [conventions](#conventions), [the list](#list) and [a limit's errors](#errors-1).",
+  "",
+  "### List",
+  "",
+  "A list.",
+  "",
+  "## Limits",
+  "",
+  long("A limit holds for a client."),
+  "",
+  "### Errors",
+  "",
+  "What a limit answers. Back to [the guide](../guide/use.md#connect).",
+  "",
+].join("\n");
+
 const FILES = {
   [NAV_FILE]: nav([
     { id: "guides", pages: [{ file: "docs/guide/use.md" }] },
@@ -77,6 +115,31 @@ const FILES = {
   "docs/specs/format.md": FORMAT,
   "docs/adr/0001-first.md": "# First\n\n## Context\n",
   "pictures/one.png": "not really a picture",
+};
+
+const SPLIT_FILES = {
+  ...FILES,
+  [NAV_FILE]: nav([
+    { id: "guides", pages: [{ file: "docs/guide/use.md" }] },
+    {
+      id: "reference",
+      pages: [
+        { file: "docs/specs/contract.md", slug: "contract", title: "The contract", split: true },
+      ],
+    },
+  ]),
+  "docs/guide/use.md": [
+    "# Use skills",
+    "",
+    "See [a limit's errors](../specs/contract.md#errors-1), [the limits](../specs/contract.md#limits)",
+    "and [the conventions](../specs/contract.md#conventions).",
+    "",
+    "## Connect",
+    "",
+    "Connect it.",
+    "",
+  ].join("\n"),
+  "docs/specs/contract.md": CONTRACT,
 };
 
 describe("loadDocs", () => {
@@ -113,14 +176,13 @@ describe("loadDocs", () => {
     if (guide === undefined) throw new Error("the guide was not read");
     // The page sets its title; the body starts with the first paragraph.
     expect(guide.body.startsWith("A skill is a set")).toBe(true);
-    expect(guide.source.startsWith("# Use skills\n\nA skill")).toBe(true);
+    const source = docs.sources.pages.use ?? "";
+    expect(source.startsWith("# Use skills\n\nA skill")).toBe(true);
     // A link to a published page becomes its path on the site, fragment kept.
     expect(guide.body).toContain("[the format](/docs/format#rules)");
     expect(guide.body).toContain("[the tools](/docs/format)");
     // For agents, the Markdown of that page, at the origin that is filled in when served.
-    expect(guide.source).toContain(
-      "[the format](https://origin.skillcdn.invalid/docs/format.md#rules)",
-    );
+    expect(source).toContain("[the format](https://origin.skillcdn.invalid/docs/format.md#rules)");
     // A file that is not a page is read at the host; a directory as a tree.
     expect(guide.body).toContain(
       "[the decision](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0001-first.md)",
@@ -128,9 +190,12 @@ describe("loadDocs", () => {
     expect(guide.body).toContain(
       "[the whole tree](https://github.com/skillcdn/skillcdn/tree/main/docs/adr)",
     );
-    expect(guide.source).toContain(
+    expect(source).toContain(
       "[d]: https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0001-first.md#context",
     );
+    // A page that is not split has no other form, and no heading of it moved.
+    expect(docs.sources.whole).toEqual({});
+    expect(guide.anchors).toBeUndefined();
     // A picture of the repository is loaded from the host's raw copy.
     expect(guide.body).toContain(
       "![a picture](https://raw.githubusercontent.com/skillcdn/skillcdn/main/pictures/one.png)",
@@ -227,6 +292,130 @@ describe("loadDocs", () => {
     ).toThrow(/names no heading of docs\/specs\/format\.md/);
   });
 
+  it("publishes a split page as its outline and a page for each long section (ADR-0188)", () => {
+    const docs = loadDocs(repository(SPLIT_FILES));
+    const page = docs.catalog.sections[1]?.pages[0];
+    // The short section stays on the page; the two long ones are pages under its path, each
+    // named by the id its heading has on the file whole.
+    expect(page?.headings).toEqual([{ level: 2, text: "Conventions", id: "conventions" }]);
+    expect(page?.parts?.map((part) => [part.slug, part.title, part.parent])).toEqual([
+      ["contract/endpoints", "Endpoints", "contract"],
+      ["contract/limits", "Limits", "contract"],
+    ]);
+    const [endpoints, limits] = page?.parts ?? [];
+    expect(endpoints?.file).toBe("docs/specs/contract.md");
+    expect(endpoints?.description.startsWith("An endpoint answers a request.")).toBe(true);
+    // A part's outline starts a level down, and each page counts a repeated heading by itself.
+    expect(endpoints?.headings).toEqual([
+      { level: 2, text: "Errors", id: "errors" },
+      { level: 2, text: "List", id: "list" },
+    ]);
+    expect(limits?.headings).toEqual([{ level: 2, text: "Errors", id: "errors" }]);
+
+    // The page: what comes before the sections, their outline, and the section that stayed. A
+    // link to a heading that moved leads to where it is now.
+    const body = docs.content.contract?.body ?? "";
+    expect(body).toBe(
+      [
+        "What the contract says. See [the endpoints](/docs/contract/endpoints) and [a limit's errors](/docs/contract/limits#errors).",
+        "",
+        "- [Conventions](#conventions)",
+        `- [Endpoints](/docs/contract/endpoints): ${endpoints?.description}`,
+        "  - [Errors](/docs/contract/endpoints#errors)",
+        "  - [List](/docs/contract/endpoints#list)",
+        `- [Limits](/docs/contract/limits): ${limits?.description}`,
+        "  - [Errors](/docs/contract/limits#errors)",
+        "",
+        "## Conventions",
+        "",
+        "Short: read [errors](/docs/contract/endpoints#errors) first.",
+        "",
+      ].join("\n"),
+    );
+    // Where every heading of the file went, for an address that still names it on the page.
+    expect(docs.content.contract?.anchors).toEqual({
+      endpoints: "endpoints",
+      errors: "endpoints#errors",
+      list: "endpoints#list",
+      limits: "limits",
+      "errors-1": "limits#errors",
+    });
+
+    // A part: the text under its heading, with its links leading to where each heading is now.
+    const part = docs.content["contract/endpoints"]?.body ?? "";
+    expect(part.startsWith("An endpoint answers a request.")).toBe(true);
+    expect(part).not.toContain("## Endpoints");
+    expect(part).not.toContain("## Limits");
+    expect(part).toContain("[conventions](/docs/contract#conventions)");
+    expect(part).toContain("[the list](#list)");
+    expect(part).toContain("[a limit's errors](/docs/contract/limits#errors)");
+    expect(docs.content["contract/limits"]?.body).toContain("[the guide](/docs/use#connect)");
+
+    // For agents each page has its Markdown: a part says what it is a part of, and its links lead
+    // to the Markdown of the page a heading is on.
+    const source = docs.sources.pages["contract/endpoints"] ?? "";
+    expect(
+      source.startsWith(
+        "# The contract: Endpoints\n\nPart of [The contract](https://origin.skillcdn.invalid/docs/contract.md).\n\nAn endpoint answers",
+      ),
+    ).toBe(true);
+    expect(source).toContain(
+      "[conventions](https://origin.skillcdn.invalid/docs/contract.md#conventions)",
+    );
+    expect(source).toContain(
+      "[a limit's errors](https://origin.skillcdn.invalid/docs/contract/limits.md#errors)",
+    );
+    const outline = docs.sources.pages.contract ?? "";
+    expect(outline.startsWith("# Spec: the contract\n\nWhat the contract says.")).toBe(true);
+    expect(outline).toContain(
+      "- [Endpoints](https://origin.skillcdn.invalid/docs/contract/endpoints.md): An endpoint",
+    );
+    expect(outline).not.toContain("## Endpoints");
+    // The file whole, for the one file that holds every page: its own fragments as written.
+    const whole = docs.sources.whole.contract ?? "";
+    expect(whole).toContain("## Endpoints");
+    expect(whole).toContain("[a limit's errors](#errors-1)");
+    expect(whole).toContain("[the guide](https://origin.skillcdn.invalid/docs/use.md#connect)");
+
+    // A link from another page names the heading as the file has it, and lands on its page.
+    const guide = docs.content.use?.body ?? "";
+    expect(guide).toContain("[a limit's errors](/docs/contract/limits#errors)");
+    expect(guide).toContain("[the limits](/docs/contract/limits)");
+    expect(guide).toContain("[the conventions](/docs/contract#conventions)");
+    expect(docs.sources.pages.use).toContain(
+      "[the limits](https://origin.skillcdn.invalid/docs/contract/limits.md)",
+    );
+  });
+
+  it("refuses a split page with nothing to split, or a section no path can name", () => {
+    expect(() =>
+      loadDocs(
+        repository({
+          ...SPLIT_FILES,
+          "docs/specs/contract.md": "# The contract\n\nShort.\n\n## One\n\nAlso short.\n",
+        }),
+      ),
+    ).toThrow(/contract\.md is marked "split" and has no second-level section of 1000 characters/);
+    rmSync(root ?? "", { recursive: true, force: true });
+    expect(() =>
+      loadDocs(
+        repository({
+          ...SPLIT_FILES,
+          "docs/specs/contract.md": `# The contract\n\nShort.\n\n## 끝점\n\n${long("An endpoint answers.")}\n`,
+        }),
+      ),
+    ).toThrow(/the heading "끝점" of a split page makes the path "끝점"/);
+    rmSync(root ?? "", { recursive: true, force: true });
+    expect(() =>
+      loadDocs(
+        repository({
+          ...SPLIT_FILES,
+          [NAV_FILE]: nav([{ id: "a", pages: [{ file: "docs/specs/contract.md", split: "yes" }] }]),
+        }),
+      ),
+    ).toThrow(/"split" must be true or false/);
+  });
+
   it("refuses a navigation that is wrong, saying what", () => {
     const cases: readonly [unknown, RegExp][] = [
       [{ nope: [] }, /must be an object with a "sections" array/],
@@ -305,6 +494,37 @@ describe("loadDocs", () => {
       expect(docs.content[page.slug]?.body, page.file).toBeTruthy();
       // Nothing of the repository's own structure leaks into the site's links.
       expect(docs.content[page.slug]?.body, page.file).not.toMatch(/\]\(\.\.?\//);
+      expect(docs.sources.pages[page.slug], page.file).toBeTruthy();
+      if (page.parts === undefined) continue;
+      // A split page: each part is one second-level section of its file, with its own text and
+      // Markdown, and every heading that moved is found where the page says it went.
+      const ids = new Map<string, ReadonlySet<string>>(
+        [page, ...page.parts].map((entry) => [
+          entry.slug,
+          new Set(entry.headings.map((heading) => heading.id)),
+        ]),
+      );
+      expect(page.parts.length, page.file).toBeGreaterThan(1);
+      for (const part of page.parts) {
+        expect(part.slug.startsWith(`${page.slug}/`), part.slug).toBe(true);
+        expect(part.description, part.slug).not.toBe("");
+        const body = docs.content[part.slug]?.body ?? "";
+        expect(body, part.slug).not.toBe("");
+        expect(body, part.slug).not.toMatch(/\]\(\.\.?\//);
+        // One section a page: no second-level heading of the file is left in a part.
+        expect(body, part.slug).not.toMatch(/^## /m);
+        expect(docs.sources.pages[part.slug]?.startsWith(`# `), part.slug).toBe(true);
+      }
+      expect(docs.sources.whole[page.slug], page.file).toMatch(/^## /m);
+      for (const [from, to] of Object.entries(docs.content[page.slug]?.anchors ?? {})) {
+        const [path = "", fragment] = to.split("#");
+        const slug = path === "" ? page.slug : `${page.slug}/${path}`;
+        expect(ids.has(slug), `${page.file}#${from}`).toBe(true);
+        // The outline of a page lists two levels; a deeper heading is on the page all the same.
+        if (fragment !== undefined && ids.get(slug)?.has(fragment) !== true) {
+          expect(docs.content[slug]?.body, `${page.file}#${from}`).toBeTruthy();
+        }
+      }
     }
     // Every document of the repository is read and rendered, which takes longer with each one
     // written: past the default of five seconds on a machine that runs the other tests beside it.
@@ -424,6 +644,7 @@ describe("the files the navigation publishes", () => {
     const packaged = loadDocs(root, { complete: false });
     expect(packaged.catalog).toEqual(checkout().catalog);
     expect(packaged.content).toEqual(checkout().content);
+    expect(packaged.sources).toEqual(checkout().sources);
     // The packaged copy is rendered as well, so this one takes as long as the one above.
   }, 30_000);
 

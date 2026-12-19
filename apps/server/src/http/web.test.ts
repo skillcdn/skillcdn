@@ -4,6 +4,7 @@ import { createWebBuild, WEB_BUILD_MANIFEST, type WebBuildFixture } from "../tes
 import {
   loadWebBundle,
   negotiateLanguage,
+  prefersMarkdown,
   type WebBundle,
   WebBundleError,
   type WebRequest,
@@ -333,6 +334,97 @@ describe("what crawlers ask for", () => {
     expect(web.docsSocial(request("/social/docs/nothing"), "nothing")).toBeUndefined();
   });
 
+  it("answers a page of the documentation with its Markdown where the request prefers that (ADR-0189)", async () => {
+    // A browser, a crawler and a program that names nothing get the page, which says where its
+    // Markdown is and that the answer depends on what was asked for.
+    const browser = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+    for (const accept of [browser, "*/*", undefined]) {
+      const page = answer("/docs/format", accept === undefined ? {} : { headers: { accept } });
+      expect(page.headers.get("content-type"), accept).toBe("text/html; charset=utf-8");
+      expect(page.headers.get("vary"), accept).toBe("accept, accept-language");
+      expect(page.headers.get("link"), accept).toBe(
+        '<https://skills.example/docs/format.md>; rel="alternate"; type="text/markdown"',
+      );
+      expect(await page.text(), accept).toContain("<title>The format</title>");
+    }
+    // The language parameter still decides the frame, and takes the language out of what varies.
+    expect(answer("/docs/format?lang=ko").headers.get("vary")).toBe("accept");
+
+    // A program that asks for Markdown gets it at the page's own address: the same text its
+    // own address serves, with no page's policy, saying what it depends on.
+    const asked = answer("/docs/format", { headers: { accept: "text/markdown" } });
+    expect(asked.status).toBe(200);
+    expect(asked.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
+    expect(asked.headers.get("content-security-policy")).toBeNull();
+    expect(asked.headers.get("vary")).toBe("accept, accept-language");
+    expect(asked.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
+    const text = await asked.text();
+    expect(text).toBe(await answer("/docs/format.md").text());
+    expect(text.startsWith("# The format\n")).toBe(true);
+    expect(
+      answer("/docs/format", { headers: { accept: "text/markdown, text/html;q=0.9" } }).headers.get(
+        "content-type",
+      ),
+    ).toBe("text/markdown; charset=utf-8");
+    expect(
+      answer("/docs/format", { method: "HEAD", headers: { accept: "text/markdown" } }).headers.get(
+        "content-type",
+      ),
+    ).toBe("text/markdown; charset=utf-8");
+
+    // The two forms never validate each other: a cache that kept one and asks whether it is
+    // still good, while asking for the other, is given the other.
+    const pageTag = answer("/docs/format").headers.get("etag") ?? "";
+    const markdownTag = asked.headers.get("etag") ?? "";
+    expect(pageTag).toMatch(/^W\/"/);
+    expect(markdownTag).toMatch(/^W\/"/);
+    expect(markdownTag).not.toBe(pageTag);
+    const crossed = answer("/docs/format", {
+      headers: { accept: "text/markdown", "if-none-match": pageTag },
+    });
+    expect(crossed.status).toBe(200);
+    expect(crossed.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
+    expect(
+      answer("/docs/format", { headers: { accept: browser, "if-none-match": markdownTag } }).status,
+    ).toBe(200);
+    expect(
+      answer("/docs/format", {
+        headers: { accept: "text/markdown", "if-none-match": markdownTag },
+      }).status,
+    ).toBe(304);
+
+    // The Markdown's own address says which page it is the text of; a page with no Markdown
+    // form, and a file, answer as before, whatever is asked for.
+    expect(answer("/docs/format.md").headers.get("link")).toBe(
+      '<https://skills.example/docs/format>; rel="canonical"',
+    );
+    const front = answer("/", { headers: { accept: "text/markdown" } });
+    expect(front.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(front.headers.get("vary")).toBe("accept-language");
+    expect(front.headers.get("link")).toBeNull();
+    expect(answer("/llms.txt", { headers: { accept: "text/markdown" } }).headers.get("link")).toBe(
+      null,
+    );
+  });
+
+  it("keeps the Markdown form where the pages are rendered per request", async () => {
+    // A deployment that differs from what the build assumed renders its pages; the Markdown is
+    // the build's file either way, and the rendered page names it as the prerendered one does.
+    const closed = await loadWebBundle(build.root, {
+      publicUrl: "https://skills.example",
+      tags: { search: false },
+    });
+    const page = closed.respond(request("/docs/format", { headers: { accept: "text/html" } }));
+    expect(page?.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(page?.headers.get("vary")).toBe("accept, accept-language");
+    expect(page?.headers.get("link")).toBe(
+      '<https://skills.example/docs/format.md>; rel="alternate"; type="text/markdown"',
+    );
+    const asked = closed.respond(request("/docs/format", { headers: { accept: "text/markdown" } }));
+    expect(asked?.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
+    expect(await asked?.text()).toContain("[the tools](https://skills.example/docs/tools.md)");
+  });
+
   it("is a robots.txt that keeps crawlers away from the API and nothing else", async () => {
     const robots = await answer("/robots.txt").text();
     expect(robots).toContain("Allow: /");
@@ -561,6 +653,35 @@ describe("loadWebBundle", () => {
     listed.remove();
   });
 
+  it("refuses a page that names a Markdown form, or a page, the manifest does not have", async () => {
+    const [front, ...rest] = WEB_BUILD_MANIFEST.routes;
+    for (const [field, message] of [
+      ["markdown", /\/ names \/docs\/nothing\.md, which is no route of the manifest/],
+      ["canonical", /\/ names \/docs\/nothing\.md, which is no route of the manifest/],
+    ] as const) {
+      const named = createWebBuild({
+        ...WEB_BUILD_MANIFEST,
+        routes: [{ ...front, [field]: "/docs/nothing.md" }, ...rest],
+      });
+      await expect(loadWebBundle(named.root, { publicUrl: undefined }), field).rejects.toThrow(
+        message,
+      );
+      named.remove();
+    }
+    // What it names is a path of the site, never a file or another site.
+    for (const path of ["docs/format.md", "//other.example/x", "https://other.example/x", "/a b"]) {
+      const hostile = createWebBuild({
+        ...WEB_BUILD_MANIFEST,
+        routes: [{ ...front, markdown: path }, ...rest],
+      });
+      await expect(
+        loadWebBundle(hostile.root, { publicUrl: undefined }),
+        path,
+      ).rejects.toBeInstanceOf(WebBundleError);
+      hostile.remove();
+    }
+  });
+
   it("refuses a render module that cannot be loaded, or one without a template", async () => {
     const broken = createWebBuild();
     broken.write("render/entry-server.js", "export const nothing = 1;\n");
@@ -613,6 +734,42 @@ describe("wantsHtml", () => {
     expect(wantsHtml(request("/"))).toBe(true);
     expect(wantsHtml(request("/", { method: "HEAD" }))).toBe(true);
     expect(wantsHtml(request("/", { method: "POST" }))).toBe(false);
+  });
+});
+
+describe("prefersMarkdown", () => {
+  it("is true for a request that names Markdown, and gives a page no greater weight", () => {
+    expect(prefersMarkdown("text/markdown")).toBe(true);
+    expect(prefersMarkdown("TEXT/Markdown; charset=utf-8")).toBe(true);
+    expect(prefersMarkdown("text/markdown, text/html;q=0.9, */*;q=0.1")).toBe(true);
+    expect(prefersMarkdown("text/markdown;q=0.9, text/plain;q=0.8, */*;q=0.1")).toBe(true);
+    // Both without weights: taken at its word for the one it names, which no browser does.
+    expect(prefersMarkdown("text/html, text/markdown")).toBe(true);
+    expect(prefersMarkdown("text/markdown;q=0.5, application/xhtml+xml;q=0.5")).toBe(true);
+  });
+
+  it("is false for a browser, a wildcard, nothing, and a page weighed above Markdown", () => {
+    expect(prefersMarkdown(null)).toBe(false);
+    expect(prefersMarkdown("")).toBe(false);
+    expect(prefersMarkdown("*/*")).toBe(false);
+    expect(prefersMarkdown("text/*")).toBe(false);
+    expect(prefersMarkdown("text/plain")).toBe(false);
+    expect(prefersMarkdown("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")).toBe(
+      false,
+    );
+    expect(prefersMarkdown("text/html, text/markdown;q=0.9")).toBe(false);
+    expect(prefersMarkdown("application/xhtml+xml, text/markdown;q=0.5")).toBe(false);
+    // A weight of nothing, or one that is no weight, asks for nothing.
+    expect(prefersMarkdown("text/markdown;q=0")).toBe(false);
+    expect(prefersMarkdown("text/markdown;q=abc")).toBe(false);
+    expect(prefersMarkdown("text/markdown;q=2")).toBe(false);
+    expect(prefersMarkdown("text/markdownx, xtext/markdown")).toBe(false);
+  });
+
+  it("reads a bounded part of a hostile header", () => {
+    expect(prefersMarkdown(`${"text/plain, ".repeat(40)}text/markdown`)).toBe(false);
+    expect(prefersMarkdown(`${"x".repeat(5000)}, text/markdown`)).toBe(false);
+    expect(prefersMarkdown(`text/markdown, ${"x".repeat(5000)}`)).toBe(true);
   });
 });
 

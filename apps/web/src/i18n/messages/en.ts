@@ -308,7 +308,7 @@ export const en = {
       "Guides for using and writing packs, and the specifications SkillCDN implements: the format, addresses, what an agent gets over MCP, the REST API, and how to run a deployment of your own.",
     pageTitle: (title: string) => `${title} · Docs | SkillCDN`,
     /** The sections of docs/nav.json, by id. A test keeps the two lists equal. */
-    sections: { guides: "Guides", reference: "Reference", operate: "Operate" },
+    sections: { guides: "Guides", console: "Console", reference: "Reference", operate: "Operate" },
     navLabel: "Documentation",
     /** The button on a narrow screen that opens the list of pages. */
     menu: "Menu",
@@ -316,8 +316,25 @@ export const en = {
     inEnglish: "This page is written in English.",
     edit: "Edit this page on GitHub",
     source: "Markdown source",
+    /**
+     * The documentation as a pack an agent connects (the repository's own manifest), shown where
+     * the deployment has a git host to serve it from.
+     */
+    pack: {
+      /** On the index and at the foot of every page; the address follows. */
+      lead: "This documentation is also a pack. Connect this address to your AI, and it searches the docs by section and reads only what it needs.",
+      how: "How to connect",
+      /** In llms.txt, right after what the site is; the address follows. */
+      llms: "Agents that speak MCP connect this address for the documentation, searched by words and meaning and read a section at a time:",
+    },
+    /** In llms.txt: the file with the guides alone, and what it is good for. */
+    guidesInOne: "The guides in one file",
+    guidesInOneNote:
+      "How to use a pack, write one and publish one, short enough to read whole. The specifications are not in it.",
     /** In llms.txt: the one file with every page in it. */
     allInOne: "Every page of the documentation in one file",
+    allInOneNote:
+      "The guides and the specifications together, which is long: a specification is best read a section at a time, from the pages above or through the pack.",
     neighbours: "Previous and next page",
     previous: "Previous",
     next: "Next",

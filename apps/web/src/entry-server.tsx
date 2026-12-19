@@ -1,4 +1,4 @@
-import { DOCS_CONTENT } from "virtual:skillcdn-docs-content";
+import { DOCS_MARKDOWN } from "virtual:skillcdn-docs-sources";
 import type {
   RestLegalDocument,
   RestMount,
@@ -15,7 +15,14 @@ import { renderToString } from "react-dom/server";
 import { type InitialData, type InitialResource, renderInitialData } from "./api/initial-data.js";
 import { resourceKeys } from "./api/keys.js";
 import { App } from "./app.js";
-import { DOCS_PAGES, docsPage, docsSectionLabel } from "./docs/catalog.js";
+import {
+  DOCS_PAGES,
+  DOCS_SECTIONS,
+  docsPage,
+  docsParent,
+  docsSectionLabel,
+} from "./docs/catalog.js";
+import type { DocsPage as DocsEntry } from "./docs/types.js";
 import { type FeaturesInput, featuresOf, hasLanding } from "./features.js";
 import { messagesFor } from "./i18n/index.js";
 import {
@@ -27,6 +34,7 @@ import {
   type Language,
   withLanguage,
 } from "./i18n/languages.js";
+import type { Messages } from "./i18n/messages/en.js";
 import { AccountPage } from "./pages/account.js";
 import { ConnectPage } from "./pages/connect.js";
 import { ConsentPage } from "./pages/consent.js";
@@ -35,10 +43,10 @@ import { LegalPage } from "./pages/legal.js";
 import { MountPage } from "./pages/mount.js";
 import { OwnerPage } from "./pages/owner.js";
 import { SearchPage } from "./pages/search.js";
-import { docsHref, matchRoute, PATHS, searchHref } from "./router.js";
+import { docsHref, docsMarkdownHref, matchRoute, PATHS, searchHref } from "./router.js";
 import { buildHead, type PageData, renderHead } from "./seo/head.js";
 import { showcaseEntries, showcaseTexts } from "./showcase.js";
-import { CONSOLE_PACK_ADDRESS, LINKS, ORIGIN_PLACEHOLDER } from "./site.js";
+import { CONSOLE_PACK_ADDRESS, DOCS_PACK_ADDRESS, LINKS, ORIGIN_PLACEHOLDER } from "./site.js";
 import { SITE_PAGES } from "./site-config.js";
 import { sitePageHref } from "./site-pages.js";
 import { socialCard } from "./social.js";
@@ -65,13 +73,17 @@ export const STATIC_PAGES = [
 /**
  * The pages of the documentation (ADR-0049), prerendered like the static pages, with the frame
  * in every language around a text that is written in one: the index, then every page in the
- * order the navigation lists them. `alternates` names the languages the sitemap lists a page in.
+ * order the navigation lists them, each with its parts where it is split (ADR-0188).
+ * `alternates` names the languages the sitemap lists a page in, and `markdown` the path its
+ * text is served at as Markdown, which a request that prefers Markdown is answered with at the
+ * page's own address (ADR-0189).
  */
 export const DOCS_ROUTES: readonly {
   readonly path: string;
   readonly file: string;
   readonly indexable: boolean;
   readonly alternates: readonly Language[];
+  readonly markdown?: string;
 }[] = [
   { path: PATHS.docs, file: "docs/index", indexable: true, alternates: [DEFAULT_LANGUAGE] },
   ...DOCS_PAGES.map((page) => ({
@@ -79,6 +91,7 @@ export const DOCS_ROUTES: readonly {
     file: `docs/${page.slug}/index`,
     indexable: true,
     alternates: [DEFAULT_LANGUAGE],
+    markdown: docsMarkdownHref(page.slug),
   })),
 ];
 
@@ -90,16 +103,28 @@ export const SITE_ROUTES: readonly { readonly path: string }[] = SITE_PAGES.map(
   path: sitePageHref(page.key),
 }));
 
-/** The Markdown of each page of the documentation, served beside the page for agents. */
+/**
+ * The Markdown of each page of the documentation, served beside the page for agents. `canonical`
+ * is the page it is the text of: the one a search engine lists (ADR-0189).
+ */
 export const DOCS_SOURCES: readonly {
   readonly path: string;
   readonly file: string;
   readonly text: string;
+  readonly canonical: string;
 }[] = DOCS_PAGES.map((page) => ({
-  path: `${docsHref(page.slug)}.md`,
+  path: docsMarkdownHref(page.slug),
   file: `docs/${page.slug}.md`,
-  text: DOCS_CONTENT[page.slug]?.source ?? "",
+  text: DOCS_MARKDOWN.pages[page.slug] ?? "",
+  canonical: docsHref(page.slug),
 }));
+
+/** The pages of the navigation's `guides` section: what llms-guides.txt holds. */
+const GUIDES_SECTION = "guides";
+
+/** A page whole as Markdown: its file where it is split, else what its own address serves. */
+const wholeOf = (page: DocsEntry): string =>
+  (DOCS_MARKDOWN.whole[page.slug] ?? DOCS_MARKDOWN.pages[page.slug] ?? "").trimEnd();
 
 export interface RenderedPage {
   readonly htmlLang: string;
@@ -545,16 +570,19 @@ export function docsSocialCard(
     };
   }
   const page = docsPage(slug);
-  return page === undefined
-    ? undefined
-    : {
-        ...common,
-        kicker: t.docs.title,
-        title: page.title,
-        subtitle: `${host}${docsHref(page.slug)}`,
-        description: page.description,
-        badges: [docsSectionLabel(t, page.section)],
-      };
+  if (page === undefined) {
+    return undefined;
+  }
+  // A part is shown under the page it is a part of.
+  const parent = docsParent(page);
+  return {
+    ...common,
+    kicker: parent === undefined ? t.docs.title : `${t.docs.title} · ${parent.title}`,
+    title: page.title,
+    subtitle: `${host}${docsHref(page.slug)}`,
+    description: page.description,
+    badges: [docsSectionLabel(t, page.section)],
+  };
 }
 
 /**
@@ -577,12 +605,59 @@ export function siteSocialCard(language: string, origin: string): SocialCard {
 }
 
 /**
+ * The pages of the documentation as a list for a language model: each page with what it is
+ * about, and under a page that is split (ADR-0188) its parts by name, all as Markdown.
+ */
+function docsList(origin: string): string[] {
+  return DOCS_SECTIONS.flatMap((section) => section.pages).flatMap((page) => [
+    `- [${page.title}](${origin}${docsMarkdownHref(page.slug)}): ${page.description}`,
+    ...(page.parts ?? []).map(
+      (part) => `  - [${part.title}](${origin}${docsMarkdownHref(part.slug)})`,
+    ),
+  ]);
+}
+
+/**
+ * Where an agent connects for the documentation as a pack (the repository's own manifest): the
+ * address at this deployment, which serves it from the git host. Nothing where the deployment
+ * has no git host, since it then serves no such address.
+ */
+function docsPackLine(t: Messages, origin: string, gitHost: boolean): string[] {
+  return gitHost ? [`${t.docs.pack.llms} ${origin}${DOCS_PACK_ADDRESS}`, ""] : [];
+}
+
+/** The files that hold many pages at once, each with what it is good for. */
+function optionalFiles(t: Messages, origin: string): string[] {
+  return [
+    "## Optional",
+    "",
+    `- [${t.docs.guidesInOne}](${origin}/llms-guides.txt): ${t.docs.guidesInOneNote}`,
+    `- [${t.docs.allInOne}](${origin}/llms-full.txt): ${t.docs.allInOneNote}`,
+    "",
+  ];
+}
+
+/** Pages one after another in one plain-text file: each under where its Markdown is served. */
+function pagesInOne(origin: string, pages: readonly DocsEntry[]): string[] {
+  return pages.flatMap((page) => [
+    "---",
+    "",
+    `Source: ${origin}${docsMarkdownHref(page.slug)}`,
+    "",
+    wholeOf(page),
+    "",
+  ]);
+}
+
+/**
  * Every page of the documentation in one plain-text file, after the llms-full.txt convention:
- * what the site is, the list of pages, then the Markdown of each with where it is served.
+ * what the site is, the list of pages, then the Markdown of each with where it is served. A
+ * page that is split is here whole, as its file has it.
  */
 export function renderLlmsFullTxt(): string {
   const t = messagesFor(DEFAULT_LANGUAGE);
   const origin = ORIGIN_PLACEHOLDER;
+  const pages = DOCS_SECTIONS.flatMap((section) => section.pages);
   return [
     `# ${t.meta.siteName}: ${t.docs.title}`,
     "",
@@ -590,18 +665,35 @@ export function renderLlmsFullTxt(): string {
     "",
     t.meta.landing.about,
     "",
-    ...DOCS_PAGES.map(
-      (page) => `- [${page.title}](${origin}${docsHref(page.slug)}.md): ${page.description}`,
+    ...pages.map(
+      (page) => `- [${page.title}](${origin}${docsMarkdownHref(page.slug)}): ${page.description}`,
     ),
     "",
-    ...DOCS_PAGES.flatMap((page) => [
-      "---",
-      "",
-      `Source: ${origin}${docsHref(page.slug)}.md`,
-      "",
-      (DOCS_CONTENT[page.slug]?.source ?? "").trimEnd(),
-      "",
-    ]),
+    ...pagesInOne(origin, pages),
+  ].join("\n");
+}
+
+/**
+ * The guides alone in one plain-text file (ADR-0189): short enough for a tool that fetches a
+ * page to return whole, where every page together is not. The specifications are not in it;
+ * each is read at its own address, a part at a time.
+ */
+export function renderLlmsGuidesTxt(): string {
+  const t = messagesFor(DEFAULT_LANGUAGE);
+  const origin = ORIGIN_PLACEHOLDER;
+  const guides = DOCS_SECTIONS.find((section) => section.id === GUIDES_SECTION)?.pages ?? [];
+  return [
+    `# ${t.meta.siteName}: ${docsSectionLabel(t, GUIDES_SECTION)}`,
+    "",
+    `> ${t.docs.guidesInOneNote}`,
+    "",
+    t.meta.landing.about,
+    "",
+    ...guides.map(
+      (page) => `- [${page.title}](${origin}${docsMarkdownHref(page.slug)}): ${page.description}`,
+    ),
+    "",
+    ...pagesInOne(origin, guides),
   ].join("\n");
 }
 
@@ -627,6 +719,7 @@ export function renderLlmsTxt(
       "",
       t.meta.landing.about,
       "",
+      ...docsPackLine(t, origin, has.gitHost),
       `## ${t.browse.title}`,
       "",
       `- [${t.browse.title}](${origin}${withLanguage(PATHS.landing, language)}): ${t.browse.lead}`,
@@ -641,14 +734,9 @@ export function renderLlmsTxt(
       `## ${t.docs.title}`,
       "",
       `- [${t.docs.title}](${origin}${withLanguage(PATHS.docs, language)}): ${t.docs.lead}`,
-      ...DOCS_PAGES.map(
-        (page) => `- [${page.title}](${origin}${docsHref(page.slug)}.md): ${page.description}`,
-      ),
+      ...docsList(origin),
       "",
-      "## Optional",
-      "",
-      `- [${t.docs.allInOne}](${origin}/llms-full.txt)`,
-      "",
+      ...optionalFiles(t, origin),
     ].join("\n");
   }
   const lines = [
@@ -660,6 +748,7 @@ export function renderLlmsTxt(
     "",
     t.landing.lead.replaceAll("\n", " "),
     "",
+    ...docsPackLine(t, origin, has.gitHost),
     `## ${t.landing.showcase.title}`,
     "",
     t.landing.showcase.lead,
@@ -712,17 +801,12 @@ export function renderLlmsTxt(
     `## ${t.docs.title}`,
     "",
     `- [${t.docs.title}](${origin}${withLanguage(PATHS.docs, language)}): ${t.docs.lead}`,
-    ...DOCS_PAGES.map(
-      (page) => `- [${page.title}](${origin}${docsHref(page.slug)}.md): ${page.description}`,
-    ),
+    ...docsList(origin),
     `- [${t.explore.title}](${origin}${withLanguage(PATHS.explore, language)}): ${t.explore.lead}`,
     `- [${t.footer.source}](${LINKS.repository})`,
     `- [${t.footer.license}](${LINKS.license})`,
     "",
-    "## Optional",
-    "",
-    `- [${t.docs.allInOne}](${origin}/llms-full.txt)`,
-    "",
+    ...optionalFiles(t, origin),
   ];
   return lines.join("\n");
 }

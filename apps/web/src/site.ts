@@ -15,6 +15,14 @@ export { ORIGIN_META_NAME, ORIGIN_PLACEHOLDER, REPOSITORY_URL };
  */
 export const CONSOLE_PACK_ADDRESS = "/gh/skillcdn/console";
 
+/**
+ * The documentation as a pack: this repository, which its own manifest makes one. An agent that
+ * connects it searches the documentation by section and reads the section it needs. A
+ * deployment serves it from the git host, as it serves any repository, so the pages name it
+ * only where there is one.
+ */
+export const DOCS_PACK_ADDRESS = "/gh/skillcdn/skillcdn";
+
 /** The organization on the git host where builders work in the open, and where the front page sends them. */
 export const BUILDERS_URL = "https://github.com/skillcdn-builders";
 

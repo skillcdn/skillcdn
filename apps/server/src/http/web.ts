@@ -35,6 +35,7 @@ const relativeFile = z
   );
 
 const language = z.string().regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/);
+const routePath = z.string().regex(/^\/[A-Za-z0-9._~/-]*$/);
 const filesByLanguage = z.record(language, relativeFile);
 
 const manifestSchema = z.object({
@@ -48,7 +49,7 @@ const manifestSchema = z.object({
   routes: z
     .array(
       z.object({
-        path: z.string().regex(/^\/[A-Za-z0-9._~/-]*$/),
+        path: routePath,
         files: filesByLanguage,
         /** Listed in the sitemap. */
         indexable: z.boolean(),
@@ -59,6 +60,17 @@ const manifestSchema = z.object({
          */
         alternates: z.array(language).min(1).max(64).optional(),
         contentType: z.string().max(100).optional(),
+        /**
+         * The path of the route that serves the text of this page as Markdown: a request for
+         * the page that prefers Markdown is answered with that one, and the page says where it
+         * is (ADR-0189).
+         */
+        markdown: routePath.optional(),
+        /**
+         * The path of the route this one is another form of, which is the one a search engine
+         * lists: the response names it as its canonical URL.
+         */
+        canonical: routePath.optional(),
       }),
     )
     .max(1000),
@@ -579,6 +591,39 @@ export function wantsHtml(request: Pick<WebRequest, "method" | "headers">): bool
   return !accept.includes("text/event-stream") && !accept.includes("application/json");
 }
 
+/** How much of an Accept header is read: plenty for any real one. */
+const MAX_ACCEPT = 1024;
+const MAX_MEDIA_RANGES = 32;
+
+/**
+ * True when a request would rather have Markdown than a page (ADR-0189): its Accept header names
+ * `text/markdown`, and gives HTML no greater weight where it names that too. No browser names
+ * Markdown, so naming it is the sign of a program that reads text, and one that lists both without
+ * weights is taken at its word for the first. A wildcard asks for nothing in particular, and a
+ * weight of 0 or one that is no number asks for nothing.
+ */
+export function prefersMarkdown(header: string | null): boolean {
+  if (header === null) {
+    return false;
+  }
+  let markdown = 0;
+  let html = 0;
+  for (const part of header.slice(0, MAX_ACCEPT).split(",").slice(0, MAX_MEDIA_RANGES)) {
+    const [type = "", ...parameters] = part.split(";").map((piece) => piece.trim().toLowerCase());
+    const q = parameters.find((parameter) => parameter.startsWith("q="));
+    const weight = q === undefined ? 1 : Number(q.slice(2));
+    if (!Number.isFinite(weight) || weight <= 0 || weight > 1) {
+      continue;
+    }
+    if (type === "text/markdown") {
+      markdown = Math.max(markdown, weight);
+    } else if (type === "text/html" || type === "application/xhtml+xml") {
+      html = Math.max(html, weight);
+    }
+  }
+  return markdown > 0 && markdown >= html;
+}
+
 const sha1 = (text: string): string => createHash("sha1").update(text).digest("hex").slice(0, 16);
 
 /** How much of an Accept-Language header is read: plenty for any real one. */
@@ -807,9 +852,15 @@ export async function loadWebBundle(
       throw new WebBundleError("a page in the manifest has no file for the default language");
     }
   }
+  const paths = new Set(manifest.routes.map((route) => route.path));
   for (const route of manifest.routes) {
     if (route.alternates?.some((code) => route.files[code] === undefined) === true) {
       throw new WebBundleError(`${route.path} is listed in a language it has no file for`);
+    }
+    for (const named of [route.markdown, route.canonical]) {
+      if (named !== undefined && !paths.has(named)) {
+        throw new WebBundleError(`${route.path} names ${named}, which is no route of the manifest`);
+      }
     }
   }
 
@@ -997,6 +1048,7 @@ export async function loadWebBundle(
         "content-type": contentType,
         "content-language": language,
         "cache-control": "public, max-age=0, must-revalidate",
+        ...extra,
         ...vary,
       },
       status,
@@ -1201,6 +1253,27 @@ export async function loadWebBundle(
       const path = request.url.pathname;
       const route = routes.get(path);
       if (route !== undefined) {
+        // A page whose text is also served as Markdown answers with that where the request
+        // prefers it (ADR-0189), and says either way that the answer depends on what was
+        // asked for: the two have different validators, so a cache that asks whether its copy
+        // is still good is never told yes for the other form.
+        const markdown = route.markdown === undefined ? undefined : routes.get(route.markdown);
+        if (markdown !== undefined && prefersMarkdown(request.headers.get("accept"))) {
+          return page(request, markdown.files, markdown.contentType ?? HTML, 200, {
+            vary: "accept",
+          });
+        }
+        const also: Record<string, string> = {
+          ...(markdown === undefined
+            ? {}
+            : {
+                vary: "accept",
+                link: `<${originOf(request)}${markdown.path}>; rel="alternate"; type="text/markdown"`,
+              }),
+          ...(route.canonical === undefined
+            ? {}
+            : { link: `<${originOf(request)}${route.canonical}>; rel="canonical"` }),
+        };
         const render = renderer?.module.renderSitePage;
         if (
           customized &&
@@ -1224,15 +1297,12 @@ export async function loadWebBundle(
           ) {
             throw new WebBundleError("the render module did not return a page");
           }
-          return html(
-            request,
-            withOrigin(rendered.html, origin),
-            language,
-            200,
-            varyOn(forced, undefined),
-          );
+          return html(request, withOrigin(rendered.html, origin), language, 200, {
+            ...also,
+            ...varyOn(forced, also.vary),
+          });
         }
-        return page(request, route.files, route.contentType ?? HTML);
+        return page(request, route.files, route.contentType ?? HTML, 200, also);
       }
       // The lookup is by exact URL path in a list made at startup: no path is ever built from
       // what a request says, so there is nothing to traverse.

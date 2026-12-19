@@ -15,9 +15,11 @@ describe("the brand components", () => {
   });
 
   it("name the site when asked to, and are decorative otherwise", () => {
-    const named = renderToStaticMarkup(<BrandLogo title="SkillCDN" />);
+    const named = renderToStaticMarkup(<BrandLogo label="SkillCDN" />);
     expect(named).toContain('role="img"');
-    expect(named).toContain("<title>SkillCDN</title>");
+    expect(named).toContain('aria-label="SkillCDN"');
     expect(named).not.toContain("aria-hidden");
+    // The page's one `<title>` is the one of its head.
+    expect(named).not.toContain("<title");
   });
 });

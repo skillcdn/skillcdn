@@ -2,13 +2,21 @@ import { DOCS_CONTENT } from "virtual:skillcdn-docs-content";
 import { useEffect, useState } from "react";
 import { Markdown } from "../components/markdown.js";
 import { Container } from "../components/ui.js";
-import { DOCS_SECTIONS, docsNeighbours, docsPage, docsSectionLabel } from "../docs/catalog.js";
+import {
+  DOCS_SECTIONS,
+  docsNeighbours,
+  docsPage,
+  docsParent,
+  docsSectionLabel,
+  USE_GUIDE_SLUG,
+} from "../docs/catalog.js";
 import type { DocsPage as DocsEntry, DocsHeading } from "../docs/types.js";
+import { useFeatures } from "../features.js";
 import { useI18n } from "../i18n/index.js";
 import { DEFAULT_LANGUAGE, LANGUAGE_INFO } from "../i18n/languages.js";
-import { Link } from "../navigation.js";
-import { docsHref, PATHS } from "../router.js";
-import { REPOSITORY_URL } from "../site.js";
+import { Link, navigate } from "../navigation.js";
+import { docsHref, docsMarkdownHref, PATHS } from "../router.js";
+import { DOCS_PACK_ADDRESS, REPOSITORY_URL } from "../site.js";
 import styles from "./docs.module.css";
 import { NotFoundPage } from "./simple.js";
 
@@ -45,14 +53,14 @@ export function DocsPage(props: DocsPageProps) {
           </aside>
           {page === undefined ? (
             <div className={styles.article}>
-              <DocsIndex />
+              <DocsIndex origin={props.origin} />
             </div>
           ) : (
             <article
               className={styles.article}
               lang={language === DEFAULT_LANGUAGE ? undefined : contentLanguage}
             >
-              <DocsArticle page={page} />
+              <DocsArticle page={page} origin={props.origin} />
             </article>
           )}
           {page !== undefined && page.headings.length > 0 && (
@@ -124,7 +132,11 @@ function DocsBar(props: { readonly page: DocsEntry | undefined }) {
               <li className={styles.crumbSection}>{t.docs.title}</li>
             ) : (
               <>
-                <li className={styles.crumbSection}>{docsSectionLabel(t, props.page.section)}</li>
+                {/* A part is under its page, which says more of where the reader is than the
+                    section does. */}
+                <li className={styles.crumbSection}>
+                  {docsParent(props.page)?.title ?? docsSectionLabel(t, props.page.section)}
+                </li>
                 <li className={styles.crumbPage}>{props.page.title}</li>
               </>
             )}
@@ -169,6 +181,25 @@ function DocsNav(props: {
                 >
                   {page.title}
                 </Link>
+                {/* The parts of the page the reader is in, and of no other: the list stays
+                    one of pages. */}
+                {page.parts !== undefined &&
+                  (page.slug === props.current ||
+                    page.parts.some((part) => part.slug === props.current)) && (
+                    <ul className={styles.navParts}>
+                      {page.parts.map((part) => (
+                        <li key={part.slug}>
+                          <Link
+                            href={docsHref(part.slug)}
+                            aria-current={part.slug === props.current ? "page" : undefined}
+                            onClick={props.onFollow}
+                          >
+                            {part.title}
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
               </li>
             ))}
           </ul>
@@ -179,12 +210,13 @@ function DocsNav(props: {
 }
 
 /** The index: every section with its pages and what each is about. */
-function DocsIndex() {
+function DocsIndex(props: { readonly origin: string }) {
   const { t } = useI18n();
   return (
     <>
       <h1 className={styles.title}>{t.docs.title}</h1>
       <p className={styles.lead}>{t.docs.lead}</p>
+      <DocsPack origin={props.origin} />
       {DOCS_SECTIONS.map((section) => (
         <section key={section.id} id={section.id} className={styles.indexSection}>
           <h2 className={styles.indexTitle}>{docsSectionLabel(t, section.id)}</h2>
@@ -202,14 +234,26 @@ function DocsIndex() {
   );
 }
 
-function DocsArticle(props: { readonly page: DocsEntry }) {
+function DocsArticle(props: { readonly page: DocsEntry; readonly origin: string }) {
   const { t, language } = useI18n();
   const { page } = props;
   const text = DOCS_CONTENT[page.slug];
+  const parent = docsParent(page);
   const { previous, next } = docsNeighbours(page.slug);
+  useFragment(page.slug, text?.anchors);
   return (
     <>
-      <p className={styles.kicker}>{docsSectionLabel(t, page.section)}</p>
+      <p className={styles.kicker}>
+        {docsSectionLabel(t, page.section)}
+        {parent !== undefined && (
+          <>
+            {" · "}
+            <Link href={docsHref(parent.slug)} className={styles.kickerLink}>
+              {parent.title}
+            </Link>
+          </>
+        )}
+      </p>
       <h1 className={styles.title}>{page.title}</h1>
       {language !== DEFAULT_LANGUAGE && <p className={styles.note}>{t.docs.inEnglish}</p>}
       <div className={styles.body}>
@@ -224,8 +268,9 @@ function DocsArticle(props: { readonly page: DocsEntry }) {
       <footer className={styles.articleFooter}>
         <p className={styles.sourceLinks}>
           <a href={`${REPOSITORY_URL}/edit/main/${page.file}`}>{t.docs.edit}</a>
-          <a href={`${docsHref(page.slug)}.md`}>{t.docs.source}</a>
+          <a href={docsMarkdownHref(page.slug)}>{t.docs.source}</a>
         </p>
+        <DocsPack origin={props.origin} />
         {(previous !== undefined || next !== undefined) && (
           <nav className={styles.neighbours} aria-label={t.docs.neighbours}>
             {previous !== undefined && (
@@ -245,6 +290,59 @@ function DocsArticle(props: { readonly page: DocsEntry }) {
       </footer>
     </>
   );
+}
+
+/**
+ * Where an agent reads the documentation as a pack: the address to connect, and the way to the
+ * steps. Shown where the deployment has a git host, which is where it serves the address from.
+ */
+function DocsPack(props: { readonly origin: string }) {
+  const { t } = useI18n();
+  const features = useFeatures();
+  if (!features.gitHost) {
+    return null;
+  }
+  return (
+    <p className={styles.pack}>
+      {t.docs.pack.lead}{" "}
+      <Link href={DOCS_PACK_ADDRESS} className={styles.packAddress}>
+        {`${props.origin}${DOCS_PACK_ADDRESS}`}
+      </Link>{" "}
+      <Link href={docsHref(USE_GUIDE_SLUG)}>{t.docs.pack.how}</Link>
+    </p>
+  );
+}
+
+/**
+ * Follows the fragment of the URL once the page is there, which the browser does by itself only
+ * for a document it loads. A heading that left a split page for one of its parts (ADR-0188) is
+ * followed there, so that a link written for the whole page still lands on its heading. Only
+ * from the top of a page: a return through history keeps the place the browser restored.
+ */
+function useFragment(slug: string, anchors: Readonly<Record<string, string>> | undefined): void {
+  useEffect(() => {
+    const follow = () => {
+      let id: string;
+      try {
+        id = decodeURIComponent(window.location.hash.slice(1));
+      } catch {
+        return;
+      }
+      if (id === "") return;
+      const here = document.getElementById(id);
+      if (here !== null) {
+        if (window.scrollY === 0) here.scrollIntoView({ block: "start", behavior: "instant" });
+        return;
+      }
+      const moved = anchors !== undefined && Object.hasOwn(anchors, id) ? anchors[id] : undefined;
+      if (moved !== undefined) {
+        navigate(`${docsHref(slug)}${moved.startsWith("#") ? "" : "/"}${moved}`, { replace: true });
+      }
+    };
+    follow();
+    window.addEventListener("hashchange", follow);
+    return () => window.removeEventListener("hashchange", follow);
+  }, [slug, anchors]);
 }
 
 /** The outline of the page, with the heading the reader is at marked. */

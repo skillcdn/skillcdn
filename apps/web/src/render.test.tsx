@@ -12,6 +12,7 @@ import {
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { App } from "./app.js";
+import { DOCS_SECTIONS } from "./docs/catalog.js";
 import {
   DOCS_ROUTES,
   DOCS_SOURCES,
@@ -23,6 +24,7 @@ import {
   renderLandingPage,
   renderLegalPage,
   renderLlmsFullTxt,
+  renderLlmsGuidesTxt,
   renderLlmsTxt,
   renderNotFound,
   renderPage,
@@ -39,6 +41,7 @@ import { defaultShowcase } from "./showcase.js";
 import {
   CONSOLE_PACK_ADDRESS,
   DEFAULT_SHOWCASE_MEDIA,
+  DOCS_PACK_ADDRESS,
   LINKS,
   type LocalizedPath,
   localizedPath,
@@ -1526,12 +1529,47 @@ describe("the documentation", () => {
         expect(page.body).toMatch(/<article[^>]*lang="en"/);
         expect(page.body).toContain(t.docs.inEnglish);
       }
-      // Headings carry their ids, the outline points at them, links to other pages are the
-      // site's own, and the page says where it is edited and where its Markdown is.
-      expect(page.body).toContain('id="licenses"');
-      expect(page.body).toContain('href="#licenses"');
-      expect(page.body).toContain('href="/docs/tools"');
+      // The specification is long, so it is split (ADR-0188): the page lists its sections, each
+      // a page under its path, and keeps the one too short to stand alone. Headings carry their
+      // ids, the outline points at them, links to other pages are the site's own, and the page
+      // says where it is edited and where its Markdown is.
+      expect(page.body).toContain('href="/docs/format/licenses"');
+      expect(page.body).not.toContain('id="licenses"');
+      expect(page.body).toContain('id="open-questions"');
+      expect(page.body).toContain('href="#open-questions"');
       expect(page.body).not.toMatch(/href="[^"]*\.\.\//);
+      expect(page.head).toContain(
+        `<link rel="alternate" type="text/markdown" href="${ORIGIN_PLACEHOLDER}/docs/format.md"`,
+      );
+
+      // A section's page: its own title under the page it is part of, its own outline and
+      // Markdown, and the same file to edit.
+      const part = renderPage("/docs/format/the-format", language);
+      expect(part.routeName).toBe("docs");
+      expect(part.body).toContain(">The format</h1>");
+      expect(part.body).toContain('href="/docs/format">The SkillCDN Format</a>');
+      expect(part.body).toContain('id="required"');
+      expect(part.body).toContain('href="#required"');
+      expect(part.body).toContain('href="/docs/tools');
+      expect(part.body).toContain('href="/docs/format/the-format.md"');
+      expect(part.body).toContain(
+        "github.com/skillcdn/skillcdn/edit/main/docs/specs/skill-repo.md",
+      );
+      expect(part.body).not.toMatch(/href="[^"]*\.\.\//);
+      expect(part.head).toContain(
+        `<title data-head="">${t.docs.pageTitle("The format · The SkillCDN Format")}</title>`,
+      );
+      expect(part.head).toContain(
+        `<link rel="canonical" href="${ORIGIN_PLACEHOLDER}/docs/format/the-format"`,
+      );
+      expect(part.head).toContain(
+        `<link rel="alternate" type="text/markdown" href="${ORIGIN_PLACEHOLDER}/docs/format/the-format.md"`,
+      );
+      expect(part.head).toContain(
+        `content="${ORIGIN_PLACEHOLDER}/social/docs/format/the-format?lang=${language}"`,
+      );
+      // Its heading is the first of the page's own: a section under it is one level down.
+      expect(part.body).toMatch(/<h2[^>]*id="required"/);
       expect(page.body).toContain('href="/docs/format.md"');
       expect(page.body).toContain(
         "github.com/skillcdn/skillcdn/edit/main/docs/specs/skill-repo.md",
@@ -1544,17 +1582,110 @@ describe("the documentation", () => {
     }
   });
 
-  it("serves the Markdown of each page beside it, and every page in one file", () => {
+  it("gives every page one title, which names it", () => {
+    // A reader that takes the first `<title>` of the markup has to find the page's own: the
+    // mark in the footer names the site with a label, and draws no title of its own. The build
+    // checks every page it writes; these are one of each kind.
+    const paths = ["/", "/start", "/explore", "/docs", "/docs/console", "/docs/format/licenses"];
+    for (const language of LANGUAGES) {
+      for (const path of paths) {
+        const page = renderPage(path, language);
+        const titles = `${page.head}${page.body}`.match(/<title[\s>]/g) ?? [];
+        expect(titles, path).toHaveLength(1);
+      }
+    }
+    expect(renderPage("/docs/console", "en").head).toContain(
+      `<title data-head="">${messagesFor("en").docs.pageTitle("The console")}</title>`,
+    );
+  });
+
+  it("names the documentation's own pack where the deployment serves it", () => {
+    for (const language of LANGUAGES) {
+      const t = messagesFor(language);
+      const address = `${ORIGIN_PLACEHOLDER}${DOCS_PACK_ADDRESS}`;
+      for (const path of ["/docs", "/docs/use-skills", "/docs/format", "/docs/format/the-format"]) {
+        const page = renderPage(path, language);
+        expect(page.body, path).toContain(t.docs.pack.lead);
+        expect(page.body, path).toContain(`>${address}</a>`);
+        expect(page.body, path).toContain(`href="${DOCS_PACK_ADDRESS}"`);
+        // A deployment with no git host serves no such address, and says nothing of it.
+        const closed = renderSitePage(TEMPLATE, {
+          language,
+          origin: ORIGIN_PLACEHOLDER,
+          pathname: path,
+          search: "",
+          features: { gitHost: false },
+        }).html;
+        expect(closed, path).toContain("</h1>");
+        expect(closed, path).not.toContain(t.docs.pack.lead);
+        expect(closed, path).not.toContain(DOCS_PACK_ADDRESS);
+      }
+    }
+  });
+
+  it("has a section for the console, with the page that says where it starts", () => {
+    expect(DOCS_ROUTES.map((route) => route.path)).toContain("/docs/console");
+    for (const language of LANGUAGES) {
+      const t = messagesFor(language);
+      const index = renderPage("/docs", language);
+      expect(index.body).toContain('<section id="console"');
+      expect(index.body).toContain(t.docs.sections.console);
+      const page = renderPage("/docs/console", language);
+      expect(page.body).toContain(">The console</h1>");
+      expect(page.body).toContain("https://skillcdn.ai/gh/skillcdn/console");
+      expect(page.body).toContain("https://github.com/skillcdn/console/blob/main/docs/start.md");
+    }
+  });
+
+  it("serves the Markdown of each page beside it, and many pages in one file", () => {
+    // Every page has its Markdown, and says where the page is; every page names its Markdown.
+    expect(DOCS_SOURCES.map((source) => source.path).sort()).toEqual(
+      DOCS_ROUTES.flatMap((route) => (route.markdown === undefined ? [] : [route.markdown])).sort(),
+    );
+    expect(DOCS_ROUTES.filter((route) => route.markdown === undefined).map((r) => r.path)).toEqual([
+      "/docs",
+    ]);
+    for (const source of DOCS_SOURCES) {
+      expect(`${source.canonical}.md`, source.path).toBe(source.path);
+      expect(source.file, source.path).toBe(source.path.slice(1));
+    }
+    // A split page's Markdown is its outline, which leads to the Markdown of each section.
     const format = DOCS_SOURCES.find((source) => source.path === "/docs/format.md");
     expect(format?.file).toBe("docs/format.md");
     expect(format?.text.startsWith("# Spec: the SkillCDN Format")).toBe(true);
-    expect(format?.text).toContain(`](${ORIGIN_PLACEHOLDER}/docs/tools.md`);
+    expect(format?.text).toContain(`- [Licenses](${ORIGIN_PLACEHOLDER}/docs/format/licenses.md): `);
+    expect(format?.text).not.toContain("## Licenses");
+    const part = DOCS_SOURCES.find((source) => source.path === "/docs/format/the-format.md");
+    expect(part?.file).toBe("docs/format/the-format.md");
+    expect(
+      part?.text.startsWith(
+        `# The SkillCDN Format: The format\n\nPart of [The SkillCDN Format](${ORIGIN_PLACEHOLDER}/docs/format.md).\n`,
+      ),
+    ).toBe(true);
+    expect(part?.text).toContain(`](${ORIGIN_PLACEHOLDER}/docs/tools`);
+
+    // Every page in one file: a split page whole, as its file has it, under its one address.
     const full = renderLlmsFullTxt();
     expect(full).toContain(`Source: ${ORIGIN_PLACEHOLDER}/docs/format.md`);
+    expect(full).not.toContain(`Source: ${ORIGIN_PLACEHOLDER}/docs/format/`);
     expect(full).toContain("# Spec: the SkillCDN Format");
+    expect(full).toContain("\n## Licenses\n");
     expect(full.indexOf("# Use skills from your AI")).toBeLessThan(
       full.indexOf("# Spec: the SkillCDN Format"),
     );
+
+    // The guides alone (ADR-0189): each of them whole, none of the specifications, and short
+    // enough for a tool that fetches a page to hand over in one piece.
+    const guides = renderLlmsGuidesTxt();
+    const section = DOCS_SECTIONS.find((entry) => entry.id === "guides");
+    expect(section?.pages.length).toBeGreaterThan(3);
+    for (const page of section?.pages ?? []) {
+      expect(guides, page.slug).toContain(`Source: ${ORIGIN_PLACEHOLDER}/docs/${page.slug}.md`);
+    }
+    expect(guides.match(/^Source: /gm)).toHaveLength(section?.pages.length ?? 0);
+    expect(guides).not.toContain("# Spec: ");
+    expect(guides).not.toContain("</");
+    expect(new TextEncoder().encode(guides).length).toBeLessThan(100_000);
   });
 
   it("writes the words of the card of a page, and of the index", () => {
@@ -1573,7 +1704,15 @@ describe("the documentation", () => {
       subtitle: "skills.example/docs",
       badges: [],
     });
+    // A section's page is named with the page it is part of.
+    expect(docsSocialCard("en", "https://skills.example", "format/the-format")).toMatchObject({
+      kicker: "Documentation · The SkillCDN Format",
+      title: "The format",
+      subtitle: "skills.example/docs/format/the-format",
+      badges: ["Reference"],
+    });
     expect(docsSocialCard("fr", "https://skills.example", "nothing")).toBeUndefined();
+    expect(docsSocialCard("en", "https://skills.example", "format/nothing")).toBeUndefined();
   });
 });
 
@@ -1741,12 +1880,32 @@ describe("llms.txt", () => {
       expect(text).toContain(`${ORIGIN_PLACEHOLDER}${CONSOLE_PACK_ADDRESS}`);
       expect(text).toContain(`${ORIGIN_PLACEHOLDER}/search`);
       expect(text).toContain(LINKS.builders);
-      // The documentation, each page as Markdown, and all of it in one file.
+      // The documentation, each page as Markdown with the sections of a split one under it,
+      // then the files that hold many pages: the guides, short, before all of it, long.
       expect(text).toContain(`](${ORIGIN_PLACEHOLDER}/docs/format.md): `);
+      expect(text).toContain(`\n  - [Licenses](${ORIGIN_PLACEHOLDER}/docs/format/licenses.md)\n`);
+      expect(text).toContain(`](${ORIGIN_PLACEHOLDER}/docs/console.md): `);
       expect(text).toContain(
-        `## Optional\n\n- [${t.docs.allInOne}](${ORIGIN_PLACEHOLDER}/llms-full.txt)`,
+        `## Optional\n\n- [${t.docs.guidesInOne}](${ORIGIN_PLACEHOLDER}/llms-guides.txt): ${t.docs.guidesInOneNote}\n- [${t.docs.allInOne}](${ORIGIN_PLACEHOLDER}/llms-full.txt): ${t.docs.allInOneNote}\n`,
       );
       expect(text).not.toContain("</");
+    }
+  });
+
+  it("says where an agent connects for the documentation, right after what the site is", () => {
+    for (const language of LANGUAGES) {
+      const t = messagesFor(language);
+      const line = `${t.docs.pack.llms} ${ORIGIN_PLACEHOLDER}${DOCS_PACK_ADDRESS}\n`;
+      // Before the first section, on a deployment with a landing and on one without.
+      for (const features of [undefined, { landingSections: [] as string[] }]) {
+        const text = renderLlmsTxt(language, undefined, features);
+        expect(text).toContain(line);
+        expect(text.indexOf(line)).toBeLessThan(text.indexOf("\n## "));
+      }
+      // A deployment with no git host serves no such address.
+      expect(renderLlmsTxt(language, undefined, { gitHost: false })).not.toContain(
+        DOCS_PACK_ADDRESS,
+      );
     }
   });
 

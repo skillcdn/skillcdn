@@ -8,8 +8,13 @@ import type { DocsPage, DocsSection } from "./types.js";
 
 export const DOCS_SECTIONS: readonly DocsSection[] = DOCS_CATALOG.sections;
 
-/** Every page, in the order the navigation lists them. */
-export const DOCS_PAGES: readonly DocsPage[] = DOCS_SECTIONS.flatMap((section) => section.pages);
+/**
+ * Every page, in the order a reader goes through them: the pages as the navigation lists them,
+ * each followed by its parts where it is split (ADR-0188).
+ */
+export const DOCS_PAGES: readonly DocsPage[] = DOCS_SECTIONS.flatMap((section) =>
+  section.pages.flatMap((page) => [page, ...(page.parts ?? [])]),
+);
 
 const BY_SLUG: ReadonlyMap<string, DocsPage> = new Map(DOCS_PAGES.map((page) => [page.slug, page]));
 
@@ -26,7 +31,12 @@ export function hasDocsPage(slug: string): boolean {
   return BY_SLUG.has(slug);
 }
 
-/** The pages before and after one, in the order the navigation lists them. */
+/** The page a part is a part of; of a page that is no part, nothing. */
+export function docsParent(page: DocsPage): DocsPage | undefined {
+  return page.parent === undefined ? undefined : BY_SLUG.get(page.parent);
+}
+
+/** The pages before and after one, in the order a reader goes through them. */
 export function docsNeighbours(slug: string): {
   readonly previous: DocsPage | undefined;
   readonly next: DocsPage | undefined;

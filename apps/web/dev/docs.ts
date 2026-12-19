@@ -13,22 +13,38 @@ import type {
   DocsHeading,
   DocsPage,
   DocsSection,
+  DocsSources,
   DocsText,
 } from "../src/docs/types.js";
 import { ORIGIN_PLACEHOLDER, REPOSITORY_URL } from "../src/site-constants.js";
 
 // The documentation of the repository, rendered into pages of the site (ADR-0049). docs/nav.json
 // says which Markdown files are published, in which sections and under which slugs; this reads
-// them when the pages are built, resolves every link, and hands the pages to the app as two
-// virtual modules: the catalog (what there is), small enough for any page to import, and the
-// content (the text of each page), which only the documentation page loads. A link that leads
+// them when the pages are built, resolves every link, and hands the pages to the app as three
+// virtual modules: the catalog (what there is), small enough for any page to import, the
+// content (the text of each page), which only the documentation page loads, and the sources (the
+// Markdown served for agents), which only the server's side reads. A link that leads
 // nowhere fails the build of a checkout: the pages are made from the repository, so a dead link
 // is a mistake in the repository, and the build is where it is caught; a copy that has only what
 // it publishes (the image's build context) resolves what it cannot see to the host, and the
 // tests of a checkout keep the check.
+//
+// A page the navigation marks `split` is published as several (ADR-0188): each of its
+// second-level sections is a page of its own under the page's path, and the page itself keeps
+// what comes before them, their outline and the sections too short to stand alone. The file
+// stays one file; a link written for it, with a fragment or without, is resolved to where its
+// heading is now.
 
 export const CATALOG_MODULE = "virtual:skillcdn-docs-catalog";
 export const CONTENT_MODULE = "virtual:skillcdn-docs-content";
+export const SOURCES_MODULE = "virtual:skillcdn-docs-sources";
+
+/**
+ * How long a second-level section of a split page has to be, in characters, to be a page of its
+ * own. A shorter one, "Open questions: none" say, stays on the page it is a section of: a page
+ * of two lines is nothing to find and nothing to read.
+ */
+export const MIN_PART_LENGTH = 1000;
 
 /** The list of what is published, from the repository root. */
 export const NAV_FILE = "docs/nav.json";
@@ -69,6 +85,8 @@ interface NavPage {
   readonly slug?: string;
   readonly title?: string;
   readonly description?: string;
+  /** Whether each second-level section of the file is published as a page of its own. */
+  readonly split?: boolean;
 }
 
 interface NavSection {
@@ -79,6 +97,7 @@ interface NavSection {
 export interface LoadedDocs {
   readonly catalog: DocsCatalog;
   readonly content: DocsContent;
+  readonly sources: DocsSources;
   /** Every file the pages were made from, as absolute paths, for whoever watches them. */
   readonly files: readonly string[];
 }
@@ -95,13 +114,19 @@ interface Node {
   };
 }
 
-/** A span of the source text whose two outputs differ from it. */
+/**
+ * A span of the source text whose outputs differ from it: what the page renders, what is served
+ * as its Markdown, and what the file whole says there, which is the Markdown's unless given.
+ */
 interface Replacement {
   readonly from: number;
   readonly to: number;
   readonly body: string;
   readonly source: string;
+  readonly whole?: string;
 }
+
+type Form = "body" | "source" | "whole";
 
 class DocsError extends Error {
   constructor(problems: readonly string[]) {
@@ -175,8 +200,13 @@ function readNav(root: string, problems: string[]): readonly NavSection[] {
         problems.push(`${at}: the slug "${slug}" must be lowercase letters, digits and hyphens`);
         return;
       }
+      if (page.split !== undefined && typeof page.split !== "boolean") {
+        problems.push(`${at}: "split" must be true or false`);
+        return;
+      }
       pages.push({
         file,
+        ...(page.split === true ? { split: true } : {}),
         ...(slug === undefined ? {} : { slug }),
         ...(page.title === undefined
           ? {}
@@ -266,12 +296,22 @@ function targetOf(fromFile: string, destination: string): Target | undefined {
   return { path: normalized, fragment };
 }
 
+/** A heading after the title: where it is written, and the id it has on the file whole. */
+interface Heading {
+  readonly depth: number;
+  readonly text: string;
+  readonly id: string;
+  readonly from: number;
+  readonly to: number;
+}
+
 interface Parsed {
   readonly title: string | undefined;
   readonly titleSpan: readonly [number, number] | undefined;
-  /** The ids of every heading after the title, in order. */
-  readonly ids: readonly string[];
-  readonly headings: readonly DocsHeading[];
+  /** Every heading after the title, in order. */
+  readonly headings: readonly Heading[];
+  /** Their ids: what a fragment of a link to the file names. */
+  readonly ids: ReadonlySet<string>;
   readonly links: readonly { readonly node: Node; readonly url: string }[];
 }
 
@@ -280,8 +320,7 @@ function parse(text: string): Parsed {
   const slugger = createSlugger();
   let title: string | undefined;
   let titleSpan: readonly [number, number] | undefined;
-  const ids: string[] = [];
-  const headings: DocsHeading[] = [];
+  const headings: Heading[] = [];
   const links: { node: Node; url: string }[] = [];
   walk(tree, (node) => {
     if (node.type === "heading" && typeof node.depth === "number") {
@@ -290,12 +329,9 @@ function parse(text: string): Parsed {
         titleSpan = offsetsOf(node);
         return;
       }
-      const heading = headingText(node);
-      const id = slugger(heading);
-      ids.push(id);
-      if (node.depth === 2 || node.depth === 3) {
-        headings.push({ level: node.depth, text: heading, id });
-      }
+      const words = headingText(node);
+      const [from, to] = offsetsOf(node) ?? [0, 0];
+      headings.push({ depth: node.depth, text: words, id: slugger(words), from, to });
     }
     if (
       (node.type === "link" || node.type === "image" || node.type === "definition") &&
@@ -304,18 +340,119 @@ function parse(text: string): Parsed {
       links.push({ node, url: node.url });
     }
   });
-  return { title, titleSpan, ids, headings, links };
+  return {
+    title,
+    titleSpan,
+    headings,
+    ids: new Set(headings.map((heading) => heading.id)),
+    links,
+  };
 }
 
-/** The output of a source text with its spans replaced, each by one of its two forms. */
+/** A part of a split page: one second-level section of its file. */
+interface Part {
+  /** Its own segment of the path, which is the id its heading has on the file whole. */
+  readonly slug: string;
+  readonly title: string;
+  readonly heading: Heading;
+  /** Where its text starts, after the heading and the empty lines under it. */
+  readonly bodyFrom: number;
+  readonly to: number;
+}
+
+/** Where a heading is now: on which page, and under which id there; none for a part's own title. */
+interface Place {
+  readonly slug: string;
+  readonly id: string;
+}
+
+/** How a split page is laid out over its file. */
+interface Layout {
+  /** Where the text before the first second-level section ends. */
+  readonly introEnd: number;
+  /** Every second-level section in order: a part, or a section that stays on the page. */
+  readonly sections: readonly (
+    | { readonly part: Part }
+    | { readonly kept: Heading; readonly to: number }
+  )[];
+  readonly parts: readonly Part[];
+  /** The place of every heading, by the id it has on the file whole. */
+  readonly places: ReadonlyMap<string, Place>;
+  /** The headings that stay on the page, and those of each part by its slug, with their ids there. */
+  readonly headingsOf: ReadonlyMap<
+    string,
+    readonly { readonly heading: Heading; readonly id: string }[]
+  >;
+}
+
+/**
+ * Lays a split page out: its second-level sections long enough to stand alone become parts, and
+ * every heading gets the id it will have where it is rendered, since each page numbers the
+ * headings of one name by itself.
+ */
+function layOut(slug: string, text: string, parsed: Parsed): Layout {
+  const seconds = parsed.headings.filter((heading) => heading.depth === 2);
+  const introEnd = seconds[0]?.from ?? text.length;
+  const sections: ({ readonly part: Part } | { readonly kept: Heading; readonly to: number })[] =
+    [];
+  const parts: Part[] = [];
+  seconds.forEach((heading, index) => {
+    const to = seconds[index + 1]?.from ?? text.length;
+    if (to - heading.from < MIN_PART_LENGTH) {
+      sections.push({ kept: heading, to });
+      return;
+    }
+    let bodyFrom = heading.to;
+    while (bodyFrom < to && (text[bodyFrom] === "\n" || text[bodyFrom] === "\r")) bodyFrom += 1;
+    const part = { slug: heading.id, title: heading.text, heading, bodyFrom, to };
+    parts.push(part);
+    sections.push({ part });
+  });
+  const places = new Map<string, Place>();
+  const headingsOf = new Map<string, { heading: Heading; id: string }[]>();
+  const partAt = (offset: number): Part | undefined =>
+    parts.find((part) => offset >= part.heading.from && offset < part.to);
+  const sluggers = new Map<string, (text: string) => string>();
+  for (const heading of parsed.headings) {
+    const part = partAt(heading.from);
+    const page = part === undefined ? slug : `${slug}/${part.slug}`;
+    if (part !== undefined && heading === part.heading) {
+      places.set(heading.id, { slug: page, id: "" });
+      continue;
+    }
+    let slugger = sluggers.get(page);
+    if (slugger === undefined) {
+      slugger = createSlugger();
+      sluggers.set(page, slugger);
+    }
+    const id = slugger(heading.text);
+    places.set(heading.id, { slug: page, id });
+    headingsOf.set(page, [...(headingsOf.get(page) ?? []), { heading, id }]);
+  }
+  return { introEnd, sections, parts, places, headingsOf };
+}
+
+/** Text as Markdown shows it literally: every character Markdown would read as markup, escaped. */
+function literal(text: string): string {
+  return text.replace(/[\\`*_[\]<>&|~#]/g, (character) => `\\${character}`);
+}
+
+/**
+ * The output of a span of a source text with what lies in it replaced, each replacement by one
+ * of its forms.
+ */
 function apply(
   text: string,
   replacements: readonly Replacement[],
-  form: "body" | "source",
+  form: Form,
+  from = 0,
+  to = text.length,
 ): string {
-  let out = text;
+  let out = text.slice(from, to);
   for (const replacement of [...replacements].sort((a, b) => b.from - a.from)) {
-    out = `${out.slice(0, replacement.from)}${replacement[form]}${out.slice(replacement.to)}`;
+    if (replacement.from < from || replacement.to > to) continue;
+    const put = form === "whole" ? (replacement.whole ?? replacement.source) : replacement[form];
+    out = `${out.slice(0, replacement.from - from)}${put}${out.slice(replacement.to - from)}`;
   }
   return out;
 }
@@ -343,13 +480,15 @@ export function loadDocs(
   const problems: string[] = [];
   const nav = readNav(root, problems);
 
-  // Every page first, so that a link to another page knows its slug and its headings.
+  // Every page first, so that a link to another page knows its slug, its headings, and where
+  // each of them is once the page is split.
   interface Draft {
     readonly nav: NavPage;
     readonly section: string;
     readonly slug: string;
     readonly text: string;
     readonly parsed: Parsed;
+    readonly layout: Layout | undefined;
   }
   const drafts: Draft[] = [];
   const slugs = new Map<string, string>();
@@ -377,23 +516,55 @@ export function loadDocs(
         problems.push(`${page.file} starts with front matter, which a page cannot carry`);
         continue;
       }
-      const draft = { nav: page, section: section.id, slug, text, parsed: parse(text) };
-      if (draft.nav.title === undefined && draft.parsed.title === undefined) {
+      const parsed = parse(text);
+      if (page.title === undefined && parsed.title === undefined) {
         problems.push(`${page.file} has no level-one heading and ${NAV_FILE} gives it no title`);
         continue;
       }
+      let layout: Layout | undefined;
+      if (page.split === true) {
+        layout = layOut(slug, text, parsed);
+        if (layout.parts.length === 0) {
+          problems.push(
+            `${page.file} is marked "split" and has no second-level section of ${MIN_PART_LENGTH} characters or more`,
+          );
+          continue;
+        }
+        const unfit = layout.parts.find((part) => !SLUG.test(part.slug));
+        if (unfit !== undefined) {
+          // A part is found at its heading's id, which a path must be able to carry.
+          problems.push(
+            `${page.file}: the heading "${unfit.title}" of a split page makes the path "${unfit.slug}", which must be lowercase letters, digits and hyphens`,
+          );
+          continue;
+        }
+      }
+      const draft = { nav: page, section: section.id, slug, text, parsed, layout };
       drafts.push(draft);
       slugs.set(slug, page.file);
       byFile.set(page.file, draft);
     }
   }
 
+  /** Where a heading of a page is: on the page under its id, or on the part it went to. */
+  const placeOf = (draft: Draft, id: string): Place =>
+    draft.layout?.places.get(id) ?? { slug: draft.slug, id };
+  const fragmentOf = (place: Place): string => (place.id === "" ? "" : `#${place.id}`);
+  /** The page a place of the text is rendered on: the part it lies in, else the page. */
+  const pageAt = (draft: Draft, offset: number): string => {
+    const part = draft.layout?.parts.find(
+      (candidate) => offset >= candidate.heading.from && offset < candidate.to,
+    );
+    return part === undefined ? draft.slug : `${draft.slug}/${part.slug}`;
+  };
+
   const content: Record<string, DocsText> = {};
+  const sourcePages: Record<string, string> = {};
+  const whole: Record<string, string> = {};
   const pages = new Map<string, DocsPage>();
   for (const draft of drafts) {
-    const { nav: page, text, parsed } = draft;
+    const { nav: page, text, parsed, layout } = draft;
     const replacements: Replacement[] = [];
-    const own = new Set(parsed.ids);
     for (const { node, url } of parsed.links) {
       const line = node.position?.start.line ?? 0;
       const at = `${page.file}:${line}`;
@@ -402,9 +573,29 @@ export function loadDocs(
         continue;
       }
       if (url.startsWith("#")) {
-        if (!own.has(url.slice(1))) {
+        if (!parsed.ids.has(url.slice(1))) {
           problems.push(`${at}: "${url}" names no heading of the page`);
+          continue;
         }
+        if (layout === undefined) {
+          continue;
+        }
+        // On a split page the heading may be on another page now, or under another id.
+        const where = destinationOf(text, node);
+        if (where === undefined) {
+          problems.push(`${at}: "${url}" cannot be read as a destination`);
+          continue;
+        }
+        const place = placeOf(draft, url.slice(1));
+        const here = place.slug === pageAt(draft, where.from) && place.id !== "";
+        replacements.push({
+          ...where,
+          body: here ? `#${place.id}` : `${DOCS_PAGE_PATH}/${place.slug}${fragmentOf(place)}`,
+          source: here
+            ? `#${place.id}`
+            : `${ORIGIN_PLACEHOLDER}${DOCS_PAGE_PATH}/${place.slug}.md${fragmentOf(place)}`,
+          whole: url,
+        });
         continue;
       }
       if (HAS_SCHEME.test(url) || url.startsWith("//")) {
@@ -419,14 +610,16 @@ export function loadDocs(
       const published = byFile.get(target.path);
       if (node.type !== "image" && published !== undefined) {
         const fragment = target.fragment.slice(1);
-        if (fragment !== "" && !published.parsed.ids.includes(fragment)) {
+        if (fragment !== "" && !published.parsed.ids.has(fragment)) {
           problems.push(`${at}: "${url}" names no heading of ${published.nav.file}`);
           continue;
         }
+        const place =
+          fragment === "" ? { slug: published.slug, id: "" } : placeOf(published, fragment);
         replacements.push({
           ...where,
-          body: `${DOCS_PAGE_PATH}/${published.slug}${target.fragment}`,
-          source: `${ORIGIN_PLACEHOLDER}${DOCS_PAGE_PATH}/${published.slug}.md${target.fragment}`,
+          body: `${DOCS_PAGE_PATH}/${place.slug}${fragmentOf(place)}`,
+          source: `${ORIGIN_PLACEHOLDER}${DOCS_PAGE_PATH}/${place.slug}.md${fragmentOf(place)}`,
         });
         continue;
       }
@@ -459,18 +652,115 @@ export function loadDocs(
     if (description === "") {
       problems.push(`${page.file} has no paragraph to describe it by; give it a description`);
     }
+    if (layout === undefined) {
+      pages.set(draft.slug, {
+        slug: draft.slug,
+        file: page.file,
+        title,
+        description,
+        section: draft.section,
+        headings: parsed.headings.flatMap((heading) =>
+          heading.depth === 2 || heading.depth === 3
+            ? [{ level: heading.depth, text: heading.text, id: heading.id }]
+            : [],
+        ),
+      });
+      content[draft.slug] = { body: apply(text, replacements, "body") };
+      sourcePages[draft.slug] = apply(text, replacements, "source");
+      continue;
+    }
+
+    // A split page: its parts first, then the page that keeps what is left and their outline.
+    const tocOf = (slug: string): DocsHeading[] => {
+      const own = layout.headingsOf.get(slug) ?? [];
+      // A part's headings start a level down; the outline shows the two levels under its title.
+      const top = slug === draft.slug ? 2 : Math.min(6, ...own.map((item) => item.heading.depth));
+      return own.flatMap(({ heading, id }) => {
+        const level = heading.depth - top + 2;
+        return level === 2 || level === 3 ? [{ level, text: heading.text, id }] : [];
+      });
+    };
+    const parts: DocsPage[] = [];
+    const outline: Record<"body" | "source", string[]> = { body: [], source: [] };
+    for (const section of layout.sections) {
+      if ("kept" in section) {
+        const id = placeOf(draft, section.kept.id).id;
+        for (const form of ["body", "source"] as const) {
+          outline[form].push(`- [${literal(section.kept.text)}](#${id})`);
+        }
+        continue;
+      }
+      const { part } = section;
+      const slug = `${draft.slug}/${part.slug}`;
+      const said =
+        summarizeMarkdown(text.slice(part.bodyFrom, part.to)).description ??
+        `${title}: ${part.title}.`;
+      const headings = tocOf(slug);
+      parts.push({
+        slug,
+        file: page.file,
+        title: part.title,
+        description: said,
+        section: draft.section,
+        headings,
+        parent: draft.slug,
+      });
+      content[slug] = {
+        body: `${apply(text, replacements, "body", part.bodyFrom, part.to).trimEnd()}\n`,
+      };
+      sourcePages[slug] = [
+        `# ${literal(title)}: ${literal(part.title)}`,
+        "",
+        `Part of [${literal(title)}](${ORIGIN_PLACEHOLDER}${DOCS_PAGE_PATH}/${draft.slug}.md).`,
+        "",
+        `${apply(text, replacements, "source", part.bodyFrom, part.to).trimEnd()}\n`,
+      ].join("\n");
+      const hrefs = {
+        body: `${DOCS_PAGE_PATH}/${slug}`,
+        source: `${ORIGIN_PLACEHOLDER}${DOCS_PAGE_PATH}/${slug}.md`,
+      };
+      for (const form of ["body", "source"] as const) {
+        outline[form].push(
+          `- [${literal(part.title)}](${hrefs[form]}): ${literal(said)}`,
+          ...headings
+            .filter((heading) => heading.level === 2)
+            .map((heading) => `  - [${literal(heading.text)}](${hrefs[form]}#${heading.id})`),
+        );
+      }
+    }
+    const kept = layout.sections.flatMap((section) =>
+      "kept" in section ? [[section.kept.from, section.to] as const] : [],
+    );
+    const left = (form: "body" | "source"): string =>
+      [
+        apply(text, replacements, form, 0, layout.introEnd).trim(),
+        outline[form].join("\n"),
+        ...kept.map(([from, to]) => apply(text, replacements, form, from, to).trim()),
+      ]
+        .filter((piece) => piece !== "")
+        .join("\n\n")
+        .concat("\n");
+    const anchors: Record<string, string> = {};
+    for (const heading of parsed.headings) {
+      const place = placeOf(draft, heading.id);
+      if (place.slug !== draft.slug) {
+        anchors[heading.id] = `${place.slug.slice(draft.slug.length + 1)}${fragmentOf(place)}`;
+      } else if (place.id !== heading.id) {
+        anchors[heading.id] = `#${place.id}`;
+      }
+    }
     pages.set(draft.slug, {
       slug: draft.slug,
       file: page.file,
       title,
       description,
       section: draft.section,
-      headings: parsed.headings,
+      headings: tocOf(draft.slug),
+      parts,
     });
-    content[draft.slug] = {
-      body: apply(text, replacements, "body"),
-      source: apply(text, replacements, "source"),
-    };
+    content[draft.slug] = { body: left("body"), anchors };
+    sourcePages[draft.slug] = left("source");
+    whole[draft.slug] = apply(text, replacements, "whole");
   }
 
   if (problems.length > 0) {
@@ -486,6 +776,7 @@ export function loadDocs(
   return {
     catalog: { sections },
     content,
+    sources: { pages: sourcePages, whole },
     files: [
       join(root, NAV_FILE),
       ...drafts.map((draft) => join(root, ...draft.nav.file.split("/"))),
@@ -493,7 +784,7 @@ export function loadDocs(
   };
 }
 
-/** Serves the documentation to the pages as two virtual modules, and rebuilds them when a file changes. */
+/** Serves the documentation to the pages as virtual modules, and rebuilds them when a file changes. */
 export function docsPages(): Plugin {
   let loaded: LoadedDocs | undefined;
   const docs = (): LoadedDocs => {
@@ -503,6 +794,7 @@ export function docsPages(): Plugin {
   const ids = new Map([
     [CATALOG_MODULE, `\0${CATALOG_MODULE}`],
     [CONTENT_MODULE, `\0${CONTENT_MODULE}`],
+    [SOURCES_MODULE, `\0${SOURCES_MODULE}`],
   ]);
   return {
     name: "skillcdn-docs-pages",
@@ -517,6 +809,10 @@ export function docsPages(): Plugin {
       if (id === ids.get(CONTENT_MODULE)) {
         for (const file of docs().files) this.addWatchFile(file);
         return `export const DOCS_CONTENT = ${JSON.stringify(docs().content)};\n`;
+      }
+      if (id === ids.get(SOURCES_MODULE)) {
+        for (const file of docs().files) this.addWatchFile(file);
+        return `export const DOCS_MARKDOWN = ${JSON.stringify(docs().sources)};\n`;
       }
       return undefined;
     },
