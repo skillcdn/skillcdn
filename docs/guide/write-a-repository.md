@@ -2,6 +2,15 @@
 
 A pack is a git repository that an agent connects to as one unit: the skills it follows, the documents it reads, and the rules that hold for all of them. Push it to GitHub, and its address serves the pack to any AI app that connects: `https://skillcdn.ai/gh/<owner>/<repo>`, or the same path on a deployment of your own. One repository may hold skills, documents, or both; a pack that is mostly skills is written as [writing skills](write-skills.md) says, one that is mostly documents as [writing documents](write-documents.md) says, and this page is what both share. The layout is the [Agent Skills](https://agentskills.io/specification) layout, so a folder of skills that already works elsewhere works here unchanged; [the SkillCDN Format](../specs/skill-repo.md) is that layout plus a few conventions that make a pack useful to an agent, and it is the reference for every rule these pages mention. The reference pack, [skillcdn/skills](https://github.com/skillcdn/skills), is written in the format and kept working: an example of all of this in use, not a second definition of it.
 
+An agent can do the writing with you. Two skills of the reference pack are the steps: `skillcdn-skill-authoring` turns work a person and an agent have already done together into a skill in the format, in a checkout of the reference pack or a fork of it, and `skillcdn-skill-verification` verifies a skill of any repository in the format the way a user's agent will meet it, before anyone else does. They are served at `skillcdn.ai/gh/skillcdn/skills`, and readable without a connection:
+
+```sh
+npx @skillcdn/cli@latest skill gh/skillcdn/skills engineering/skills/skillcdn-skill-authoring/SKILL.md
+npx @skillcdn/cli@latest skill gh/skillcdn/skills engineering/skills/skillcdn-skill-verification/SKILL.md
+```
+
+For a pack of documents the same pack has `skillcdn-document-pack`, which [writing documents](write-documents.md) names with the skills that work one. They follow the format and define nothing of it.
+
 ## What a pack is made of
 
 ```

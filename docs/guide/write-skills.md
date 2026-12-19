@@ -2,6 +2,15 @@
 
 A skill is a set of instructions an agent follows to do one kind of work well, written as a directory with a `SKILL.md`. A pack of skills is a repository of such directories, with the rules they share and the documents they point to; what every pack shares, the manifest, the license, the check, publishing, is in [writing a pack](write-a-repository.md), and a repository may hold documents beside its skills, written as [writing documents](write-documents.md) says. The rules on this page are [the SkillCDN Format](../specs/skill-repo.md)'s, which is the reference; the reference pack, [skillcdn/skills](https://github.com/skillcdn/skills), is an example of them in use, with areas, shared pages and translations.
 
+The steps an agent follows to write a skill, and to try one, are skills of that pack: `skillcdn-skill-authoring` turns work a person and an agent have already done together into a skill in the format, in a checkout of the reference pack or a fork of it, and `skillcdn-skill-verification` verifies a skill of any repository in the format the way a user's agent will meet it, from a fresh session. They are served at `skillcdn.ai/gh/skillcdn/skills`, and readable without a connection:
+
+```sh
+npx @skillcdn/cli@latest skill gh/skillcdn/skills engineering/skills/skillcdn-skill-authoring/SKILL.md
+npx @skillcdn/cli@latest skill gh/skillcdn/skills engineering/skills/skillcdn-skill-verification/SKILL.md
+```
+
+They follow the format and define nothing of it; a skill written by hand is served the same.
+
 ## The smallest pack
 
 ```
