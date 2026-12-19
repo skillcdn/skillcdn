@@ -118,9 +118,11 @@ export function parseLandingSections(text: string): readonly LandingSection[] | 
  * How the server tells the pages what this deployment has, in the head of every page: the
  * sections of the front page, as a comma-separated list, whether the search across packs is
  * there, where the console its builders work on is, when there is one (ADR-0047), that it has
- * no git host (`none`), and who reads the packs of its own directory, when it has one
- * (`public` or `token`, ADR-0168). The pages take the defaults where a tag is missing: every
- * section, the search, no console, a git host, and no directory of packs.
+ * no git host (`none`), who reads the packs of its own directory, when it has one
+ * (`public` or `token`, ADR-0168), and the line that installs the `skillcdn` command there,
+ * where it is not the registry's (ADR-0191). The pages take the defaults where a tag is missing:
+ * every section, the search, no console, a git host, no directory of packs, and the line that
+ * installs the command from the public registry.
  */
 export const FEATURE_META_NAMES = {
   landingSections: "skillcdn-landing",
@@ -128,4 +130,5 @@ export const FEATURE_META_NAMES = {
   console: "skillcdn-console",
   gitHosts: "skillcdn-git-hosts",
   packs: "skillcdn-packs",
+  cliInstall: "skillcdn-cli-install",
 } as const;

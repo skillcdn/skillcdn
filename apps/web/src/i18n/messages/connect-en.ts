@@ -37,19 +37,20 @@ export const connectEn = {
    * what to tell the agent. `address` is the pack as the command takes it (`gh/acme/skills`);
    * `word` is the same spelled for every shell, in a line to run, or `undefined` where no
    * spelling is taken by all of them, and the message then gives the pack in quotes for the agent
-   * to quote for its own shell.
+   * to quote for its own shell. `install` is the line that installs the command, the registry's
+   * or the deployment's own (ADR-0191).
    */
   shell: {
     title: "Or let the agent set it up itself",
     lead: "No MCP server needed: an agent that runs commands can read these skills with the skillcdn command. Tell your agent, in its own chat:",
-    message: (address: string, word: string | undefined) =>
+    message: (address: string, word: string | undefined, install: string) =>
       word === undefined
-        ? `Run npm install -g @skillcdn/cli in this project, then skillcdn use with the pack "${address}" as its one argument, quoted for your shell. Add the sentence it prints to AGENTS.md, or to CLAUDE.md if that is the file you read.`
-        : `Run npm install -g @skillcdn/cli and skillcdn use ${word} in this project, and add the sentence it prints to AGENTS.md, or to CLAUDE.md if that is the file you read.`,
-    privateMessage: (address: string, word: string | undefined, origin: string) =>
+        ? `Run ${install} in this project, then skillcdn use with the pack "${address}" as its one argument, quoted for your shell. Add the sentence it prints to AGENTS.md, or to CLAUDE.md if that is the file you read.`
+        : `Run ${install} and skillcdn use ${word} in this project, and add the sentence it prints to AGENTS.md, or to CLAUDE.md if that is the file you read.`,
+    privateMessage: (address: string, word: string | undefined, origin: string, install: string) =>
       word === undefined
-        ? `Run npm install -g @skillcdn/cli in this project, then skillcdn use with the pack "${address}" as its one argument, quoted for your shell, and skillcdn login --url ${origin}. Add the sentence use prints to AGENTS.md, or to CLAUDE.md if that is the file you read, and tell me the address and the code login shows.`
-        : `Run npm install -g @skillcdn/cli, skillcdn use ${word} and skillcdn login --url ${origin} in this project. Add the sentence use prints to AGENTS.md, or to CLAUDE.md if that is the file you read, and tell me the address and the code login shows.`,
+        ? `Run ${install} in this project, then skillcdn use with the pack "${address}" as its one argument, quoted for your shell, and skillcdn login --url ${origin}. Add the sentence use prints to AGENTS.md, or to CLAUDE.md if that is the file you read, and tell me the address and the code login shows.`
+        : `Run ${install}, skillcdn use ${word} and skillcdn login --url ${origin} in this project. Add the sentence use prints to AGENTS.md, or to CLAUDE.md if that is the file you read, and tell me the address and the code login shows.`,
     rest: "The agent installs the command and connects this project to the skills. From then on it reads them with the command whenever a task calls for one.",
     privateRest:
       "The agent installs the command and connects this project to the skills. Because the repository is private, it shows you an address and a code: open the address signed in, check that it shows the same code, and approve.",

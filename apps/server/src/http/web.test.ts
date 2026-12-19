@@ -562,6 +562,7 @@ describe("the tags an operator configures", () => {
         landingSections: ["packs", "faq"],
         search: false,
         consoleUrl: "https://console.example",
+        cliInstall: "npm install -g //files/tools/skillcdn-cli.tgz",
       },
     });
     const explore = tagged.respond(request("/explore?lang=ko"));
@@ -571,6 +572,9 @@ describe("the tags an operator configures", () => {
     expect(html).toContain('<meta name="skillcdn-landing" content="packs,faq">');
     expect(html).toContain('<meta name="skillcdn-search" content="off">');
     expect(html).toContain('<meta name="skillcdn-console" content="https://console.example">');
+    expect(html).toContain(
+      '<meta name="skillcdn-cli-install" content="npm install -g //files/tools/skillcdn-cli.tgz">',
+    );
     expect(html).toContain("<title>Rendered site page /explore</title>");
     expect(html).toContain('<html lang="ko">');
     expect(explore?.headers.get("content-language")).toBe("ko");
@@ -584,6 +588,7 @@ describe("the tags an operator configures", () => {
         landingSections: ["packs", "faq"],
         search: false,
         consoleUrl: "https://console.example",
+        cliInstall: "npm install -g //files/tools/skillcdn-cli.tgz",
       },
     });
     // What is not a page of the build is still a file, and a file is still a file.

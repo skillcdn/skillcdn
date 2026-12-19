@@ -9,7 +9,8 @@ import { createContext, useContext } from "react";
 // What a deployment has, as far as the pages care (ADR-0075): which sections the front page
 // shows after its first screen, whether the search across packs is there, where the console
 // of its builders is, when there is one, whether it has a git host, and who reads the packs of
-// its own directory, when it has one (ADR-0168). The server writes them into the head of every
+// its own directory, when it has one (ADR-0168), and the line that installs the `skillcdn`
+// command there (ADR-0191). The server writes them into the head of every
 // page it serves; the render module is given the same with every page it renders, so that the
 // browser hydrates what the server rendered. A page built without a server, and a deployment
 // that says nothing, has everything, a git host, and no directory of packs.
@@ -24,7 +25,15 @@ export interface SiteFeatures {
   readonly gitHost: boolean;
   /** Who reads the packs of the deployment's own directory: everyone, a token's holder, or there is none. */
   readonly packs: "none" | "public" | "token";
+  /** The line that installs the `skillcdn` command: the public registry's, or the deployment's own. */
+  readonly cliInstall: string;
 }
+
+/** The line that installs the command where a deployment names no other. */
+export const CLI_INSTALL = "npm install -g @skillcdn/cli";
+
+/** One line of at most 200 characters: what a line a deployment names has to be to be said. */
+const CLI_INSTALL_LINE = /^\S(?:[^\r\n]{0,198}\S)?$/u;
 
 export const DEFAULT_FEATURES: SiteFeatures = {
   landingSections: LANDING_SECTIONS,
@@ -32,6 +41,7 @@ export const DEFAULT_FEATURES: SiteFeatures = {
   consoleUrl: undefined,
   gitHost: true,
   packs: "none",
+  cliInstall: CLI_INSTALL,
 };
 
 /**
@@ -49,6 +59,7 @@ export interface FeaturesInput {
   readonly consoleUrl?: string | undefined;
   readonly gitHost?: boolean | undefined;
   readonly packs?: "public" | "token" | undefined;
+  readonly cliInstall?: string | undefined;
 }
 
 /** The features of a render input, the defaults where it says nothing or something that is no section. */
@@ -63,6 +74,10 @@ export function featuresOf(input: FeaturesInput | undefined): SiteFeatures {
     consoleUrl: input?.consoleUrl ?? DEFAULT_FEATURES.consoleUrl,
     gitHost: input?.gitHost ?? DEFAULT_FEATURES.gitHost,
     packs: input?.packs ?? DEFAULT_FEATURES.packs,
+    cliInstall:
+      input?.cliInstall !== undefined && CLI_INSTALL_LINE.test(input.cliInstall)
+        ? input.cliInstall
+        : DEFAULT_FEATURES.cliInstall,
   };
 }
 
@@ -83,6 +98,7 @@ export function readSiteFeatures(): SiteFeatures {
     consoleUrl: content(FEATURE_META_NAMES.console),
     gitHost: content(FEATURE_META_NAMES.gitHosts) !== "none",
     packs: packs === "public" || packs === "token" ? packs : undefined,
+    cliInstall: content(FEATURE_META_NAMES.cliInstall),
   });
 }
 

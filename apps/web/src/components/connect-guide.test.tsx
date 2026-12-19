@@ -1,6 +1,7 @@
 import { formatAddress, parseAddress } from "@skillcdn/core";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { DEFAULT_FEATURES, FeaturesContext } from "../features.js";
 import { I18nContext, messagesFor } from "../i18n/index.js";
 import { previewPhase, typingClock } from "./connect-animation.js";
 import {
@@ -121,18 +122,24 @@ describe("connection onboarding", () => {
     "offers the shell path under the clients that have a shell in %s, said as what to tell the agent",
     (language) => {
       const t = messagesFor(language);
-      const guideOf = (client: (typeof CONNECT_CLIENTS)[number], signIn: boolean) =>
+      const guideOf = (
+        client: (typeof CONNECT_CLIENTS)[number],
+        signIn: boolean,
+        cliInstall = DEFAULT_FEATURES.cliInstall,
+      ) =>
         renderToStaticMarkup(
           <I18nContext value={{ language, t }}>
-            <ClientGuide
-              client={client}
-              origin="https://skills.example"
-              address={address}
-              name="skills"
-              url="https://skills.example/gh/acme/skills"
-              description="Skills for tests"
-              signIn={signIn}
-            />
+            <FeaturesContext value={{ ...DEFAULT_FEATURES, cliInstall }}>
+              <ClientGuide
+                client={client}
+                origin="https://skills.example"
+                address={address}
+                name="skills"
+                url="https://skills.example/gh/acme/skills"
+                description="Skills for tests"
+                signIn={signIn}
+              />
+            </FeaturesContext>
           </I18nContext>,
         );
       for (const client of ["claudeCode", "codex", "gemini", "other"] as const) {
@@ -147,6 +154,17 @@ describe("connection onboarding", () => {
       const withSignIn = guideOf("claudeCode", true);
       expect(withSignIn).toContain("skillcdn login --url https://skills.example");
       expect(withSignIn).toContain(t.connect.shell.privateRest);
+      // The command is installed from the public registry, or by the line the deployment names
+      // where its people do not reach that one (ADR-0191).
+      expect(guideOf("claudeCode", false)).toContain("npm install -g @skillcdn/cli");
+      expect(withSignIn).toContain("npm install -g @skillcdn/cli");
+      const mirror = "npm install -g @skillcdn/cli --registry https://npm.intra.example";
+      for (const signIn of [false, true]) {
+        const own = guideOf("claudeCode", signIn, mirror);
+        expect(own).toContain(mirror);
+        expect(own.split("npm install").length - 1).toBe(1);
+        expect(own).toContain("skillcdn use gh/acme/skills");
+      }
       // The apps without a shell say nothing of it.
       for (const client of ["chatgpt", "claude", "cursor", "vscode"] as const) {
         expect(guideOf(client, false), client).not.toContain(t.connect.shell.lead);

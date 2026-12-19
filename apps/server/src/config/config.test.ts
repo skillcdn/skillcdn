@@ -570,6 +570,7 @@ describe("loadConfig", () => {
     });
     expect(plain.web.tags.landingSections).toBeUndefined();
     expect(plain.web.tags.consoleUrl).toBeUndefined();
+    expect(plain.web.tags.cliInstall).toBeUndefined();
     const set = loadConfig(
       {
         DATABASE_URL,
@@ -580,6 +581,7 @@ describe("loadConfig", () => {
         SEARCH_SITEMAP_TERMS: " card  news , decks,,decks",
         LANDING_SECTIONS: "faq, packs",
         CONSOLE_URL: "https://console.example",
+        CLI_INSTALL: "npm install -g @skillcdn/cli --registry https://npm.intra.example",
       },
       noFiles,
     );
@@ -593,6 +595,28 @@ describe("loadConfig", () => {
     });
     expect(set.web.tags.landingSections).toEqual(["packs", "faq"]);
     expect(set.web.tags.consoleUrl).toBe("https://console.example");
+    // The line that installs the command, where it is not the registry's (ADR-0191): one line
+    // a person reads, and nothing else.
+    expect(set.web.tags.cliInstall).toBe(
+      "npm install -g @skillcdn/cli --registry https://npm.intra.example",
+    );
+    for (const line of [
+      "npm install -g one\nrm -rf two",
+      " npm install -g @skillcdn/cli",
+      "npm install -g @skillcdn/cli ",
+      "y".repeat(201),
+      "npm install\u202e -g @skillcdn/cli",
+    ]) {
+      expect(
+        problemsOf({ DATABASE_URL, CLI_INSTALL: line }).problems.map(
+          (problem) => problem.split(":")[0],
+        ),
+        JSON.stringify(line),
+      ).toEqual(["CLI_INSTALL"]);
+    }
+    expect(
+      loadConfig({ DATABASE_URL, CLI_INSTALL: "y".repeat(200) }, noFiles).web.tags.cliInstall,
+    ).toBe("y".repeat(200));
     expect(
       problemsOf({ DATABASE_URL, CONSOLE_URL: "console.example" }).problems.map(
         (problem) => problem.split(":")[0],

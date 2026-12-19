@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import {
   GIT_HOST_KEYS,
   type GitHostKey,
+  hasForbiddenCodePoint,
   type IndexLimits,
   LANDING_SECTIONS,
   type LandingSection,
@@ -50,6 +51,8 @@ const SIGN_IN_NAMES = [
 ] as const;
 /** Shorter than this, a token or a secret is guessable enough to be a mistake. */
 const MIN_SECRET_LENGTH = 32;
+/** How long the line that installs the command may be: a line a person reads and passes on (ADR-0191). */
+const MAX_CLI_INSTALL_LENGTH = 200;
 
 const integer = (fallback: number, min: number, max: number) =>
   z.coerce.number().int().min(min).max(max).default(fallback);
@@ -328,6 +331,17 @@ const environmentSchema = z.object({
   TERMS_URL: z.url({ protocol: /^https?$/ }).optional(),
   PRIVACY_URL: z.url({ protocol: /^https?$/ }).optional(),
   CONSOLE_URL: z.url({ protocol: /^https?$/ }).optional(),
+  CLI_INSTALL: z
+    .string()
+    .refine(
+      (line) =>
+        line.length > 0 &&
+        line.length <= MAX_CLI_INSTALL_LENGTH &&
+        line === line.trim() &&
+        !hasForbiddenCodePoint(line),
+      `must be the one line that installs the command: at most ${MAX_CLI_INSTALL_LENGTH} characters, none of them a control character`,
+    )
+    .optional(),
   CONTACT_EMAIL: z
     .string()
     .regex(/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/, "must be an email address")
@@ -420,6 +434,12 @@ export interface WebTags {
    * front page links it for the people who have a seat there. Unset, no link.
    */
   readonly consoleUrl: string | undefined;
+  /**
+   * The line that installs the `skillcdn` command from where this deployment's people can reach
+   * (ADR-0191): the pages say it wherever they tell an agent to install the command. Unset, the
+   * line that installs it from the public registry.
+   */
+  readonly cliInstall: string | undefined;
 }
 
 export interface AuthConfig {
@@ -1124,6 +1144,7 @@ export function loadConfig(
         // Without a git host there is no landing, whatever else (ADR-0168).
         landingSections: gitHosts.length === 0 ? [] : env.LANDING_SECTIONS,
         consoleUrl: env.CONSOLE_URL,
+        cliInstall: env.CLI_INSTALL,
       },
       socialConcurrency: env.SOCIAL_CARD_CONCURRENCY,
     },

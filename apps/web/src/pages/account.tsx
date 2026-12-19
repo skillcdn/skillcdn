@@ -876,6 +876,7 @@ const reachText = (address: string, every: string): string =>
  */
 function LocalTokens({ user, origin }: SectionProps) {
   const { t } = useI18n();
+  const { cliInstall } = useFeatures();
   const k = t.account.localTokens;
   const dates = t.account.tokens;
   const tokens = useResource(resourceKeys.myPackTokens(user.login), (signal) =>
@@ -1009,14 +1010,18 @@ function LocalTokens({ user, origin }: SectionProps) {
               <h3 className={styles.subheading}>{k.connect.title}</h3>
               <p className={styles.rowText}>{k.connect.body}</p>
               <ConnectMessage
-                message={k.connect.quote(origin, connecting)}
+                message={k.connect.quote(origin, connecting, cliInstall)}
                 copyLabel={k.connect.copy}
               />
               {publishable && (
                 <>
                   <p className={styles.rowText}>{k.connect.publish}</p>
                   <ConnectMessage
-                    message={k.connect.quote(origin, `${connectingToPublish} --publish`)}
+                    message={k.connect.quote(
+                      origin,
+                      `${connectingToPublish} --publish`,
+                      cliInstall,
+                    )}
                     copyLabel={k.connect.copy}
                   />
                 </>
@@ -1024,7 +1029,7 @@ function LocalTokens({ user, origin }: SectionProps) {
               <p className={styles.rowText}>{k.connect.rest}</p>
               <p className={styles.rowText}>{k.connect.byHand}</p>
               <CodeBlock
-                code={`npm install -g @skillcdn/cli\nskillcdn login --url ${origin} ${connecting}`}
+                code={`${cliInstall}\nskillcdn login --url ${origin} ${connecting}`}
                 copy
               />
               {publishable && <p className={styles.hint}>{k.connect.byHandPublish}</p>}
@@ -1191,6 +1196,7 @@ function LocalTokens({ user, origin }: SectionProps) {
  */
 function RepositoryTokens({ user, origin }: SectionProps) {
   const { t } = useI18n();
+  const { cliInstall } = useFeatures();
   const k = t.account.tokens;
   const location = useLocation();
   const tokens = useResource(resourceKeys.myTokens(user.login), (signal) => api.myTokens(signal));
@@ -1291,6 +1297,7 @@ function RepositoryTokens({ user, origin }: SectionProps) {
           message={k.connect.quote(
             origin,
             address === undefined ? "gh/<owner>/<repo>" : address.replace(/^\//, ""),
+            cliInstall,
           )}
           copyLabel={k.connect.copy}
         />

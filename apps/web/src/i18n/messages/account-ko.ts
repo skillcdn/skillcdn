@@ -288,8 +288,8 @@ export const accountKo: typeof accountEn = {
       connect: {
         title: "에이전트가 직접 연결하게 하기",
         body: "skillcdn 명령은 이 페이지에서 토큰을 만들 필요가 없어요. 에이전트의 대화창에서 이렇게 말하세요:",
-        quote: (origin: string, repository: string) =>
-          `이 두 명령을 실행하고, 두 번째 명령이 보여 주는 주소와 코드를 알려 줘:\nnpm install -g @skillcdn/cli\nskillcdn login --url ${origin} ${repository}`,
+        quote: (origin: string, repository: string, install: string) =>
+          `이 두 명령을 실행하고, 두 번째 명령이 보여 주는 주소와 코드를 알려 줘:\n${install}\nskillcdn login --url ${origin} ${repository}`,
         rest: "에이전트가 명령을 설치하고 연결을 요청해요. 그러면 주소와 코드를 보여 주는데, 그 주소를 열어 같은 코드인지 확인하고 승인하면 끝이에요.",
         copy: "이 메시지 복사하기",
         yourself:
@@ -331,8 +331,8 @@ export const accountKo: typeof accountEn = {
       connect: {
         title: "에이전트가 직접 연결하게 하기",
         body: "에이전트의 대화창에서 이렇게 말하세요:",
-        quote: (origin: string, reach: string) =>
-          `이 두 명령을 실행하고, 두 번째 명령이 말하는 대로 해 줘:\nnpm install -g @skillcdn/cli\nskillcdn login --url ${origin} ${reach}`,
+        quote: (origin: string, reach: string, install: string) =>
+          `이 두 명령을 실행하고, 두 번째 명령이 말하는 대로 해 줘:\n${install}\nskillcdn login --url ${origin} ${reach}`,
         publish: "게시도 하게 하려면 이렇게 말하세요:",
         copy: "이 메시지 복사하기",
         rest: "명령을 실행할 수 있는 에이전트는 나머지를 알아서 해요. 에이전트가 이 사이트의 주소와 코드를 보여 주면, 그 주소를 열어 같은 코드인지 확인하고 승인하세요.",

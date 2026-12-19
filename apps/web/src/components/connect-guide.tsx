@@ -8,6 +8,7 @@ import {
 } from "@skillcdn/core";
 import { useRef, useState } from "react";
 import { track } from "../analytics.js";
+import { useFeatures } from "../features.js";
 import { useI18n } from "../i18n/index.js";
 import { Link } from "../navigation.js";
 import { accountHref, docsHref, tokensHref } from "../router.js";
@@ -97,6 +98,7 @@ export function ClientGuide({
   readonly privatePack?: boolean;
 }) {
   const { t, language } = useI18n();
+  const { cliInstall } = useFeatures();
   const c = t.connect.clients[client];
   const addressShown = useRef<HTMLElement>(null);
   const shellShown = useRef<HTMLParagraphElement>(null);
@@ -111,8 +113,8 @@ export function ClientGuide({
    */
   const packWord = shellLine([packName]);
   const shellMessage = signIn
-    ? t.connect.shell.privateMessage(packName, packWord, origin)
-    : t.connect.shell.message(packName, packWord);
+    ? t.connect.shell.privateMessage(packName, packWord, origin, cliInstall)
+    : t.connect.shell.message(packName, packWord, cliInstall);
   const install =
     client === "cursor"
       ? cursorInstallLink(name, url)

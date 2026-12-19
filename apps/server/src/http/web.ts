@@ -164,6 +164,12 @@ export interface PageTags {
    * out, it has none. The browse page lists them, or says how they are read.
    */
   readonly packs?: "public" | "token" | undefined;
+  /**
+   * The line that installs the `skillcdn` command, where it is not the public registry's
+   * (ADR-0191); left out, that one. The pages say it where they tell an agent to install the
+   * command.
+   */
+  readonly cliInstall?: string | undefined;
 }
 
 /** What the pages are told of the deployment, as the render module takes it with every page. */
@@ -173,6 +179,7 @@ export interface RenderFeatures {
   readonly consoleUrl?: string | undefined;
   readonly gitHost?: boolean | undefined;
   readonly packs?: "public" | "token" | undefined;
+  readonly cliInstall?: string | undefined;
 }
 
 /** How the legal surface travels into a page: standard link types, and one meta for the contact. */
@@ -269,6 +276,11 @@ function headTags(tags: PageTags): { readonly html: string; readonly inlineScrip
   }
   if (tags.packs !== undefined) {
     elements.push(`<meta name="${FEATURE_META_NAMES.packs}" content="${tags.packs}">`);
+  }
+  if (tags.cliInstall !== undefined) {
+    elements.push(
+      `<meta name="${FEATURE_META_NAMES.cliInstall}" content="${escapeAttribute(tags.cliInstall)}">`,
+    );
   }
   if (tags.googleAnalyticsId !== undefined) {
     // Consent mode first (ADR-0051): analytics storage is denied by default in the regions that
@@ -830,13 +842,15 @@ export async function loadWebBundle(
     consoleUrl: options.tags?.consoleUrl,
     gitHost: options.tags?.gitHost,
     packs: options.tags?.packs,
+    cliInstall: options.tags?.cliInstall,
   };
   const customized =
     features.landingSections !== undefined ||
     features.search === false ||
     features.consoleUrl !== undefined ||
     features.gitHost === false ||
-    features.packs !== undefined;
+    features.packs !== undefined ||
+    features.cliInstall !== undefined;
   let manifest: z.infer<typeof manifestSchema>;
   try {
     manifest = manifestSchema.parse(JSON.parse(await readFile(join(root, MANIFEST_FILE), "utf8")));

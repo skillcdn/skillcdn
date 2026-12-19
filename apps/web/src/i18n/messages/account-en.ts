@@ -331,8 +331,8 @@ export const accountEn = {
       connect: {
         title: "Let your agent connect by itself",
         body: "The skillcdn command needs no token from this page. Tell your agent, in its own chat:",
-        quote: (origin: string, repository: string) =>
-          `Run these two commands, and tell me the address and the code the second shows:\nnpm install -g @skillcdn/cli\nskillcdn login --url ${origin} ${repository}`,
+        quote: (origin: string, repository: string, install: string) =>
+          `Run these two commands, and tell me the address and the code the second shows:\n${install}\nskillcdn login --url ${origin} ${repository}`,
         rest: "The agent installs the command and asks to connect. It shows you an address and a code: open the address, check that it shows the same code, and approve. That is all.",
         copy: "Copy this message",
         yourself:
@@ -377,8 +377,8 @@ export const accountEn = {
       connect: {
         title: "Let your agent connect by itself",
         body: "Tell your agent, in its own chat:",
-        quote: (origin: string, reach: string) =>
-          `Run these two commands, and do what the second says:\nnpm install -g @skillcdn/cli\nskillcdn login --url ${origin} ${reach}`,
+        quote: (origin: string, reach: string, install: string) =>
+          `Run these two commands, and do what the second says:\n${install}\nskillcdn login --url ${origin} ${reach}`,
         publish: "To let it publish as well, tell it:",
         copy: "Copy this message",
         rest: "An agent that can run commands does the rest: it shows you an address on this site and a code. Open the address, check that it shows the same code, and approve.",

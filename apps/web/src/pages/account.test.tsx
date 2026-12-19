@@ -413,6 +413,38 @@ describe("the account of an installation's own", () => {
       );
       expect(empty).toContain(k.connect.byHand);
       expect(empty).not.toContain(t.account.tokens.lead);
+      // A deployment whose people do not reach the registry names its own line (ADR-0191),
+      // which the message for the agent and the commands by hand both say.
+      const own = text(
+        localPage(
+          language,
+          "tokens",
+          ACCOUNT,
+          {
+            ...DEFAULT_FEATURES,
+            gitHost: false,
+            packs: "token",
+            cliInstall: "npm install -g //files/tools/skillcdn-cli.tgz",
+          },
+          undefined,
+          {
+            [resourceKeys.myPackTokens(ACCOUNT.login)]: {
+              ready: {
+                items: [],
+                limit: 50,
+                grants: [{ address: "/local/atlas", may: "read" }],
+                publishing: true,
+              },
+            },
+          },
+        ),
+      );
+      expect(own).not.toContain("npm install -g @skillcdn/cli");
+      expect(
+        own.split(
+          "npm install -g //files/tools/skillcdn-cli.tgz skillcdn login --url https://skills.example local/atlas",
+        ).length - 1,
+      ).toBe(2);
 
       const reader = {
         ...TOKEN,
