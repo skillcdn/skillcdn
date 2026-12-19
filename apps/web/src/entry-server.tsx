@@ -626,13 +626,28 @@ function docsPackLine(t: Messages, origin: string, gitHost: boolean): string[] {
   return gitHost ? [`${t.docs.pack.llms} ${origin}${DOCS_PACK_ADDRESS}`, ""] : [];
 }
 
-/** The files that hold many pages at once, each with what it is good for. */
+/** How long a file is in whole kilobytes, as it is served but for the origin's own length. */
+function kilobytesOf(text: string): number {
+  return Math.round(new TextEncoder().encode(text).length / 1024);
+}
+
+/** The lengths of the two files of many pages, reckoned once: they are the build's. */
+let inOneKilobytes: { readonly guides: number; readonly full: number } | undefined;
+
+/**
+ * The files that hold many pages at once, each with what it is good for and how long it is, so
+ * that a reader can tell before fetching whether its tool will hand it the file whole.
+ */
 function optionalFiles(t: Messages, origin: string): string[] {
+  inOneKilobytes ??= {
+    guides: kilobytesOf(renderLlmsGuidesTxt()),
+    full: kilobytesOf(renderLlmsFullTxt()),
+  };
   return [
     "## Optional",
     "",
-    `- [${t.docs.guidesInOne}](${origin}/llms-guides.txt): ${t.docs.guidesInOneNote}`,
-    `- [${t.docs.allInOne}](${origin}/llms-full.txt): ${t.docs.allInOneNote}`,
+    `- [${t.docs.guidesInOne}](${origin}/llms-guides.txt): ${t.docs.guidesInOneNote} ${t.docs.inOneSize(inOneKilobytes.guides)}`,
+    `- [${t.docs.allInOne}](${origin}/llms-full.txt): ${t.docs.allInOneNote} ${t.docs.inOneSize(inOneKilobytes.full)}`,
     "",
   ];
 }
@@ -674,9 +689,8 @@ export function renderLlmsFullTxt(): string {
 }
 
 /**
- * The guides alone in one plain-text file (ADR-0189): short enough for a tool that fetches a
- * page to return whole, where every page together is not. The specifications are not in it;
- * each is read at its own address, a part at a time.
+ * The guides alone in one plain-text file (ADR-0189): a tenth of every page together. The
+ * specifications are not in it; each is read at its own address, a part at a time.
  */
 export function renderLlmsGuidesTxt(): string {
   const t = messagesFor(DEFAULT_LANGUAGE);
@@ -746,8 +760,6 @@ export function renderLlmsTxt(
     "",
     t.meta.landing.about,
     "",
-    t.landing.lead.replaceAll("\n", " "),
-    "",
     ...docsPackLine(t, origin, has.gitHost),
     `## ${t.landing.showcase.title}`,
     "",
@@ -755,7 +767,11 @@ export function renderLlmsTxt(
     "",
     ...showcaseEntries(showcase, language).map((entry) => {
       const words = showcaseTexts(entry, language);
-      const requirement = words.requirement === null ? "" : ` ${words.requirement}.`;
+      // A requirement is a sentence of its own: its own full stop where it has one.
+      const requirement =
+        words.requirement === null
+          ? ""
+          : ` ${words.requirement}${/[.!?。]$/.test(words.requirement) ? "" : "."}`;
       const link = showcaseCut(entry, language).link;
       const result =
         link === null

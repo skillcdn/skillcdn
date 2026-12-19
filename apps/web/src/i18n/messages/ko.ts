@@ -13,7 +13,7 @@ export const ko: Messages = {
     landing: {
       title: "SkillCDN: 전문가의 스킬을 갖춘 에이전트 직원",
       description:
-        "AI를 채용하세요. 팀에 들어와 일을 가져가고, 보고하고, 결정할 것만 묻습니다. 전문가의 방식을 스킬로 받아 쓰던 AI 앱에서 바로 시작하고, 일은 보드에 올리세요.",
+        "AI를 채용하세요. 팀에 들어와 일을 가져가고, 보고하고, 결정할 것만 묻습니다. 전문가의 방식을 스킬로 받아 지금 쓰는 AI 앱에서 바로 시작하고, 일은 보드에 올리세요.",
       about:
         "SkillCDN은 스킬과 문서를 담은 git 저장소, 곧 팩을 MCP 서버로 ChatGPT나 Claude 같은 AI 앱에 제공해, 앱이 그 안의 스킬을 불러와 대화 속에서 따르게 합니다. 한 배포는 제공하는 모든 팩을 한 번에 검색하고, 콘솔 팩은 회사의 일을 에이전트와 함께 보드에서 돌립니다.",
     },
@@ -255,7 +255,7 @@ export const ko: Messages = {
 
   docs: {
     title: "문서",
-    lead: "쓰던 AI에서 팩을 쓰는 법, 직접 만드는 법, 그리고 그 둘을 뒷받침하는 규약.",
+    lead: "AI를 전문가로 만드는 스킬 팩을 쓰고, 직접 만들어 보세요. 가이드부터 SkillCDN 표준, 직접 운영하는 법까지 모두 담았습니다.",
     metaTitle: "문서 | SkillCDN",
     metaDescription:
       "팩을 쓰고 만드는 가이드와 SkillCDN이 구현하는 명세: 포맷, 주소, 에이전트가 MCP로 받는 것, REST API, 그리고 직접 운영하는 법.",
@@ -273,8 +273,8 @@ export const ko: Messages = {
       llms: "MCP를 쓰는 에이전트는 이 주소를 연결해 문서를 낱말과 뜻으로 검색하고 한 섹션씩 읽습니다:",
     },
     guidesInOne: "가이드를 한 파일로",
-    guidesInOneNote:
-      "팩을 쓰고, 만들고, 게시하는 법. 통째로 읽기에 알맞은 길이이고, 명세는 들어 있지 않습니다.",
+    guidesInOneNote: "팩을 쓰고, 만들고, 게시하는 법을 담았고, 명세는 들어 있지 않습니다.",
+    inOneSize: (kilobytes: number) => `약 ${kilobytes}KB입니다.`,
     allInOne: "전체 문서를 한 파일로",
     allInOneNote:
       "가이드와 명세를 모두 담아 깁니다. 명세는 위의 페이지나 팩에서 한 섹션씩 읽는 편이 좋습니다.",
@@ -644,7 +644,7 @@ export const ko: Messages = {
   },
 
   footer: {
-    tagline: "쓰던 AI에 더하는 스킬.",
+    tagline: "지금 쓰는 AI에 스킬을 더하세요.",
     source: "GitHub의 소스",
     license: "라이선스",
     terms: "이용약관",

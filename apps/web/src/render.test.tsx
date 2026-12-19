@@ -1885,9 +1885,14 @@ describe("llms.txt", () => {
       expect(text).toContain(`](${ORIGIN_PLACEHOLDER}/docs/format.md): `);
       expect(text).toContain(`\n  - [Licenses](${ORIGIN_PLACEHOLDER}/docs/format/licenses.md)\n`);
       expect(text).toContain(`](${ORIGIN_PLACEHOLDER}/docs/console.md): `);
+      // Each says how long it is, as the build made it, so that a reader can weigh the fetch.
+      const kilobytes = (file: string): number =>
+        Math.round(new TextEncoder().encode(file).length / 1024);
       expect(text).toContain(
-        `## Optional\n\n- [${t.docs.guidesInOne}](${ORIGIN_PLACEHOLDER}/llms-guides.txt): ${t.docs.guidesInOneNote}\n- [${t.docs.allInOne}](${ORIGIN_PLACEHOLDER}/llms-full.txt): ${t.docs.allInOneNote}\n`,
+        `## Optional\n\n- [${t.docs.guidesInOne}](${ORIGIN_PLACEHOLDER}/llms-guides.txt): ${t.docs.guidesInOneNote} ${t.docs.inOneSize(kilobytes(renderLlmsGuidesTxt()))}\n- [${t.docs.allInOne}](${ORIGIN_PLACEHOLDER}/llms-full.txt): ${t.docs.allInOneNote} ${t.docs.inOneSize(kilobytes(renderLlmsFullTxt()))}\n`,
       );
+      // What the site is, is said once: the first screen's line repeats the description's.
+      expect(text.split(t.landing.lead).length - 1).toBeLessThanOrEqual(1);
       expect(text).not.toContain("</");
     }
   });

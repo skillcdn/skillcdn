@@ -302,7 +302,7 @@ export const en = {
   /** The documentation (ADR-0049): the frame around pages written in English. */
   docs: {
     title: "Documentation",
-    lead: "How to use a pack from the AI you already have, how to write one, and the contracts behind both.",
+    lead: "Use the skill packs that make an AI the expert, and write your own. From the guides to the SkillCDN standard and running it yourself, it is all here.",
     metaTitle: "Documentation | SkillCDN",
     metaDescription:
       "Guides for using and writing packs, and the specifications SkillCDN implements: the format, addresses, what an agent gets over MCP, the REST API, and how to run a deployment of your own.",
@@ -330,7 +330,9 @@ export const en = {
     /** In llms.txt: the file with the guides alone, and what it is good for. */
     guidesInOne: "The guides in one file",
     guidesInOneNote:
-      "How to use a pack, write one and publish one, short enough to read whole. The specifications are not in it.",
+      "How to use a pack, write one and publish one. The specifications are not in it.",
+    /** In llms.txt, after the note of either file: how long the file is. */
+    inOneSize: (kilobytes: number) => `About ${kilobytes} KB.`,
     /** In llms.txt: the one file with every page in it. */
     allInOne: "Every page of the documentation in one file",
     allInOneNote:

@@ -367,7 +367,7 @@ export const landingKo: LandingMessages = {
     items: [
       {
         title: "스킬 써 보기",
-        body: "쓰던 AI 앱에 팩 주소를 연결하고, 한 문장으로 일을 맡겨 보세요.",
+        body: "지금 쓰는 AI 앱에 팩 주소를 연결하고, 한 문장으로 일을 맡겨 보세요.",
       },
       {
         title: "보드에서 내 AI와 일하기",

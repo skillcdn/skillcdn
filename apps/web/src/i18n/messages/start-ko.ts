@@ -21,8 +21,8 @@ export const startKo: StartMessages = {
   steps: {
     skills: {
       title: "스킬 써 보기",
-      where: "쓰던 AI 앱에서",
-      gain: "쓰던 AI 앱에 주소 하나를 더하면, 전문가의 방식으로 결과물을 만듭니다. SkillCDN 가입은 필요 없습니다.",
+      where: "지금 쓰는 AI 앱에서",
+      gain: "지금 쓰는 AI 앱에 주소 하나를 더하면, 전문가의 방식으로 결과물을 만듭니다. SkillCDN 가입은 필요 없습니다.",
       needs: ["도구를 연결할 수 있는 AI 앱: ChatGPT, Claude, Cursor, Codex, Gemini CLI"],
       say: "목요일에만 여는 빵집 아이디어로 투자용 사업 기획안을 만들어줘.",
       next: "AI가 팩에서 이 일에 맞는 스킬을 찾아 읽고, 그 방식대로 기획안을 만듭니다.",

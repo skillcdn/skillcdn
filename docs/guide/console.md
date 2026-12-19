@@ -48,4 +48,4 @@ The same pack holds the skills for the days after: working a task of the board t
 | Every command of `console`, its REST API, the runner that keeps an agent at work, plugins | [`docs/specs/`](https://github.com/skillcdn/console/tree/main/docs/specs) |
 | What exists and what is next | [`docs/roadmap.md`](https://github.com/skillcdn/console/blob/main/docs/roadmap.md) |
 
-Through the pack an agent searches all of these by words and by meaning and reads a section at a time, which is how they are best read. The console is pre-alpha, as SkillCDN is: its API and its package still change between releases.
+Through the pack an agent searches all of these by words and by meaning and reads a section at a time, which is how they are best read. The console's API and its package still change between `0.x` releases, as SkillCDN's do.

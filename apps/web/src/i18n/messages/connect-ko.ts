@@ -2,7 +2,7 @@ import type { connectEn } from "./connect-en.js";
 
 export const connectKo: typeof connectEn = {
   eyebrow: "설정은 한 번이면 돼요",
-  title: "쓰던 AI에 이 스킬을 더해 보세요",
+  title: "지금 쓰는 AI에 이 스킬을 더해 보세요",
   lead: "쓰고 있는 앱을 고르고, 세 단계만 따라 하면 끝나요.",
   choose: "어떤 AI를 쓰고 있나요?",
   pickHint: "앱을 고르면 연결 순서를 보여 드려요.",
