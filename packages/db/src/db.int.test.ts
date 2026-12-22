@@ -28,6 +28,7 @@ import {
   ensureSnapshot,
   expireRepoAliases,
   expireRepoRefs,
+  failedStatementOf,
   failSnapshot,
   findCachedRef,
   findMissingRef,
@@ -230,6 +231,31 @@ describe("migrations", () => {
     await migrateDatabase(testDatabase.connectionString);
     expect(await indexOf()).toEqual(made);
     expect((await getSchemaStatus(database)).current).toBe(true);
+  });
+});
+
+describe("a statement that fails", () => {
+  it("is told apart from the values it ran with", async () => {
+    const path = "handbook/wages-2026.md";
+    const failure: unknown = await drizzleOf(database)
+      .execute(sql`select 1 from no_table_of_this_schema where path = ${path}`)
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+    // The error carries the value, which is why whoever writes it down asks for the statement.
+    expect(String((failure as Error).message)).toContain(path);
+    expect(failedStatementOf(failure)).toBe(
+      "select 1 from no_table_of_this_schema where path = $1",
+    );
+    expect(String(((failure as Error).cause as Error).message)).toContain("does not exist");
+  });
+
+  it("is no other error", () => {
+    expect(failedStatementOf(new Error("plain"))).toBeUndefined();
+    expect(failedStatementOf({ query: "select 1", params: [] })).toBeUndefined();
+    expect(failedStatementOf(undefined)).toBeUndefined();
   });
 });
 

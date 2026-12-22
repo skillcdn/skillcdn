@@ -17,7 +17,7 @@ For whoever changes this workspace: read the root [`AGENTS.md`](../../AGENTS.md)
 - **Indexing is idempotent and interruptible.** A commit is claimed through its snapshot row and indexed once (ADR-0007); a claim that is interrupted is handed back, and the next request claims it again. Nothing assumes it runs exactly once.
 - **Roles load their own weight.** Import role-specific heavy dependencies inside the role module so `migrate` does not pay for the HTTP stack.
 - **Shutdown is part of the feature.** Anything long-running registers with the shutdown path, and tests cover it.
-- **Logging:** structured logger only. Include the request id where there is a request, and the repository, commit and account id where the work is about a mount. Never log tokens, authorization headers or file content.
+- **Logging:** structured logger only. Include the request id where there is a request, and the repository, commit and account id where the work is about a mount. Never log tokens, authorization headers or file content. Hand an error to the logger whole, as `err`: there the values of a database statement that failed are left out (`logger.ts`), which a message taken from the error by hand would carry.
 - **No business logic.** Limits and capabilities come from the `Entitlements` port and usage goes to `UsageSink`; never branch on plan names.
 
 ## Gotchas

@@ -26,4 +26,4 @@ Process contract: `GET /healthz` reports liveness, `GET /readyz` reports readine
 
 ## Observability
 
-JSON logs to stdout: every line carries the role, the lines of a request its request id, and the lines of indexing and of a tool call the repository, the commit and the account id; never content or tokens. Metrics and tracing will attach through OpenTelemetry. Nothing vendor-specific lives in the code.
+JSON logs to stdout: every line carries the role, the lines of a request its request id, and the lines of indexing and of a tool call the repository, the commit and the account id; never content or tokens. An error is written with its message and stack and those of its causes. The error of a database statement that failed carries the values the statement ran with, which may be the words of a search, a path or the text of a file: the log holds the statement and what the database said of it, without them. Metrics and tracing will attach through OpenTelemetry. Nothing vendor-specific lives in the code.

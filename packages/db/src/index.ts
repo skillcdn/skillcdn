@@ -1,5 +1,10 @@
 // Public surface of @skillcdn/db. Other workspaces import from this entry point only.
-export { createDatabase, type Database, type DatabaseOptions } from "./client.js";
+export {
+  createDatabase,
+  type Database,
+  type DatabaseOptions,
+  failedStatementOf,
+} from "./client.js";
 export {
   createJobQueue,
   type FailedJob,

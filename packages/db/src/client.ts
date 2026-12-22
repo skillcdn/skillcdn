@@ -1,3 +1,4 @@
+import { DrizzleQueryError } from "drizzle-orm/errors";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import * as schema from "./schema.js";
@@ -54,6 +55,17 @@ export function createDatabase(options: DatabaseOptions): Database {
   });
   handles.set(database, { orm: drizzle({ client: pool, schema, casing: "snake_case" }), pool });
   return database;
+}
+
+/**
+ * The statement of an error that a function of this package threw because a statement failed, or
+ * nothing for any other error. The error's message, and its `params`, carry the values the
+ * statement ran with as well (a search's words, a path, a file's text), and its `cause` is what
+ * the database said. Whoever writes such an error down keeps the statement and the cause, and
+ * leaves the values where they are.
+ */
+export function failedStatementOf(error: unknown): string | undefined {
+  return error instanceof DrizzleQueryError ? error.query : undefined;
 }
 
 function handleOf(database: Database): { readonly orm: Drizzle; readonly pool: Pool } {
