@@ -21,11 +21,18 @@ import type { AppEnv } from "./http/request-context.js";
 import { Janitor } from "./janitor.js";
 import { ensureJobQueues } from "./jobs/queues.js";
 import { EmbeddingReads } from "./jobs/reads.js";
-import { parseRateLimits } from "./limits/limits.js";
 import { UsageReads } from "./stats/usage-reads.js";
-import { forgetRecord, recorded } from "./testing/accounts.js";
+import {
+  ADMIN,
+  forgetRecord,
+  operator,
+  operatorHeaders,
+  operatorReads,
+  recorded,
+} from "./testing/accounts.js";
 import { createFixtureHost, fixtureCommits } from "./testing/fixture-host.js";
 import { createHarness, type Harness } from "./testing/harness.js";
+import { bearer, codeOf, HERE, limitsOf } from "./testing/requests.js";
 
 // The audit record (ADR-0170): every request to the admin API that changes something leaves one
 // event, with who acted, from where, what, on what and how it ended, and never a secret; a
@@ -48,12 +55,7 @@ beforeEach(async () => {
   await forgetRecord(testDatabase);
 });
 
-const TOKEN = "an-admin-token-that-is-long-enough-to-pass";
-const WRONG = "another-token-that-is-just-as-long-as-that";
-const authorized = { authorization: `Bearer ${TOKEN}` };
-const asJson = { ...authorized, "content-type": "application/json" };
-/** A client address of a network reserved for documentation: nobody's. */
-const HERE = "203.0.113.41";
+const WRONG = "another-token-that-is-just-as-long-as-that-one";
 
 interface Left {
   readonly status: number;
@@ -62,43 +64,33 @@ interface Left {
   readonly events: AuditEventRecord[];
 }
 
-/** A request from {@link HERE} to the admin API, and what it left in the record. */
+/**
+ * A request from {@link HERE} to the admin API, and what it left in the record. A body that is
+ * text is sent as it is, and any other as JSON.
+ */
 async function asked(
   h: Harness,
   method: string,
   path: string,
-  init: {
-    readonly headers?: Record<string, string>;
-    readonly body?: string | Uint8Array<ArrayBuffer>;
-  } = {},
+  body?: unknown,
+  headers: Record<string, string> = operatorHeaders,
 ): Promise<Left> {
   const before = new Set((await recorded(testDatabase)).map((event) => event.id));
   const response = await h.request(
     `/admin/v1${path}`,
-    { method, headers: init.headers ?? authorized, body: init.body },
+    { method, headers, body: typeof body === "string" ? body : JSON.stringify(body) },
     { peer: HERE },
   );
   const text = await response.text();
-  let body: unknown = text;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    // Not JSON: an empty answer.
-  }
   return {
     status: response.status,
-    body,
+    body: text === "" ? undefined : JSON.parse(text),
     events: (await recorded(testDatabase)).filter((event) => !before.has(event.id)),
   };
 }
 
-const put = (h: Harness, path: string, body: unknown) =>
-  asked(h, "PUT", path, { headers: asJson, body: JSON.stringify(body) });
-const upload = (h: Harness, bytes: string, type: string) =>
-  asked(h, "POST", "/media", {
-    headers: { ...authorized, "content-type": type },
-    body: new TextEncoder().encode(bytes),
-  });
+const upload = (h: Harness, text: string, type: string) =>
+  asked(h, "POST", "/media", text, { ...bearer(ADMIN), "content-type": type });
 
 /** The operator, from {@link HERE}: who every event of a request with the token is by. */
 const byTheOperator = {
@@ -111,76 +103,30 @@ const byTheOperator = {
 
 describe("the audit record of the admin API (ADR-0170)", () => {
   it("holds one event for each change of the lists, the uploads, the showcase, the pictures and the pages, and none for a read", async () => {
-    const h = createHarness(testDatabase, { adminToken: TOKEN });
-
-    // The lists: the address as it was stored, and the list it is on.
-    const added = await put(h, "/repositories/blocked/gh/Acme/Unwanted", undefined);
-    expect(added.status).toBe(200);
-    expect(added.events).toMatchObject([
-      {
-        ...byTheOperator,
-        action: "list_entry.added",
-        target: "/gh/acme/unwanted",
-        outcome: "done",
-        details: { kind: "blocked" },
-      },
-    ]);
-    expect(added.events[0]?.id).toMatch(/^[0-9a-f-]{36}$/);
-    // What the operator got wrong is an event too: refused, with the status it was answered.
-    const withPath = await put(h, "/repositories/blocked/gh/acme/unwanted/skills", undefined);
-    expect(withPath.events).toMatchObject([
-      {
-        action: "list_entry.added",
-        target: "/gh/acme/unwanted/skills",
-        outcome: "refused",
-        details: { kind: "blocked", status: 400 },
-      },
-    ]);
-    expect((await put(h, "/repositories/liked/gh/acme/unwanted", undefined)).events).toMatchObject([
-      { action: "list_entry.added", target: null, outcome: "refused", details: { status: 404 } },
-    ]);
-    const removed = await asked(h, "DELETE", "/repositories/blocked/gh/acme/unwanted");
-    expect(removed.events).toMatchObject([
-      { ...byTheOperator, action: "list_entry.removed", outcome: "done" },
-    ]);
-    expect(removed.events[0]?.details).toEqual({ kind: "blocked" });
-    expect(
-      (await asked(h, "DELETE", "/repositories/blocked/gh/acme/unwanted")).events,
-    ).toMatchObject([
-      { action: "list_entry.removed", outcome: "refused", details: { status: 404 } },
-    ]);
+    const h = createHarness(testDatabase, { adminToken: ADMIN });
 
     // The uploads: the hash the bytes are served under, their type and size.
     const mark = await upload(h, "a mark, as a picture", "image/png");
-    const sha = (mark.body as { sha: string }).sha;
+    const { sha } = mark.body as { sha: string };
     expect(mark.events).toMatchObject([
       {
+        ...byTheOperator,
         action: "media.uploaded",
         target: sha,
         outcome: "done",
         details: { type: "image/png", size: 20 },
       },
     ]);
+    expect(mark.events[0]?.id).toMatch(/^[0-9a-f-]{36}$/);
     expect((await upload(h, "words", "text/plain")).events).toMatchObject([
       { action: "media.uploaded", target: null, outcome: "refused", details: { status: 415 } },
     ]);
-
-    // The organizations, and an upload one of them still uses.
-    const organization = { name: "Example Co.", url: "https://example.com", logo: sha };
-    expect((await put(h, "/organizations/example", organization)).events).toMatchObject([
-      { action: "organization.written", target: "example", outcome: "done", details: {} },
-    ]);
-    expect((await asked(h, "DELETE", `/media/${sha}`)).events).toMatchObject([
-      { action: "media.removed", target: sha, outcome: "refused", details: { status: 409 } },
-    ]);
-    expect((await asked(h, "DELETE", "/organizations/example")).events).toMatchObject([
-      { action: "organization.removed", target: "example", outcome: "done" },
-    ]);
-
-    // The showcase. A body past what an entry may be is refused before the route reads it, and
-    // the event still says what was tried and on what.
     const poster = (await upload(h, "poster", "image/webp")).body as { sha: string };
     const clip = (await upload(h, "clip", "video/mp4")).body as { sha: string };
+
+    const unwanted = "/repositories/blocked/gh/acme/unwanted";
+    const kind = "blocked";
+    const organization = { name: "Example Co.", url: "https://example.com", logo: sha };
     const entry = {
       address: "/gh/acme/multi-skill@main/skills",
       position: 1,
@@ -198,68 +144,104 @@ describe("the audit record of the admin API (ADR-0170)", () => {
         },
       },
     };
-    const written = await put(h, "/showcase/spring", entry);
-    expect(written.status).toBe(200);
-    expect(written.events).toMatchObject([
-      { action: "showcase_entry.written", target: "spring", outcome: "done" },
-    ]);
-    const tooLarge = await put(h, "/showcase/spring", { ...entry, filler: "x".repeat(300_000) });
-    expect(tooLarge.status).toBe(413);
-    expect(tooLarge.events).toMatchObject([
-      {
-        action: "showcase_entry.written",
-        target: "spring",
-        outcome: "refused",
-        details: { status: 413 },
-      },
-    ]);
-    expect((await asked(h, "DELETE", "/showcase/spring")).events).toMatchObject([
-      { action: "showcase_entry.removed", target: "spring", outcome: "done" },
-    ]);
-    expect((await asked(h, "DELETE", "/showcase/spring")).events).toMatchObject([
-      { action: "showcase_entry.removed", target: "spring", outcome: "refused" },
-    ]);
-    expect((await asked(h, "DELETE", `/media/${clip.sha}`)).events).toMatchObject([
-      { action: "media.removed", target: clip.sha, outcome: "done" },
-    ]);
-
-    // The pictures of addresses.
     const picture = { url: "https://example.com/pictures/skills.png" };
-    expect((await put(h, "/images/gh/Acme/Multi-Skill", picture)).events).toMatchObject([
-      { action: "image.written", target: "/gh/acme/multi-skill", outcome: "done" },
-    ]);
-    expect((await put(h, "/images/gh/acme/multi-skill", {})).events).toMatchObject([
-      { action: "image.written", outcome: "refused", details: { status: 400 } },
-    ]);
-    expect((await asked(h, "DELETE", "/images/gh/acme/multi-skill")).events).toMatchObject([
-      { action: "image.removed", target: "/gh/acme/multi-skill", outcome: "done" },
-    ]);
-
-    // The deployment's own pages.
     const terms = { texts: { en: { title: "Terms", body: "# Terms\n\nBe kind." } } };
-    expect((await put(h, "/legal/terms", terms)).events).toMatchObject([
-      { action: "legal_document.written", target: "terms", outcome: "done" },
-    ]);
-    const notJson = await asked(h, "PUT", "/legal/terms", { headers: asJson, body: "{" });
-    expect(notJson.events).toMatchObject([
-      {
-        action: "legal_document.written",
-        target: "terms",
-        outcome: "refused",
-        details: { status: 400 },
-      },
-    ]);
-    expect((await asked(h, "DELETE", "/legal/terms")).events).toMatchObject([
-      { action: "legal_document.removed", target: "terms", outcome: "done" },
-    ]);
+    const steps: readonly (readonly [
+      asked: `${"PUT" | "DELETE"} ${string}`,
+      outcome: "done" | "refused",
+      action: string,
+      target: string | null,
+      /** Of a refusal, with the status it was answered. */
+      details: { readonly kind?: string; readonly status?: number },
+      body?: unknown,
+    ])[] = [
+      // The lists: the address as it was stored, and the list it is on. What the operator got
+      // wrong is an event too.
+      [
+        "PUT /repositories/blocked/gh/Acme/Unwanted",
+        "done",
+        "list_entry.added",
+        "/gh/acme/unwanted",
+        { kind },
+      ],
+      [
+        `PUT ${unwanted}/skills`,
+        "refused",
+        "list_entry.added",
+        "/gh/acme/unwanted/skills",
+        { kind, status: 400 },
+      ],
+      [
+        "PUT /repositories/liked/gh/acme/unwanted",
+        "refused",
+        "list_entry.added",
+        null,
+        { status: 404 },
+      ],
+      [`DELETE ${unwanted}`, "done", "list_entry.removed", "/gh/acme/unwanted", { kind }],
+      [
+        `DELETE ${unwanted}`,
+        "refused",
+        "list_entry.removed",
+        "/gh/acme/unwanted",
+        { kind, status: 404 },
+      ],
+      // The organizations, and an upload one of them still uses.
+      ["PUT /organizations/example", "done", "organization.written", "example", {}, organization],
+      [`DELETE /media/${sha}`, "refused", "media.removed", sha, { status: 409 }],
+      ["DELETE /organizations/example", "done", "organization.removed", "example", {}],
+      // The showcase. A body past what an entry may be is refused before the route reads it,
+      // and the event still says what was tried and on what.
+      ["PUT /showcase/spring", "done", "showcase_entry.written", "spring", {}, entry],
+      [
+        "PUT /showcase/spring",
+        "refused",
+        "showcase_entry.written",
+        "spring",
+        { status: 413 },
+        { ...entry, filler: "x".repeat(300_000) },
+      ],
+      ["DELETE /showcase/spring", "done", "showcase_entry.removed", "spring", {}],
+      ["DELETE /showcase/spring", "refused", "showcase_entry.removed", "spring", { status: 404 }],
+      [`DELETE /media/${clip.sha}`, "done", "media.removed", clip.sha, {}],
+      // The pictures of addresses.
+      [
+        "PUT /images/gh/Acme/Multi-Skill",
+        "done",
+        "image.written",
+        "/gh/acme/multi-skill",
+        {},
+        picture,
+      ],
+      [
+        "PUT /images/gh/acme/multi-skill",
+        "refused",
+        "image.written",
+        "/gh/acme/multi-skill",
+        { status: 400 },
+        {},
+      ],
+      ["DELETE /images/gh/acme/multi-skill", "done", "image.removed", "/gh/acme/multi-skill", {}],
+      // The deployment's own pages, one of them not JSON.
+      ["PUT /legal/terms", "done", "legal_document.written", "terms", {}, terms],
+      ["PUT /legal/terms", "refused", "legal_document.written", "terms", { status: 400 }, "{"],
+      ["DELETE /legal/terms", "done", "legal_document.removed", "terms", {}],
+    ];
+    for (const [request, outcome, action, target, details, body] of steps) {
+      const [method = "", path = ""] = request.split(" ");
+      const left = await asked(h, method, path, body);
+      expect(left.status, request).toBe(details.status ?? 200);
+      expect(left.events, request).toMatchObject([{ ...byTheOperator, action, target, outcome }]);
+      expect(left.events[0]?.details, request).toEqual(details);
+    }
 
     // A read leaves nothing, the read of the record itself included; nor does a path that is
+    // no route of the admin API, whatever else of the server its shape fits.
     for (const path of ["/repositories", "/media", "/showcase", "/legal", "/usage", "/audit"]) {
       const read = await asked(h, "GET", path);
       expect(read.status).toBe(200);
       expect(read.events).toEqual([]);
     }
-    // no route of the admin API, whatever else of the server its shape fits.
     for (const path of ["/nothing", "/nothing/at/all"]) {
       const nothing = await asked(h, "POST", path);
       expect(nothing.status).toBe(404);
@@ -269,7 +251,7 @@ describe("the audit record of the admin API (ADR-0170)", () => {
 
   it("holds the takedown with what it removed, and one that found nothing as refused", async () => {
     const host = createFixtureHost("audit-purge");
-    const h = createHarness(testDatabase, { adminToken: TOKEN, host });
+    const h = createHarness(testDatabase, { adminToken: ADMIN, host });
     const client = await h.connect(`/gh/acme/single-skill@${fixtureCommits("audit-purge").main}`);
     await client.close();
     await h.snapshots.idle();
@@ -294,17 +276,14 @@ describe("the audit record of the admin API (ADR-0170)", () => {
 
   it("holds the making and the ending of a pack's token, and never the token", async () => {
     const h = createHarness(testDatabase, {
-      adminToken: TOKEN,
+      adminToken: ADMIN,
       packsRoot,
       packsAccess: "token",
     });
     const made = await asked(h, "POST", "/pack-tokens", {
-      headers: asJson,
-      body: JSON.stringify({
-        address: "/local/harbour/charts",
-        label: "the night desk's agent",
-        expiresInDays: 30,
-      }),
+      address: "/local/harbour/charts",
+      label: "the night desk's agent",
+      expiresInDays: 30,
     });
     expect(made.status).toBe(201);
     const answer = made.body as { token: string; item: { id: string; expiresAt: string } };
@@ -325,8 +304,9 @@ describe("the audit record of the admin API (ADR-0170)", () => {
     ]);
     // What the token may do is one of the operator's words for it: one made to publish says so.
     const publishes = await asked(h, "POST", "/pack-tokens", {
-      headers: asJson,
-      body: JSON.stringify({ address: "/local/harbour", label: "the day desk", may: "publish" }),
+      address: "/local/harbour",
+      label: "the day desk",
+      may: "publish",
     });
     expect(publishes.status).toBe(201);
     expect(publishes.events).toMatchObject([
@@ -339,8 +319,8 @@ describe("the audit record of the admin API (ADR-0170)", () => {
     const publishing = (publishes.body as { token: string }).token;
     // One that was not made says what was asked for, as far as it was read.
     const elsewhere = await asked(h, "POST", "/pack-tokens", {
-      headers: asJson,
-      body: JSON.stringify({ address: "/gh/acme/skills", label: "an agent" }),
+      address: "/gh/acme/skills",
+      label: "an agent",
     });
     expect(elsewhere.events).toMatchObject([
       {
@@ -350,9 +330,9 @@ describe("the audit record of the admin API (ADR-0170)", () => {
         details: { address: "/gh/acme/skills", label: "an agent", status: 400 },
       },
     ]);
-    expect(
-      (await asked(h, "POST", "/pack-tokens", { headers: asJson, body: "{}" })).events,
-    ).toMatchObject([{ action: "pack_token.made", outcome: "refused", details: { status: 400 } }]);
+    expect((await asked(h, "POST", "/pack-tokens", {})).events).toMatchObject([
+      { action: "pack_token.made", outcome: "refused", details: { status: 400 } },
+    ]);
 
     const ended = await asked(h, "DELETE", `/pack-tokens/${answer.item.id}`);
     expect(ended.status).toBe(204);
@@ -372,13 +352,13 @@ describe("the audit record of the admin API (ADR-0170)", () => {
     // Neither the token that was made nor the operator's is anywhere in the record, as it is
     // stored and as it is read.
     const stored = JSON.stringify(await recorded(testDatabase));
-    const read = JSON.stringify((await asked(h, "GET", "/audit")).body);
+    const read = JSON.stringify(await operatorReads(h, "/audit"));
     for (const text of [stored, read]) {
       expect(text).toContain("pack_token.made");
       expect(text).not.toContain(answer.token);
       expect(text).not.toContain(answer.token.slice(PACK_TOKEN_PREFIX.length));
       expect(text).not.toContain(publishing);
-      expect(text).not.toContain(TOKEN);
+      expect(text).not.toContain(ADMIN);
     }
   });
 
@@ -398,7 +378,7 @@ describe("the audit record of the admin API (ADR-0170)", () => {
 
     // Without a queue and without a model there is nothing to ask and nothing to write to:
     // the deployment's side, so the events say failed.
-    const off = createHarness(testDatabase, { adminToken: TOKEN });
+    const off = createHarness(testDatabase, { adminToken: ADMIN });
     const unasked = await asked(off, "POST", "/embeddings/index/gh/acme/single-skill");
     expect(unasked.status).toBe(503);
     expect(unasked.events).toMatchObject([
@@ -409,10 +389,7 @@ describe("the audit record of the admin API (ADR-0170)", () => {
         details: { status: 503 },
       },
     ]);
-    const unwritten = await asked(off, "POST", "/embeddings/import", {
-      headers: asJson,
-      body: JSON.stringify({ ...KEY, items: [] }),
-    });
+    const unwritten = await asked(off, "POST", "/embeddings/import", { ...KEY, items: [] });
     expect(unwritten.events).toMatchObject([
       { action: "vectors.imported", target: null, outcome: "failed", details: { status: 503 } },
     ]);
@@ -423,7 +400,7 @@ describe("the audit record of the admin API (ADR-0170)", () => {
       const host = createFixtureHost("audit-meaning");
       const commit = fixtureCommits("audit-meaning").main;
       const h = createHarness(testDatabase, {
-        adminToken: TOKEN,
+        adminToken: ADMIN,
         host,
         embedding: { jobs, key: KEY, scope: "public", vectors: true },
         meaning: { embedder, reranker: undefined, rerankCandidates: undefined, key: KEY },
@@ -478,17 +455,15 @@ describe("the audit record of the admin API (ADR-0170)", () => {
         length: 10,
         vector: Array.from({ length: DIMENSIONS }, () => 1),
       };
-      const imported = await asked(h, "POST", "/embeddings/import", {
-        headers: asJson,
-        body: JSON.stringify({ ...KEY, items: [item] }),
-      });
+      const imported = await asked(h, "POST", "/embeddings/import", { ...KEY, items: [item] });
       expect(imported.status).toBe(200);
       expect(imported.events).toMatchObject([
         { action: "vectors.imported", outcome: "done", details: { written: 1, skipped: 0 } },
       ]);
       const other = await asked(h, "POST", "/embeddings/import", {
-        headers: asJson,
-        body: JSON.stringify({ ...KEY, model: "another-model", items: [item] }),
+        ...KEY,
+        model: "another-model",
+        items: [item],
       });
       expect(other.events).toMatchObject([
         { action: "vectors.imported", outcome: "refused", details: { status: 409 } },
@@ -499,12 +474,10 @@ describe("the audit record of the admin API (ADR-0170)", () => {
   });
 
   it("holds each request the operator's door refused while it counts them, and where it came from", async () => {
-    const limits = parseRateLimits("operator=3/60");
-    if (!limits.ok) throw new Error(limits.error);
     const h = createHarness(testDatabase, {
-      adminToken: TOKEN,
+      adminToken: ADMIN,
       adminPort: 11187,
-      rateLimits: limits.value,
+      rateLimits: limitsOf("operator=3/60"),
       trustedProxies: ["10.0.0.0/8"],
       clientCountryHeader: "x-client-country",
     });
@@ -518,13 +491,13 @@ describe("the audit record of the admin API (ADR-0170)", () => {
         },
         { peer: "10.0.0.1" },
       );
-    expect((await through({ authorization: `Bearer ${WRONG}` }, "POST")).status).toBe(401);
+    expect((await through(bearer(WRONG), "POST")).status).toBe(401);
     expect((await through({})).status).toBe(401);
     expect((await through({ authorization: `Basic ${WRONG}` })).status).toBe(401);
     // Past the count nothing is compared and nothing is written: the record grows no faster
     // than the door counts, whatever is sent.
-    expect((await through({ authorization: `Bearer ${WRONG}` })).status).toBe(429);
-    expect((await through(authorized)).status).toBe(429);
+    expect((await through(bearer(WRONG))).status).toBe(429);
+    expect((await through(bearer(ADMIN))).status).toBe(429);
 
     const events = await recorded(testDatabase);
     expect(events).toMatchObject([
@@ -548,10 +521,9 @@ describe("the audit record of the admin API (ADR-0170)", () => {
     expect(stored).not.toContain("question");
 
     // The listener everyone reaches holds no admin API to be refused at: nothing is recorded.
-    expect(
-      (await h.request("/admin/v1/pack-tokens", { headers: authorized }, { peer: HERE })).status,
-    ).toBe(404);
-    expect(await recorded(testDatabase)).toHaveLength(3);
+    const elsewhere = await asked(h, "GET", "/pack-tokens");
+    expect(elsewhere.status).toBe(404);
+    expect(elsewhere.events).toEqual([]);
   });
 
   it("is read newest first, a page after another, by action and by time, and changed by no route", async () => {
@@ -559,16 +531,16 @@ describe("the audit record of the admin API (ADR-0170)", () => {
     const at = (time: string) => {
       now = new Date(time);
     };
-    const h = createHarness(testDatabase, { adminToken: TOKEN, clock: { now: () => now } });
-    await put(h, "/repositories/verified/gh/acme/one", undefined);
+    const h = createHarness(testDatabase, { adminToken: ADMIN, clock: { now: () => now } });
+    await asked(h, "PUT", "/repositories/verified/gh/acme/one");
     at("2026-12-10T23:59:59.999Z");
-    await put(h, "/repositories/verified/gh/acme/two", undefined);
+    await asked(h, "PUT", "/repositories/verified/gh/acme/two");
     at("2026-12-11T00:00:00Z");
-    await asked(h, "GET", "/repositories", { headers: { authorization: `Bearer ${WRONG}` } });
+    await asked(h, "GET", "/repositories", undefined, bearer(WRONG));
     at("2026-12-11T09:30:00Z");
     await asked(h, "DELETE", "/repositories/verified/gh/acme/one");
     at("2026-12-12T10:00:00Z");
-    await put(h, "/legal/privacy", {
+    await asked(h, "PUT", "/legal/privacy", {
       texts: { en: { title: "Privacy", body: "Nothing is kept." } },
     });
     at("2026-12-12T10:00:01Z");
@@ -583,7 +555,7 @@ describe("the audit record of the admin API (ADR-0170)", () => {
       readonly nextCursor: string | null;
     }
     const page = async (query = ""): Promise<Page> => {
-      const response = await h.request(`/admin/v1/audit${query}`, { headers: authorized });
+      const response = await operator(h, "GET", `/audit${query}`);
       expect(response.status).toBe(200);
       expect(response.headers.get("cache-control")).toBe("no-store");
       return (await response.json()) as Page;
@@ -688,9 +660,9 @@ describe("the audit record of the admin API (ADR-0170)", () => {
       "?to=2026-13-45",
       "?cursor=nonsense",
     ]) {
-      const response = await h.request(`/admin/v1/audit${query}`, { headers: authorized });
-      expect(response.status).toBe(400);
-      expect(await response.json()).toMatchObject({ error: { code: "audit.invalid_query" } });
+      const response = await operator(h, "GET", `/audit${query}`);
+      expect(response.status, query).toBe(400);
+      expect(await codeOf(response), query).toBe("audit.invalid_query");
     }
 
     // No route changes an event or removes one.
@@ -702,8 +674,7 @@ describe("the audit record of the admin API (ADR-0170)", () => {
       ["PUT", `/audit/${id}`],
       ["PATCH", `/audit/${id}`],
     ] as const) {
-      const response = await h.request(`/admin/v1${path}`, { method, headers: authorized });
-      expect(response.status).toBe(404);
+      expect((await operator(h, method, path)).status, `${method} ${path}`).toBe(404);
     }
     expect((await page()).items.map((item) => item.id)).toEqual(all.items.map((item) => item.id));
   });
@@ -711,7 +682,7 @@ describe("the audit record of the admin API (ADR-0170)", () => {
   it("names whoever another authorization found, where the operations answer behind it", async () => {
     // The operations of the admin API under a prefix of their own, behind an authorization
     // that knows an account: the events are that account's, not the operator's (ADR-0169).
-    const h = createHarness(testDatabase, { adminToken: TOKEN });
+    const h = createHarness(testDatabase, { adminToken: ADMIN });
     const logger = pino({ level: "silent" });
     const clock = { now: () => new Date() };
     const app = new Hono<AppEnv>();
@@ -776,11 +747,11 @@ describe("the audit record of the admin API (ADR-0170)", () => {
     const DAY = 86_400_000;
     let now = new Date("2026-01-01T00:00:00Z");
     const clock = { now: () => now };
-    const h = createHarness(testDatabase, { adminToken: TOKEN, clock });
+    const h = createHarness(testDatabase, { adminToken: ADMIN, clock });
     const logger = pino({ level: "silent" });
     for (const day of ["2026-01-01", "2026-06-01", "2026-12-01"]) {
       now = new Date(`${day}T12:00:00Z`);
-      await put(h, `/repositories/verified/gh/acme/of-${day}`, undefined);
+      await operator(h, "PUT", `/repositories/verified/gh/acme/of-${day}`);
     }
     const targets = async () => (await recorded(testDatabase)).map((event) => event.target);
     now = new Date("2027-01-01T12:00:00Z");
@@ -819,7 +790,7 @@ describe("the audit record of the admin API (ADR-0170)", () => {
 
 describe("the helper that writes the audit record", () => {
   it("leaves out a detail named like a secret, cuts what is long, and says so in the log", async () => {
-    const h = createHarness(testDatabase, { adminToken: TOKEN });
+    const h = createHarness(testDatabase, { adminToken: ADMIN });
     await h.audit.record({
       actor: { kind: "token", id: "0198a1b2-0000-7000-8000-000000000002", label: "an agent" },
       client: { address: "203.0.113.9" },
@@ -851,7 +822,7 @@ describe("the helper that writes the audit record", () => {
   });
 
   it("never rejects: an event the database did not take is in the log, whole", async () => {
-    const h = createHarness(testDatabase, { adminToken: TOKEN });
+    const h = createHarness(testDatabase, { adminToken: ADMIN });
     await expect(
       h.audit.record({
         // Not an actor the record knows: the database refuses the row.
