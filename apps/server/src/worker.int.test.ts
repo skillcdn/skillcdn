@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import {
   allowEverything,
-  discardUsage,
   type Embedder,
   type EmbedLimits,
   type Entitlements,
@@ -9,8 +8,6 @@ import {
   estimatedTokens,
   HEAD_SECTION,
   headTextOf,
-  parseAddress,
-  SECTIONING_VERSION,
   sectionsOf,
   type UsageEvent,
 } from "@skillcdn/core";
@@ -42,32 +39,51 @@ import {
 } from "@skillcdn/db/testing";
 import { INDEX_VERSION } from "@skillcdn/indexer";
 import { InferenceError } from "@skillcdn/inference";
-import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { EmbeddingScope } from "./config/config.js";
-import { embedSnapshotSlice, reuseKnownVectors } from "./jobs/embed-snapshot.js";
 import {
-  AHEAD_QUEUE,
+  type EmbedSliceDependencies,
+  embedSnapshotSlice,
+  type ReuseOptions,
+  reuseKnownVectors,
+} from "./jobs/embed-snapshot.js";
+import {
   EMBED_QUEUE,
   type EmbedJob,
   ensureJobQueues,
   HUB_QUEUE,
   INDEX_QUEUE,
-  LOOK_QUEUE,
-  PRUNE_QUEUE,
-  type QUEUE_SETTINGS,
   SWEEP_QUEUE,
   sendEmbedJob,
   sendIndexJob,
 } from "./jobs/queues.js";
-import { sweepEmbeddings } from "./jobs/sweep.js";
-import { createEmbedTriggers } from "./jobs/triggers.js";
+import { type SweepDependencies, sweepEmbeddings } from "./jobs/sweep.js";
+import { createEmbedTriggers, type EmbedTriggerDependencies } from "./jobs/triggers.js";
 import { createWorker, type Worker } from "./jobs/worker.js";
-import type { Mount } from "./mounts/mount-service.js";
 import { OperatorLists } from "./operator/lists.js";
+import { standingClock } from "./testing/clock.js";
+import { HASH_KEY, hashEmbedder, hashVectorOf } from "./testing/embedders.js";
 import { createFixtureHost, type FixtureHost, fixtureCommits } from "./testing/fixture-host.js";
 import { createHarness } from "./testing/harness.js";
-import { type MadeSnapshotOptions, makeSnapshot } from "./testing/made-snapshot.js";
+import {
+  indexedOf,
+  jobOf,
+  mountOfMade,
+  noLists,
+  QUICK_QUEUES,
+  recordingQueue,
+  sliceDeps,
+  workerConfig,
+} from "./testing/jobs.js";
+import { recordingLogger } from "./testing/logs.js";
+import {
+  MANIFEST_FILE,
+  type MadeSnapshot,
+  type MadeSnapshotOptions,
+  makeSnapshot,
+  SKILL_FILE,
+} from "./testing/made-snapshot.js";
+import { addressOf } from "./testing/mounts.js";
 
 // The worker role (ADR-0064, point 3) against the fixture git host and an embedder that answers
 // in the process: a repository indexed on request and then embedded ahead of the rest, the
@@ -76,80 +92,15 @@ import { type MadeSnapshotOptions, makeSnapshot } from "./testing/made-snapshot.
 // what is served and not yet embedded by the repository's rank (ADR-0072) and drops a replaced
 // model's vectors once it is, and the api queueing the embedding of the commits it indexes.
 
-/** The operator's lists as the worker reads them; nothing listed in this database. */
-const noLists = { listedKeys: async (): Promise<readonly string[]> => [] };
-
-const DIMENSIONS = 8;
-const KEY: VectorKey = {
-  model: "fake-embedding",
-  dimensions: DIMENSIONS,
-  sectioningVersion: SECTIONING_VERSION,
-};
+const KEY = HASH_KEY;
 const OLD_KEY: VectorKey = { ...KEY, model: "older-embedding" };
-/** Quick retries, so that a test sees the second attempt within seconds. */
-const TEST_SETTINGS = {
-  [EMBED_QUEUE]: { retryLimit: 3, retryDelaySeconds: 1, expireInSeconds: 60 },
-  [INDEX_QUEUE]: { retryLimit: 3, retryDelaySeconds: 1, expireInSeconds: 60 },
-  [SWEEP_QUEUE]: { retryLimit: 1, retryDelaySeconds: 1, expireInSeconds: 60 },
-  [AHEAD_QUEUE]: { retryLimit: 1, retryDelaySeconds: 1, expireInSeconds: 60 },
-  [LOOK_QUEUE]: { retryLimit: 0, retryDelaySeconds: 1, expireInSeconds: 60 },
-  [PRUNE_QUEUE]: { retryLimit: 0, retryDelaySeconds: 1, expireInSeconds: 60 },
-  [HUB_QUEUE]: { retryLimit: 0, retryDelaySeconds: 1, expireInSeconds: 60 },
-} satisfies typeof QUEUE_SETTINGS;
-
-/** A unit vector made of the text, the same for the same text. */
-function vectorOf(text: string): Float32Array {
-  const digest = createHash("sha256").update(text).digest();
-  const vector = Float32Array.from({ length: DIMENSIONS }, (_, at) => (digest[at] ?? 0) - 128);
-  const length = Math.hypot(...vector);
-  return vector.map((value) => value / length);
-}
-
-/** An embedder in the process: remembers every call, and fails the next one when told to. */
-function fakeEmbedder(maxTexts: number) {
-  const calls: string[][] = [];
-  let failNext: Error | undefined;
-  const embedder: Embedder = {
-    model: KEY.model,
-    dimensions: DIMENSIONS,
-    maxTexts,
-    maxTextChars: 8000,
-    maxBatchChars: 32_000,
-    async embed(texts) {
-      if (failNext !== undefined) {
-        const error = failNext;
-        failNext = undefined;
-        throw error;
-      }
-      if (texts.length > maxTexts) {
-        throw new Error(`${texts.length} texts in one call`);
-      }
-      calls.push([...texts]);
-      return {
-        vectors: texts.map(vectorOf),
-        tokens: texts.reduce((sum, text) => sum + text.length, 0),
-      };
-    },
-  };
-  return {
-    embedder,
-    calls,
-    fail(error: Error) {
-      failNext = error;
-    },
-  };
-}
 
 let testDatabase: TestDatabase;
 let jobs: JobQueue;
 let host: FixtureHost;
 let worker: Worker;
-const fake = fakeEmbedder(4);
-const logs: Record<string, unknown>[] = [];
-const logger = pino(
-  { level: "info" },
-  { write: (line: string) => logs.push(JSON.parse(line) as Record<string, unknown>) },
-);
+const fake = hashEmbedder();
+const { logger, lines: logs } = recordingLogger();
 const clock = { now: () => new Date() };
 const queueErrors: Error[] = [];
 const usageEvents: UsageEvent[] = [];
@@ -164,27 +115,8 @@ beforeAll(async () => {
     onError: (error) => queueErrors.push(error),
   });
   worker = createWorker(
-    {
-      mounts: { repoTtlMs: 60_000, refTtlMs: 60_000 },
-      indexing: {
-        waitMs: 10_000,
-        concurrency: 2,
-        leaseMs: 60_000,
-        // Nothing is looked at ahead of requests here: the tests of that have a file of their own.
-        ahead: { scope: "none", intervalMs: 900_000, limit: 50 },
-        retentionMs: 0,
-        limits: {
-          maxTreeEntries: 1000,
-          maxIndexedFiles: 100,
-          maxIndexedFileBytes: 262_144,
-          maxIndexedTotalBytes: 1_048_576,
-          maxReadableFileBytes: 262_144,
-          maxArchiveBytes: 10_000_000,
-        },
-      },
-      embedConcurrency: 1,
-      scope: "all",
-    },
+    // Nothing is looked at ahead of requests here: the tests of that have a file of their own.
+    workerConfig({ scope: "all" }),
     {
       database: testDatabase.database,
       jobs,
@@ -199,14 +131,14 @@ beforeAll(async () => {
   );
   // The first test's request, made twice while nothing takes a job: a request that waits keeps
   // the next one for its address out, and a worker that had taken the first lets the second in.
-  await ensureJobQueues(jobs, TEST_SETTINGS);
+  await ensureJobQueues(jobs, QUICK_QUEUES);
   queuedTwice = [
     await sendIndexJob(jobs, { address: "/gh/acme/document-pack" }),
     await sendIndexJob(jobs, { address: "/gh/acme/document-pack" }),
   ];
   const started = await worker.start();
   expect(started.queues).toEqual([INDEX_QUEUE, HUB_QUEUE, EMBED_QUEUE, SWEEP_QUEUE]);
-  await ensureJobQueues(jobs, TEST_SETTINGS);
+  await ensureJobQueues(jobs, QUICK_QUEUES);
 });
 
 afterAll(async () => {
@@ -261,6 +193,43 @@ const completed = async (scope: SnapshotScope, key: VectorKey = KEY) =>
     { timeout: 25_000, interval: 250 },
   );
 
+/** A mount of a fixture address, resolved as the worker resolves one. */
+const resolved = (address: string) => worker.mounts.resolve(addressOf(address));
+
+/** A ready snapshot of a repository of its own, from these files, outside every fixture. */
+const madeSnapshot = (options: MadeSnapshotOptions) => makeSnapshot(testDatabase.database, options);
+/** One of a public repository, which holds these files and no more. */
+const publicSnapshot = (...files: MadeSnapshotOptions["files"]) =>
+  madeSnapshot({ visibility: "public", files });
+
+/** Runs one slice as the worker does: everything is embedded here, unless `options` say otherwise. */
+const slice = (
+  job: EmbedJob,
+  options: Partial<EmbedSliceDependencies> = {},
+  signal?: AbortSignal,
+) =>
+  embedSnapshotSlice(
+    sliceDeps(testDatabase.database, fake.embedder, { clock, logger, ...options }),
+    job,
+    signal,
+  );
+
+const embeddingOf = (scope: SnapshotScope, key: VectorKey = KEY) =>
+  getSnapshotEmbedding(testDatabase.database, scope, key);
+const withoutVectors = (blobs: readonly string[], key: VectorKey = KEY) =>
+  blobsWithoutVectors(testDatabase.database, key, [...blobs]);
+
+const sweep = (options: Partial<SweepDependencies> = {}) =>
+  sweepEmbeddings({
+    database: testDatabase.database,
+    jobs,
+    key: KEY,
+    scope: "all",
+    lists: new OperatorLists({ database: testDatabase.database, clock }),
+    logger,
+    ...options,
+  });
+
 describe("the worker", () => {
   it("indexes a repository on request, then embeds every section of its documents, a body once, in slices", async () => {
     // Asked for twice before the worker started: the same request is not queued twice.
@@ -284,9 +253,7 @@ describe("the worker", () => {
     expect(record).toMatchObject({ bodies: expected.bodies, sections: expected.sections });
     expect(record?.tokens).toBeGreaterThan(0);
     expect(record?.bytes).toBeGreaterThan(0);
-    expect(await blobsWithoutVectors(testDatabase.database, KEY, expected.blobs)).toEqual(
-      new Set(),
-    );
+    expect(await withoutVectors(expected.blobs)).toEqual(new Set());
     // Whoever meters the deployment is told what the model read, per slice.
     const embedding = usageEvents.filter((event) => event.type === "embedding");
     expect(embedding.length).toBeGreaterThan(1);
@@ -310,7 +277,7 @@ describe("the worker", () => {
   it("tries a slice again after the embedder failed, and embeds no body twice", async () => {
     fake.fail(new InferenceError("inference_unreachable", "the server is away"));
     const before = fake.calls.length;
-    await worker.snapshots.ready(await resolveMount("/gh/acme/single-skill"), 20_000);
+    await worker.snapshots.ready(await resolved("/gh/acme/single-skill"), 20_000);
     const scope = await snapshotOf("single-skill");
     expect(
       await sendEmbedJob(jobs, {
@@ -338,45 +305,31 @@ describe("the worker", () => {
 
   it("skips a job for another model, and one whose snapshot is not ready", async () => {
     const scope = await snapshotOf("single-skill");
-    const blobs = createBlobStore(testDatabase.database);
-    const deps = {
-      database: testDatabase.database,
-      blobs,
-      embedder: fake.embedder,
-      policy: { scope: "all" as const, entitlements: allowEverything },
-      lists: noLists,
-      usage: discardUsage,
-      clock,
-      logger,
-    };
-    const job = {
+    const job: EmbedJob = {
       ...scope,
       commitSha: fixtureCommits().main,
       key: KEY,
-      reason: "backfill" as const,
+      reason: "backfill",
     };
-    expect(await embedSnapshotSlice(deps, { ...job, key: OLD_KEY })).toEqual({
-      status: "skipped",
-      reason: "other_key",
-    });
-    expect(await embedSnapshotSlice(deps, { ...job, commitSha: "f".repeat(40) })).toEqual({
-      status: "skipped",
-      reason: "another_commit",
-    });
-    expect(
-      await embedSnapshotSlice(deps, {
-        ...job,
-        snapshotId: "00000000-0000-7000-8000-000000000000",
-      }),
-    ).toEqual({ status: "skipped", reason: "not_ready" });
+    for (const [changed, reason] of [
+      [{ key: OLD_KEY }, "other_key"],
+      [{ commitSha: "f".repeat(40) }, "another_commit"],
+      [{ snapshotId: "00000000-0000-7000-8000-000000000000" }, "not_ready"],
+    ] as const) {
+      expect(await slice({ ...job, ...changed })).toEqual({ status: "skipped", reason });
+    }
     // Nothing more was embedded for any of them.
-    const done = await embedSnapshotSlice(deps, job);
-    expect(done).toMatchObject({ status: "embedded", bodies: 0, sections: 0, next: undefined });
+    expect(await slice(job)).toMatchObject({
+      status: "embedded",
+      bodies: 0,
+      sections: 0,
+      next: undefined,
+    });
   });
 
   it("sweeps what is served and not yet embedded under the key, and drops another model's vectors once nothing is left", async () => {
     // A snapshot the api indexed without queueing anything: the sweep finds it.
-    await worker.snapshots.ready(await resolveMount("/gh/acme/multi-skill"), 20_000);
+    await worker.snapshots.ready(await resolved("/gh/acme/multi-skill"), 20_000);
     const scope = await snapshotOf("multi-skill");
     // And what an earlier model left behind.
     const old: SectionVector = {
@@ -385,7 +338,7 @@ describe("the worker", () => {
       heading: [],
       offset: 0,
       length: 1,
-      vector: vectorOf("old"),
+      vector: hashVectorOf("old"),
     };
     await writeSectionVectors(testDatabase.database, OLD_KEY, [old]);
     await recordSnapshotEmbedding(
@@ -396,16 +349,7 @@ describe("the worker", () => {
       new Date(),
     );
 
-    const lists = new OperatorLists({ database: testDatabase.database, clock });
-    const first = await sweepEmbeddings({
-      database: testDatabase.database,
-      jobs,
-      key: KEY,
-      scope: "all",
-      lists,
-      logger,
-    });
-    expect(first).toMatchObject({
+    expect(await sweep()).toMatchObject({
       pending: 1,
       queued: 1,
       tiers: { listed: 0, declared: 0, skills: 1 },
@@ -413,19 +357,9 @@ describe("the worker", () => {
     });
     await completed(scope);
     const expected = await expectedOf(scope);
-    expect(await blobsWithoutVectors(testDatabase.database, KEY, expected.blobs)).toEqual(
-      new Set(),
-    );
+    expect(await withoutVectors(expected.blobs)).toEqual(new Set());
 
-    const second = await sweepEmbeddings({
-      database: testDatabase.database,
-      jobs,
-      key: KEY,
-      scope: "all",
-      lists,
-      logger,
-    });
-    expect(second).toEqual({
+    expect(await sweep()).toEqual({
       pending: 0,
       queued: 0,
       reordered: 0,
@@ -437,49 +371,23 @@ describe("the worker", () => {
       heads: 0,
       headsLeft: 0,
     });
-    expect(await blobsWithoutVectors(testDatabase.database, OLD_KEY, [old.blobSha])).toEqual(
-      new Set([old.blobSha]),
-    );
-    expect(await getSnapshotEmbedding(testDatabase.database, scope, OLD_KEY)).toBeUndefined();
+    expect(await withoutVectors([old.blobSha], OLD_KEY)).toEqual(new Set([old.blobSha]));
+    expect(await embeddingOf(scope, OLD_KEY)).toBeUndefined();
 
     // Sections embedded before there were part vectors: the sweep makes those of every such
     // body from what is stored, calling no model, and where nothing is embedded any more too.
     expect(await dropPartVectors(testDatabase.database)).toBeGreaterThan(0);
     const calls = fake.calls.length;
-    const filling = await sweepEmbeddings({
-      database: testDatabase.database,
-      jobs,
-      key: KEY,
-      scope: "none",
-      lists,
-      logger,
-    });
+    const filling = await sweep({ scope: "none" });
     expect(filling.parts).toBeGreaterThanOrEqual(expected.blobs.length);
     expect(filling).toMatchObject({ pending: 0, queued: 0, dropped: undefined });
     expect(fake.calls.length).toBe(calls);
-    const again = await sweepEmbeddings({
-      database: testDatabase.database,
-      jobs,
-      key: KEY,
-      scope: "all",
-      lists,
-      logger,
-    });
-    expect(again.parts).toBe(0);
+    expect((await sweep()).parts).toBe(0);
   });
 
   it("gives the skills embedded before a skill had a head theirs, where the sweep has an embedder (ADR-0094)", async () => {
-    const lists = new OperatorLists({ database: testDatabase.database, clock });
-    const sweep = (heads?: { embedder: Embedder; clock: typeof clock; signal?: AbortSignal }) =>
-      sweepEmbeddings({
-        database: testDatabase.database,
-        jobs,
-        key: KEY,
-        scope: "all",
-        lists,
-        logger,
-        ...(heads === undefined ? {} : { heads }),
-      });
+    const sweepWith = (embedder: Embedder, signal?: AbortSignal) =>
+      sweep({ heads: { embedder, clock, signal } });
     // As a deployment's vectors are on the day a skill is given a head: sections, no heads.
     const dropped = await dropHeadVectors(testDatabase.database);
     expect(dropped).toBeGreaterThan(1);
@@ -491,7 +399,7 @@ describe("the worker", () => {
     // A signal that stopped the job stops the fill before its first call.
     const stopped = new AbortController();
     stopped.abort();
-    expect(await sweep({ embedder: fake.embedder, clock, signal: stopped.signal })).toMatchObject({
+    expect(await sweepWith(fake.embedder, stopped.signal)).toMatchObject({
       heads: 0,
       headsLeft: dropped,
     });
@@ -499,7 +407,7 @@ describe("the worker", () => {
     // An embedder that fails ends the fill, and never the sweep, which gave none and says that
     // as many are left: what tells it from a sweep that had none to give.
     fake.fail(new InferenceError("inference_unreachable", "the server is away"));
-    expect(await sweep({ embedder: fake.embedder, clock })).toMatchObject({
+    expect(await sweepWith(fake.embedder)).toMatchObject({
       pending: 0,
       heads: 0,
       headsLeft: dropped,
@@ -510,7 +418,7 @@ describe("the worker", () => {
     // A head is written as its call answers: a job stopped after the first call keeps that
     // head, where the fill used to write a batch of bodies at its end and lose them all.
     expect(dropped).toBeGreaterThan(2);
-    const single = fakeEmbedder(1);
+    const single = hashEmbedder(1);
     const stopping = new AbortController();
     const stopsAfterOne: Embedder = {
       ...single.embedder,
@@ -520,14 +428,14 @@ describe("the worker", () => {
         return embedded;
       },
     };
-    expect(await sweep({ embedder: stopsAfterOne, clock, signal: stopping.signal })).toMatchObject({
+    expect(await sweepWith(stopsAfterOne, stopping.signal)).toMatchObject({
       heads: 1,
       headsLeft: dropped - 1,
     });
     // A call the embedder refuses says so of its texts: they are passed over for this sweep and
     // the fill goes on with the rest, where it used to end at the same call every sweep.
     single.fail(new InferenceError("inference_refused", "the server refused the request (400)"));
-    expect(await sweep({ embedder: single.embedder, clock })).toMatchObject({
+    expect(await sweepWith(single.embedder)).toMatchObject({
       heads: dropped - 2,
       headsLeft: 1,
     });
@@ -539,7 +447,7 @@ describe("the worker", () => {
     ).toBe(true);
     // The sweep the queue runs gives every such skill its head: one short text each, and
     // nothing of the sections, which have their vectors.
-    const filled = await sweep({ embedder: fake.embedder, clock });
+    const filled = await sweepWith(fake.embedder);
     expect(filled).toMatchObject({ pending: 0, queued: 0, heads: 1, headsLeft: 0 });
     const texts = [...single.calls.flat(), ...fake.calls.slice(before).flat()];
     expect(texts).toHaveLength(dropped);
@@ -559,13 +467,13 @@ describe("the worker", () => {
       scope,
       "",
       KEY,
-      vectorOf(first ?? ""),
+      hashVectorOf(first ?? ""),
       1,
     );
     expect(nearest[0]).toMatchObject({ section: HEAD_SECTION, heading: [], length: 0 });
     expect(nearest[0]?.similarity).toBeCloseTo(1, 5);
     const calls = fake.calls.length;
-    expect(await sweep({ embedder: fake.embedder, clock })).toMatchObject({
+    expect(await sweepWith(fake.embedder)).toMatchObject({
       heads: 0,
       headsLeft: 0,
     });
@@ -588,29 +496,8 @@ describe("the worker", () => {
     const sections = sectionsOf(written).length;
     expect(sections).toBeGreaterThan(1);
     expect(sectionsOf(edited)).toHaveLength(sections);
-    const deps = {
-      database: testDatabase.database,
-      blobs: createBlobStore(testDatabase.database),
-      embedder: fake.embedder,
-      policy: { scope: "all" as const, entitlements: allowEverything },
-      lists: noLists,
-      usage: discardUsage,
-      clock,
-      logger,
-    };
-    const embed = async (text: string) => {
-      const made = await madeSnapshot({
-        visibility: "public",
-        files: [{ path: "docs/handbook.md", text }],
-      });
-      return embedSnapshotSlice(deps, {
-        ...made.scope,
-        repoId: made.repo.repoId,
-        commitSha: made.commit,
-        key: KEY,
-        reason: "designated",
-      });
-    };
+    const embed = async (text: string) =>
+      slice(jobOf(await publicSnapshot({ path: "docs/handbook.md", text }), "designated"));
     const calls = fake.calls.length;
     expect(await embed(written)).toMatchObject({
       status: "embedded",
@@ -637,20 +524,8 @@ describe("the worker", () => {
     const long = `# Appendix\n\n${"A clause of the long appendix. ".repeat(40)}\n`;
     const brief: Embedder = { ...fake.embedder, maxTextChars: 200 };
     const embedLong = async (embedder: Embedder, trailing: string) => {
-      const made = await madeSnapshot({
-        visibility: "public",
-        files: [{ path: "docs/appendix.md", text: `${long}${trailing}` }],
-      });
-      return embedSnapshotSlice(
-        { ...deps, embedder },
-        {
-          ...made.scope,
-          repoId: made.repo.repoId,
-          commitSha: made.commit,
-          key: KEY,
-          reason: "designated",
-        },
-      );
+      const file = { path: "docs/appendix.md", text: `${long}${trailing}` };
+      return slice(jobOf(await publicSnapshot(file), "designated"), { embedder });
     };
     expect(await embedLong(brief, "")).toMatchObject({ sections: 1, reused: 0 });
     // The same cut: the same text, found again.
@@ -672,35 +547,18 @@ describe("the worker", () => {
     ].join("\n\n");
     const edited = written.replace("from another team.", "from another team, for a month.");
     const sections = sectionsOf(written).length;
-    const deps = {
-      database: testDatabase.database,
-      blobs: createBlobStore(testDatabase.database),
-      embedder: fake.embedder,
-      policy: { scope: "all" as const, entitlements: allowEverything },
-      lists: noLists,
-      usage: discardUsage,
-      clock,
-      logger,
-    };
-    const snapshotOf = (text: string) =>
-      madeSnapshot({ visibility: "public", files: [{ path: "docs/onboarding.md", text }] });
-    const jobOf = (made: Awaited<ReturnType<typeof snapshotOf>>): EmbedJob => ({
-      ...made.scope,
-      repoId: made.repo.repoId,
-      commitSha: made.commit,
-      key: KEY,
-      reason: "designated",
-    });
-    const before = await snapshotOf(written);
-    expect(await embedSnapshotSlice(deps, jobOf(before))).toMatchObject({ sections });
+    const committed = (text: string) => publicSnapshot({ path: "docs/onboarding.md", text });
+    const reuse = (made: MadeSnapshot, options?: ReuseOptions) =>
+      reuseKnownVectors(sliceDeps(testDatabase.database, fake.embedder), made.scope, KEY, options);
+    expect(await slice(jobOf(await committed(written), "designated"))).toMatchObject({ sections });
 
     // The commit of the edit, just indexed: every section but the one edited is found by its text.
-    const after = await snapshotOf(edited);
+    const after = await committed(edited);
     const [served] = await servedEntries(testDatabase.database, after.scope);
     if (served === undefined) throw new Error("the snapshot serves its document");
     const body = served.blobSha;
     const calls = fake.calls.length;
-    expect(await reuseKnownVectors(deps, after.scope, KEY)).toEqual({
+    expect(await reuse(after)).toEqual({
       whole: 0,
       unfinished: 1,
       sections: sections - 1,
@@ -714,7 +572,7 @@ describe("the worker", () => {
       after.scope,
       "",
       KEY,
-      vectorOf(accounts?.text ?? ""),
+      hashVectorOf(accounts?.text ?? ""),
       1,
     );
     expect(found[0]).toMatchObject({
@@ -723,8 +581,8 @@ describe("the worker", () => {
     });
     expect(found[0]?.similarity).toBeCloseTo(1, 5);
     // Still the worker's: it embeds the section edited, and nothing else, and the body is done.
-    expect(await blobsWithoutVectors(testDatabase.database, KEY, [body])).toEqual(new Set([body]));
-    expect(await embedSnapshotSlice(deps, jobOf(after))).toMatchObject({
+    expect(await withoutVectors([body])).toEqual(new Set([body]));
+    expect(await slice(jobOf(after, "designated"))).toMatchObject({
       status: "embedded",
       bodies: 1,
       sections,
@@ -732,16 +590,16 @@ describe("the worker", () => {
     });
     expect(fake.calls.slice(calls).flat()).toHaveLength(1);
     expect(fake.calls.at(-1)?.[0]).toContain("for a month.");
-    expect(await blobsWithoutVectors(testDatabase.database, KEY, [body])).toEqual(new Set());
+    expect(await withoutVectors([body])).toEqual(new Set());
     // A commit with nothing left to embed, or more than a change, is given nothing here.
-    expect(await reuseKnownVectors(deps, after.scope, KEY)).toEqual({
+    expect(await reuse(after)).toEqual({
       whole: 0,
       unfinished: 0,
       sections: 0,
       left: 0,
     });
-    const another = await snapshotOf(`${edited}\nOne more line.\n`);
-    expect(await reuseKnownVectors(deps, another.scope, KEY, { limit: 0 })).toEqual({
+    const another = await committed(`${edited}\nOne more line.\n`);
+    expect(await reuse(another, { limit: 0 })).toEqual({
       whole: 0,
       unfinished: 0,
       sections: 0,
@@ -774,12 +632,6 @@ describe("the worker", () => {
       },
       embedder: fake.embedder,
     };
-    const manifest = {
-      path: "SKILLCDN.md",
-      kind: "manifest" as const,
-      text: "---\ndescription: A pack.\n---\n",
-      frontMatter: { metadata: {}, warnings: [], documents: ["docs"] },
-    };
     const waiting = [
       {
         path: "docs/payroll.md",
@@ -789,45 +641,27 @@ describe("the worker", () => {
     ];
     // The pack as the worker left it: one body embedded, two still waiting for their turn. The
     // embedded one is embedded as a snapshot of its own, which the pack then shares the blob of.
-    const alone = await madeSnapshot({
-      visibility: "public",
-      files: [{ path: "docs/expenses.md", text: written }],
-    });
+    const alone = await publicSnapshot({ path: "docs/expenses.md", text: written });
     const expenses = alone.entries[0]?.blobSha;
-    await embedSnapshotSlice(
-      {
-        database: testDatabase.database,
-        blobs: store,
-        embedder: fake.embedder,
-        policy: { scope: "all" as const, entitlements: allowEverything },
-        lists: noLists,
-        usage: discardUsage,
-        clock,
-        logger,
-      },
-      {
-        ...alone.scope,
-        repoId: alone.repo.repoId,
-        commitSha: alone.commit,
-        key: KEY,
-        reason: "designated",
-      },
+    await slice(jobOf(alone, "designated"));
+    const before = await publicSnapshot(
+      MANIFEST_FILE,
+      { path: "docs/expenses.md", text: written, blobSha: expenses },
+      ...waiting,
     );
-    const before = await madeSnapshot({
-      visibility: "public",
-      files: [manifest, { path: "docs/expenses.md", text: written, blobSha: expenses }, ...waiting],
-    });
     const blobOf = (path: string) => before.entries.find((entry) => entry.path === path)?.blobSha;
-    // A commit that edits one sentence of the embedded body and leaves the two others alone.
-    const after = await madeSnapshot({
-      visibility: "public",
-      of: before,
-      files: [
-        manifest,
-        { path: "docs/expenses.md", text: edited },
-        ...waiting.map((file) => ({ ...file, blobSha: blobOf(file.path) })),
-      ],
-    });
+    /** A commit after it, which changes that one body and leaves the two others alone. */
+    const changedTo = (text: string) =>
+      madeSnapshot({
+        visibility: "public",
+        of: before,
+        files: [
+          MANIFEST_FILE,
+          { path: "docs/expenses.md", text },
+          ...waiting.map((file) => ({ ...file, blobSha: blobOf(file.path) })),
+        ],
+      });
+    const after = await changedTo(edited);
     const body = after.entries.find((entry) => entry.path === "docs/expenses.md")?.blobSha;
     if (body === undefined) throw new Error("the snapshot holds the edited document");
 
@@ -851,32 +685,9 @@ describe("the worker", () => {
     expect(read).toEqual([body]);
 
     // What onIndexed does with the commit the ref was at before.
-    const sent: EmbedJob[] = [];
+    const { jobs: recording, sent } = recordingQueue();
     const logged = logs.length;
-    const again = await madeSnapshot({
-      visibility: "public",
-      of: before,
-      files: [
-        manifest,
-        { path: "docs/expenses.md", text: `${edited}\n` },
-        ...waiting.map((file) => ({ ...file, blobSha: blobOf(file.path) })),
-      ],
-    });
-    const recording: JobQueue = {
-      ensureQueue: async () => {},
-      send: async (_name, data) => {
-        sent.push(data as EmbedJob);
-        return "sent";
-      },
-      work: async () => {},
-      schedule: async () => {},
-      unschedule: async () => {},
-      waiting: async () => [],
-      reorder: async () => false,
-      counts: async () => [],
-      failures: async () => [],
-      stop: async () => {},
-    };
+    const again = await changedTo(`${edited}\n`);
     await createEmbedTriggers({
       database: testDatabase.database,
       jobs: recording,
@@ -886,13 +697,7 @@ describe("the worker", () => {
       clock,
       logger,
       reuse: { blobs: store, embedder: fake.embedder, limit: 2 },
-    }).onIndexed(
-      {
-        repo: { host: "gh", repository: again.repository },
-        previousCommit: before.commit,
-      } as unknown as Mount,
-      { ...again.scope, repoId: again.repo.repoId, commitSha: again.commit },
-    );
+    }).onIndexed(mountOfMade(again, { previousCommit: before.commit }), indexedOf(again));
     expect(logs.slice(logged)).toContainEqual(
       expect.objectContaining({
         whole: 0,
@@ -904,9 +709,7 @@ describe("the worker", () => {
     );
     expect(sent).toHaveLength(1);
     // Under way, as any commit with a body left (ADR-0126).
-    expect(await getSnapshotEmbedding(testDatabase.database, again.scope, KEY)).toMatchObject({
-      completedAt: null,
-    });
+    expect(await embeddingOf(again.scope)).toMatchObject({ completedAt: null });
   });
 
   it("embeds the beginnings of texts a call could not embed in its time, once (ADR-0105)", async () => {
@@ -932,28 +735,9 @@ describe("the worker", () => {
       createHash("sha256").update(`line ${at}`).digest("hex"),
     ).join("\n");
     const text = `# Checksums\n\n${hashes}\n\n## Notes\n\nKept for the release.\n`;
-    const deps = {
-      database: testDatabase.database,
-      blobs: createBlobStore(testDatabase.database),
-      embedder: slow,
-      policy: { scope: "all" as const, entitlements: allowEverything },
-      lists: noLists,
-      usage: discardUsage,
-      clock,
-      logger,
-    };
     const embed = async (trailing: string) => {
-      const made = await madeSnapshot({
-        visibility: "public",
-        files: [{ path: "docs/checksums.md", text: `${text}${trailing}` }],
-      });
-      return embedSnapshotSlice(deps, {
-        ...made.scope,
-        repoId: made.repo.repoId,
-        commitSha: made.commit,
-        key: KEY,
-        reason: "designated",
-      });
+      const file = { path: "docs/checksums.md", text: `${text}${trailing}` };
+      return slice(jobOf(await publicSnapshot(file), "designated"), { embedder: slow });
     };
     const logged = logs.length;
     expect(await embed("")).toMatchObject({ status: "embedded", bodies: 1, sections: 2 });
@@ -995,53 +779,22 @@ describe("the worker", () => {
       unschedule: async () => undefined,
       stop: async () => undefined,
     };
-    const resting = createWorker(
-      {
-        mounts: { repoTtlMs: 60_000, refTtlMs: 60_000 },
-        indexing: {
-          waitMs: 10_000,
-          concurrency: 1,
-          leaseMs: 60_000,
-          ahead: { scope: "none", intervalMs: 900_000, limit: 50 },
-          retentionMs: 0,
-          limits: {
-            maxTreeEntries: 1000,
-            maxIndexedFiles: 100,
-            maxIndexedFileBytes: 262_144,
-            maxIndexedTotalBytes: 1_048_576,
-            maxReadableFileBytes: 262_144,
-            maxArchiveBytes: 10_000_000,
-          },
-        },
-        embedConcurrency: 1,
-        scope: "none",
-      },
-      {
-        database: testDatabase.database,
-        jobs: idle,
-        gitHost: host,
-        embedder: fake.embedder,
-        clock,
-        logger,
-        pollSeconds: 0.5,
-      },
-    );
+    const resting = createWorker(workerConfig(), {
+      database: testDatabase.database,
+      jobs: idle,
+      gitHost: host,
+      embedder: fake.embedder,
+      clock,
+      logger,
+      pollSeconds: 0.5,
+    });
     const calls = fake.calls.length;
     expect((await resting.start()).queues).toEqual([INDEX_QUEUE, HUB_QUEUE]);
     await resting.close(0);
     expect(fake.calls.length).toBe(calls);
     // They are there again; and are put back for the tests after this one.
     expect(await dropPartVectors(testDatabase.database)).toBeGreaterThan(0);
-    const lists = new OperatorLists({ database: testDatabase.database, clock });
-    const back = await sweepEmbeddings({
-      database: testDatabase.database,
-      jobs,
-      key: KEY,
-      scope: "none",
-      lists,
-      logger,
-    });
-    expect(back.parts).toBeGreaterThan(0);
+    expect((await sweep({ scope: "none" })).parts).toBeGreaterThan(0);
   });
 
   it("is sent the embedding of every commit the api indexes", async () => {
@@ -1061,25 +814,15 @@ describe("the worker", () => {
 
   it("embeds nothing out of scope, nothing the entitlements refuse, and nothing a manifest keeps to the words", async () => {
     const events: UsageEvent[] = [];
-    const deps = (scope: EmbeddingScope, entitlements: Entitlements = allowEverything) => ({
-      database: testDatabase.database,
-      blobs: createBlobStore(testDatabase.database),
-      embedder: fake.embedder,
-      policy: { scope, entitlements },
-      lists: noLists,
-      usage: { record: (event: UsageEvent) => events.push(event) },
-      clock,
-      logger,
-    });
+    const under = (scope: EmbeddingScope, entitlements: Entitlements = allowEverything) =>
+      slice(job, {
+        policy: { scope, entitlements },
+        usage: { record: (event) => events.push(event) },
+      });
     const made = await madeSnapshot({
       visibility: "private",
       files: [
-        {
-          path: "SKILLCDN.md",
-          kind: "manifest",
-          text: "---\ndescription: A pack.\n---\n",
-          frontMatter: { metadata: {}, warnings: [], documents: ["docs"] },
-        },
+        MANIFEST_FILE,
         { path: "docs/open.md", text: "# Open\n\nEmbedded like any other.\n" },
         {
           path: "docs/private/SKILLCDN.md",
@@ -1090,15 +833,9 @@ describe("the worker", () => {
         { path: "docs/private/kept.md", text: "# Kept\n\nTo the words alone.\n" },
       ],
     });
-    const job = {
-      ...made.scope,
-      repoId: made.repo.repoId,
-      commitSha: made.commit,
-      key: KEY,
-      reason: "indexed" as const,
-    };
+    const job = jobOf(made, "indexed");
     // A private repository under the public scope: nothing.
-    expect(await embedSnapshotSlice(deps("public"), job)).toEqual({
+    expect(await under("public")).toEqual({
       status: "skipped",
       reason: "out_of_scope",
     });
@@ -1106,20 +843,17 @@ describe("the worker", () => {
       check: async (query) =>
         query.action === "embed" ? { allowed: false, reason: "Not here." } : { allowed: true },
     };
-    expect(await embedSnapshotSlice(deps("all", refusing), job)).toEqual({
+    expect(await under("all", refusing)).toEqual({
       status: "skipped",
       reason: "refused",
     });
     expect(events).toEqual([]);
 
-    const done = await embedSnapshotSlice(deps("all"), job);
-    expect(done).toMatchObject({ status: "embedded", bodies: 1, next: undefined });
+    expect(await under("all")).toMatchObject({ status: "embedded", bodies: 1, next: undefined });
     const open = made.entries[1];
     const kept = made.entries[3];
     if (open === undefined || kept === undefined) throw new Error("four entries");
-    expect(
-      await blobsWithoutVectors(testDatabase.database, KEY, [open.blobSha, kept.blobSha]),
-    ).toEqual(new Set([kept.blobSha]));
+    expect(await withoutVectors([open.blobSha, kept.blobSha])).toEqual(new Set([kept.blobSha]));
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
       type: "embedding",
@@ -1131,19 +865,14 @@ describe("the worker", () => {
   });
 
   it("stops at the bounds the entitlements name, for the repository and for the account's day", async () => {
-    const bounded = (embed: Partial<EmbedLimits>): Entitlements => ({
-      check: async () => ({ allowed: true, embed }),
-    });
-    const deps = (entitlements: Entitlements) => ({
-      database: testDatabase.database,
-      blobs: createBlobStore(testDatabase.database),
-      embedder: fake.embedder,
-      policy: { scope: "public" as const, entitlements },
-      lists: noLists,
-      usage: discardUsage,
-      clock,
-      logger,
-    });
+    /** A slice for whom the entitlements name these bounds. */
+    const bounded = (job: EmbedJob, embed: Partial<EmbedLimits>) =>
+      slice(job, {
+        policy: {
+          scope: "public",
+          entitlements: { check: async () => ({ allowed: true, embed }) },
+        },
+      });
     // Neither repository is a pack: a search's job embeds them, the backfill's would not (ADR-0072).
     const first = await madeSnapshot({
       visibility: "public",
@@ -1155,26 +884,17 @@ describe("the worker", () => {
     });
     const [a, b] = first.entries;
     if (a === undefined || b === undefined) throw new Error("two entries");
-    const job = {
-      ...first.scope,
-      repoId: first.repo.repoId,
-      commitSha: first.commit,
-      key: KEY,
-      reason: "searched" as const,
-    };
     // One body fits under the repository's bound; the second does not, and the slice stops.
-    const repository = bounded({ maxBytesPerRepository: a.size + b.size - 1 });
-    expect(await embedSnapshotSlice(deps(repository), job)).toMatchObject({
+    const repository = { maxBytesPerRepository: a.size + b.size - 1 };
+    expect(await bounded(jobOf(first, "searched"), repository)).toMatchObject({
       status: "limited",
       bound: "repository",
       bodies: 1,
       bytes: a.size,
     });
-    expect(
-      (await getSnapshotEmbedding(testDatabase.database, first.scope, KEY))?.completedAt,
-    ).toBeNull();
+    expect((await embeddingOf(first.scope))?.completedAt).toBeNull();
     // Again: what was embedded is counted, nothing more fits, and no body is embedded twice.
-    expect(await embedSnapshotSlice(deps(repository), job)).toMatchObject({
+    expect(await bounded(jobOf(first, "searched"), repository)).toMatchObject({
       status: "limited",
       bound: "repository",
       bodies: 0,
@@ -1192,95 +912,53 @@ describe("the worker", () => {
       files: [{ path: "docs/c.md", text: "# C\n\nShort.\n" }],
     });
     expect(second.repo.accountId).toBe(first.repo.accountId);
-    const job2 = {
-      ...second.scope,
-      repoId: second.repo.repoId,
-      commitSha: second.commit,
-      key: KEY,
-      reason: "searched" as const,
-    };
     expect(
-      await embedSnapshotSlice(deps(bounded({ maxBytesPerAccountPerDay: a.size })), job2),
+      await bounded(jobOf(second, "searched"), { maxBytesPerAccountPerDay: a.size }),
     ).toMatchObject({ status: "limited", bound: "account", bodies: 0 });
     expect(
-      await embedSnapshotSlice(deps(bounded({ maxBytesPerAccountPerDay: 100_000 })), job2),
+      await bounded(jobOf(second, "searched"), { maxBytesPerAccountPerDay: 100_000 }),
     ).toMatchObject({ status: "embedded", bodies: 1, next: undefined });
   });
 
-  it("queues a snapshot a search asks for once, within the scope, until it is embedded, and every commit the api indexes", async () => {
-    const sent: EmbedJob[] = [];
-    const recording: JobQueue = {
-      ensureQueue: async () => {},
-      send: async (_name, data) => {
-        sent.push(data as EmbedJob);
-        return "sent";
-      },
-      work: async () => {},
-      schedule: async () => {},
-      unschedule: async () => {},
-      waiting: async () => [],
-      reorder: async () => false,
-      counts: async () => [],
-      failures: async () => [],
-      stop: async () => {},
-    };
-    // A declared pack: what an index queues, as what a search asks for.
-    const made = await madeSnapshot({
-      visibility: "public",
-      files: [
-        {
-          path: "SKILLCDN.md",
-          kind: "manifest",
-          text: "---\ndescription: A pack.\n---\n",
-          frontMatter: { metadata: {}, warnings: [], documents: ["docs"] },
-        },
-        { path: "docs/a.md", text: "# A\n\nText.\n" },
-      ],
+  /** What queues the embedding of what is searched and indexed, over a queue that only records. */
+  function triggersOver(reuse?: EmbedTriggerDependencies["reuse"]) {
+    const { jobs: recording, sent } = recordingQueue();
+    const triggers = createEmbedTriggers({
+      database: testDatabase.database,
+      jobs: recording,
+      key: KEY,
+      policy: { scope: "public", entitlements: allowEverything },
+      lists: noLists,
+      clock,
+      logger,
+      reuse,
     });
+    return { triggers, sent };
+  }
+  const snapshotRow = async (made: MadeSnapshot) => {
     const snapshot = await getSnapshot(testDatabase.database, made.scope);
     if (snapshot === undefined) throw new Error("the snapshot");
-    // What the triggers read of a mount: the repository as the host reported it.
-    const mountOf = (visibility: "public" | "private"): Mount =>
-      ({
-        repo: { host: "gh", repository: { ...made.repository, visibility } },
-      }) as unknown as Mount;
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
-    const triggersOf = () =>
-      createEmbedTriggers({
-        database: testDatabase.database,
-        jobs: recording,
-        key: KEY,
-        policy: { scope: "public", entitlements: allowEverything },
-        lists: noLists,
-        clock,
-        logger,
-      });
-    const triggers = triggersOf();
+    return snapshot;
+  };
 
-    triggers.onSearched(mountOf("public"), snapshot);
+  it("queues a snapshot a search asks for once, within the scope, until it is embedded", async () => {
+    const made = await publicSnapshot(MANIFEST_FILE, { path: "docs/a.md", text: "# A\n\nText.\n" });
+    const snapshot = await snapshotRow(made);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+    const { triggers, sent } = triggersOver();
+
+    triggers.onSearched(mountOfMade(made), snapshot);
     await vi.waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({
-      snapshotId: made.scope.snapshotId,
-      repoId: made.repo.repoId,
-      commitSha: made.commit,
-      key: KEY,
-      reason: "searched",
-      tier: "declared",
-    });
+    expect(sent[0]?.job).toEqual({ ...jobOf(made, "searched"), tier: "declared" });
     // The embedding is under way from the moment the job is queued, and not from the worker's
     // first slice (ADR-0126): a search meanwhile says how far it is.
     await vi.waitFor(async () =>
-      expect(await getSnapshotEmbedding(testDatabase.database, made.scope, KEY)).toMatchObject({
-        bodies: 0,
-        completedAt: null,
-      }),
+      expect(await embeddingOf(made.scope)).toMatchObject({ bodies: 0, completedAt: null }),
     );
     // Asked again at once: remembered, and not looked at.
-    triggers.onSearched(mountOf("public"), snapshot);
-    await settle();
-    expect(sent).toHaveLength(1);
+    triggers.onSearched(mountOfMade(made), snapshot);
     // A private repository under the public scope: nothing.
-    triggers.onSearched(mountOf("private"), snapshot);
+    triggers.onSearched(mountOfMade(made, { visibility: "private" }), snapshot);
     await settle();
     expect(sent).toHaveLength(1);
     // Embedded since: a process that has not looked yet looks, and queues nothing.
@@ -1291,244 +969,111 @@ describe("the worker", () => {
       { bodies: 1, sections: 1, tokens: 1, bytes: 1, completed: true },
       clock.now(),
     );
-    triggersOf().onSearched(mountOf("public"), snapshot);
+    const elsewhere = triggersOver();
+    elsewhere.triggers.onSearched(mountOfMade(made), snapshot);
     await settle();
+    expect(elsewhere.sent).toEqual([]);
+  });
+
+  it("queues every commit of a pack the api indexes, and what is no pack only for a search (ADR-0072)", async () => {
+    const { triggers, sent } = triggersOver();
+    const pack = await publicSnapshot(MANIFEST_FILE, { path: "docs/a.md", text: "# A\n\nText.\n" });
+    await triggers.onIndexed(mountOfMade(pack), indexedOf(pack));
+    expect(sent.map(({ job }) => job)).toEqual([{ ...jobOf(pack, "indexed"), tier: "declared" }]);
+    // A private repository under the public scope: nothing.
+    await triggers.onIndexed(mountOfMade(pack, { visibility: "private" }), indexedOf(pack));
     expect(sent).toHaveLength(1);
 
-    const indexed = { ...made.scope, repoId: made.repo.repoId, commitSha: made.commit };
-    await triggers.onIndexed(mountOf("public"), indexed);
-    expect(sent).toHaveLength(2);
-    expect(sent[1]).toMatchObject({
-      reason: "indexed",
-      tier: "declared",
-      snapshotId: made.scope.snapshotId,
-    });
-    await triggers.onIndexed(mountOf("private"), indexed);
-    expect(sent).toHaveLength(2);
+    // A repository that is no pack: its index queues nothing, and a search queues it with the
+    // rest, behind every pack.
+    const plain = await publicSnapshot({ path: "docs/b.md", text: "# B\n\nText.\n" });
+    await triggers.onIndexed(mountOfMade(plain), indexedOf(plain));
+    expect(sent).toHaveLength(1);
+    triggers.onSearched(mountOfMade(plain), await snapshotRow(plain));
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]?.job).toEqual({ ...jobOf(plain, "searched"), tier: "other" });
+  });
 
-    // Where the bodies and the embedder's cut are given, the commit is first given the vectors
-    // its texts had already (ADR-0107): the pack embedded, then a commit that adds a section.
-    const embedDeps = {
-      database: testDatabase.database,
-      blobs: createBlobStore(testDatabase.database),
-      embedder: fake.embedder,
-      policy: { scope: "all" as const, entitlements: allowEverything },
-      lists: noLists,
-      usage: discardUsage,
-      clock,
-      logger,
-    };
-    await embedSnapshotSlice(embedDeps, { ...indexed, key: KEY, reason: "designated" });
-    const grown = await madeSnapshot({
-      visibility: "public",
-      files: [
-        {
-          path: "SKILLCDN.md",
-          kind: "manifest",
-          text: "---\ndescription: A pack.\n---\n",
-          frontMatter: { metadata: {}, warnings: [], documents: ["docs"] },
+  it("gives a commit the vectors its texts had before it is queued, under way or complete from there (ADR-0107, ADR-0126)", async () => {
+    const committed = (text: string) => publicSnapshot(MANIFEST_FILE, { path: "docs/a.md", text });
+    const blobs = createBlobStore(testDatabase.database);
+    // What a search would be told while the vectors are being given: read as each body is.
+    let during: SnapshotScope | undefined;
+    const told: unknown[] = [];
+    const { triggers, sent } = triggersOver({
+      blobs: {
+        read: async (sha) => {
+          if (during !== undefined) told.push(await embeddingOf(during));
+          return blobs.read(sha);
         },
-        { path: "docs/a.md", text: "# A\n\nText.\n\n## Later\n\nA section added.\n" },
-      ],
-    });
-    const duringReuse: unknown[] = [];
-    const reusing = createEmbedTriggers({
-      database: testDatabase.database,
-      jobs: recording,
-      key: KEY,
-      policy: { scope: "public", entitlements: allowEverything },
-      lists: noLists,
-      clock,
-      logger,
-      reuse: {
-        // What a search would be told while the vectors are being given: read as each body is.
-        blobs: {
-          read: async (sha) => {
-            duringReuse.push(await getSnapshotEmbedding(testDatabase.database, grown.scope, KEY));
-            return embedDeps.blobs.read(sha);
-          },
-        },
-        embedder: fake.embedder,
       },
+      embedder: fake.embedder,
     });
-    const logged = logs.length;
-    await reusing.onIndexed(
-      { repo: { host: "gh", repository: grown.repository } } as unknown as Mount,
-      { ...grown.scope, repoId: grown.repo.repoId, commitSha: grown.commit },
-    );
-    expect(sent.at(-1)).toMatchObject({ reason: "indexed", snapshotId: grown.scope.snapshotId });
-    expect(logs.slice(logged)).toContainEqual(
-      expect.objectContaining({
-        whole: 0,
-        unfinished: 1,
-        sections: 1,
-        left: 1,
-        msg: "a commit was given the vectors its texts had already",
-      }),
-    );
-    sent.pop();
+    const index = async (made: MadeSnapshot) => {
+      const logged = logs.length;
+      await triggers.onIndexed(mountOfMade(made), indexedOf(made));
+      expect(sent.at(-1)?.job).toMatchObject(jobOf(made, "indexed"));
+      return logs.slice(logged).filter((line) => line.msg === GIVEN);
+    };
+    const GIVEN = "a commit was given the vectors its texts had already";
+
+    // The pack embedded, then a commit that adds a section.
+    await slice(jobOf(await committed("# A\n\nText.\n"), "designated"));
+    const longer = "# A\n\nText.\n\n## Later\n\nA section added.\n";
+    const grown = await committed(longer);
+    during = grown.scope;
+    expect(await index(grown)).toMatchObject([{ whole: 0, unfinished: 1, sections: 1, left: 1 }]);
     // The commit is served before its vectors are given: the embedding is under way from before
     // the first body is read, so that no search in between ranks a waiting entry last.
-    expect(duringReuse.length).toBeGreaterThan(0);
-    expect(duringReuse[0]).toMatchObject({ bodies: 0, sections: 0, completedAt: null });
+    expect(told[0]).toMatchObject({ bodies: 0, sections: 0, completedAt: null });
     // A body is left for the worker, so the embedding of the commit is under way from here, and
-    // a search says so while the job waits its turn (ADR-0126).
-    expect(await getSnapshotEmbedding(testDatabase.database, grown.scope, KEY)).toMatchObject({
+    // a search says so while the job waits its turn.
+    expect(await embeddingOf(grown.scope)).toMatchObject({
       bodies: 0,
       sections: 0,
       completedAt: null,
     });
-
     // The worker embeds the commit.
-    await embedSnapshotSlice(embedDeps, {
-      ...grown.scope,
-      repoId: grown.repo.repoId,
-      commitSha: grown.commit,
-      key: KEY,
-      reason: "designated",
-    });
+    await slice(jobOf(grown, "designated"));
 
     // A commit with nothing left to embed is queued as before, and its embedding is complete at
     // once: the pack is said to be searched by meaning without waiting for the worker's turn.
-    const same = await madeSnapshot({
-      visibility: "public",
-      files: [
-        {
-          path: "SKILLCDN.md",
-          kind: "manifest",
-          text: "---\ndescription: A pack.\n---\n",
-          frontMatter: { metadata: {}, warnings: [], documents: ["docs"] },
-        },
-        { path: "docs/a.md", text: "# A\n\nText.\n\n## Later\n\nA section added.\n" },
-      ],
+    const same = await committed(longer);
+    await index(same);
+    expect(await embeddingOf(same.scope)).toMatchObject({
+      bodies: 0,
+      sections: 0,
+      completedAt: expect.any(Date),
     });
-    await reusing.onIndexed(
-      { repo: { host: "gh", repository: same.repository } } as unknown as Mount,
-      { ...same.scope, repoId: same.repo.repoId, commitSha: same.commit },
-    );
-    expect(sent.at(-1)).toMatchObject({ reason: "indexed", snapshotId: same.scope.snapshotId });
-    const settled = await getSnapshotEmbedding(testDatabase.database, same.scope, KEY);
-    expect(settled).toMatchObject({ bodies: 0, sections: 0 });
-    expect(settled?.completedAt).toBeInstanceOf(Date);
-    sent.pop();
 
     // A body in other bytes that says what an embedded one says: every vector is given, nothing
     // is left for the worker, and the embedding that began under way ends complete here.
-    const spaced = await madeSnapshot({
-      visibility: "public",
-      files: [
-        {
-          path: "SKILLCDN.md",
-          kind: "manifest",
-          text: "---\ndescription: A pack.\n---\n",
-          frontMatter: { metadata: {}, warnings: [], documents: ["docs"] },
-        },
-        { path: "docs/a.md", text: "# A\n\nText.\n\n## Later\n\nA section added.\n\n\n" },
-      ],
-    });
-    const given = logs.length;
-    await reusing.onIndexed(
-      { repo: { host: "gh", repository: spaced.repository } } as unknown as Mount,
-      { ...spaced.scope, repoId: spaced.repo.repoId, commitSha: spaced.commit },
-    );
-    expect(logs.slice(given)).toContainEqual(
-      expect.objectContaining({ whole: 1, unfinished: 0, left: 0 }),
-    );
-    expect(
-      (await getSnapshotEmbedding(testDatabase.database, spaced.scope, KEY))?.completedAt,
-    ).toBeInstanceOf(Date);
-    sent.pop();
-
-    // A repository that is no pack (ADR-0072): its index queues nothing, and a search queues it
-    // with the rest, behind every pack.
-    const plain = await madeSnapshot({
-      visibility: "public",
-      files: [{ path: "docs/b.md", text: "# B\n\nText.\n" }],
-    });
-    const plainMount = {
-      repo: { host: "gh", repository: plain.repository },
-    } as unknown as Mount;
-    await triggers.onIndexed(plainMount, {
-      ...plain.scope,
-      repoId: plain.repo.repoId,
-      commitSha: plain.commit,
-    });
-    expect(sent).toHaveLength(2);
-    const plainSnapshot = await getSnapshot(testDatabase.database, plain.scope);
-    if (plainSnapshot === undefined) throw new Error("the snapshot");
-    triggers.onSearched(plainMount, plainSnapshot);
-    await vi.waitFor(() => expect(sent).toHaveLength(3));
-    expect(sent[2]).toMatchObject({
-      snapshotId: plain.scope.snapshotId,
-      reason: "searched",
-      tier: "other",
-    });
+    const spaced = await committed(`${longer}\n\n`);
+    expect(await index(spaced)).toMatchObject([{ whole: 1, unfinished: 0, left: 0 }]);
+    expect((await embeddingOf(spaced.scope))?.completedAt).toBeInstanceOf(Date);
   });
 
   it("ranks the backfill, the operator's lists first, and leaves what is no pack to a search", async () => {
-    const sent: { readonly job: EmbedJob; readonly priority: number | undefined }[] = [];
-    const recording: JobQueue = {
-      ensureQueue: async () => {},
-      send: async (_name, data, options) => {
-        sent.push({ job: data as EmbedJob, priority: options?.priority });
-        return "sent";
-      },
-      work: async () => {},
-      schedule: async () => {},
-      unschedule: async () => {},
-      waiting: async () => [],
-      reorder: async () => false,
-      counts: async () => [],
-      failures: async () => [],
-      stop: async () => {},
-    };
+    const { jobs: recording, sent } = recordingQueue();
     const document = { path: "docs/a.md", text: "# A\n\nText.\n" };
-    const other = await madeSnapshot({ visibility: "public", served: true, files: [document] });
-    const skills = await madeSnapshot({
-      visibility: "public",
-      served: true,
-      files: [
-        {
-          path: "skills/one/SKILL.md",
-          kind: "skill",
-          text: "---\nname: one\ndescription: One.\n---\n\n# One\n\nDo it.\n",
-        },
-        document,
-      ],
-    });
-    const declared = await madeSnapshot({
-      visibility: "public",
-      served: true,
-      files: [
-        {
-          path: "SKILLCDN.md",
-          kind: "manifest",
-          text: "---\ndescription: A pack.\n---\n",
-          frontMatter: { metadata: {}, warnings: [], documents: ["docs"] },
-        },
-        document,
-      ],
-    });
-    const listed = await madeSnapshot({ visibility: "public", served: true, files: [document] });
+    const served = (...files: MadeSnapshotOptions["files"]) =>
+      madeSnapshot({ visibility: "public", served: true, files });
+    const other = await served(document);
+    const skills = await served(SKILL_FILE, document);
+    const declared = await served(MANIFEST_FILE, document);
+    const listed = await served(document);
     // The operator wrote the address as the host spells it; the rank ignores case.
     const lists = {
       listedKeys: async () => [
         `/gh/${listed.repository.owner.login}/${listed.repository.name}`.toUpperCase(),
       ],
     };
-    const outcome = await sweepEmbeddings({
-      database: testDatabase.database,
-      jobs: recording,
-      key: KEY,
-      scope: "public",
-      lists,
-      logger,
-    });
+    const outcome = await sweep({ jobs: recording, scope: "public", lists });
     const mine = sent.filter(({ job }) =>
       [other, skills, declared, listed].some((made) => made.scope.snapshotId === job.snapshotId),
     );
     expect(
-      mine.map(({ job, priority }) => [job.snapshotId, job.reason, job.tier, priority]),
+      mine.map(({ job, options }) => [job.snapshotId, job.reason, job.tier, options?.priority]),
     ).toEqual([
       [listed.scope.snapshotId, "backfill", "listed", 31],
       [declared.scope.snapshotId, "backfill", "declared", 21],
@@ -1541,40 +1086,21 @@ describe("the worker", () => {
 
     // The slice asks the rank again: the backfill and an index of what is no pack are skipped; a
     // search's job embeds it, behind everything else.
-    const deps = {
-      database: testDatabase.database,
-      blobs: createBlobStore(testDatabase.database),
-      embedder: fake.embedder,
-      policy: { scope: "public" as const, entitlements: allowEverything },
-      lists,
-      usage: discardUsage,
-      clock,
-      logger,
-    };
-    const job = { ...other.scope, repoId: other.repo.repoId, commitSha: other.commit, key: KEY };
-    expect(await embedSnapshotSlice(deps, { ...job, reason: "backfill" })).toEqual({
-      status: "skipped",
-      reason: "unasked",
-    });
-    expect(await embedSnapshotSlice(deps, { ...job, reason: "indexed" })).toEqual({
-      status: "skipped",
-      reason: "unasked",
-    });
-    expect(await embedSnapshotSlice(deps, { ...job, reason: "searched" })).toMatchObject({
+    const ranked = (made: MadeSnapshot, reason: EmbedJob["reason"]) =>
+      slice(jobOf(made, reason), {
+        policy: { scope: "public", entitlements: allowEverything },
+        lists,
+      });
+    for (const reason of ["backfill", "indexed"] as const) {
+      expect(await ranked(other, reason)).toEqual({ status: "skipped", reason: "unasked" });
+    }
+    expect(await ranked(other, "searched")).toMatchObject({
       status: "embedded",
       bodies: 1,
       next: undefined,
     });
     // What the operator lists is embedded for the backfill, whatever its index holds.
-    expect(
-      await embedSnapshotSlice(deps, {
-        ...listed.scope,
-        repoId: listed.repo.repoId,
-        commitSha: listed.commit,
-        key: KEY,
-        reason: "backfill",
-      }),
-    ).toMatchObject({ status: "embedded", bodies: 1 });
+    expect(await ranked(listed, "backfill")).toMatchObject({ status: "embedded", bodies: 1 });
   });
 
   it("swept when it started, in its own process, before it took a slice", () => {
@@ -1588,24 +1114,16 @@ describe("the worker", () => {
     // Under a key of its own, on a snapshot the tests above indexed: the worker's own embedding of
     // it, under its key, is not in the way, and nothing new joins what the sweep counts.
     const key: VectorKey = { ...KEY, model: "first-slice-embedding" };
-    const failing = fakeEmbedder(4);
+    const failing = hashEmbedder();
     failing.fail(new InferenceError("inference_unreachable", "the server is away"));
     const scope = await snapshotOf("single-skill");
-    const deps = {
-      database: testDatabase.database,
-      blobs: createBlobStore(testDatabase.database),
-      embedder: { ...failing.embedder, model: key.model },
-      policy: { scope: "all" as const, entitlements: allowEverything },
-      lists: noLists,
-      usage: discardUsage,
-      clock,
-      logger,
-    };
-    const job = { ...scope, commitSha: fixtureCommits().main, key, reason: "backfill" as const };
-    expect(await getSnapshotEmbedding(testDatabase.database, scope, key)).toBeUndefined();
-    await expect(embedSnapshotSlice(deps, job)).rejects.toThrow("the server is away");
+    const job: EmbedJob = { ...scope, commitSha: fixtureCommits().main, key, reason: "backfill" };
+    expect(await embeddingOf(scope, key)).toBeUndefined();
+    await expect(
+      slice(job, { embedder: { ...failing.embedder, model: key.model } }),
+    ).rejects.toThrow("the server is away");
     // The slice wrote nothing, and the snapshot already says it is being embedded.
-    expect(await getSnapshotEmbedding(testDatabase.database, scope, key)).toMatchObject({
+    expect(await embeddingOf(scope, key)).toMatchObject({
       bodies: 0,
       sections: 0,
       completedAt: null,
@@ -1614,50 +1132,29 @@ describe("the worker", () => {
 
   it("hands the rest back once a slice has run its time, whatever its sections", async () => {
     // A server that takes three minutes a call, on a clock of its own.
-    let at = Date.parse("2026-10-26T00:00:00.000Z");
+    const slowly = standingClock("2026-10-26T00:00:00.000Z");
     const slow: Embedder = {
       ...fake.embedder,
       async embed(texts, kind) {
-        at += 3 * 60_000;
+        slowly.advance(3 * 60_000);
         return fake.embedder.embed(texts, kind);
       },
     };
-    const made = await madeSnapshot({
-      visibility: "public",
-      files: [
-        { path: "docs/a.md", text: "# A\n\nFirst.\n" },
-        { path: "docs/b.md", text: "# B\n\nSecond.\n" },
-        { path: "docs/c.md", text: "# C\n\nThird.\n" },
-      ],
-    });
-    const deps = {
-      database: testDatabase.database,
-      blobs: createBlobStore(testDatabase.database),
-      embedder: slow,
-      policy: { scope: "public" as const, entitlements: allowEverything },
-      lists: noLists,
-      usage: discardUsage,
-      clock: { now: () => new Date(at) },
-      logger,
-    };
-    const job = {
-      ...made.scope,
-      repoId: made.repo.repoId,
-      commitSha: made.commit,
-      key: KEY,
-      reason: "searched" as const,
-    };
+    const made = await publicSnapshot(
+      { path: "docs/a.md", text: "# A\n\nFirst.\n" },
+      { path: "docs/b.md", text: "# B\n\nSecond.\n" },
+      { path: "docs/c.md", text: "# C\n\nThird.\n" },
+    );
+    const job = jobOf(made, "searched");
     // Three minutes, then six: past the five of a slice, which ends after the second body.
-    expect(await embedSnapshotSlice(deps, job)).toMatchObject({
+    expect(await slice(job, { embedder: slow, clock: slowly })).toMatchObject({
       status: "embedded",
       bodies: 2,
       next: "docs/b.md",
     });
-    expect(await embedSnapshotSlice(deps, { ...job, after: "docs/b.md" })).toMatchObject({
-      status: "embedded",
-      bodies: 1,
-      next: undefined,
-    });
+    expect(
+      await slice({ ...job, after: "docs/b.md" }, { embedder: slow, clock: slowly }),
+    ).toMatchObject({ status: "embedded", bodies: 1, next: undefined });
   });
 
   it("stops before its next call when the queue stops it, and leaves the body it was at to the next attempt", async () => {
@@ -1680,46 +1177,25 @@ describe("the worker", () => {
       { length: 6 },
       (_, at) => `## Stopped part ${at}\n\nText ${at} of a slice the queue stops.\n`,
     );
-    const made = await madeSnapshot({
-      visibility: "public",
-      files: [
-        { path: "docs/a.md", text: "# Stopped A\n\nFirst of a slice the queue stops.\n" },
-        { path: "docs/b.md", text: parts.join("\n") },
-        { path: "docs/c.md", text: "# Stopped C\n\nThird of a slice the queue stops.\n" },
-      ],
-    });
-    const deps = {
-      database: testDatabase.database,
-      blobs: createBlobStore(testDatabase.database),
-      embedder: stopped,
-      policy: { scope: "public" as const, entitlements: allowEverything },
-      lists: noLists,
-      usage: discardUsage,
-      clock,
-      logger,
-    };
-    const job = {
-      ...made.scope,
-      repoId: made.repo.repoId,
-      commitSha: made.commit,
-      key: KEY,
-      reason: "searched" as const,
-    };
-    expect(await embedSnapshotSlice(deps, job, stopping.signal)).toMatchObject({
+    const made = await publicSnapshot(
+      { path: "docs/a.md", text: "# Stopped A\n\nFirst of a slice the queue stops.\n" },
+      { path: "docs/b.md", text: parts.join("\n") },
+      { path: "docs/c.md", text: "# Stopped C\n\nThird of a slice the queue stops.\n" },
+    );
+    const job = jobOf(made, "searched");
+    expect(await slice(job, { embedder: stopped }, stopping.signal)).toMatchObject({
       status: "interrupted",
       bodies: 1,
       sections: 1,
     });
     const [a, b, c] = made.entries;
     if (a === undefined || b === undefined || c === undefined) throw new Error("three entries");
-    expect(
-      await blobsWithoutVectors(testDatabase.database, KEY, [a.blobSha, b.blobSha, c.blobSha]),
-    ).toEqual(new Set([b.blobSha, c.blobSha]));
-    expect(
-      (await getSnapshotEmbedding(testDatabase.database, made.scope, KEY))?.completedAt,
-    ).toBeNull();
+    expect(await withoutVectors([a.blobSha, b.blobSha, c.blobSha])).toEqual(
+      new Set([b.blobSha, c.blobSha]),
+    );
+    expect((await embeddingOf(made.scope))?.completedAt).toBeNull();
     // The next attempt goes on from the body the slice was at.
-    expect(await embedSnapshotSlice({ ...deps, embedder: fake.embedder }, job)).toMatchObject({
+    expect(await slice(job)).toMatchObject({
       status: "embedded",
       bodies: 2,
       sections: 7,
@@ -1731,13 +1207,3 @@ describe("the worker", () => {
     expect(queueErrors).toEqual([]);
   });
 });
-
-/** A ready snapshot of a repository of its own, from these files, outside every fixture. */
-const madeSnapshot = (options: MadeSnapshotOptions) => makeSnapshot(testDatabase.database, options);
-
-/** A mount of a fixture address, resolved as the worker resolves one. */
-async function resolveMount(address: string) {
-  const parsed = parseAddress(address);
-  if (!parsed.ok) throw new Error(`not an address: ${address}`);
-  return worker.mounts.resolve(parsed.value);
-}

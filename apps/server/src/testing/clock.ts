@@ -10,3 +10,16 @@ export function movableClock(): Clock & { advance(milliseconds: number): void } 
     },
   };
 }
+
+/** A clock that stands where it was set, at `start` or now, until a test moves it on. */
+export function standingClock(
+  start: number | string = Date.now(),
+): Clock & { advance(milliseconds: number): void } {
+  let at = new Date(start).getTime();
+  return {
+    now: () => new Date(at),
+    advance(milliseconds: number) {
+      at += milliseconds;
+    },
+  };
+}

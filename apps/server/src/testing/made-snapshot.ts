@@ -36,6 +36,23 @@ export interface MadeSnapshotOptions {
   }[];
 }
 
+/** The manifest of a pack whose documents are under `docs`: what makes a repository a declared one. */
+export const MANIFEST_FILE = {
+  path: "SKILLCDN.md",
+  kind: "manifest",
+  text: "---\ndescription: A pack.\n---\n",
+  frontMatter: { metadata: {}, warnings: [], documents: ["docs"] },
+} as const satisfies MadeSnapshotOptions["files"][number];
+
+/** A skill of one short section: what makes a repository a pack without a manifest. */
+export const SKILL_FILE = {
+  path: "skills/one/SKILL.md",
+  kind: "skill",
+  text: "---\nname: one\ndescription: One.\n---\n\n# One\n\nDo it.\n",
+} as const satisfies MadeSnapshotOptions["files"][number];
+
+export type MadeSnapshot = Awaited<ReturnType<typeof makeSnapshot>>;
+
 let nextHostId = 8000;
 
 export async function makeSnapshot(database: Database, options: MadeSnapshotOptions) {

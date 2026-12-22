@@ -1,8 +1,8 @@
 import { listSearchablePacks } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
-import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { copyHubEntries } from "./jobs/hub-entries.js";
+import { recordingLogger } from "./testing/logs.js";
 import { makeSnapshot } from "./testing/made-snapshot.js";
 
 // The worker's pass over the copy of the entries the search across packs reads its words in
@@ -20,11 +20,7 @@ afterAll(async () => {
 
 describe("the pass that keeps the copy of the entries searched across the packs", () => {
   it("copies a pack whose branch came to an index no write copied, and drops it all where nothing is searched", async () => {
-    const lines: Record<string, unknown>[] = [];
-    const logger = pino(
-      { level: "info" },
-      { write: (line: string) => lines.push(JSON.parse(line) as Record<string, unknown>) },
-    );
+    const { logger, lines } = recordingLogger();
     const database = testDatabase.database;
     // Indexed before its default branch pointed at it, as a branch moved back to a commit
     // indexed before is: the write copied nothing.

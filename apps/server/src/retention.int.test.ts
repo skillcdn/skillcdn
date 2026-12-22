@@ -1,11 +1,10 @@
-import { parseAddress } from "@skillcdn/core";
+import type { Clock } from "@skillcdn/core";
 import {
   claimSnapshot,
   ensureSnapshot,
   findCachedRef,
   findSnapshotOfCommit,
   getSnapshot,
-  type JobQueue,
   pruneSnapshots,
   touchSnapshot,
 } from "@skillcdn/db";
@@ -13,10 +12,13 @@ import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillc
 import { INDEX_VERSION } from "@skillcdn/indexer";
 import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { pruneIndexes } from "./jobs/prune.js";
+import { type PruneDependencies, pruneIndexes } from "./jobs/prune.js";
 import { createWorker, type Worker } from "./jobs/worker.js";
+import { standingClock } from "./testing/clock.js";
 import { createFixtureHost } from "./testing/fixture-host.js";
+import { noLists, recordingQueue, workerConfig } from "./testing/jobs.js";
 import { makeSnapshot } from "./testing/made-snapshot.js";
+import { addressOf } from "./testing/mounts.js";
 
 // Which indexes are kept (ADR-0086, ADR-0145), against the fixture git host: the commit a ref of
 // a pack points at and the one it pointed at last stay whatever their age, and a ref of any other
@@ -27,20 +29,6 @@ import { makeSnapshot } from "./testing/made-snapshot.js";
 
 const DAY_MS = 86_400_000;
 const logger = pino({ level: "silent" });
-/** An operator who lists nothing. */
-const lists = { listedKeys: async (): Promise<readonly string[]> => [] };
-const noQueue: JobQueue = {
-  ensureQueue: async () => {},
-  send: async () => undefined,
-  work: async () => {},
-  schedule: async () => {},
-  unschedule: async () => {},
-  waiting: async () => [],
-  reorder: async () => false,
-  counts: async () => [],
-  failures: async () => [],
-  stop: async () => {},
-};
 
 let testDatabase: TestDatabase;
 const closing: Worker[] = [];
@@ -58,45 +46,20 @@ afterAll(async () => {
 /** Mounts and indexing over a fixture host of its own, on a clock the test moves. */
 function setup(variant: string) {
   // Ahead of the system's time, on which the database stamps a row when it is made.
-  let now = Date.now() + 2 * 3_600_000;
-  const clock = { now: () => new Date(now) };
+  const clock = standingClock(Date.now() + 2 * 3_600_000);
   const host = createFixtureHost(variant);
-  const worker = createWorker(
-    {
-      mounts: { repoTtlMs: 60_000, refTtlMs: 60_000 },
-      indexing: {
-        waitMs: 10_000,
-        concurrency: 2,
-        leaseMs: 60_000,
-        ahead: { scope: "none", intervalMs: 900_000, limit: 50 },
-        retentionMs: 30 * DAY_MS,
-        limits: {
-          maxTreeEntries: 1000,
-          maxIndexedFiles: 100,
-          maxIndexedFileBytes: 262_144,
-          maxIndexedTotalBytes: 1_048_576,
-          maxReadableFileBytes: 262_144,
-          maxArchiveBytes: 10_000_000,
-        },
-      },
-      embedConcurrency: 1,
-      scope: "none",
-    },
-    {
-      database: testDatabase.database,
-      jobs: noQueue,
-      gitHost: host,
-      embedder: undefined,
-      clock,
-      logger,
-    },
-  );
+  const worker = createWorker(workerConfig({ indexing: { retentionMs: 30 * DAY_MS } }), {
+    database: testDatabase.database,
+    jobs: recordingQueue().jobs,
+    gitHost: host,
+    embedder: undefined,
+    clock,
+    logger,
+  });
   closing.push(worker);
   /** Reads an address as a request does: resolved, indexed, and served. */
   const read = async (text: string) => {
-    const address = parseAddress(text);
-    if (!address.ok) throw new Error(`not an address: ${text}`);
-    const mount = await worker.mounts.resolve(address.value);
+    const mount = await worker.mounts.resolve(addressOf(text));
     expect((await worker.snapshots.ready(mount, 10_000)).status).toBe("ready");
     const served = await worker.snapshots.serving(mount, 10_000);
     if (served.status !== "ready") throw new Error("nothing was served");
@@ -110,9 +73,7 @@ function setup(variant: string) {
     host,
     clock,
     read,
-    later(ms: number) {
-      now += ms;
-    },
+    later: clock.advance,
   };
 }
 
@@ -120,6 +81,17 @@ const stateOf = async (
   repo: { readonly accountId: string; readonly repoId: string },
   commit: string,
 ) => (await findSnapshotOfCommit(testDatabase.database, repo, commit))?.status;
+
+/** A pass over the indexes nobody read for thirty days, as the worker runs it. */
+const pass = (clock: Clock, options: Partial<PruneDependencies> = {}) =>
+  pruneIndexes({
+    database: testDatabase.database,
+    clock,
+    retentionMs: 30 * DAY_MS,
+    lists: noLists,
+    logger,
+    ...options,
+  });
 
 describe("which indexes are kept", () => {
   it("keeps the commit a ref points at and the one before it, and removes what the ref moved on from once unread", async () => {
@@ -134,26 +106,14 @@ describe("which indexes are kept", () => {
     expect(new Set([first.commit, second.commit, third.commit]).size).toBe(3);
 
     // Read within the time: everything stays, the commit no ref points at as well.
-    const kept = await pruneIndexes({
-      database: testDatabase.database,
-      clock: s.clock,
-      retentionMs: 30 * DAY_MS,
-      lists,
-      logger,
-    });
+    const kept = await pass(s.clock);
     expect(kept.snapshots).toBe(0);
     expect(await stateOf(first.repo, first.commit)).toBe("ready");
 
     // A month and a day without a read: the ref's commit and the one before it stay, as what
     // answers and what answers while it cannot; the one two pushes back goes.
     s.later(31 * DAY_MS);
-    const removed = await pruneIndexes({
-      database: testDatabase.database,
-      clock: s.clock,
-      retentionMs: 30 * DAY_MS,
-      lists,
-      logger,
-    });
+    const removed = await pass(s.clock);
     expect(removed.snapshots).toBeGreaterThanOrEqual(1);
     expect(await stateOf(first.repo, first.commit)).toBeUndefined();
     expect(await stateOf(second.repo, second.commit)).toBe("ready");
@@ -185,13 +145,7 @@ describe("which indexes are kept", () => {
       expect(row?.readAt.getTime()).toBe(s.clock.now().getTime());
     });
     s.later(2 * DAY_MS);
-    await pruneIndexes({
-      database: testDatabase.database,
-      clock: s.clock,
-      retentionMs: 30 * DAY_MS,
-      lists,
-      logger,
-    });
+    await pass(s.clock);
     expect(await stateOf(moving.repo, moving.commit)).toBe("ready");
     expect(
       await findCachedRef(testDatabase.database, moving.repo, `commit:${moving.commit}`),
@@ -199,13 +153,7 @@ describe("which indexes are kept", () => {
 
     // Nobody reads it for the time: it goes, and with it the note that the commit was confirmed.
     s.later(31 * DAY_MS);
-    await pruneIndexes({
-      database: testDatabase.database,
-      clock: s.clock,
-      retentionMs: 30 * DAY_MS,
-      lists,
-      logger,
-    });
+    await pass(s.clock);
     expect(await stateOf(moving.repo, moving.commit)).toBeUndefined();
     expect(
       await findCachedRef(testDatabase.database, moving.repo, `commit:${moving.commit}`),
@@ -269,19 +217,12 @@ describe("which indexes are kept", () => {
         return new Date(reading);
       },
     };
-    const pass = (clock: { now: () => Date }, signal?: AbortSignal) =>
-      pruneIndexes({
-        database: testDatabase.database,
-        clock,
-        retentionMs: 30 * DAY_MS,
-        lists,
-        logger,
-        signal,
-      });
     expect((await pass(hurried)).snapshots).toBe(0);
     const stopping = new AbortController();
     stopping.abort();
-    expect((await pass({ now: () => new Date(later) }, stopping.signal)).snapshots).toBe(0);
+    expect(
+      (await pass({ now: () => new Date(later) }, { signal: stopping.signal })).snapshots,
+    ).toBe(0);
     expect((await getSnapshot(testDatabase.database, made.scope))?.status).toBe("ready");
 
     const removed = await pass({ now: () => new Date(later) });
@@ -338,13 +279,7 @@ describe("which indexes are kept", () => {
       ],
     };
     const later = { now: () => new Date(Date.now() + 400 * DAY_MS) };
-    const removed = await pruneIndexes({
-      database: testDatabase.database,
-      clock: later,
-      retentionMs: 30 * DAY_MS,
-      lists: listing,
-      logger,
-    });
+    const removed = await pass(later, { lists: listing });
     expect(removed.failures).toEqual([]);
     // Nobody read the repository that is no pack for the time: its index goes and its ref stays,
     // for the next request to ask the host by.

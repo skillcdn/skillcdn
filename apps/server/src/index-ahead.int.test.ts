@@ -1,17 +1,17 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseAddress } from "@skillcdn/core";
+import type { Clock } from "@skillcdn/core";
 import {
   announceRepoRefs,
   countRepositoriesToIndex,
   createJobQueue,
+  type Database,
   ensureSnapshot,
   findRepoByAlias,
   findSnapshotOfCommit,
   type JobQueue,
   listMovingRefs,
-  type SendOptions,
 } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { INDEX_VERSION } from "@skillcdn/indexer";
@@ -22,21 +22,21 @@ import { HostEvents } from "./events/host-events.js";
 import { type AheadScope, createIndexAhead, HOST_PAUSE_MS } from "./jobs/index-ahead.js";
 import {
   AHEAD_QUEUE,
-  EMBED_QUEUE,
   ensureJobQueues,
   HUB_QUEUE,
   INDEX_QUEUE,
   type IndexJob,
   LOOK_QUEUE,
   PRUNE_QUEUE,
-  type QUEUE_SETTINGS,
-  SWEEP_QUEUE,
   sendAheadJob,
 } from "./jobs/queues.js";
 import { createWorker, type Worker } from "./jobs/worker.js";
 import { MountError } from "./mounts/mount-service.js";
+import { standingClock } from "./testing/clock.js";
 import { createFixtureHost, type FixtureHost, fixtureRepoId } from "./testing/fixture-host.js";
+import { QUICK_QUEUES, recordingQueue, type SentJob, workerConfig } from "./testing/jobs.js";
 import { makeSnapshot } from "./testing/made-snapshot.js";
+import { addressOf } from "./testing/mounts.js";
 
 // The worker indexing ahead of requests (ADR-0085), against the fixture git host and a clock the
 // tests move: a push the host announced is looked at first and indexed without a request; a ref
@@ -46,42 +46,9 @@ import { makeSnapshot } from "./testing/made-snapshot.js";
 // deployment's directory are found on disk; and a host that gives no answer is left alone.
 
 const INTERVAL_MS = 15 * 60_000;
-const LIMITS = {
-  maxTreeEntries: 1000,
-  maxIndexedFiles: 100,
-  maxIndexedFileBytes: 262_144,
-  maxIndexedTotalBytes: 1_048_576,
-  maxReadableFileBytes: 262_144,
-  maxArchiveBytes: 10_000_000,
-};
 const logger = pino({ level: "silent" });
 
-interface Sent {
-  readonly name: string;
-  readonly job: IndexJob;
-  readonly options: SendOptions | undefined;
-}
-
-/** A queue that only writes down what it is sent: the looks are run by the test, one by one. */
-function recordingQueue(): { readonly jobs: JobQueue; readonly sent: Sent[] } {
-  const sent: Sent[] = [];
-  const jobs: JobQueue = {
-    ensureQueue: async () => {},
-    send: async (name, data, options) => {
-      sent.push({ name, job: data as IndexJob, options });
-      return "sent";
-    },
-    work: async () => {},
-    schedule: async () => {},
-    unschedule: async () => {},
-    waiting: async () => [],
-    reorder: async () => false,
-    counts: async () => [],
-    failures: async () => [],
-    stop: async () => {},
-  };
-  return { jobs, sent };
-}
+type Sent = SentJob<IndexJob>;
 
 let testDatabase: TestDatabase;
 const closing: Worker[] = [];
@@ -108,26 +75,16 @@ function setup(options: {
   /** How long a look waits for an index; as the role has it unless said. */
   readonly waitMs?: number;
 }) {
-  let now = Date.parse("2026-05-01T00:00:00Z");
-  const clock = { now: () => new Date(now) };
+  const clock = standingClock("2026-05-01T00:00:00Z");
   const host: FixtureHost = createFixtureHost(options.variant);
-  const { jobs, sent } = recordingQueue();
+  const { jobs, sent } = recordingQueue<IndexJob>();
   const packsRoot = options.packsRoot;
+  const config = { scope: options.scope ?? "listed", intervalMs: INTERVAL_MS, limit: 50 };
   const worker = createWorker(
-    {
-      mounts: { repoTtlMs: 60_000, refTtlMs: 60_000 },
-      indexing: {
-        waitMs: 10_000,
-        concurrency: 2,
-        leaseMs: 60_000,
-        ahead: { scope: options.scope ?? "listed", intervalMs: INTERVAL_MS, limit: 50 },
-        retentionMs: 0,
-        limits: LIMITS,
-      },
-      embedConcurrency: 1,
-      scope: "none",
+    workerConfig({
+      indexing: { ahead: config },
       ...(packsRoot === undefined ? {} : { packs: { root: packsRoot, access: "public" } }),
-    },
+    }),
     { database: testDatabase.database, jobs, gitHost: host, embedder: undefined, clock, logger },
   );
   closing.push(worker);
@@ -138,7 +95,7 @@ function setup(options: {
     mounts: worker.mounts,
     snapshots: worker.snapshots,
     lists: { listedKeys: async () => options.listed ?? [] },
-    config: { scope: options.scope ?? "listed", intervalMs: INTERVAL_MS, limit: 50 },
+    config,
     directoryPacks:
       packsRoot === undefined ? undefined : (limit) => listDirectoryPacks(packsRoot, limit),
     onIndexed: async (_mount, snapshot) => {
@@ -150,11 +107,8 @@ function setup(options: {
   });
   /** Resolves and indexes an address as a request does, and answers the repository's row. */
   const open = async (text: string) => {
-    const address = parseAddress(text);
-    if (!address.ok) throw new Error(`not an address: ${text}`);
-    const mount = await worker.mounts.resolve(address.value);
-    const outcome = await worker.snapshots.ready(mount, 10_000);
-    expect(outcome.status).toBe("ready");
+    const mount = await worker.mounts.resolve(addressOf(text));
+    expect((await worker.snapshots.ready(mount, 10_000)).status).toBe("ready");
     return { accountId: mount.repo.accountId, repoId: mount.repo.id, commit: mount.commit };
   };
   /** The jobs a pass queued for the repositories of this setup, by address. */
@@ -171,13 +125,25 @@ function setup(options: {
     embedded,
     open,
     looked,
-    later(ms: number) {
-      now += ms;
-    },
+    later: clock.advance,
   };
 }
 
 const addressesOf = (sent: readonly Sent[]): string[] => sent.map(({ job }) => job.address);
+
+/** The look a pass queued for an address. */
+function lookAt(sent: readonly Sent[], address: string): Sent {
+  const found = sent.find(({ job }) => job.address === address);
+  if (found === undefined) throw new Error(`no look at ${address} was queued`);
+  return found;
+}
+
+/** What tells the deployment of a push, as the host's delivery does. */
+const pushAnnounced = (database: Database, clock: Clock, repo: string): Promise<number> =>
+  new HostEvents({ database, clock, host: "gh", repoTtlMs: 60_000, refTtlMs: 60_000 }).apply({
+    kind: "refs_changed",
+    hostRepoId: fixtureRepoId(repo),
+  });
 
 describe("the worker indexing ahead of requests", () => {
   it("looks first at a push the host announced, and indexes the new commit without a request", async () => {
@@ -187,18 +153,9 @@ describe("the worker indexing ahead of requests", () => {
     expect(addressesOf(await s.looked())).not.toContain("/gh/acme/with-manifest");
 
     const pushed = s.host.push();
-    const events = new HostEvents({
-      database: testDatabase.database,
-      clock: s.clock,
-      host: "gh",
-      repoTtlMs: 60_000,
-      refTtlMs: 60_000,
-    });
-    expect(
-      await events.apply({ kind: "refs_changed", hostRepoId: fixtureRepoId("with-manifest") }),
-    ).toBe(1);
+    expect(await pushAnnounced(testDatabase.database, s.clock, "with-manifest")).toBe(1);
 
-    const [job] = (await s.looked()).filter(({ job }) => job.address === "/gh/acme/with-manifest");
+    const job = lookAt(await s.looked(), "/gh/acme/with-manifest");
     expect(job).toMatchObject({
       name: AHEAD_QUEUE,
       job: { accountId: repo.accountId, repoId: repo.repoId },
@@ -207,7 +164,6 @@ describe("the worker indexing ahead of requests", () => {
     });
     // The event said where to look, and nothing more: the commit is the one the host answers.
     expect(await findSnapshotOfCommit(testDatabase.database, repo, pushed)).toBeUndefined();
-    if (job === undefined) throw new Error("no look was queued");
     expect(await s.ahead.run(job.job)).toEqual({
       refs: 1,
       indexed: 1,
@@ -234,18 +190,10 @@ describe("the worker indexing ahead of requests", () => {
     const s = setup({ variant: "ahead-outlasted", waitMs: 0 });
     const repo = await s.open("/gh/acme/with-manifest");
     const pushed = s.host.push();
-    const events = new HostEvents({
-      database: testDatabase.database,
-      clock: s.clock,
-      host: "gh",
-      repoTtlMs: 60_000,
-      refTtlMs: 60_000,
-    });
-    await events.apply({ kind: "refs_changed", hostRepoId: fixtureRepoId("with-manifest") });
-    const [job] = (await s.looked()).filter(({ job }) => job.address === "/gh/acme/with-manifest");
-    if (job === undefined) throw new Error("no look was queued");
+    await pushAnnounced(testDatabase.database, s.clock, "with-manifest");
+    const { job } = lookAt(await s.looked(), "/gh/acme/with-manifest");
     // The queue tries the job again later, and the indexing goes on meanwhile.
-    await expect(s.ahead.run(job.job)).rejects.toThrow(/still being indexed/);
+    await expect(s.ahead.run(job)).rejects.toThrow(/still being indexed/);
     await s.worker.snapshots.idle();
     expect(await findSnapshotOfCommit(testDatabase.database, repo, pushed)).toMatchObject({
       status: "ready",
@@ -253,7 +201,7 @@ describe("the worker indexing ahead of requests", () => {
     // The index was written after the look gave up, and what follows it was done there: the
     // attempt that comes back finds the index and has nothing to do, and nothing is done twice.
     expect(s.embedded).toEqual([pushed]);
-    expect(await s.ahead.run(job.job)).toMatchObject({ refs: 1, indexed: 0 });
+    expect(await s.ahead.run(job)).toMatchObject({ refs: 1, indexed: 0 });
     expect(s.embedded).toEqual([pushed]);
   });
 
@@ -279,12 +227,9 @@ describe("the worker indexing ahead of requests", () => {
     ]);
 
     // The look asks the host, as a request would: the ref is then not due until its time is up.
-    const [job] = (await listed.looked()).filter(
-      ({ job }) => job.address === "/gh/acme/single-skill",
-    );
-    if (job === undefined) throw new Error("no look was queued");
+    const { job } = lookAt(await listed.looked(), "/gh/acme/single-skill");
     const asked = listed.host.calls.resolveRef;
-    expect(await listed.ahead.run(job.job)).toMatchObject({ refs: 1, indexed: 0 });
+    expect(await listed.ahead.run(job)).toMatchObject({ refs: 1, indexed: 0 });
     expect(listed.host.calls.resolveRef).toBe(asked + 1);
     expect(mine(await listed.looked())).toEqual([]);
   });
@@ -292,9 +237,7 @@ describe("the worker indexing ahead of requests", () => {
   it("rebuilds a commit sent back by a change of the reading rules", async () => {
     const s = setup({ variant: "ahead-rebuild", scope: "packs" });
     const repo = await s.open("/gh/acme/licensed");
-    const mine = async () =>
-      (await s.looked()).filter(({ job }) => job.address === "/gh/acme/licensed");
-    expect(await mine()).toHaveLength(0);
+    expect(addressesOf(await s.looked())).not.toContain("/gh/acme/licensed");
     // What the worker says is left to read again under the rules in force: one more, then as before.
     const left = () =>
       countRepositoriesToIndex(testDatabase.database, {
@@ -313,9 +256,8 @@ describe("the worker indexing ahead of requests", () => {
     );
     expect(sent.status).toBe("pending");
     expect(await left()).toBe(before + 1);
-    const [job] = await mine();
-    if (job === undefined) throw new Error("no look was queued");
-    expect(await s.ahead.run(job.job)).toMatchObject({ indexed: 1, failed: 0 });
+    const { job } = lookAt(await s.looked(), "/gh/acme/licensed");
+    expect(await s.ahead.run(job)).toMatchObject({ indexed: 1, failed: 0 });
     expect(await findSnapshotOfCommit(testDatabase.database, repo, repo.commit)).toMatchObject({
       status: "ready",
     });
@@ -351,9 +293,8 @@ describe("the worker indexing ahead of requests", () => {
     // The owner made it private, or deleted it: the host answers the deployment with nothing.
     s.host.hide("document-pack");
     s.later(INTERVAL_MS + 1000);
-    const [job] = (await s.looked()).filter(({ job }) => job.address === "/gh/acme/document-pack");
-    if (job === undefined) throw new Error("no look was queued");
-    expect(await s.ahead.run(job.job)).toMatchObject({ refs: 2, gone: 2, indexed: 0 });
+    const { job } = lookAt(await s.looked(), "/gh/acme/document-pack");
+    expect(await s.ahead.run(job)).toMatchObject({ refs: 2, gone: 2, indexed: 0 });
     expect(await listMovingRefs(testDatabase.database, repo, 10)).toEqual([]);
     expect(addressesOf(await s.looked())).not.toContain("/gh/acme/document-pack");
   });
@@ -388,12 +329,9 @@ describe("the worker indexing ahead of requests", () => {
       // A file changes. Nothing announces it: the pack is read again when its time is up.
       writeFileSync(join(root, "harbour", "handbook", "README.md"), "# Handbook\n\nCurrents.\n");
       s.later(INTERVAL_MS + 1000);
-      const [again] = (await s.looked()).filter(({ job }) =>
-        job.address.startsWith("/local/harbour/"),
-      );
-      expect(again?.job.repoId).toBe(known?.id);
-      if (again === undefined) throw new Error("no look was queued");
-      expect(await s.ahead.run(again.job)).toMatchObject({ refs: 1, indexed: 1 });
+      const { job: again } = lookAt(await s.looked(), "/local/harbour/handbook");
+      expect(again.repoId).toBe(known?.id);
+      expect(await s.ahead.run(again)).toMatchObject({ refs: 1, indexed: 1 });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -404,16 +342,13 @@ describe("the worker indexing ahead of requests", () => {
     // A repository no other test of this file looks at: their clocks are not this one's.
     await s.open("/gh/acme/specification-pack");
     s.later(INTERVAL_MS + 1000);
-    const [job] = (await s.looked()).filter(
-      ({ job }) => job.address === "/gh/acme/specification-pack",
-    );
-    if (job === undefined) throw new Error("no look was queued");
+    const { job } = lookAt(await s.looked(), "/gh/acme/specification-pack");
     s.host.fail("resolveRef");
     // The last answer is too old to stand in: the look fails, and the queue tries it again.
-    await expect(s.ahead.run(job.job)).rejects.toBeInstanceOf(MountError);
+    await expect(s.ahead.run(job)).rejects.toBeInstanceOf(MountError);
     // Until the host is asked again, nothing of it is queued, and a job that waited is refused.
     expect(addressesOf(await s.looked()).filter((a) => a.startsWith("/gh/"))).toEqual([]);
-    await expect(s.ahead.run(job.job)).rejects.toThrow(/left alone/);
+    await expect(s.ahead.run(job)).rejects.toThrow(/left alone/);
     s.later(HOST_PAUSE_MS + 1000);
     expect(addressesOf(await s.looked())).toContain("/gh/acme/specification-pack");
   });
@@ -424,13 +359,10 @@ describe("the worker indexing ahead of requests", () => {
     // A push is announced, and the host stops answering before anyone has asked it.
     await announceRepoRefs(testDatabase.database, repo, s.clock.now());
     s.later(2 * 60_000);
-    const [job] = (await s.looked()).filter(
-      ({ job }) => job.address === "/gh/acme/multilingual-pack",
-    );
-    if (job === undefined) throw new Error("no look was queued");
+    const { job } = lookAt(await s.looked(), "/gh/acme/multilingual-pack");
     s.host.fail("resolveRef");
     // The answer of two minutes ago still stands in for a request; the look takes nothing from it.
-    expect(await s.ahead.run(job.job)).toEqual({
+    expect(await s.ahead.run(job)).toEqual({
       refs: 1,
       indexed: 0,
       failed: 0,
@@ -442,15 +374,6 @@ describe("the worker indexing ahead of requests", () => {
 });
 
 describe("the worker role, with the indexing ahead of requests on", () => {
-  const SETTINGS = {
-    [EMBED_QUEUE]: { retryLimit: 1, retryDelaySeconds: 1, expireInSeconds: 60 },
-    [INDEX_QUEUE]: { retryLimit: 1, retryDelaySeconds: 1, expireInSeconds: 60 },
-    [SWEEP_QUEUE]: { retryLimit: 1, retryDelaySeconds: 1, expireInSeconds: 60 },
-    [AHEAD_QUEUE]: { retryLimit: 1, retryDelaySeconds: 1, expireInSeconds: 60 },
-    [LOOK_QUEUE]: { retryLimit: 0, retryDelaySeconds: 1, expireInSeconds: 60 },
-    [PRUNE_QUEUE]: { retryLimit: 0, retryDelaySeconds: 1, expireInSeconds: 60 },
-    [HUB_QUEUE]: { retryLimit: 0, retryDelaySeconds: 1, expireInSeconds: 60 },
-  } satisfies typeof QUEUE_SETTINGS;
   let own: TestDatabase;
   let jobs: JobQueue;
   let worker: Worker;
@@ -464,19 +387,12 @@ describe("the worker role, with the indexing ahead of requests on", () => {
       onError: (error) => errors.push(error),
     });
     worker = createWorker(
-      {
-        mounts: { repoTtlMs: 60_000, refTtlMs: 60_000 },
+      workerConfig({
         indexing: {
-          waitMs: 10_000,
-          concurrency: 2,
-          leaseMs: 60_000,
           ahead: { scope: "listed", intervalMs: INTERVAL_MS, limit: 50 },
           retentionMs: 30 * 86_400_000,
-          limits: LIMITS,
         },
-        embedConcurrency: 1,
-        scope: "none",
-      },
+      }),
       {
         database: own.database,
         jobs,
@@ -496,7 +412,7 @@ describe("the worker role, with the indexing ahead of requests on", () => {
       LOOK_QUEUE,
       PRUNE_QUEUE,
     ]);
-    await ensureJobQueues(jobs, SETTINGS);
+    await ensureJobQueues(jobs, QUICK_QUEUES);
   });
   afterAll(async () => {
     await worker?.close(5000);
@@ -504,20 +420,12 @@ describe("the worker role, with the indexing ahead of requests on", () => {
   });
 
   it("runs a look from the queue: a pushed commit is indexed with nobody asking", async () => {
-    const address = parseAddress("/gh/acme/with-manifest");
-    if (!address.ok) throw new Error("not an address");
-    const mount = await worker.mounts.resolve(address.value);
+    const mount = await worker.mounts.resolve(addressOf("/gh/acme/with-manifest"));
     expect((await worker.snapshots.ready(mount, 10_000)).status).toBe("ready");
     const repo = { accountId: mount.repo.accountId, repoId: mount.repo.id };
     const pushed = host.push();
     // What the event of the push does, and then what the pass does when it finds the note.
-    await new HostEvents({
-      database: own.database,
-      clock: { now: () => new Date() },
-      host: "gh",
-      repoTtlMs: 60_000,
-      refTtlMs: 60_000,
-    }).apply({ kind: "refs_changed", hostRepoId: fixtureRepoId("with-manifest") });
+    await pushAnnounced(own.database, { now: () => new Date() }, "with-manifest");
     expect(await sendAheadJob(jobs, { address: "/gh/acme/with-manifest", ...repo }, true)).toBe(
       true,
     );

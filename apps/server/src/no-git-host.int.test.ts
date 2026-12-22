@@ -1,8 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseAddress, restFeaturedSchema, restMountSchema } from "@skillcdn/core";
-import type { JobQueue } from "@skillcdn/db";
+import { restFeaturedSchema } from "@skillcdn/core";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -14,6 +13,8 @@ import { createWorker, type Worker } from "./jobs/worker.js";
 import { MountError } from "./mounts/mount-service.js";
 import { createFixtureHost, type FixtureHost } from "./testing/fixture-host.js";
 import { createHarness, type Harness } from "./testing/harness.js";
+import { noLists, recordingQueue, workerConfig } from "./testing/jobs.js";
+import { addressOf, mountOf } from "./testing/mounts.js";
 import { BROWSER, initialize, inputOf } from "./testing/requests.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
@@ -146,7 +147,7 @@ describe("a deployment without a git host", () => {
 
   it("serves the packs of its directory as any deployment does, on a front page that is the browse page", async () => {
     const { h, host } = hostless();
-    const mount = restMountSchema.parse(await (await h.request(`/api/v1/mounts${ALMANAC}`)).json());
+    const mount = await mountOf(h, ALMANAC);
     expect(mount.repository).toMatchObject({ host: "local", owner: "orchard", name: "almanac" });
     expect((await initialize(h, ALMANAC)).status).toBe(200);
 
@@ -161,47 +162,12 @@ describe("a deployment without a git host", () => {
   });
 
   it("indexes the directory ahead from a worker that has no git host either", async () => {
-    const sent: IndexJob[] = [];
-    const jobs: JobQueue = {
-      ensureQueue: async () => {},
-      send: async (_name, data) => {
-        sent.push(data as IndexJob);
-        return "sent";
-      },
-      work: async () => {},
-      schedule: async () => {},
-      unschedule: async () => {},
-      waiting: async () => [],
-      reorder: async () => false,
-      counts: async () => [],
-      failures: async () => [],
-      stop: async () => {},
-    };
+    const { jobs, sent } = recordingQueue<IndexJob>();
     const logger = pino({ level: "silent" });
     const clock = { now: () => new Date() };
     const ahead = { scope: "listed", intervalMs: 900_000, limit: 50 } as const;
     const worker = createWorker(
-      {
-        mounts: { repoTtlMs: 60_000, refTtlMs: 60_000 },
-        indexing: {
-          waitMs: 10_000,
-          concurrency: 2,
-          leaseMs: 60_000,
-          ahead,
-          retentionMs: 0,
-          limits: {
-            maxTreeEntries: 1000,
-            maxIndexedFiles: 100,
-            maxIndexedFileBytes: 262_144,
-            maxIndexedTotalBytes: 1_048_576,
-            maxReadableFileBytes: 262_144,
-            maxArchiveBytes: 10_000_000,
-          },
-        },
-        embedConcurrency: 1,
-        scope: "none",
-        packs: { root: workerRoot, access: "public" },
-      },
+      workerConfig({ indexing: { ahead }, packs: { root: workerRoot, access: "public" } }),
       { database: testDatabase.database, jobs, embedder: undefined, clock, logger },
     );
     closing.push(worker);
@@ -210,20 +176,18 @@ describe("a deployment without a git host", () => {
       jobs,
       mounts: worker.mounts,
       snapshots: worker.snapshots,
-      lists: { listedKeys: async () => [] },
+      lists: noLists,
       config: ahead,
       directoryPacks: (limit) => listDirectoryPacks(workerRoot, limit),
       clock,
       logger,
     });
     await indexAhead.look();
-    const job = sent.find(({ address }) => address === CELLAR);
+    const job = sent.map((each) => each.job).find(({ address }) => address === CELLAR);
     if (job === undefined) throw new Error("the pack of the directory was not found");
     expect(await indexAhead.run(job)).toMatchObject({ refs: 1, indexed: 1 });
 
     // A repository of a git host is nothing to this worker, whoever asks for it.
-    const there = parseAddress(THERE);
-    if (!there.ok) throw new Error("not an address");
-    await expect(worker.mounts.resolve(there.value)).rejects.toBeInstanceOf(MountError);
+    await expect(worker.mounts.resolve(addressOf(THERE))).rejects.toBeInstanceOf(MountError);
   });
 });

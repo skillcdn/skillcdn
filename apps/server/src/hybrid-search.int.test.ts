@@ -1,40 +1,30 @@
-import { createHash } from "node:crypto";
 import type { Client } from "@modelcontextprotocol/client";
 import {
-  allowEverything,
-  discardUsage,
-  type Embedder,
   type MatchScales,
   type Reranker,
   restFileSchema,
   restFindSchema,
-  restMountSchema,
   restSearchSchema,
 } from "@skillcdn/core";
-import {
-  createBlobStore,
-  ensureSnapshot,
-  findRepoByAlias,
-  type JobQueue,
-  type SnapshotScope,
-} from "@skillcdn/db";
+import { findRepoByAlias, findSnapshotOfCommit } from "@skillcdn/db";
 import {
   createTestDatabase,
   DEV_DATABASE_URL,
   holdIndexEntries,
   type TestDatabase,
 } from "@skillcdn/db/testing";
-import { INDEX_VERSION } from "@skillcdn/indexer";
 import { InferenceError } from "@skillcdn/inference";
-import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { vectorKeyOf } from "./adapters/meaning.js";
 import { HUB_DEFAULTS } from "./config/config.js";
 import { embedSnapshotSlice } from "./jobs/embed-snapshot.js";
-import type { EmbedJob } from "./jobs/queues.js";
 import { RATE_LIMIT_DEFAULTS } from "./limits/limits.js";
+import { movableClock } from "./testing/clock.js";
+import { bagOfWords } from "./testing/embedders.js";
 import { createFixtureHost, type FixtureHost, fixtureCommits } from "./testing/fixture-host.js";
 import { createHarness, type Harness } from "./testing/harness.js";
+import { recordingQueue, sliceDeps } from "./testing/jobs.js";
+import { mountOf, servedFrom } from "./testing/mounts.js";
 import { textOf } from "./testing/tool-text.js";
 
 // The search by words and by meaning (ADR-0063 point 5, ADR-0064, ADR-0065) over the document
@@ -43,7 +33,6 @@ import { textOf } from "./testing/tool-text.js";
 // are reranked, and whichever layer does not answer leaves the words to answer alone, which the
 // result says in one line and in one field.
 
-const DIMENSIONS = 64;
 /** What the embedder knows that the words do not: a few words that mean another. */
 const SYNONYMS: Readonly<Record<string, string>> = {
   pardon: "waive",
@@ -58,51 +47,6 @@ const SYNONYMS: Readonly<Record<string, string>> = {
   annals: "changelog",
   itinerary: "roadmap",
 };
-
-const tokensOf = (text: string): string[] =>
-  (text.toLowerCase().match(/[a-z]+/g) ?? []).map((token) => SYNONYMS[token] ?? token);
-
-const dimensionOf = (token: string): number =>
-  (createHash("sha1").update(token).digest()[0] ?? 0) % DIMENSIONS;
-
-/** A bag of words as a unit vector: texts that share words point the same way. */
-function vectorOf(text: string): Float32Array {
-  const vector = new Float32Array(DIMENSIONS);
-  for (const token of tokensOf(text)) {
-    const at = dimensionOf(token);
-    vector[at] = (vector[at] ?? 0) + 1;
-  }
-  const length = Math.hypot(...vector);
-  return length === 0 ? vector : vector.map((value) => value / length);
-}
-
-function fakeEmbedder() {
-  const calls: { readonly texts: readonly string[]; readonly as: string }[] = [];
-  let failNext: Error | undefined;
-  const embedder: Embedder = {
-    model: "bag-of-words",
-    dimensions: DIMENSIONS,
-    maxTexts: 16,
-    maxTextChars: 8000,
-    maxBatchChars: 32_000,
-    async embed(texts, as) {
-      if (failNext !== undefined) {
-        const error = failNext;
-        failNext = undefined;
-        throw error;
-      }
-      calls.push({ texts: [...texts], as });
-      return { vectors: texts.map(vectorOf), tokens: 0 };
-    },
-  };
-  return {
-    embedder,
-    calls,
-    fail(error: Error) {
-      failNext = error;
-    },
-  };
-}
 
 /** A reranker that scores a candidate 1 when it holds the marker it was told to prefer, else 0. */
 function fakeReranker() {
@@ -140,55 +84,49 @@ let testDatabase: TestDatabase;
 let host: FixtureHost;
 let h: Harness;
 let client: Client;
-const embed = fakeEmbedder();
+const embed = bagOfWords(SYNONYMS);
 const rerank = fakeReranker();
 const KEY = vectorKeyOf(embed.embedder);
 const ADDRESS = "/gh/acme/document-pack";
 
-beforeAll(async () => {
-  testDatabase = await createTestDatabase(process.env.TEST_DATABASE_URL ?? DEV_DATABASE_URL);
-  host = createFixtureHost();
-  h = createHarness(testDatabase, {
-    host,
-    meaning: {
-      embedder: embed.embedder,
-      reranker: rerank.reranker,
-      rerankCandidates: 10,
-      key: KEY,
-    },
-  });
-  client = await h.connect(ADDRESS);
-  // Indexed through the api, embedded as the worker embeds a commit it is handed.
-  await client.callTool({ name: "browse_repo", arguments: {} });
-  await h.snapshots.idle();
+/** The search by meaning of a deployment with both models. */
+const meaning = () => ({
+  embedder: embed.embedder,
+  reranker: rerank.reranker,
+  rerankCandidates: 10,
+  key: KEY,
+});
+
+/** Embeds the document pack at `commit`, as the worker embeds a commit it is handed. */
+async function embedDocuments(commit: string): Promise<void> {
   const known = await findRepoByAlias(testDatabase.database, {
     host: "gh",
     owner: "acme",
     repo: "document-pack",
   });
   if (known === undefined) throw new Error("the pack was not resolved");
-  const snapshot = await ensureSnapshot(
-    testDatabase.database,
-    { accountId: known.accountId, repoId: known.id },
-    fixtureCommits().main,
-    INDEX_VERSION,
-    new Date(),
-  );
-  const scope: SnapshotScope = { accountId: known.accountId, snapshotId: snapshot.id };
-  const embedded = await embedSnapshotSlice(
-    {
-      database: testDatabase.database,
-      blobs: createBlobStore(testDatabase.database),
-      embedder: embed.embedder,
-      policy: { scope: "all", entitlements: allowEverything },
-      lists: h.lists,
-      usage: discardUsage,
-      clock: { now: () => new Date() },
-      logger: pino({ level: "silent" }),
-    },
-    { ...scope, repoId: known.id, commitSha: fixtureCommits().main, key: KEY, reason: "indexed" },
-  );
+  const repo = { accountId: known.accountId, repoId: known.id };
+  const snapshot = await findSnapshotOfCommit(testDatabase.database, repo, commit);
+  if (snapshot === undefined) throw new Error("the commit was not indexed");
+  const embedded = await embedSnapshotSlice(sliceDeps(testDatabase.database, embed.embedder), {
+    accountId: known.accountId,
+    snapshotId: snapshot.id,
+    repoId: known.id,
+    commitSha: commit,
+    key: KEY,
+    reason: "indexed",
+  });
   expect(embedded).toMatchObject({ status: "embedded", next: undefined });
+}
+
+beforeAll(async () => {
+  testDatabase = await createTestDatabase(process.env.TEST_DATABASE_URL ?? DEV_DATABASE_URL);
+  host = createFixtureHost();
+  h = createHarness(testDatabase, { host, meaning: meaning() });
+  client = await h.connect(ADDRESS);
+  await client.callTool({ name: "browse_repo", arguments: {} });
+  await h.snapshots.idle();
+  await embedDocuments(fixtureCommits().main);
 });
 
 afterAll(async () => {
@@ -199,9 +137,20 @@ afterAll(async () => {
 const search = async (query: string): Promise<string> =>
   textOf(await client.callTool({ name: "search_repo", arguments: { query } }));
 
-const find = async (query: string, through: Harness = h) => {
+/** What a search inside a pack answers over REST, asked as `as` says. */
+const find = async (
+  query: string,
+  through: Harness = h,
+  as: {
+    readonly pack?: string;
+    readonly headers?: Record<string, string>;
+    readonly peer?: string;
+  } = {},
+) => {
   const response = await through.request(
-    `/api/v1/find${ADDRESS}?query=${encodeURIComponent(query)}`,
+    `/api/v1/find${as.pack ?? ADDRESS}?query=${encodeURIComponent(query)}`,
+    { headers: as.headers },
+    { peer: as.peer },
   );
   const body = restFindSchema.parse(await response.json());
   if (body.status !== "ready") throw new Error(`not ready: ${body.status}`);
@@ -221,19 +170,16 @@ describe("a search by words and by meaning", () => {
     const body = await find("pardon tardy penalties");
     expect(body.ranking).toEqual({ meaning: true, reranked: true });
     expect(body.items[0]).toMatchObject({ kind: "document", path: "docs/invoicing.md" });
-    expect(embed.calls.filter((call) => call.as === "query").length).toBeGreaterThan(0);
+    expect(embed.questions).toContain("pardon tardy penalties");
   });
 
   it("answers a request that names itself a crawler by the words alone, asking no model (ADR-0144)", async () => {
     // The same question as above, which only the meaning finds.
     const asked = embed.calls.length;
     const scored = rerank.calls.length;
-    const response = await h.request(
-      `/api/v1/find${ADDRESS}?query=${encodeURIComponent("pardon tardy penalties")}`,
-      { headers: { "user-agent": "Mozilla/5.0 (compatible; AhrefsBot/7.0)" } },
-    );
-    const body = restFindSchema.parse(await response.json());
-    if (body.status !== "ready") throw new Error(`not ready: ${body.status}`);
+    const body = await find("pardon tardy penalties", h, {
+      headers: { "user-agent": "Mozilla/5.0 (compatible; AhrefsBot/7.0)" },
+    });
     expect(body.items.map((item) => item.path)).not.toContain("docs/invoicing.md");
     expect(body.ranking).toBeUndefined();
     expect(embed.calls.length).toBe(asked);
@@ -268,24 +214,10 @@ describe("a search by words and by meaning", () => {
   it("asks the models so many times for one client, and answers it by the words alone past that", async () => {
     const limited = createHarness(testDatabase, {
       host,
-      meaning: {
-        embedder: embed.embedder,
-        reranker: rerank.reranker,
-        rerankCandidates: 10,
-        key: KEY,
-      },
+      meaning: meaning(),
       rateLimits: { ...RATE_LIMIT_DEFAULTS, search: { count: 1, seconds: 60 } },
     });
-    const ask = async (peer: string) => {
-      const response = await limited.request(
-        `/api/v1/find${ADDRESS}?query=${encodeURIComponent("waive a late fee")}`,
-        undefined,
-        { peer },
-      );
-      const body = restFindSchema.parse(await response.json());
-      if (body.status !== "ready") throw new Error(`not ready: ${body.status}`);
-      return body;
-    };
+    const ask = (peer: string) => find("waive a late fee", limited, { peer });
     // One search asks the embedder and the reranker, and is one search to the count.
     expect((await ask("203.0.113.7")).ranking).toEqual({ meaning: true, reranked: true });
     const asked = embed.calls.length + rerank.calls.length;
@@ -316,7 +248,7 @@ describe("a search by words and by meaning", () => {
   });
 
   it("ranks a query of identifiers alone by its words, asking neither model, and says so (ADR-0079)", async () => {
-    const asked = embed.calls.filter((call) => call.as === "query").length;
+    const asked = embed.questions.length;
     const reranked = rerank.calls.length;
     const text = await search("JOB-4090");
     expect(text).toMatch(/^1\. document: docs\/api\/jobs\.md/m);
@@ -326,7 +258,7 @@ describe("a search by words and by meaning", () => {
     const body = await find("JOB-4090");
     expect(body.ranking).toEqual({ meaning: false, reranked: false, identifiers: true });
     expect(body.items[0]).toMatchObject({ kind: "document", path: "docs/api/jobs.md" });
-    expect(embed.calls.filter((call) => call.as === "query").length).toBe(asked);
+    expect(embed.questions.length).toBe(asked);
     expect(rerank.calls.length).toBe(reranked);
 
     // A question that begins with the identifier is answered by words and meaning, and the
@@ -365,9 +297,7 @@ describe("a search by words and by meaning", () => {
 
   it("says how the pack is searched, on the mount and on connect", async () => {
     // The whole pack is embedded: the search uses the vectors, and the instructions say so.
-    const response = await h.request(`/api/v1/mounts${ADDRESS}`);
-    const mount = restMountSchema.parse(await response.json());
-    expect(mount.index.status === "ready" ? mount.index.search : undefined).toEqual({
+    expect((await mountOf(h, ADDRESS)).index).toHaveProperty("search", {
       meaning: true,
       embedding: { status: "complete" },
     });
@@ -390,9 +320,7 @@ describe("a search by words and by meaning", () => {
     const body = await find("waive a late fee", plain);
     expect(body.ranking).toBeUndefined();
     // The words answer alone, and the mount and the instructions say so.
-    const response = await plain.request(`/api/v1/mounts${ADDRESS}`);
-    const mount = restMountSchema.parse(await response.json());
-    expect(mount.index.status === "ready" ? mount.index.search : undefined).toEqual({
+    expect((await mountOf(plain, ADDRESS)).index).toHaveProperty("search", {
       meaning: false,
       embedding: null,
     });
@@ -404,13 +332,7 @@ describe("a search by words and by meaning", () => {
 describe("a search across the packs by words and by meaning", () => {
   const TIMED_OUT = "a statement of the search across packs ran out of its time";
   const SLOW = "a search across packs answered slowly";
-  const asked = (): number => embed.calls.filter((call) => call.as === "query").length;
-  const meaning = () => ({
-    embedder: embed.embedder,
-    reranker: rerank.reranker,
-    rerankCandidates: 10,
-    key: KEY,
-  });
+  const asked = (): number => embed.questions.length;
   const searchOf = (harness: Harness) => (query: string) =>
     harness.request(`/api/v1/search?query=${encodeURIComponent(query)}`);
   const timedOutOf = (harness: Harness) => (): unknown[] =>
@@ -419,10 +341,10 @@ describe("a search across the packs by words and by meaning", () => {
   it("compares by meaning once the words have answered, and rests a comparison that ran out of its time", async () => {
     // No answer is kept, and a statement has a short time, so that the test waits for little.
     // The harness has a clock the test moves, for the rest of the comparison to end.
-    let ahead = 0;
+    const clock = movableClock();
     const across = createHarness(testDatabase, {
       host,
-      clock: { now: () => new Date(Date.now() + ahead) },
+      clock,
       hub: { ...HUB_DEFAULTS, cacheMs: 0, timeoutMs: 400 },
       meaning: meaning(),
     });
@@ -477,7 +399,7 @@ describe("a search across the packs by words and by meaning", () => {
     expect(timedOut()).toEqual(["count", "meaning"]);
 
     // Its rest over, it is asked again, and answers.
-    ahead = 61_000;
+    clock.advance(61_000);
     const rested = restSearchSchema.parse(await (await search("pardon tardy penalties")).json());
     expect(rested.ranking).toMatchObject({ meaning: true });
     expect(asked()).toBe(before + 3);
@@ -663,84 +585,33 @@ describe("a search while a commit just pushed waits to be embedded (ADR-0126)", 
       ),
     );
     // The jobs the api queues are kept, and run here as the worker runs them, when the test says.
-    const sent: EmbedJob[] = [];
-    const recording: JobQueue = {
-      ensureQueue: async () => {},
-      send: async (_name, data) => {
-        sent.push(data as EmbedJob);
-        return "sent";
-      },
-      work: async () => {},
-      schedule: async () => {},
-      unschedule: async () => {},
-      waiting: async () => [],
-      reorder: async () => false,
-      counts: async () => [],
-      failures: async () => [],
-      stop: async () => {},
-    };
+    const { jobs: recording, sent } = recordingQueue();
     // A clock the test moves, for the packs a search across them covers to be read again.
-    let ahead = 0;
-    const clock = { now: () => new Date(Date.now() + ahead) };
+    const clock = movableClock();
     const during = createHarness(testDatabase, {
       host: pushing,
       ttlMs: 0,
       clock,
       hub: { ...HUB_DEFAULTS, cacheMs: 0 },
       embedding: { jobs: recording, key: KEY, scope: "all", vectors: true },
-      meaning: {
-        embedder: embed.embedder,
-        reranker: undefined,
-        rerankCandidates: undefined,
-        key: KEY,
-      },
+      meaning: { ...meaning(), reranker: undefined, rerankCandidates: undefined },
     });
-    const mount = async () =>
-      restMountSchema.parse(await (await during.request(`/api/v1/mounts${PACK}`)).json());
-    const servedFrom = (commit: string) =>
-      expect
-        .poll(
-          async () => {
-            const body = await mount();
-            return body.index.status === "ready" && body.newest === null ? body.commit : undefined;
-          },
-          { timeout: 15_000, interval: 50 },
-        )
-        .toBe(commit);
-    const worker = (job: EmbedJob | undefined) => {
+    const worker = (at: number) => {
+      const job = sent[at]?.job;
       if (job === undefined) throw new Error("no job was queued");
-      return embedSnapshotSlice(
-        {
-          database: testDatabase.database,
-          blobs: createBlobStore(testDatabase.database),
-          embedder: embed.embedder,
-          policy: { scope: "all", entitlements: allowEverything },
-          lists: during.lists,
-          usage: discardUsage,
-          clock,
-          logger: pino({ level: "silent" }),
-        },
-        job,
-      );
+      return embedSnapshotSlice(sliceDeps(testDatabase.database, embed.embedder), job);
     };
-    const inPack = async (query: string) => {
-      const response = await during.request(
-        `/api/v1/find${PACK}?query=${encodeURIComponent(query)}`,
-      );
-      const body = restFindSchema.parse(await response.json());
-      if (body.status !== "ready") throw new Error(`not ready: ${body.status}`);
-      return body;
-    };
+    const inPack = (query: string) => find(query, during, { pack: PACK });
     const across = async (query: string) =>
       restSearchSchema.parse(
         await (await during.request(`/api/v1/search?query=${encodeURIComponent(query)}`)).json(),
       );
 
     // The first commit, indexed by the api and embedded whole.
-    await servedFrom(fixtureCommits("while-embedding").main);
+    await servedFrom(during, PACK, fixtureCommits("while-embedding").main);
     await during.snapshots.idle();
     expect(sent).toHaveLength(1);
-    expect(await worker(sent[0])).toMatchObject({ status: "embedded", next: undefined });
+    expect(await worker(0)).toMatchObject({ status: "embedded", next: undefined });
 
     // A push adds a skill under a name nothing had: no text of it has a vector.
     pushing.addFile(
@@ -753,13 +624,13 @@ describe("a search while a commit just pushed waits to be embedded (ADR-0126)", 
       ),
     );
     const pushed = pushing.push();
-    ahead += 20_000;
-    await servedFrom(pushed);
+    clock.advance(20_000);
+    await servedFrom(during, PACK, pushed);
     await during.snapshots.idle();
     // Queued for the worker, which has not run: the embedding is under way from the moment the
     // commit is served, and the body it has not reached counts as not embedded.
     expect(sent).toHaveLength(2);
-    const search = (await mount()).index;
+    const search = (await mountOf(during, PACK)).index;
     const embedding = search.status === "ready" ? search.search?.embedding : undefined;
     if (embedding?.status !== "in_progress") throw new Error("the embedding is under way");
     expect(embedding.total - embedding.embedded).toBe(1);
@@ -782,7 +653,7 @@ describe("a search while a commit just pushed waits to be embedded (ADR-0126)", 
     });
 
     // The worker embeds the commit: nothing waits, and the skill is found by what it says.
-    expect(await worker(sent[1])).toMatchObject({ status: "embedded", next: undefined, bodies: 1 });
+    expect(await worker(1)).toMatchObject({ status: "embedded", next: undefined, bodies: 1 });
     const after = await inPack("venture-deep-dive");
     expect(after.ranking).toEqual({ meaning: true, reranked: false });
     expect(after.items[0]).toMatchObject({ path: VENTURE });
@@ -822,63 +693,11 @@ describe("a section that holds nothing but its heading, in a deployment's search
       host: changed,
       ttlMs: 0,
       hub: { ...HUB_DEFAULTS, cacheMs: 0 },
-      meaning: {
-        embedder: embed.embedder,
-        reranker: rerank.reranker,
-        rerankCandidates: 10,
-        key: KEY,
-      },
+      meaning: meaning(),
     });
-    // The api indexes the commit as its address is first asked for.
-    const deadline = Date.now() + 15_000;
-    for (;;) {
-      const response = await served.request(`/api/v1/mounts${PACK}`);
-      const body = restMountSchema.parse(await response.json());
-      if (
-        body.index.status === "ready" &&
-        body.newest === null &&
-        body.commit === fixtureCommits("heading-only").main
-      ) {
-        break;
-      }
-      if (Date.now() > deadline) throw new Error("the commit with the changelog was not served");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    await served.snapshots.idle();
-    const known = await findRepoByAlias(testDatabase.database, {
-      host: "gh",
-      owner: "acme",
-      repo: "document-pack",
-    });
-    if (known === undefined) throw new Error("the pack was not resolved");
-    const snapshot = await ensureSnapshot(
-      testDatabase.database,
-      { accountId: known.accountId, repoId: known.id },
-      fixtureCommits("heading-only").main,
-      INDEX_VERSION,
-      new Date(),
-    );
-    const embedded = await embedSnapshotSlice(
-      {
-        database: testDatabase.database,
-        blobs: createBlobStore(testDatabase.database),
-        embedder: embed.embedder,
-        policy: { scope: "all", entitlements: allowEverything },
-        lists: served.lists,
-        usage: discardUsage,
-        clock: { now: () => new Date() },
-        logger: pino({ level: "silent" }),
-      },
-      {
-        accountId: known.accountId,
-        snapshotId: snapshot.id,
-        repoId: known.id,
-        commitSha: fixtureCommits("heading-only").main,
-        key: KEY,
-        reason: "indexed",
-      },
-    );
-    expect(embedded).toMatchObject({ status: "embedded", next: undefined });
+    const commit = fixtureCommits("heading-only").main;
+    await servedFrom(served, PACK, commit);
+    await embedDocuments(commit);
   });
 
   /** The sections a search inside the pack names of the changelog. */
