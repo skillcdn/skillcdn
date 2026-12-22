@@ -10,6 +10,27 @@ import {
 } from "./context-page.js";
 import { LONG, timed } from "./testing/timed.js";
 
+/** Every page of a text, at `budget` bytes each. It throws where a page does not advance. */
+function pagesOf(text: string, budget: number): readonly { content: string; bytes: number }[] {
+  const pages: { content: string; bytes: number }[] = [];
+  for (let offset = 0; offset < text.length; ) {
+    const page = contextLinesPage(text, offset, budget);
+    if (page.content.length === 0) throw new Error("a page that does not advance");
+    pages.push(page);
+    offset += page.content.length;
+  }
+  return pages;
+}
+
+const textOf = (pages: readonly { content: string }[]): string =>
+  pages.map((page) => page.content).join("");
+
+/** A line of so many words. */
+const paragraph = (words: number): string => `${"word ".repeat(words).trim()}\n`;
+
+const table = (rows: number): string =>
+  `| Input | Source |\n|---|---|\n${Array.from({ length: rows }, (_, row) => `| item ${row} | where item ${row} comes from |\n`).join("")}`;
+
 describe("contextPage", () => {
   it("bounds mixed-language text by bytes without splitting characters", () => {
     const text = `ab${String.fromCodePoint(0xac00)}${String.fromCodePoint(0x1f642)}z`;
@@ -26,17 +47,6 @@ describe("contextPage", () => {
 });
 
 describe("contextLinesPage", () => {
-  const pagesOf = (text: string, budget: number): string[] => {
-    const pages: string[] = [];
-    for (let offset = 0; offset < text.length; ) {
-      const page = contextLinesPage(text, offset, budget);
-      if (page.content.length === 0) throw new Error("a page that does not advance");
-      pages.push(page.content);
-      offset += page.content.length;
-    }
-    return pages;
-  };
-
   it("ends a page after its last line where the text goes on", () => {
     const text = "First line of the skill.\nSecond line, which the bytes run out in.\nThird.\n";
     const page = contextLinesPage(text, 0, 40);
@@ -70,18 +80,14 @@ describe("contextLinesPage", () => {
     // A line is 20 characters of three bytes, a space, one of four bytes and the line end: 66.
     expect(page).toEqual({ content: line.repeat(4), bytes: 264, more: true });
     for (const budget of [70, 300, 1_024]) {
-      expect(pagesOf(text, budget).join("")).toBe(text);
+      expect(textOf(pagesOf(text, budget))).toBe(text);
     }
     const hostile = `${"\n".repeat(50)}${String.fromCharCode(0xd800)}${"a b".repeat(400)}`;
-    expect(pagesOf(hostile, 64).join("")).toBe(hostile);
+    expect(textOf(pagesOf(hostile, 64))).toBe(hostile);
   });
 });
 
 describe("a page of Markdown (ADR-0118)", () => {
-  const paragraph = (words: number): string => `${"word ".repeat(words).trim()}\n`;
-  const table = (rows: number): string =>
-    `| Input | Source |\n|---|---|\n${Array.from({ length: rows }, (_, row) => `| item ${row} | where item ${row} comes from |\n`).join("")}`;
-
   it("ends before a table the bytes would cut, not inside it", () => {
     const before = `# Inputs\n\n${paragraph(60)}\n`;
     const text = `${before}${table(20)}\nAfter the table.\n`;
@@ -107,14 +113,13 @@ describe("a page of Markdown (ADR-0118)", () => {
     const before = `${paragraph(80)}\n`;
     const heading = `${before}### Phase 3: Board\n\n${paragraph(200)}`;
     expect(contextLinesPage(heading, 0, before.length + 24).content).toBe(before);
-    const first = `${paragraph(80)}\n`;
-    const list = `${first}Then:\n\n- one\n- two\n${paragraph(200)}`;
-    expect(contextLinesPage(list, 0, first.length + 8).content).toBe(first);
+    const list = `${before}Then:\n\n- one\n- two\n${paragraph(200)}`;
+    expect(contextLinesPage(list, 0, before.length + 8).content).toBe(before);
     // Between two items of a list is a place to stop: a long list has no other.
-    const items = `${first}Then:\n\n${"- an item of the list\n".repeat(40)}`;
-    const page = contextLinesPage(items, 0, first.length + 400);
+    const items = `${before}Then:\n\n${"- an item of the list\n".repeat(40)}`;
+    const page = contextLinesPage(items, 0, before.length + 400);
     expect(page.content.endsWith("- an item of the list\n")).toBe(true);
-    expect(page.content.length).toBeGreaterThan(first.length + 300);
+    expect(page.content.length).toBeGreaterThan(before.length + 300);
   });
 
   it("cuts a table longer than its reach after a row, and names its head for the next page", () => {
@@ -189,14 +194,7 @@ describe("a page of Markdown (ADR-0118)", () => {
       table(15),
     ].join("");
     for (const budget of [256, 1_024, 4_096, 16_384]) {
-      const pages: string[] = [];
-      for (let offset = 0; offset < text.length; ) {
-        const page = contextLinesPage(text, offset, budget);
-        expect(page.content.length).toBeGreaterThan(0);
-        pages.push(page.content);
-        offset += page.content.length;
-      }
-      expect(pages.join("")).toBe(text);
+      expect(textOf(pagesOf(text, budget))).toBe(text);
     }
   });
 });
@@ -211,9 +209,6 @@ describe("a page in every script, and a line whole (ADR-0123)", () => {
     return bytes;
   };
   const hangul = (count: number): string => String.fromCodePoint(0xac00).repeat(count);
-  const paragraph = (words: number): string => `${"word ".repeat(words).trim()}\n`;
-  const table = (rows: number): string =>
-    `| Input | Source |\n|---|---|\n${Array.from({ length: rows }, (_, row) => `| item ${row} | where item ${row} comes from |\n`).join("")}`;
 
   it("counts its reach in bytes, so that a page gives up the same share of itself in every script", () => {
     const before = `${`${hangul(39)}\n`.repeat(60)}\n`;
@@ -297,15 +292,9 @@ describe("a page in every script, and a line whole (ADR-0123)", () => {
     expect(contextLinesPage(hostile, 0, 10 + 1 + 100).content.length).toBe(61);
     for (const text of [accented, letters, joined, hostile]) {
       for (const budget of [16, 64, 107, 499]) {
-        const pages: string[] = [];
-        for (let offset = 0; offset < text.length; ) {
-          const page = contextLinesPage(text, offset, budget);
-          expect(page.content.length).toBeGreaterThan(0);
-          expect(page.bytes).toBeLessThanOrEqual(budget);
-          pages.push(page.content);
-          offset += page.content.length;
-        }
-        expect(pages.join("")).toBe(text);
+        const pages = pagesOf(text, budget);
+        expect(Math.max(...pages.map((page) => page.bytes))).toBeLessThanOrEqual(budget);
+        expect(textOf(pages)).toBe(text);
       }
     }
   });
@@ -387,13 +376,12 @@ describe("a page in every script, and a line whole (ADR-0123)", () => {
     }
     const text = blocks.join("");
     for (const budget of [64, 300, 1_024, 4_096, 16_384]) {
-      const pages: string[] = [];
-      for (let offset = 0; offset < text.length; ) {
-        const page = contextLinesPage(text, offset, budget);
-        expect(page.content.length).toBeGreaterThan(0);
+      const pages = pagesOf(text, budget);
+      expect(textOf(pages)).toBe(text);
+      let offset = 0;
+      for (const page of pages) {
         expect(page.bytes).toBe(bytesOf(page.content));
         expect(page.bytes).toBeLessThanOrEqual(budget);
-        pages.push(page.content);
         offset += page.content.length;
         // A line that fits a page is on one page: only a longer one is cut.
         if (offset < text.length && !page.content.endsWith("\n")) {
@@ -404,7 +392,6 @@ describe("a page in every script, and a line whole (ADR-0123)", () => {
           );
         }
       }
-      expect(pages.join("")).toBe(text);
     }
   });
 });
@@ -448,20 +435,22 @@ describe("a walk through a long context", () => {
   // the bound holds on a slow machine as on a fast one, and since the two runs last about as long
   // and follow each other, other work on the same machine slows both alike: a run short enough
   // to fit between that work, held against a long one, made a walk look ten times slower than
-  // it was. Of three such pairs the best counts, which keeps out what one pair pays alone.
+  // it was. Of three such pairs the best counts, which keeps out what one pair pays alone; the
+  // first that holds its bound settles it, so the others are run only where it did not.
   /** How much of its bound a walk of the whole took, at best: under one, it held. */
-  const taken = (whole: () => unknown, eighth: () => unknown): number =>
-    Math.min(
-      ...Array.from({ length: 3 }, () => {
-        const once = timed(whole).ms;
-        const eighths = timed(() => {
-          for (let run = 0; run < 8; run += 1) {
-            eighth();
-          }
-        }).ms;
-        return once / Math.max(4 * eighths, 250);
-      }),
-    );
+  const taken = (whole: () => unknown, eighth: () => unknown): number => {
+    let best = Number.POSITIVE_INFINITY;
+    for (let pair = 0; pair < 3 && best >= 1; pair += 1) {
+      const once = timed(whole).ms;
+      const eighths = timed(() => {
+        for (let run = 0; run < 8; run += 1) {
+          eighth();
+        }
+      }).ms;
+      best = Math.min(best, once / Math.max(4 * eighths, 250));
+    }
+    return best;
+  };
   type Make = (size: number) => readonly string[];
   const prose: Make = (size) => [`# Title\n\n${linesOf("A line of prose, then another.\n", size)}`];
   const table: Make = (size) => [`| a | b |\n|---|---|\n${linesOf("| 1 | 2 |\n", size)}`];
