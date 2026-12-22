@@ -1,12 +1,14 @@
 import { formatAddress, parseAddress } from "@skillcdn/core";
-import { renderToStaticMarkup } from "react-dom/server";
+import type { ComponentProps } from "react";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_FEATURES, FeaturesContext } from "../features.js";
-import { I18nContext, messagesFor } from "../i18n/index.js";
+import { type Around, markupOf } from "../../testing/page.js";
+import { messagesFor } from "../i18n/index.js";
+import { LANGUAGES, type Language } from "../i18n/languages.js";
 import { previewPhase, typingClock } from "./connect-animation.js";
 import {
   CLIENT_DETAILS,
   CONNECT_CLIENTS,
+  type ConnectClient,
   clientConfiguration,
   clientSignInCommand,
   tokenSetup,
@@ -21,62 +23,88 @@ import {
 } from "./connect-guide.js";
 import { ConnectPreview } from "./connect-preview.js";
 
-const parsed = parseAddress("/gh/acme/skills");
-if (!parsed.ok) throw new Error("Invalid test address");
-const address = parsed.value;
+const ORIGIN = "https://skills.example";
+
+const addressOf = (text: string) => {
+  const parsed = parseAddress(text);
+  if (!parsed.ok) throw new Error(`not an address: ${text}`);
+  return parsed.value;
+};
+
+/** One step of a client's walkthrough, for a pack anyone reads if `props` say nothing else. */
+const preview = (
+  client: ConnectClient,
+  step: number,
+  props: Partial<ComponentProps<typeof ConnectPreview>> = {},
+  around: Around = {},
+): string =>
+  markupOf(
+    <ConnectPreview
+      client={client}
+      step={step}
+      name="my-skills"
+      description="Skills for tests"
+      url={`${ORIGIN}/gh/acme/skills`}
+      {...props}
+    />,
+    around,
+  );
+
+/** The guide of one client for the pack at an address. */
+const guideOf = (
+  client: ConnectClient,
+  around: Around,
+  { address = "/gh/acme/skills", signIn = false } = {},
+): string =>
+  markupOf(
+    <ClientGuide
+      client={client}
+      origin={ORIGIN}
+      address={addressOf(address)}
+      name="skills"
+      url={`${ORIGIN}${formatAddress(addressOf(address))}`}
+      description="Skills for tests"
+      signIn={signIn}
+    />,
+    around,
+  );
 
 describe("connection onboarding", () => {
-  it.each(["en", "ko"] as const)(
-    "ships icons and a readable, localized walkthrough in %s",
-    (language) => {
-      const t = messagesFor(language);
-      const html = renderToStaticMarkup(
-        <I18nContext value={{ language, t }}>
-          <ConnectGuide origin="https://skills.example" address={address} mount={undefined} />
-        </I18nContext>,
-      );
-      expect(html).toContain("/clients/openai.svg");
-      expect(html).toContain("/clients/claude.svg");
-      expect(html).toContain("/clients/cursor.svg");
-      expect(html).toContain('data-client="chatgpt"');
-      expect(html.match(/data-client="chatgpt"/g)).toHaveLength(3);
-      for (const title of t.connect.clients.chatgpt.titles) {
-        expect(html).toContain(`aria-label="ChatGPT — ${title}"`);
+  it.each(LANGUAGES)("ships icons and a readable, localized walkthrough in %s", (language) => {
+    const t = messagesFor(language);
+    const html = markupOf(
+      <ConnectGuide origin={ORIGIN} address={addressOf("/gh/acme/skills")} mount={undefined} />,
+      { language },
+    );
+    expect(html).toContain("/clients/openai.svg");
+    expect(html).toContain("/clients/claude.svg");
+    expect(html).toContain("/clients/cursor.svg");
+    expect(html.match(/data-client="chatgpt"/g)).toHaveLength(3);
+    for (const title of t.connect.clients.chatgpt.titles) {
+      expect(html).toContain(`aria-label="ChatGPT — ${title}"`);
+    }
+    expect(html.match(/aria-current="step"/g)).toHaveLength(1);
+    expect(html).toContain(t.connect.clients.chatgpt.steps[0]);
+    expect(html).toContain("https://skills.example/gh/acme/skills");
+    expect(html).not.toContain('style="');
+    expect(html).not.toContain("<iframe");
+    expect(html).not.toContain("aria-pressed=");
+    for (const client of CONNECT_CLIENTS) {
+      const icon = CLIENT_DETAILS[client].icon;
+      if (icon !== undefined) expect(html).toContain(`/clients/${icon}.svg`);
+      for (const step of [0, 1, 2]) {
+        const scene = preview(client, step, {}, { language });
+        const frame = scene.match(/<div[^>]*data-client="[^"]+"[^>]*>/)?.[0];
+        expect(frame).not.toContain("inert");
+        expect(frame).not.toContain("aria-hidden");
+        expect(scene).toContain('aria-hidden="true"');
+        expect(scene).not.toContain('style="');
+        expect(scene).toContain(`>${t.connect.clients[client].label}<`);
+        expect(scene).not.toContain("chatgpt.com");
+        expect(scene).not.toContain("claude.ai");
       }
-      expect(html).toContain('aria-current="step"');
-      expect(html).toContain(t.connect.clients.chatgpt.steps[0]);
-      expect(html).toContain("https://skills.example/gh/acme/skills");
-      expect(html).not.toContain('style="');
-      expect(html).not.toContain("<iframe");
-      expect(html).not.toContain("aria-pressed=");
-      expect(html.match(/aria-current="step"/g)).toHaveLength(1);
-      for (const client of CONNECT_CLIENTS) {
-        const icon = CLIENT_DETAILS[client].icon;
-        if (icon !== undefined) expect(html).toContain(`/clients/${icon}.svg`);
-        for (const step of [0, 1, 2]) {
-          const scene = renderToStaticMarkup(
-            <I18nContext value={{ language, t }}>
-              <ConnectPreview
-                client={client}
-                step={step}
-                name="my-skills"
-                description="Skills for tests"
-                url="https://skills.example/gh/acme/skills"
-              />
-            </I18nContext>,
-          );
-          const frame = scene.match(/<div[^>]*data-client="[^"]+"[^>]*>/)?.[0];
-          expect(frame).not.toContain("inert");
-          expect(frame).not.toContain("aria-hidden");
-          expect(scene).toContain('aria-hidden="true"');
-          expect(scene).not.toContain('style="');
-          expect(scene).toContain(`>${t.connect.clients[client].label}<`);
-          expect(scene).not.toContain("chatgpt.com");
-          expect(scene).not.toContain("claude.ai");
-        }
-      }
-    },
-  );
+    }
+  });
 
   it("takes a two-click scene from the first click straight to the second pointer", () => {
     expect(previewPhase(1500, "clicks")).toBe("click");
@@ -102,15 +130,10 @@ describe("connection onboarding", () => {
   });
 
   it("offers the complete name and address as copy targets inside the form", () => {
-    const scene = renderToStaticMarkup(
-      <ConnectPreview
-        client="claude"
-        step={1}
-        name="team-skills"
-        description="Skills for tests"
-        url="https://skills.example/gh/acme/skills@release/docs"
-      />,
-    );
+    const scene = preview("claude", 1, {
+      name: "team-skills",
+      url: "https://skills.example/gh/acme/skills@release/docs",
+    });
     expect(scene).toContain('aria-label="Copy: team-skills"');
     expect(scene).toContain(
       'aria-label="Copy: https://skills.example/gh/acme/skills@release/docs"',
@@ -118,32 +141,12 @@ describe("connection onboarding", () => {
     expect(scene).not.toContain("inert=");
   });
 
-  it.each(["en", "ko"] as const)(
+  it.each(LANGUAGES)(
     "offers the shell path under the clients that have a shell in %s, said as what to tell the agent",
     (language) => {
       const t = messagesFor(language);
-      const guideOf = (
-        client: (typeof CONNECT_CLIENTS)[number],
-        signIn: boolean,
-        cliInstall = DEFAULT_FEATURES.cliInstall,
-      ) =>
-        renderToStaticMarkup(
-          <I18nContext value={{ language, t }}>
-            <FeaturesContext value={{ ...DEFAULT_FEATURES, cliInstall }}>
-              <ClientGuide
-                client={client}
-                origin="https://skills.example"
-                address={address}
-                name="skills"
-                url="https://skills.example/gh/acme/skills"
-                description="Skills for tests"
-                signIn={signIn}
-              />
-            </FeaturesContext>
-          </I18nContext>,
-        );
       for (const client of ["claudeCode", "codex", "gemini", "other"] as const) {
-        const html = guideOf(client, false);
+        const html = guideOf(client, { language });
         expect(html, client).toContain(t.connect.shell.lead);
         // The pack as the command takes it, and no sign-in for a public repository.
         expect(html, client).toContain("skillcdn use gh/acme/skills");
@@ -151,23 +154,23 @@ describe("connection onboarding", () => {
         expect(html, client).toContain('href="/docs/use-skills#from-a-shell-without-mcp"');
       }
       // A private repository: the command signs in too, at this deployment.
-      const withSignIn = guideOf("claudeCode", true);
+      const withSignIn = guideOf("claudeCode", { language }, { signIn: true });
       expect(withSignIn).toContain("skillcdn login --url https://skills.example");
       expect(withSignIn).toContain(t.connect.shell.privateRest);
       // The command is installed from the public registry, or by the line the deployment names
       // where its people do not reach that one (ADR-0191).
-      expect(guideOf("claudeCode", false)).toContain("npm install -g @skillcdn/cli");
+      expect(guideOf("claudeCode", { language })).toContain("npm install -g @skillcdn/cli");
       expect(withSignIn).toContain("npm install -g @skillcdn/cli");
-      const mirror = "npm install -g @skillcdn/cli --registry https://npm.intra.example";
+      const cliInstall = "npm install -g @skillcdn/cli --registry https://npm.intra.example";
       for (const signIn of [false, true]) {
-        const own = guideOf("claudeCode", signIn, mirror);
-        expect(own).toContain(mirror);
+        const own = guideOf("claudeCode", { language, features: { cliInstall } }, { signIn });
+        expect(own).toContain(cliInstall);
         expect(own.split("npm install").length - 1).toBe(1);
         expect(own).toContain("skillcdn use gh/acme/skills");
       }
       // The apps without a shell say nothing of it.
       for (const client of ["chatgpt", "claude", "cursor", "vscode"] as const) {
-        expect(guideOf(client, false), client).not.toContain(t.connect.shell.lead);
+        expect(guideOf(client, { language }), client).not.toContain(t.connect.shell.lead);
       }
     },
   );
@@ -175,15 +178,7 @@ describe("connection onboarding", () => {
   it.each(["claudeCode", "codex", "gemini"] as const)(
     "keeps %s shell and in-app commands in separate copy targets",
     (client) => {
-      const scene = renderToStaticMarkup(
-        <ConnectPreview
-          client={client}
-          step={1}
-          name="my-skills"
-          description="Skills for tests"
-          url="https://skills.example"
-        />,
-      );
+      const scene = preview(client, 1);
       const launch = client === "claudeCode" ? "claude" : client;
       const check = client === "gemini" ? "/mcp list" : "/mcp";
       expect(scene).toContain(`aria-label="Copy: ${launch}"`);
@@ -193,23 +188,13 @@ describe("connection onboarding", () => {
     },
   );
 
-  it.each(["en", "ko"] as const)(
+  it.each(LANGUAGES)(
     "tells every app how to sign in to a private repository, in %s",
     (language) => {
       const t = messagesFor(language);
-      const scene = (client: (typeof CONNECT_CLIENTS)[number], signIn: boolean) =>
-        renderToStaticMarkup(
-          <I18nContext value={{ language, t }}>
-            <ConnectPreview
-              client={client}
-              step={1}
-              name="team-skills"
-              description="Skills for tests"
-              url="https://skills.example/gh/acme/private"
-              signIn={signIn}
-            />
-          </I18nContext>,
-        );
+      const url = "https://skills.example/gh/acme/private";
+      const scene = (client: ConnectClient, signIn: boolean, step = 1) =>
+        preview(client, step, { name: "team-skills", url, signIn }, { language });
       const p = t.connect.preview;
       // ChatGPT's list comes up on OAuth: for a private repository it is left there, and
       // nothing is chosen from it; for a public one the step is to choose no authentication.
@@ -234,24 +219,10 @@ describe("connection onboarding", () => {
       expect(scene("claudeCode", true)).toBe(scene("claudeCode", false));
       expect(scene("codex", false)).not.toContain("mcp login");
       // The add command of Codex says which address the sign-in is for, where one is needed.
-      const added = (signIn: boolean) =>
-        renderToStaticMarkup(
-          <I18nContext value={{ language, t }}>
-            <ConnectPreview
-              client="codex"
-              step={0}
-              name="team-skills"
-              description="Skills for tests"
-              url="https://skills.example/gh/acme/private"
-              signIn={signIn}
-            />
-          </I18nContext>,
-        );
-      const address = "https://skills.example/gh/acme/private";
-      expect(added(true)).toContain(
-        `codex mcp add team-skills --url ${address} --oauth-resource ${address}`,
+      expect(scene("codex", true, 0)).toContain(
+        `codex mcp add team-skills --url ${url} --oauth-resource ${url}`,
       );
-      expect(added(false)).not.toContain("--oauth-resource");
+      expect(scene("codex", false, 0)).not.toContain("--oauth-resource");
 
       // Every app has a sentence that says how it starts the sign-in, and the two apps whose
       // second step names an authentication choice have that step written for a private one.
@@ -312,40 +283,21 @@ describe("connection onboarding", () => {
     expect(clientConfiguration("gemini", name, url)).toBe(
       `gemini mcp add --transport http ${name} ${url}`,
     );
-    expect(serverNameOf(address, "Team Skills")).toBe(name);
-    expect(serverNameOf(address, String.fromCodePoint(0xd300))).toBe("skills");
   });
 
   it("names a server after its address when its manifest's name has nothing of a slug", () => {
     const hangul = String.fromCodePoint(0xbcf4, 0xc548);
-    const local = parseAddress("/local/handbook/security");
-    const folder = parseAddress("/gh/acme/skills/docs/guides");
-    if (!local.ok || !folder.ok) throw new Error("the addresses parse");
-    expect(serverNameOf(local.value, hangul)).toBe("security");
-    expect(serverNameOf(folder.value, hangul)).toBe("guides");
-    expect(serverNameOf(local.value, "Team Skills")).toBe("team-skills");
-    expect(serverNameOf(local.value)).toBe("security");
+    const local = addressOf("/local/handbook/security");
+    expect(serverNameOf(local, hangul)).toBe("security");
+    expect(serverNameOf(addressOf("/gh/acme/skills"), hangul)).toBe("skills");
+    expect(serverNameOf(addressOf("/gh/acme/skills/docs/guides"), hangul)).toBe("guides");
+    expect(serverNameOf(local, "Team Skills")).toBe("team-skills");
+    expect(serverNameOf(local)).toBe("security");
   });
 
   it("shows installation then enabled tools in Cursor, with no unexpected manual editor", () => {
-    const install = renderToStaticMarkup(
-      <ConnectPreview
-        client="cursor"
-        step={0}
-        name="my-skills"
-        description="Skills for tests"
-        url="https://skills.example/gh/acme/skills"
-      />,
-    );
-    const enabled = renderToStaticMarkup(
-      <ConnectPreview
-        client="cursor"
-        step={1}
-        name="my-skills"
-        description="Skills for tests"
-        url="https://skills.example/gh/acme/skills"
-      />,
-    );
+    const install = preview("cursor", 0);
+    const enabled = preview("cursor", 1);
     expect(install).toContain(messagesFor("en").connect.preview.install);
     expect(install).toContain("https://skills.example/gh/acme/skills");
     expect(enabled).toContain(messagesFor("en").connect.preview.enabled);
@@ -355,37 +307,14 @@ describe("connection onboarding", () => {
 });
 
 describe("the lines the guide gives to run, for an address a shell reads more of", () => {
-  const origin = "https://skills.example";
-  const addressOf = (text: string) => {
-    const read = parseAddress(text);
-    if (!read.ok) throw new Error(`not an address: ${text}`);
-    return read.value;
-  };
   /** The guide of one client as its reader sees the text: what the markup escapes, unescaped. */
-  const guide = (
-    language: "en" | "ko",
-    client: (typeof CONNECT_CLIENTS)[number],
-    text: string,
-    signIn = false,
-  ) =>
-    renderToStaticMarkup(
-      <I18nContext value={{ language, t: messagesFor(language) }}>
-        <ClientGuide
-          client={client}
-          origin={origin}
-          address={addressOf(text)}
-          name="skills"
-          url={`${origin}${formatAddress(addressOf(text))}`}
-          description="Skills for tests"
-          signIn={signIn}
-        />
-      </I18nContext>,
-    )
+  const guide = (language: Language, client: ConnectClient, address: string, signIn = false) =>
+    guideOf(client, { language }, { address, signIn })
       .replaceAll("&#x27;", "'")
       .replaceAll("&quot;", '"')
       .replaceAll("&amp;", "&");
 
-  it.each(["en", "ko"] as const)(
+  it.each(LANGUAGES)(
     "spells the pack in the message for an agent with a shell in %s, or gives it to be quoted",
     (language) => {
       // `( )` as they are, and a space, `$` and `;` percent-encoded: in single quotes.
@@ -409,7 +338,7 @@ describe("the lines the guide gives to run, for an address a shell reads more of
   );
 
   it("spells the address in the commands of the terminal clients, or gives none and says so", () => {
-    const parens = `${origin}/gh/acme/skills@feat(x)/a%20b`;
+    const parens = `${ORIGIN}/gh/acme/skills@feat(x)/a%20b`;
     expect(clientConfiguration("claudeCode", "skills", parens)).toBe(
       `claude mcp add --transport http skills '${parens}'`,
     );
@@ -419,11 +348,11 @@ describe("the lines the guide gives to run, for an address a shell reads more of
     expect(clientConfiguration("gemini", "skills", parens)).toBe(
       `gemini mcp add --transport http skills '${parens}'`,
     );
-    const quote = `${origin}/gh/acme/skills@it's(x)`;
+    const quote = `${ORIGIN}/gh/acme/skills@it's(x)`;
     expect(clientConfiguration("claudeCode", "skills", quote)).toBe(
       `claude mcp add --transport http skills "${quote}"`,
     );
-    const none = `${origin}/gh/acme/skills@it's!`;
+    const none = `${ORIGIN}/gh/acme/skills@it's!`;
     for (const client of ["claudeCode", "codex", "gemini"] as const) {
       expect(clientConfiguration(client, "skills", none), client).toBeUndefined();
     }
@@ -436,10 +365,7 @@ describe("the lines the guide gives to run, for an address a shell reads more of
     expect(html).not.toContain("claude mcp add");
     expect(html).toContain(messagesFor("en").connect.noCommand);
     expect(html).toContain(`<code>${none}</code>`);
-    const preview = renderToStaticMarkup(
-      <ConnectPreview client="codex" step={0} name="skills" description="d" url={none} />,
-    );
-    expect(preview).not.toContain("codex mcp add");
+    expect(preview("codex", 0, { url: none })).not.toContain("codex mcp add");
   });
 
   it("writes the address into VS Code's command with a single quote escaped inside its JSON", () => {
@@ -452,7 +378,7 @@ describe("the lines the guide gives to run, for an address a shell reads more of
     expect(JSON.parse(word.slice(0, -1))).toEqual({
       name: "skills",
       type: "http",
-      url: `${origin}/gh/acme/skills@it's(x)`,
+      url: `${ORIGIN}/gh/acme/skills@it's(x)`,
     });
   });
 });
