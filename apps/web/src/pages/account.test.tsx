@@ -1,7 +1,15 @@
-import type { RestAccountTokens, RestSessions } from "@skillcdn/core";
+import type {
+  RestAccountTokens,
+  RestAutoConnects,
+  RestGrants,
+  RestMyRepositories,
+  RestRepoTokens,
+  RestSessions,
+} from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
+import { buttonOf, count } from "../../testing/document.js";
 import { type Around, markupOf } from "../../testing/page.js";
-import { ACCOUNT, GIT_HOST_USER, signedIn } from "../../testing/people.js";
+import { ACCOUNT, GIT_HOST_USER, signedIn, signedOut } from "../../testing/people.js";
 import { resourceKeys } from "../api/keys.js";
 import { countryName, placeText, samePlace } from "../components/client-place.js";
 import { dateText, whenText } from "../components/when.js";
@@ -440,6 +448,173 @@ describe("the account of an installation's own", () => {
       expect(html).not.toContain("GitHub");
     },
   );
+});
+
+describe("what a person of a git host lets apps and agents read", () => {
+  const t = messagesFor("en");
+  const { login } = GIT_HOST_USER;
+
+  /** A section for a person of the git host, once the browser has what `data` answers. */
+  const hostPage = (section: AccountSection, data: Around["data"] = {}, search = ""): string =>
+    accountPage(section, {
+      session: signedIn(GIT_HOST_USER),
+      location: { pathname: `${PATHS.account}/${section}`, search },
+      data,
+    });
+
+  const repository = (name: string, visibility: "public" | "private") => ({
+    address: `/gh/acme/${name}`,
+    owner: "acme",
+    name,
+    description: null,
+    visibility,
+  });
+  /** The app is installed on two private repositories of an account, and on one everyone reads. */
+  const MINE: RestMyRepositories = {
+    installUrl: null,
+    truncated: false,
+    installations: [
+      {
+        account: { login: "acme", kind: "organization", avatar: "" },
+        manageUrl: null,
+        selection: "selected",
+        repositories: [
+          repository("notes", "private"),
+          repository("website", "public"),
+          repository("plans", "private"),
+        ],
+        truncated: false,
+      },
+    ],
+  };
+  const mine = { [resourceKeys.myRepositories(login)]: { ready: MINE } };
+  const FACTS = {
+    address: "/gh/acme/notes",
+    createdAt: "2026-12-10T01:00:00.000Z",
+    lastUsedAt: null,
+  };
+
+  /** The repositories a form offers, in its order. */
+  const offered = (html: string): string[] =>
+    [...html.matchAll(/<option value="(\/[^"]*)"/g)].map((match) => match[1] ?? "");
+
+  it("lists each app with what it reads, its page as its own word, and the way to take it back", () => {
+    const grants: RestGrants = {
+      items: [
+        { ...FACTS, id: "c1", client: { name: "Example Agent", uri: "https://agent.example/me" } },
+        { ...FACTS, id: "c2", client: { name: "Example Editor", uri: null } },
+      ],
+    };
+    const html = hostPage("apps", { [resourceKeys.myGrants(login)]: { ready: grants } });
+    for (const name of ["Example Agent", "Example Editor"]) {
+      expect(html).toContain(`<strong>${name}</strong>`);
+      expect(html).toContain(`aria-label="${t.account.apps.removeLabel(name, FACTS.address)}"`);
+    }
+    expect(count(html, `href="${FACTS.address}"`)).toBe(2);
+    // Anyone can register an app: the page it names is read, and never a link to follow.
+    expect(html).toContain(">https://agent.example/me<");
+    expect(html).not.toContain('href="https://agent.example');
+  });
+
+  it("offers a token for the private repositories, the one the page was opened for first", () => {
+    const tokens = { [resourceKeys.myTokens(login)]: { ready: { items: [], limit: 50 } } };
+    const page = (search: string) => hostPage("tokens", { ...mine, ...tokens }, search);
+    expect(offered(page(""))).toEqual(["/gh/acme/notes", "/gh/acme/plans"]);
+    for (const wanted of ["/gh/acme/plans", "/gh/acme/drafts"]) {
+      const html = page(`?repository=${encodeURIComponent(wanted)}`);
+      expect(offered(html)[0]).toBe(wanted);
+      expect(new Set(offered(html))).toEqual(new Set([wanted, "/gh/acme/notes", "/gh/acme/plans"]));
+    }
+  });
+
+  it.each([
+    "/gh/acme/drafts@main",
+    "/gh/acme/drafts/docs",
+    "/gh/acme/drafts@$(id)",
+    "https://elsewhere.example/gh/acme/drafts",
+    "drafts",
+  ])("takes nothing but the address of a repository from the page's URL, not %j", (wanted) => {
+    const html = hostPage("tokens", mine, `?repository=${encodeURIComponent(wanted)}`);
+    expect(offered(html)).toEqual(["/gh/acme/notes", "/gh/acme/plans"]);
+    // The lines to hand to an agent name the repository too, and would be run as they stand.
+    expect(html).toContain("gh/acme/notes</code>");
+    expect(html).not.toContain("drafts");
+  });
+
+  it("says of each token whether it ends, and how to end it", () => {
+    const token = { ...FACTS, id: "d1", label: "nightly", expiresAt: "2027-03-10T01:00:00.000Z" };
+    const tokens: RestRepoTokens = {
+      items: [token, { ...token, id: "d2", label: "server", expiresAt: null }],
+      limit: 50,
+    };
+    const html = hostPage("tokens", { ...mine, [resourceKeys.myTokens(login)]: { ready: tokens } });
+    const k = t.account.tokens;
+    const rows = html.split("<li").filter((row) => row.includes(k.neverUsed));
+    expect(rows).toHaveLength(2);
+    expect(text(rows[0] ?? "")).toContain(k.expiresAt(saidDay("en", token.expiresAt)));
+    expect(rows[0]).not.toContain(k.noEnd);
+    expect(rows[1]).toContain(k.noEnd);
+    for (const label of ["nightly", "server"]) {
+      expect(html).toContain(`aria-label="${k.removeLabel(label, "acme/notes")}"`);
+    }
+  });
+
+  it("offers auto-connect for a private repository not allowed yet, and an issuer up to the limit", () => {
+    const issuer = (id: string) => ({
+      id,
+      issuer: `https://${id}.example`,
+      tenant: null,
+      createdAt: FACTS.createdAt,
+    });
+    const grant = { ...FACTS, id: "e1", tenant: "f1", enabled: true, issuers: [issuer("first")] };
+    const page = (items: RestAutoConnects["items"]) =>
+      hostPage("auto-connect", {
+        ...mine,
+        [resourceKeys.myAutoConnect(login)]: { ready: { items, limit: 20, issuerLimit: 2 } },
+      });
+    const c = t.account.autoConnect;
+    expect(offered(page([]))).toEqual(["/gh/acme/notes", "/gh/acme/plans"]);
+    const one = page([grant]);
+    expect(offered(one)).toEqual(["/gh/acme/plans"]);
+    expect(one).toContain(c.turnOffLabel("acme/notes"));
+    expect(one).toContain(c.removeIssuerLabel("https://first.example"));
+    expect(buttonOf(one, c.addIssuer)).toBeDefined();
+    const full = page([{ ...grant, enabled: false, issuers: [issuer("first"), issuer("second")] }]);
+    expect(buttonOf(full, c.addIssuer)).toBeUndefined();
+    // Turned off it says so, and what turning it on takes.
+    expect(full).toContain(`>${c.off}<`);
+    expect(full).toContain(c.turnOnLabel("acme/notes"));
+    expect(full).toContain(c.turnOnHint);
+  });
+
+  it.each([
+    ["repositories", resourceKeys.myRepositories(login), t.account.repositories.none.title],
+    ["apps", resourceKeys.myGrants(login), t.account.apps.none.title],
+    ["sessions", resourceKeys.mySessions(login), t.account.sessions.endOthers],
+    ["tokens", resourceKeys.myTokens(login), t.account.tokens.none.title],
+    ["auto-connect", resourceKeys.myAutoConnect(login), t.account.autoConnect.none.title],
+  ] as const)(
+    "says that the server did not answer for the %s, not that there are none",
+    (section, key, none) => {
+      const html = hostPage(section, {
+        ...mine,
+        [key]: { error: { status: 503, code: "server.unavailable", message: "Not now." } },
+      });
+      expect(html).toContain(t.errors.generic);
+      expect(buttonOf(html, t.common.retry)).toBeDefined();
+      expect(html).not.toContain(none);
+    },
+  );
+
+  it("shows someone signed out nothing of an account, and is no page where nobody signs in", () => {
+    const grants = { [resourceKeys.myGrants(login)]: { ready: { items: [] } } };
+    const signedOutPage = accountPage("apps", { session: signedOut("host"), data: grants });
+    expect(signedOutPage).toContain(t.auth.accountSignedOut);
+    expect(signedOutPage).not.toContain(t.account.apps.lead);
+    const nobody = accountPage("apps", { session: { status: "disabled" }, data: grants });
+    expect(nobody).toContain(t.notFound.title);
+    expect(nobody).not.toContain(t.account.title);
+  });
 });
 
 describe("where a client was, as words", () => {
