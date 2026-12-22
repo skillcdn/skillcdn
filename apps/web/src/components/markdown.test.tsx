@@ -17,6 +17,7 @@ describe("resolveRelativePath", () => {
       "../../secret.md",
       "../../../etc/passwd",
       "//example.com/file.md",
+      "javascript:alert(1)",
       "%2e%2e/%2e%2e/secret.md",
       "a%2Fb.md",
       "a%5Cb.md",
@@ -133,6 +134,7 @@ describe("Markdown", () => {
         "[script](javascript:alert(1))",
         "[data](data:text/html;base64,PHNjcmlwdD4=)",
         "[vb](vbscript:msgbox)",
+        "[elsewhere](//elsewhere.example/a.md)",
         "[anchor](#section)",
       ].join("\n\n"),
     );
@@ -146,6 +148,7 @@ describe("Markdown", () => {
     expect(html).not.toContain("outside.md");
     expect(html).not.toMatch(/href="(javascript|data|vbscript):/i);
     expect(html).toContain("<span>script</span>");
+    expect(html).toContain("<span>elsewhere</span>");
   });
 
   it("does not link references that the server marks outside the connection", () => {
