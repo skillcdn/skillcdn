@@ -1,43 +1,15 @@
-import {
-  type Embedder,
-  type FindItem,
-  HEAD_SECTION,
-  type IndexEntry,
-  type IndexLimits,
-  type MatchScales,
-  NO_LICENSE,
-  parseAddress,
-  type Reranker,
-  type SnapshotIndex,
-  searchFieldsOf,
-  searchVectorOf,
-  serializeSearchVector,
-} from "@skillcdn/core";
+import type { FindItem, MatchScales, Reranker } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
-import { createMemoryIndex, type MemorySectionVector } from "./memory-index.js";
-import type { MountContext } from "./mount.js";
-import { Reader } from "./reader.js";
+import { createMemoryIndex } from "./memory-index.js";
+import { embedder, findIn, labelOf, mountOf, readerOver } from "./testing/pack.js";
+import { searchedPack } from "./testing/searched-pack.js";
 
 // How a result of a search matches its query (ADR-0138), as the reader says it of what it
 // finds: a skill by what it is called and described as, in the original and in a translation; a
 // document by the section that holds the most of the query; both by the nearest section and by
 // the reranker's score, where the search has them and somebody said what the numbers mean.
 
-interface Fixture {
-  readonly path: string;
-  readonly kind: "skill" | "markdown";
-  readonly name?: string;
-  readonly title?: string;
-  readonly description?: string;
-  readonly translations?: Readonly<Record<string, { title?: string; description?: string }>>;
-  readonly body: string;
-  /** The directory of the skill a file belongs to. */
-  readonly skillDir?: string;
-  /** The vector of its one section, for the search by meaning. */
-  readonly vector?: readonly [number, number];
-}
-
-const FIXTURES: readonly Fixture[] = [
+const PACK = searchedPack([
   {
     path: "skills/meeting-minutes/SKILL.md",
     kind: "skill",
@@ -71,91 +43,7 @@ const FIXTURES: readonly Fixture[] = [
     body: "# Leave\n\n## Annual leave\n\nAnnual leave is requested two weeks ahead.\n\n## Minutes\n\nThe meeting keeps no minutes of leave.",
     vector: [0.6, 0.8],
   },
-];
-
-const entryOf = (fixture: Fixture): IndexEntry => ({
-  path: fixture.path,
-  kind: fixture.kind,
-  size: fixture.body.length,
-  blobSha: fixture.path,
-  skillDir:
-    fixture.kind === "skill" ? fixture.path.slice(0, -"/SKILL.md".length) : fixture.skillDir,
-  name: fixture.name,
-  title: fixture.title,
-  description: fixture.description,
-  frontMatter:
-    fixture.kind === "skill"
-      ? { metadata: {}, warnings: [], translations: fixture.translations }
-      : undefined,
-  searchable: true,
-  visible: true,
-  search: serializeSearchVector(searchVectorOf(searchFieldsOf(fixture, fixture.body))),
-});
-
-const index: SnapshotIndex = {
-  entries: FIXTURES.map(entryOf),
-  truncated: false,
-  indexedBytes: 0,
-  diagnostics: [],
-  license: NO_LICENSE,
-  version: 1,
-};
-
-const blobs = {
-  read: async (hash: string) => FIXTURES.find((fixture) => fixture.path === hash)?.body,
-  readBytes: async (hash: string) => {
-    const body = FIXTURES.find((fixture) => fixture.path === hash)?.body;
-    return body === undefined ? undefined : new TextEncoder().encode(body);
-  },
-};
-
-/** The one vector of each body: a skill's head, a document's first section. */
-const vectors = {
-  sectionsOf: (blobSha: string): readonly MemorySectionVector[] | undefined => {
-    const fixture = FIXTURES.find((item) => item.path === blobSha);
-    return fixture?.vector === undefined
-      ? undefined
-      : [
-          {
-            heading: [],
-            offset: 0,
-            length: fixture.body.length,
-            section: fixture.kind === "skill" ? HEAD_SECTION : 0,
-            vector: Float32Array.from(fixture.vector),
-          },
-        ];
-  },
-};
-
-const LIMITS: IndexLimits = {
-  maxTreeEntries: 1000,
-  maxIndexedFiles: 1000,
-  maxIndexedFileBytes: 1_000_000,
-  maxIndexedTotalBytes: 10_000_000,
-  maxReadableFileBytes: 1_000_000,
-  maxArchiveBytes: 100_000_000,
-};
-
-function mountOf(): MountContext {
-  const parsed = parseAddress("/gh/acme/pack");
-  if (!parsed.ok) throw new Error("bad address");
-  return {
-    address: parsed.value,
-    commit: "0".repeat(40),
-    verified: true,
-    visibility: "public",
-    limits: {},
-    repository: "acme/pack",
-    description: undefined,
-    sourceUrl: () => "https://example.test/source",
-    rawUrl: () => "https://example.test/raw",
-  };
-}
-
-/** Every query is embedded as the same vector: the one the first skill's head has. */
-const embedder: Pick<Embedder, "embed"> = {
-  embed: async (texts) => ({ vectors: texts.map(() => Float32Array.from([1, 0])), tokens: 0 }),
-};
+]);
 
 /** Scores a candidate by whether it names the minutes of a meeting. */
 const reranker: Reranker = {
@@ -165,23 +53,20 @@ const reranker: Reranker = {
     candidates.map((candidate) => (candidate.startsWith("meeting-minutes") ? 0.98 : 0.002)),
 };
 
+/**
+ * What a search finds, by the name of a skill and the path of a document: by the words alone, or
+ * by the meaning as well, every query being the vector of the first skill's head.
+ */
 async function search(
   query: string | undefined,
   meaning?: { readonly scales?: MatchScales; readonly reranker?: Reranker },
 ): Promise<Map<string, FindItem>> {
-  const reader = new Reader<MountContext>({
-    limits: LIMITS,
-    index: async () => ({
-      status: "ready",
-      index: createMemoryIndex({ index, blobs, ...(meaning === undefined ? {} : { vectors }) }),
-    }),
-    ...(meaning === undefined ? {} : { meaning: { embedder, ...meaning } }),
-  });
-  const found = await reader.find(mountOf(), { query }, 0);
-  if (found.status !== "ready") throw new Error("not ready");
-  return new Map(
-    found.result.items.map((item) => [item.kind === "skill" ? item.name : item.path, item]),
-  );
+  const reader =
+    meaning === undefined
+      ? readerOver(createMemoryIndex({ ...PACK, vectors: undefined }))
+      : readerOver(createMemoryIndex(PACK), { embedder, ...meaning });
+  const { items } = await findIn(reader, mountOf("/gh/acme/pack"), { query });
+  return new Map(items.map((item) => [labelOf(item), item]));
 }
 
 describe("how a result matches a query that only the words search", () => {

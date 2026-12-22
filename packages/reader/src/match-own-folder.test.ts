@@ -1,23 +1,8 @@
-import {
-  type Embedder,
-  type FindItem,
-  type FindMatch,
-  HEAD_SECTION,
-  type IndexEntry,
-  type IndexLimits,
-  type MatchScales,
-  NO_LICENSE,
-  parseAddress,
-  type ReadableIndex,
-  type SnapshotIndex,
-  searchFieldsOf,
-  searchVectorOf,
-  serializeSearchVector,
-} from "@skillcdn/core";
+import type { FindMatch, MatchScales, ReadableIndex } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
-import { createMemoryIndex, type MemorySectionVector } from "./memory-index.js";
-import type { MountContext } from "./mount.js";
-import { Reader } from "./reader.js";
+import { createMemoryIndex } from "./memory-index.js";
+import { embedder, findIn, labelOf, mountOf, readerOver } from "./testing/pack.js";
+import { type SearchedFile, searchedPack } from "./testing/searched-pack.js";
 
 // A skill of a page that is not among the sections the index answered is asked for under its
 // own folder (ADR-0147). The index answers the sections of the whole mount nearest the query,
@@ -25,21 +10,7 @@ import { Reader } from "./reader.js";
 // of how near it is: neither a match nor not one, which kept the page from saying that no
 // skill matches.
 
-interface Fixture {
-  readonly path: string;
-  readonly kind: "skill" | "markdown";
-  readonly name?: string;
-  readonly title?: string;
-  readonly description?: string;
-  readonly translations?: Readonly<Record<string, { title?: string; description?: string }>>;
-  readonly body: string;
-  /** The directory of the skill a file belongs to. */
-  readonly skillDir?: string;
-  /** The vector of its one section, for the search by meaning. */
-  readonly vector?: readonly [number, number];
-}
-
-const FIXTURES: readonly Fixture[] = [
+const FILES: readonly SearchedFile[] = [
   {
     // The one section the index answers: nearest every query.
     path: "skills/zeta-stocktake/SKILL.md",
@@ -88,60 +59,11 @@ const FIXTURES: readonly Fixture[] = [
 ];
 
 /** A document the embedding has not reached: with it, the index is still being embedded. */
-const UNEMBEDDED: Fixture = {
+const UNEMBEDDED: SearchedFile = {
   path: "docs/guide.md",
   kind: "markdown",
   title: "Guide",
   body: "# Guide\n\nHow the pack is used.",
-};
-
-const entryOf = (fixture: Fixture): IndexEntry => ({
-  path: fixture.path,
-  kind: fixture.kind,
-  size: fixture.body.length,
-  blobSha: fixture.path,
-  skillDir:
-    fixture.kind === "skill" ? fixture.path.slice(0, -"/SKILL.md".length) : fixture.skillDir,
-  name: fixture.name,
-  title: fixture.title,
-  description: fixture.description,
-  frontMatter:
-    fixture.kind === "skill"
-      ? { metadata: {}, warnings: [], translations: fixture.translations }
-      : undefined,
-  searchable: true,
-  visible: true,
-  search: serializeSearchVector(searchVectorOf(searchFieldsOf(fixture, fixture.body))),
-});
-
-const LIMITS: IndexLimits = {
-  maxTreeEntries: 1000,
-  maxIndexedFiles: 1000,
-  maxIndexedFileBytes: 1_000_000,
-  maxIndexedTotalBytes: 10_000_000,
-  maxReadableFileBytes: 1_000_000,
-  maxArchiveBytes: 100_000_000,
-};
-
-function mountOf(): MountContext {
-  const parsed = parseAddress("/gh/acme/pack");
-  if (!parsed.ok) throw new Error("bad address");
-  return {
-    address: parsed.value,
-    commit: "0".repeat(40),
-    verified: true,
-    visibility: "public",
-    limits: {},
-    repository: "acme/pack",
-    description: undefined,
-    sourceUrl: () => "https://example.test/source",
-    rawUrl: () => "https://example.test/raw",
-  };
-}
-
-/** Every query is embedded as the same vector: the one the first skill's head has. */
-const embedder: Pick<Embedder, "embed"> = {
-  embed: async (texts) => ({ vectors: texts.map(() => Float32Array.from([1, 0])), tokens: 0 }),
 };
 
 const SCALES: MatchScales = { near: 0.6, far: 0.45 };
@@ -156,56 +78,20 @@ interface Asked {
 }
 
 /**
- * A search of the fixtures whose index answers one section for the mount, the nearest, so that
+ * A search of the files whose index answers one section for the mount, the nearest, so that
  * every other skill of a page stands beside what the index answered.
  */
 async function search(
   query: string,
   options: {
     readonly scales?: MatchScales | undefined;
-    readonly fixtures?: readonly Fixture[];
+    readonly files?: readonly SearchedFile[];
     readonly limit?: number;
     /** A store that answers the mount and fails under any folder of it. */
     readonly failing?: boolean;
   } = {},
 ): Promise<Asked> {
-  const fixtures = options.fixtures ?? FIXTURES;
-  const index: SnapshotIndex = {
-    // In byte order of path, as an index keeps its entries.
-    entries: fixtures.map(entryOf).sort((a, b) => (a.path < b.path ? -1 : 1)),
-    truncated: false,
-    indexedBytes: 0,
-    diagnostics: [],
-    license: NO_LICENSE,
-    version: 1,
-  };
-  const memory = createMemoryIndex({
-    index,
-    blobs: {
-      read: async (hash: string) => fixtures.find((fixture) => fixture.path === hash)?.body,
-      readBytes: async (hash: string) => {
-        const body = fixtures.find((fixture) => fixture.path === hash)?.body;
-        return body === undefined ? undefined : new TextEncoder().encode(body);
-      },
-    },
-    vectors: {
-      // The one vector of each body: a skill's head, a document's first section.
-      sectionsOf: (blobSha: string): readonly MemorySectionVector[] | undefined => {
-        const fixture = fixtures.find((item) => item.path === blobSha);
-        return fixture?.vector === undefined
-          ? undefined
-          : [
-              {
-                heading: [],
-                offset: 0,
-                length: fixture.body.length,
-                section: fixture.kind === "skill" ? HEAD_SECTION : 0,
-                vector: Float32Array.from(fixture.vector),
-              },
-            ];
-      },
-    },
-  });
+  const memory = createMemoryIndex(searchedPack(options.files ?? FILES));
   const under: string[] = [];
   const byMeaning = memory.store.searchByMeaning;
   const recording: ReadableIndex = {
@@ -221,22 +107,13 @@ async function search(
       },
     },
   };
-  const reader = new Reader<MountContext>({
-    limits: LIMITS,
-    index: async () => ({ status: "ready", index: recording }),
-    meaning: { embedder, sectionCandidates: 1, scales: options.scales },
+  const reader = readerOver(recording, {
+    embedder,
+    sectionCandidates: 1,
+    scales: options.scales,
   });
-  const found = await reader.find(mountOf(), { query, limit: options.limit }, 0);
-  if (found.status !== "ready") throw new Error("not ready");
-  return {
-    matches: new Map(
-      found.result.items.map((item: FindItem) => [
-        item.kind === "skill" ? item.name : item.path,
-        item.match,
-      ]),
-    ),
-    under,
-  };
+  const { items } = await findIn(reader, mountOf("/gh/acme/pack"), { query, limit: options.limit });
+  return { matches: new Map(items.map((item) => [labelOf(item), item.match])), under };
 }
 
 describe("a skill of a page that is not among the sections the index answered", () => {
@@ -304,7 +181,7 @@ describe("a skill of a page that is not among the sections the index answered", 
   it("is not asked for while the index is still being embedded", async () => {
     const { matches, under } = await search(KOREAN, {
       scales: SCALES,
-      fixtures: [...FIXTURES, UNEMBEDDED],
+      files: [...FILES, UNEMBEDDED],
     });
     // A skill may have only some of its vectors then, and what is far by those may not be.
     expect(matches.get("carousel-post")).toEqual({ words: 0.6 });

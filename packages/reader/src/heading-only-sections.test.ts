@@ -1,13 +1,7 @@
 import {
   type DocumentSection,
-  type Embedder,
   type FindItem,
-  type IndexEntry,
-  type IndexLimits,
-  NO_LICENSE,
-  parseAddress,
   type Reranker,
-  type SnapshotIndex,
   searchFieldsOf,
   searchVectorOf,
   sectionsOf,
@@ -15,8 +9,15 @@ import {
 } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
 import { createMemoryIndex, type MemorySectionVector } from "./memory-index.js";
-import type { MountContext } from "./mount.js";
-import { Reader } from "./reader.js";
+import {
+  blobsOf,
+  embedder,
+  entryOf,
+  findIn,
+  indexOf,
+  mountOf,
+  readerOver,
+} from "./testing/pack.js";
 
 // A search result never names a section that holds nothing but its heading (ADR-0194): reading
 // it as the result says returns the heading alone. The words find the sections under it by its
@@ -70,67 +71,18 @@ const MINOR = sectionAt(TITLE, "1.2.0", "Minor Changes");
 const PATCH = sectionAt(TITLE, "1.2.0", "Patch Changes");
 const HOUSING = sectionAt(TITLE, "1.1.0", "Patch Changes", "Housing");
 
-const entry: IndexEntry = {
+const entry = entryOf({
   path: PATH,
-  kind: "markdown",
-  size: CHANGELOG.length,
   blobSha: "changelog",
-  skillDir: undefined,
-  name: undefined,
+  size: CHANGELOG.length,
   title: TITLE,
-  description: undefined,
-  frontMatter: undefined,
-  searchable: true,
-  visible: true,
   search: serializeSearchVector(
     searchVectorOf(searchFieldsOf({ path: PATH, title: TITLE }, CHANGELOG)),
   ),
-};
-
-const index: SnapshotIndex = {
-  entries: [entry],
-  truncated: false,
-  indexedBytes: 0,
-  diagnostics: [],
-  license: NO_LICENSE,
-  version: 1,
-};
-
-const blobs = {
-  read: async (hash: string) => (hash === entry.blobSha ? CHANGELOG : undefined),
-  readBytes: async (hash: string) =>
-    hash === entry.blobSha ? new TextEncoder().encode(CHANGELOG) : undefined,
-};
-
-const LIMITS: IndexLimits = {
-  maxTreeEntries: 1000,
-  maxIndexedFiles: 1000,
-  maxIndexedFileBytes: 1_000_000,
-  maxIndexedTotalBytes: 10_000_000,
-  maxReadableFileBytes: 1_000_000,
-  maxArchiveBytes: 100_000_000,
-};
-
-function mountOf(): MountContext {
-  const parsed = parseAddress("/gh/acme/widget");
-  if (!parsed.ok) throw new Error("bad address");
-  return {
-    address: parsed.value,
-    commit: "0".repeat(40),
-    verified: true,
-    visibility: "public",
-    limits: {},
-    repository: "acme/widget",
-    description: undefined,
-    sourceUrl: () => "https://example.test/source",
-    rawUrl: () => "https://example.test/raw",
-  };
-}
-
-/** Every query is embedded as the same vector, which the sections a test names are given too. */
-const embedder: Pick<Embedder, "embed"> = {
-  embed: async (texts) => ({ vectors: texts.map(() => Float32Array.from([1, 0])), tokens: 0 }),
-};
+});
+const index = indexOf([entry]);
+const blobs = blobsOf({ [entry.blobSha]: CHANGELOG });
+const mount = mountOf("/gh/acme/widget");
 
 /**
  * The vectors of the body: the sections `nearest` names are as near the query as can be, in the
@@ -158,26 +110,13 @@ function vectorsOf(
 
 async function find(
   query: string,
-  meaning?: {
-    readonly vectors: ReturnType<typeof vectorsOf>;
-    readonly reranker?: Reranker | undefined;
-  },
+  vectors?: ReturnType<typeof vectorsOf>,
 ): Promise<Extract<FindItem, { kind: "document" }>> {
-  const reader = new Reader<MountContext>({
-    limits: LIMITS,
-    index: async () => ({
-      status: "ready",
-      index: createMemoryIndex({
-        index,
-        blobs,
-        ...(meaning === undefined ? {} : { vectors: meaning.vectors }),
-      }),
-    }),
-    ...(meaning === undefined ? {} : { meaning: { embedder, reranker: meaning.reranker } }),
-  });
-  const found = await reader.find(mountOf(), { query }, 0);
-  if (found.status !== "ready") throw new Error("not ready");
-  const item = found.result.items[0];
+  const reader = readerOver(
+    createMemoryIndex({ index, blobs, vectors }),
+    vectors === undefined ? undefined : { embedder },
+  );
+  const item = (await findIn(reader, mount, { query })).items[0];
   if (item?.kind !== "document") throw new Error(`no document for ${query}`);
   return item;
 }
@@ -208,9 +147,7 @@ describe("a section that holds nothing but its heading, in a search of a directo
 
   it("is stood in for by the first section under it that holds text, where the meaning found it", async () => {
     // No word of the query is in the document: the meaning alone names its sections.
-    const version = await find("zeppelin moorings", {
-      vectors: vectorsOf([sectionAt(TITLE, "1.2.0")]),
-    });
+    const version = await find("zeppelin moorings", vectorsOf([sectionAt(TITLE, "1.2.0")]));
     expect(version.sections?.[0]).toEqual({
       heading: MINOR.heading,
       offset: MINOR.offset,
@@ -220,27 +157,22 @@ describe("a section that holds nothing but its heading, in a search of a directo
     // The title and the version stand in by the same section, which is named once.
     expect(headingsOf(version)).toEqual([MINOR.heading, PATCH.heading]);
     // Through a first heading that holds nothing either.
-    const nested = await find("zeppelin moorings", {
-      vectors: vectorsOf([sectionAt(TITLE, "1.1.0")]),
-    });
+    const nested = await find("zeppelin moorings", vectorsOf([sectionAt(TITLE, "1.1.0")]));
     expect(headingsOf(nested)[0]).toEqual(HOUSING.heading);
-    const deeper = await find("zeppelin moorings", {
-      vectors: vectorsOf([sectionAt(TITLE, "1.1.0", "Patch Changes"), PATCH]),
-    });
+    const deeper = await find(
+      "zeppelin moorings",
+      vectorsOf([sectionAt(TITLE, "1.1.0", "Patch Changes"), PATCH]),
+    );
     expect(headingsOf(deeper)).toEqual([HOUSING.heading, PATCH.heading]);
   });
 
   it("is left out where nothing stands under it", async () => {
     // The heading at the end of the file is all the meaning found of the document.
-    const alone = await find("zeppelin moorings", {
-      vectors: vectorsOf([sectionAt(TITLE, "Roadmap")], false),
-    });
+    const alone = await find("zeppelin moorings", vectorsOf([sectionAt(TITLE, "Roadmap")], false));
     expect(alone.path).toBe(PATH);
     expect(alone.sections).toEqual([]);
     // Beside others, the next nearest are named.
-    const beside = await find("zeppelin moorings", {
-      vectors: vectorsOf([sectionAt(TITLE, "Roadmap"), PATCH]),
-    });
+    const beside = await find("zeppelin moorings", vectorsOf([sectionAt(TITLE, "Roadmap"), PATCH]));
     expect(headingsOf(beside)).toEqual([PATCH.heading, MINOR.heading]);
     // And the words of its heading name nothing of the document.
     expect((await find("roadmap")).sections).toEqual([]);
@@ -257,24 +189,15 @@ describe("a section that holds nothing but its heading, in a search of a directo
       },
     };
     // One document is not reranked, so the candidate is read from a second beside it.
-    const twice: SnapshotIndex = {
-      ...index,
-      entries: [entry, { ...entry, path: "docs/copy.md" }],
-    };
-    const reader = new Reader<MountContext>({
-      limits: LIMITS,
-      index: async () => ({
-        status: "ready",
-        index: createMemoryIndex({
-          index: twice,
-          blobs,
-          vectors: vectorsOf([sectionAt(TITLE, "1.2.0")]),
-        }),
+    const reader = readerOver(
+      createMemoryIndex({
+        index: indexOf([entry, { ...entry, path: "docs/copy.md" }]),
+        blobs,
+        vectors: vectorsOf([sectionAt(TITLE, "1.2.0")]),
       }),
-      meaning: { embedder, reranker },
-    });
-    const found = await reader.find(mountOf(), { query: "zeppelin moorings" }, 0);
-    if (found.status !== "ready") throw new Error("not ready");
+      { embedder, reranker },
+    );
+    await findIn(reader, mount, { query: "zeppelin moorings" });
     expect(scored).toHaveLength(1);
     for (const candidate of scored[0] ?? []) {
       expect(candidate).toBe(
@@ -293,7 +216,7 @@ describe("a section that holds nothing but its heading, in a search of a directo
       },
     ]);
     // A section that holds text is named as the index keeps it, the nearest first.
-    const near = await find("zeppelin moorings", { vectors: vectorsOf([PATCH, MINOR]) });
+    const near = await find("zeppelin moorings", vectorsOf([PATCH, MINOR]));
     expect(headingsOf(near)).toEqual([PATCH.heading, MINOR.heading]);
   });
 });
