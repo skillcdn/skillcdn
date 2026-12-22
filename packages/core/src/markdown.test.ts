@@ -21,11 +21,13 @@ describe("summarizeMarkdown", () => {
       "---",
       "# Another heading",
       "",
+      "From the body.",
+      "",
     ].join("\n");
     expect(summarizeMarkdown(text)).toEqual({
       title: "The Guide",
       description: "How to get started.",
-      body: "# Another heading\n",
+      body: "# Another heading\n\nFrom the body.\n",
     });
   });
 
@@ -223,11 +225,6 @@ describe("summarizeMarkdown", () => {
     // `<preview>` is not `<pre>`: the block ends at the blank line, not at a closing tag that never comes.
     const text = ["<preview>", "  <b>x</b>", "</preview>", "", "The intro.", ""].join("\n");
     expect(summarizeMarkdown(text).description).toBe("The intro.");
-  });
-
-  it("keeps the front-matter description over the body", () => {
-    const text = "---\ndescription: From the front-matter.\n---\n# T\n\nFrom the body.\n";
-    expect(summarizeMarkdown(text).description).toBe("From the front-matter.");
   });
 
   it("shortens a long first paragraph", () => {

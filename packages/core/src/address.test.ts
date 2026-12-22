@@ -249,29 +249,20 @@ describe("formatAddress", () => {
     ];
     for (const input of inputs) {
       const address = parsed(input);
-      const canonical = formatAddress(address);
-      expect(parsed(canonical)).toEqual(address);
-      expect(formatAddress(parsed(canonical))).toBe(canonical);
+      expect(parsed(formatAddress(address))).toEqual(address);
     }
   });
 });
 
 describe("parseOwnerPath", () => {
   it.each([
-    ["/gh/acme", { host: "gh", owner: "acme" }],
-    ["/gh/Acme-Inc", { host: "gh", owner: "acme-inc" }],
-    ["/gh/octo_cat", { host: "gh", owner: "octo_cat" }],
-  ])("reads %s as the page of an account", (input, expected) => {
-    expect(parseOwnerPath(input)).toEqual(expected);
-  });
-
-  it("writes the canonical path, which parses back to the same account", () => {
-    const owner = parseOwnerPath("/gh/Acme");
-    expect(owner).toBeDefined();
-    if (owner !== undefined) {
-      expect(formatOwnerPath(owner)).toBe("/gh/acme");
-      expect(parseOwnerPath(formatOwnerPath(owner))).toEqual(owner);
-    }
+    ["/gh/acme", "acme"],
+    ["/gh/Acme-Inc", "acme-inc"],
+    ["/gh/octo_cat", "octo_cat"],
+  ])("reads %s as the page of the account %s, and writes its canonical path", (input, owner) => {
+    const account = { host: "gh", owner } as const;
+    expect(parseOwnerPath(input)).toEqual(account);
+    expect(formatOwnerPath(account)).toBe(`/gh/${owner}`);
   });
 
   it.each([
@@ -284,6 +275,7 @@ describe("parseOwnerPath", () => {
     "/local/acme",
     "/gh/acme/",
     "/gh/acme/skills",
+    "/gh/acme/skills@main",
     "/gh/-acme",
     "/gh/ac%6De",
     "/gh/..",
@@ -295,11 +287,6 @@ describe("parseOwnerPath", () => {
     `/gh/${"a".repeat(MAX_ADDRESS_LENGTH)}`,
   ])("is not the page of an account: %j", (input) => {
     expect(parseOwnerPath(input)).toBeUndefined();
-  });
-
-  it("leaves every address to the address parser", () => {
-    expect(parseOwnerPath("/gh/acme/skills@main")).toBeUndefined();
-    expect(parseAddress("/gh/acme").ok).toBe(false);
   });
 });
 

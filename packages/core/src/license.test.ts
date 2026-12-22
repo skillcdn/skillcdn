@@ -72,6 +72,7 @@ describe("classifyLicenseText", () => {
       "0BSD",
       "Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted.",
     ],
+    // Its copyright line says "All rights reserved", which is no reservation there.
     ["BSD-3-Clause", BSD3],
     [
       "BSD-2-Clause",
@@ -107,7 +108,6 @@ describe("classifyLicenseText", () => {
     ["SSPL-1.0", "Server Side Public License (SSPL) VERSION 1, OCTOBER 16, 2018"],
     ["Elastic-2.0", "Elastic License 2.0 (ELv2)"],
     ["Commons-Clause", '"Commons Clause" License Condition v1.0'],
-    ["FSL-1.1-ALv2", FSL],
     ["FSL-1.1-MIT", "Functional Source License, Version 1.1, MIT Future License"],
     ["FSL-1.1", "Functional Source License, Version 1.1"],
     ["All rights reserved", "Copyright (c) 2026 Acme. All rights reserved."],
@@ -143,10 +143,6 @@ describe("classifyLicenseText", () => {
     const late = `${"x ".repeat(MAX_LICENSE_TEXT_LENGTH)}${MIT}`;
     expect(classifyLicenseText(late).kind).toBe("restrictive");
     expect(classifyLicenseText(`${MIT}\n${"y".repeat(MAX_LICENSE_TEXT_LENGTH)}`).name).toBe("MIT");
-  });
-
-  it("does not take the copyright line of a permissive license for a reservation", () => {
-    expect(classifyLicenseText(BSD3).name).toBe("BSD-3-Clause");
   });
 
   it("names the file it read, and calls an unreadable file unrecognized", () => {

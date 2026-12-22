@@ -140,12 +140,15 @@ describe("parseFrontMatter with hostile input", () => {
   });
 
   it("rejects explicit tags instead of resolving them", () => {
-    const result = parseFrontMatter(
-      "when: !!timestamp 2026-01-01\ncode: !!js/function 'x'\nraw: !!binary aGk=\n",
-    );
-    expect(result.ok ? undefined : result.error.code).toBe("invalid_yaml");
-    for (const tag of ["!!timestamp 2026-01-01", "!!binary aGk=", "!!set {a, b}", "!custom x"]) {
-      expect(parseFrontMatter(`value: ${tag}\n`).ok).toBe(false);
+    for (const tag of [
+      "!!timestamp 2026-01-01",
+      "!!js/function 'x'",
+      "!!binary aGk=",
+      "!!set {a, b}",
+      "!custom x",
+    ]) {
+      const result = parseFrontMatter(`value: ${tag}\n`);
+      expect(result.ok ? undefined : result.error.code, tag).toBe("invalid_yaml");
     }
   });
 

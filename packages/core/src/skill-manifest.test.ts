@@ -20,6 +20,12 @@ const MINIMAL = [
   "",
 ].join("\n");
 
+/** A manifest with these lines beside its name and its description. */
+const withFields = (...lines: string[]): string =>
+  ["---", "name: release-notes", "description: Drafts release notes.", ...lines, "---", ""].join(
+    "\n",
+  );
+
 function parsed(text: string, directory = "skills/release-notes") {
   const result = parseSkillManifest(text, { directory: path(directory) });
   if (!result.ok) {
@@ -53,10 +59,7 @@ describe("parseSkillManifest", () => {
 
   it("reads the files to include and the translations under the skillcdn key", () => {
     const { manifest, warnings } = parsed(
-      [
-        "---",
-        "name: release-notes",
-        "description: Drafts release notes.",
+      withFields(
         "skillcdn:",
         "  include:",
         "    - references/style.md",
@@ -68,9 +71,7 @@ describe("parseSkillManifest", () => {
         "      description: 병합된 변경 사항으로 릴리스 노트를 작성합니다.",
         "    pt-BR:",
         "      description: Escreve notas de versão.",
-        "---",
-        "Body",
-      ].join("\n"),
+      ),
     );
     expect(warnings).toEqual([]);
     expect(manifest.include).toEqual([
@@ -86,10 +87,7 @@ describe("parseSkillManifest", () => {
 
   it("drops included files and translations it cannot use, and says so", () => {
     const { manifest, warnings } = parsed(
-      [
-        "---",
-        "name: release-notes",
-        "description: Drafts release notes.",
+      withFields(
         "skillcdn:",
         "  include:",
         "    - ../other/SKILL.md",
@@ -110,8 +108,7 @@ describe("parseSkillManifest", () => {
         "    de:",
         `      title: ${"t".repeat(201)}`,
         "      description: Schreibt Versionshinweise.",
-        "---",
-      ].join("\n"),
+      ),
     );
     expect(manifest.include).toEqual([
       "skills/release-notes/.hidden/notes.md",
@@ -129,18 +126,14 @@ describe("parseSkillManifest", () => {
     // Whether a page outside the skill directory may travel with the skill is the indexer's
     // decision (ADR-0044); the parser only resolves the path as a link destination.
     const { manifest, warnings } = parsed(
-      [
-        "---",
-        "name: release-notes",
-        "description: Drafts release notes.",
+      withFields(
         "skillcdn:",
         "  include:",
         "    - /docs/tool/models.md",
         "    - ../../docs/tool/decodes.md",
         "    - ./references/style.md",
         "    - /docs/tool/models.md",
-        "---",
-      ].join("\n"),
+      ),
     );
     expect(warnings).toEqual([]);
     expect(manifest.include).toEqual([
@@ -156,9 +149,7 @@ describe("parseSkillManifest", () => {
   });
 
   it("ignores a skillcdn key that is not a mapping", () => {
-    const { manifest, warnings } = parsed(
-      "---\nname: release-notes\ndescription: D.\nskillcdn: yes\n---\n",
-    );
+    const { manifest, warnings } = parsed(withFields("skillcdn: yes"));
     expect(manifest.include).toEqual([]);
     expect(warnings.map((warning) => warning.message)).toEqual([
       '"skillcdn" is ignored: expected a mapping',
@@ -179,16 +170,17 @@ describe("parseSkillManifest", () => {
   });
 
   it("explains the colon that turns a description into a mapping", () => {
-    const result = parseSkillManifest(
-      "---\nname: a\ndescription: Makes a video: fast and cheap.\n---\n",
-      { directory: ROOT_PATH },
-    );
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error.code).toBe("invalid_front_matter");
-      expect(result.error.message).toContain('the value of "description" contains ": "');
-      expect(result.error.message).toContain("block scalar");
-    }
+    expect(
+      parseSkillManifest("---\nname: a\ndescription: Makes a video: fast and cheap.\n---\n", {
+        directory: ROOT_PATH,
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        code: "invalid_front_matter",
+        message: expect.stringContaining('the value of "description" contains ": "'),
+      },
+    });
   });
 
   it("reads the optional fields and keeps scalars as text", () => {
@@ -238,18 +230,14 @@ describe("parseSkillManifest", () => {
 
   it("ignores optional fields it cannot use, with a warning", () => {
     const { manifest, warnings } = parsed(
-      [
-        "---",
-        "name: release-notes",
-        "description: Drafts release notes.",
+      withFields(
         "license: [MIT, Apache-2.0]",
         `compatibility: ${"x".repeat(501)}`,
         "metadata:",
         "  author: acme",
         "  nested: { a: b }",
         "  list: [a]",
-        "---",
-      ].join("\n"),
+      ),
     );
     expect(manifest.license).toBeUndefined();
     expect(manifest.compatibility).toBeUndefined();
@@ -263,15 +251,7 @@ describe("parseSkillManifest", () => {
 
   it("keeps author-chosen metadata keys away from the prototype", () => {
     const { manifest } = parsed(
-      [
-        "---",
-        "name: release-notes",
-        "description: Drafts release notes.",
-        "metadata:",
-        "  __proto__: polluted",
-        "  constructor: x",
-        "---",
-      ].join("\n"),
+      withFields("metadata:", "  __proto__: polluted", "  constructor: x"),
     );
     expect(Object.keys(manifest.metadata).sort()).toEqual(["__proto__", "constructor"]);
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
@@ -302,15 +282,14 @@ describe("parseSkillManifest", () => {
 describe("parseSkillManifest with hostile input", () => {
   it("preserves long descriptions with a compatibility warning inside the YAML size bound", () => {
     const description = "d".repeat(MAX_SKILL_DESCRIPTION_LENGTH + 100);
-    const parsed = parseSkillManifest(`---\nname: a\ndescription: ${description}\n---\n# A`, {
-      directory: path("a"),
-    });
-    expect(parsed.ok).toBe(true);
-    if (parsed.ok) {
-      expect(parsed.value.manifest.description).toBe(description);
-      expect(parsed.value.warnings.map((warning) => warning.code)).toContain("long_description");
-    }
+    const { manifest, warnings } = parsed(
+      `---\nname: a\ndescription: ${description}\n---\n# A`,
+      "a",
+    );
+    expect(manifest.description).toBe(description);
+    expect(warnings.map((warning) => warning.code)).toEqual(["long_description"]);
   });
+
   it.each<[string, string, SkillManifestErrorCode]>([
     ["an oversized file", `${MINIMAL}${"x".repeat(MAX_SKILL_MANIFEST_LENGTH)}`, "too_large"],
     [

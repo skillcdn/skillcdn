@@ -26,6 +26,10 @@ const FULL = [
   "",
 ].join("\n");
 
+/** A manifest with these lines beside its description. */
+const withFields = (...lines: string[]): string =>
+  ["---", "description: D.", ...lines, "---", ""].join("\n");
+
 function parsed(text: string) {
   const result = parseRepoManifest(text);
   if (!result.ok) {
@@ -53,37 +57,29 @@ describe("parseRepoManifest", () => {
     expect(warnings).toEqual([]);
   });
 
-  it("searches by meaning unless told not to, and reports a search field it cannot read", () => {
-    expect(parsed("---\ndescription: Playbooks.\n---\n").manifest.search).toEqual({
-      meaning: true,
-      hub: true,
-    });
-    expect(
-      parsed("---\ndescription: Playbooks.\nsearch:\n  meaning: false\n---\n").manifest.search,
-    ).toEqual({ meaning: false, hub: true });
-    expect(
-      parsed("---\ndescription: Playbooks.\nsearch:\n  meaning: true\n---\n").manifest.search,
-    ).toEqual({ meaning: true, hub: true });
-    const odd = parsed("---\ndescription: Playbooks.\nsearch: off\n---\n");
-    expect(odd.manifest.search).toEqual({ meaning: true, hub: true });
-    expect(odd.warnings.map((warning) => warning.code)).toEqual(["ignored_field"]);
-    const odder = parsed("---\ndescription: Playbooks.\nsearch:\n  meaning: maybe\n---\n");
-    expect(odder.manifest.search).toEqual({ meaning: true, hub: true });
-    expect(odder.warnings).toHaveLength(1);
-  });
+  it.each([
+    ["nothing", [], { meaning: true, hub: true }],
+    ["meaning: true", ["search:", "  meaning: true"], { meaning: true, hub: true }],
+    ["meaning: false", ["search:", "  meaning: false"], { meaning: false, hub: true }],
+    ["hub: false", ["search:", "  hub: false"], { meaning: true, hub: false }],
+    ["both false", ["search:", "  hub: false", "  meaning: false"], { meaning: false, hub: false }],
+  ])(
+    "searches by meaning, and across every pack, unless told not to (ADR-0070): %s",
+    (_, lines, search) => {
+      const { manifest, warnings } = parsed(withFields(...lines));
+      expect(manifest.search).toEqual(search);
+      expect(warnings).toEqual([]);
+    },
+  );
 
-  it("stays out of the search across every pack when told so (ADR-0070)", () => {
-    expect(
-      parsed("---\ndescription: Playbooks.\nsearch:\n  hub: false\n---\n").manifest.search,
-    ).toEqual({ meaning: true, hub: false });
-    expect(
-      parsed("---\ndescription: Playbooks.\nsearch:\n  hub: false\n  meaning: false\n---\n")
-        .manifest.search,
-    ).toEqual({ meaning: false, hub: false });
-    const odd = parsed("---\ndescription: Playbooks.\nsearch:\n  hub: never\n---\n");
-    expect(odd.manifest.search).toEqual({ meaning: true, hub: true });
-    expect(odd.warnings).toHaveLength(1);
-  });
+  it.each(["search: off", "search:\n  meaning: maybe", "search:\n  hub: never"])(
+    "reports a search field it cannot read, and searches as if it was not there: %j",
+    (line) => {
+      const { manifest, warnings } = parsed(withFields(line));
+      expect(manifest.search).toEqual({ meaning: true, hub: true });
+      expect(warnings.map((warning) => warning.code)).toEqual(["ignored_field"]);
+    },
+  );
 
   it("needs only a description", () => {
     const { manifest } = parsed("---\ndescription: Playbooks.\n---\n");
@@ -144,7 +140,7 @@ describe("parseRepoManifest", () => {
   });
 
   it("reads the picture as a path relative to the manifest or as an https URL", () => {
-    const image = (value: string) => parsed(`---\ndescription: D.\nimage: ${value}\n---\n`);
+    const image = (value: string) => parsed(withFields(`image: ${value}`));
     expect(image("assets/banner.png").manifest.image).toEqual({
       kind: "path",
       path: "assets/banner.png",
@@ -169,7 +165,7 @@ describe("parseRepoManifest", () => {
     "''",
     "[a, b]",
   ])("ignores a picture written as %s and says so", (value) => {
-    const { manifest, warnings } = parsed(`---\ndescription: D.\nimage: ${value}\n---\n`);
+    const { manifest, warnings } = parsed(withFields(`image: ${value}`));
     expect(manifest.image).toBeUndefined();
     expect(warnings.map((warning) => warning.code)).toEqual(["ignored_field"]);
     expect(warnings[0]?.message).toContain('"image" is ignored');
@@ -182,7 +178,7 @@ describe("parseRepoManifest", () => {
       ["./START.md", "START.md"],
       ['"guide/start here.md"', "guide/start here.md"],
     ]) {
-      const { manifest, warnings } = parsed(`---\ndescription: D.\nstart: ${written}\n---\n`);
+      const { manifest, warnings } = parsed(withFields(`start: ${written}`));
       expect(manifest.start).toBe(read);
       expect(warnings).toEqual([]);
     }
@@ -196,7 +192,7 @@ describe("parseRepoManifest", () => {
     "''",
     "[a.md, b.md]",
   ])("ignores a start page written as %s and says so", (value) => {
-    const { manifest, warnings } = parsed(`---\ndescription: D.\nstart: ${value}\n---\n`);
+    const { manifest, warnings } = parsed(withFields(`start: ${value}`));
     expect(manifest.start).toBeUndefined();
     expect(warnings.map((warning) => warning.code)).toEqual(["ignored_field"]);
     expect(warnings[0]?.message).toContain('"start" is ignored');
@@ -209,22 +205,19 @@ describe("parseRepoManifest", () => {
   });
 
   it("serves docs unless told otherwise, and nothing when told so", () => {
-    expect(parsed("---\ndescription: D.\ndocuments: []\n---\n").manifest.documents).toEqual([]);
-    expect(parsed("---\ndescription: D.\ndocuments:\n---\n").manifest.documents).toEqual([]);
+    expect(parsed(withFields("documents: []")).manifest.documents).toEqual([]);
+    expect(parsed(withFields("documents:")).manifest.documents).toEqual([]);
   });
 
   it("lets a dot stand for the manifest's own directory", () => {
-    expect(
-      parsed("---\ndescription: D.\ndocuments: ['.', docs]\n---\n").manifest.documents,
-    ).toEqual(["", "docs"]);
+    expect(parsed(withFields("documents: ['.', docs]")).manifest.documents).toEqual(["", "docs"]);
   });
 
   it("normalizes exact exclusion paths and allows excluding its own scope", () => {
     expect(
-      parsed("---\ndescription: D.\nexclude: [fixtures, fixtures/, .data/file.md, '.']\n---\n")
-        .manifest.exclude,
+      parsed(withFields("exclude: [fixtures, fixtures/, .data/file.md, '.']")).manifest.exclude,
     ).toEqual(["fixtures", ".data/file.md", ""]);
-    expect(parsed("---\ndescription: D.\nexclude: []\n---\n").manifest.exclude).toEqual([]);
+    expect(parsed(withFields("exclude: []")).manifest.exclude).toEqual([]);
   });
 
   it.each([
@@ -248,12 +241,12 @@ describe("parseRepoManifest", () => {
     `['${"a".repeat(1025)}']`,
     `['a${String.fromCodePoint(0x200b)}b']`,
   ])("fails closed instead of dropping invalid exclusions: %s", (value) => {
-    expect(errorCode(`---\ndescription: D.\nexclude: ${value}\n---\n`)).toBe("invalid_exclude");
+    expect(errorCode(withFields(`exclude: ${value}`))).toBe("invalid_exclude");
   });
 
   it("drops directories it cannot trust, and says so", () => {
     const { manifest, warnings } = parsed(
-      "---\ndescription: D.\ndocuments: ['../up', '/abs', 'a/../b', docs, docs/, {a: b}]\n---\n",
+      withFields("documents: ['../up', '/abs', 'a/../b', docs, docs/, {a: b}]"),
     );
     expect(manifest.documents).toEqual(["docs"]);
     expect(warnings.map((warning) => warning.code)).toEqual(["ignored_directory"]);
@@ -262,15 +255,13 @@ describe("parseRepoManifest", () => {
 
   it("keeps at most the allowed number of directories", () => {
     const many = Array.from({ length: MAX_DOCUMENT_DIRECTORIES + 3 }, (_, i) => `  - d${i}`);
-    const { manifest, warnings } = parsed(
-      `---\ndescription: D.\ndocuments:\n${many.join("\n")}\n---\n`,
-    );
+    const { manifest, warnings } = parsed(withFields(`documents:\n${many.join("\n")}`));
     expect(manifest.documents).toHaveLength(MAX_DOCUMENT_DIRECTORIES);
     expect(warnings.map((warning) => warning.code)).toEqual(["ignored_directory"]);
   });
 
   it("ignores a documents field that is not a sequence", () => {
-    const { manifest, warnings } = parsed("---\ndescription: D.\ndocuments: docs\n---\n");
+    const { manifest, warnings } = parsed(withFields("documents: docs"));
     expect(manifest.documents).toEqual([]);
     expect(warnings.map((warning) => warning.code)).toEqual(["ignored_field"]);
   });

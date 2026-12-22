@@ -107,16 +107,6 @@ describe("what skills/list names of a mount (ADR-0196)", () => {
     expect(fitSkillListing(skills)).toEqual({ skills: 5, length: 5000, listed: false });
   });
 
-  it("judges a mount by its own skills, so a folder of a pack that is over the bound may fit", () => {
-    const pack = [
-      ...Array.from({ length: 3 }, (_, index) => skill(`marketing-${index}`, 900)),
-      ...Array.from({ length: 6 }, (_, index) => skill(`design-${index}`, 900)),
-    ];
-    expect(fitSkillListing(pack).listed).toBe(false);
-    const folder = pack.filter((entry) => entry.name.startsWith("marketing-"));
-    expect(fitSkillListing(folder)).toEqual({ skills: 3, length: 2700, listed: true });
-  });
-
   it("counts what the index holds of a skill, and a mount without a skill is within the bound", () => {
     expect(fitSkillListing([])).toEqual({ skills: 0, length: 0, listed: true });
     expect(

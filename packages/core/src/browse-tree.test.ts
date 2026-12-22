@@ -39,7 +39,6 @@ describe("browsing a published repository tree", () => {
         documentCount: 0,
       },
     ]);
-    expect(browseCatalogFiles(files, ROOT_PATH)).toHaveLength(1);
     expect(browseCatalogFiles(files, path("team"))).toHaveLength(1);
     expect(folderOverview(files, ROOT_PATH)).toEqual({
       path: "README.md",

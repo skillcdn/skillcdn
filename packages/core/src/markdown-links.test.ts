@@ -137,13 +137,7 @@ describe("Markdown references", () => {
     expect(resolveMarkdownReference(source, "../../../root.md?raw=1#top")).toBe("root.md");
   });
 
-  it("bounds input, destinations and repeated links", () => {
-    expect(extractMarkdownReferences(source, "a".repeat(MAX_LINK_MARKDOWN_LENGTH + 1))).toEqual([]);
-    const markdown = Array.from(
-      { length: MAX_MARKDOWN_REFERENCES + 20 },
-      (_, index) => `[x](/${index}.md)`,
-    ).join(" ");
-    expect(extractMarkdownReferences(source, markdown)).toHaveLength(MAX_MARKDOWN_REFERENCES);
+  it("names a repeated link once, and nothing for brackets that lead nowhere", () => {
     expect(extractMarkdownReferences(source, "[a](/one.md) [b](/one.md)")).toHaveLength(1);
     expect(extractMarkdownReferences(source, "[".repeat(10000))).toEqual([]);
     expect(

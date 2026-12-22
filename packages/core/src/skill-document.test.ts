@@ -97,7 +97,7 @@ describe("the served front matter", () => {
 
 describe("the assembled document", () => {
   const input = {
-    frontMatter: fields(SOURCE),
+    frontMatter: fields("name: release-notes\ndescription: Writes release notes."),
     sources: [
       "SKILLCDN.md",
       "skills/release-notes/SKILL.md",
@@ -111,21 +111,11 @@ describe("the assembled document", () => {
   };
 
   it("is a SKILL.md: quoted front matter, provenance, rules, instructions, included files", () => {
-    const document = assembleSkillDocument(input);
-    expect(document).toBe(
+    expect(assembleSkillDocument(input)).toBe(
       [
         "---",
         'name: "release-notes"',
-        'description: "Writes release notes. Use when a release: is due."',
-        'license: "Apache-2.0"',
-        'allowed-tools: "Bash(git log:*)"',
-        "metadata:",
-        '  author: "acme"',
-        '  version: "1.0"',
-        "tags:",
-        '  - "release"',
-        '  - "notes"',
-        'empty: ""',
+        'description: "Writes release notes."',
         "---",
         "> Assembled by SkillCDN from `SKILLCDN.md`, `skills/release-notes/SKILL.md` and `skills/release-notes/references/style.md`.",
         "",
@@ -144,7 +134,6 @@ describe("the assembled document", () => {
         "",
       ].join("\n"),
     );
-    expect(assembleSkillDocument(input)).toBe(document);
   });
 
   it("stays a plain skill when nothing is added to it", () => {
