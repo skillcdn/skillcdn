@@ -26,7 +26,8 @@ import {
   setUpAutoConnect,
   takeAutoConnectSetup,
 } from "./index.js";
-import { savedRepository, unique } from "./testing/fixtures.js";
+import { autoConnectIssuers } from "./schema.js";
+import { atOnce, overlapping, savedRepository, unique } from "./testing/fixtures.js";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "./testing.js";
 
 let testDatabase: TestDatabase;
@@ -304,7 +305,69 @@ describe("auto-connect grants", () => {
   });
 });
 
+describe("auto-connect changed twice at once", () => {
+  it("holds the bound of a maker's grants, and of a grant's issuers", async () => {
+    const maker = await person();
+    const places = await Promise.all(Array.from({ length: 4 }, () => repository()));
+    const created = await atOnce(database, places, (place) =>
+      createAutoConnectGrant(
+        database,
+        { userId: maker.id, ...place, tenant: `t-${unique()}`, now: T0 },
+        1,
+      ),
+    );
+    expect(created.map((outcome) => outcome.status).sort()).toEqual([
+      "created",
+      "limit",
+      "limit",
+      "limit",
+    ]);
+    const { own } = await grantOf([]);
+    const added = await atOnce(database, [1, 2, 3, 4], (at) => trust(own, `${ISSUER}/${at}`, 1));
+    expect(added.sort()).toEqual(["added", "limit", "limit", "limit"]);
+  });
+
+  it("gives an issuer to the maker who came first, and changes nothing for the other", async () => {
+    const theirs = await grantOf([]);
+    const { repoId, address } = theirs;
+    /** What the first of two makers has written of the issuer when the second asks for it. */
+    const takes = (issuer: string) => (tx: Parameters<Parameters<typeof overlapping>[1]>[0]) =>
+      tx.insert(autoConnectIssuers).values({ grantId: theirs.grant.id, repoId, issuer });
+    const own = await createdGrant((await person()).id, { repoId, address });
+    await trust(own, `${ISSUER}/kept`);
+
+    const [added, setUpAgain, setUpAnew] = ["added", "again", "anew"].map(
+      (name) => `${ISSUER}/${name}`,
+    ) as [string, string, string];
+    expect(await overlapping(database, takes(added), () => trust(own, added))).toBe("in_use");
+    // Express setup would have turned the grant on and taken every other issuer from it.
+    expect(
+      await overlapping(database, takes(setUpAgain), () =>
+        setUp(own.userId, { repoId, address }, setUpAgain),
+      ),
+    ).toEqual({ status: "in_use" });
+    expect(await findAutoConnectGrant(database, own)).toMatchObject({
+      enabled: false,
+      issuers: [{ issuer: `${ISSUER}/kept` }],
+    });
+    const newcomer = await person();
+    expect(
+      await overlapping(database, takes(setUpAnew), () =>
+        setUp(newcomer.id, { repoId, address }, setUpAnew),
+      ),
+    ).toEqual({ status: "in_use" });
+    expect(await listAutoConnectGrants(database, newcomer.id)).toEqual([]);
+  });
+});
+
 describe("tokens issued under auto-connect", () => {
+  it("are issued for the maker of the grant alone", async () => {
+    const made = await grantOf();
+    const stranger = await person();
+    expect((await issued({ ...made, maker: stranger })).ok).toBe(false);
+    expect((await issued(made)).ok).toBe(true);
+  });
+
   it("read as the maker, at the repository of the grant, and are not the maker's apps", async () => {
     const made = await grantOf();
     const { ok, accessHash } = await issued(made);

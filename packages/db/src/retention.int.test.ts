@@ -14,6 +14,7 @@ import {
   type SnapshotScope,
   saveCachedRef,
   supportsSectionVectors,
+  touchSnapshot,
   writeSectionVectors,
 } from "./index.js";
 import { blobs, indexEntries, snapshots } from "./schema.js";
@@ -21,6 +22,7 @@ import {
   entry,
   indexCommit,
   KEY,
+  NO_ID,
   savedRepository,
   sectionVector,
   unique,
@@ -417,6 +419,31 @@ describe("removing the indexes nothing keeps", () => {
     expect(await getSnapshot(database, skilled.scope)).toBeUndefined();
     expect(await getSnapshot(database, listed.scope)).toBeUndefined();
     expect((await getSnapshot(database, secretScope))?.status).toBe("ready");
+  });
+
+  it("keeps an index from the moment it is noted as read, for the account it is of", async () => {
+    const unread = new Date("2021-02-01T00:00:00Z");
+    const read = new Date("2021-03-15T00:00:00Z");
+    const scope = await snapshotOf(
+      await repository(),
+      commitOf(71),
+      { "a.md": "ret-read" },
+      unread,
+    );
+    const month = read.getTime() - unread.getTime();
+    // Noted at most once in a while: that long after the last note it is written, and not before.
+    expect(await touchSnapshot(database, scope, read, month)).toBe(false);
+    expect(await touchSnapshot(database, { ...scope, accountId: NO_ID }, read, month - 1)).toBe(
+      false,
+    );
+    expect((await getSnapshot(database, scope))?.readAt).toEqual(unread);
+    expect(await touchSnapshot(database, scope, read, month - 1)).toBe(true);
+    await pruneSnapshots(database, {
+      now: new Date(),
+      before: new Date("2021-03-01T00:00:00Z"),
+      limit: 10,
+    });
+    expect(await entriesOf(scope)).toBe(1);
   });
 });
 

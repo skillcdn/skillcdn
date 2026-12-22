@@ -28,6 +28,7 @@ import {
   findConnectRequestBySecret,
   findOAuthAccess,
   findOAuthClient,
+  findReadableRepo,
   findRepoByAlias,
   findRepoPermission,
   findRepoTokenAccess,
@@ -49,6 +50,7 @@ import {
   saveOAuthClient,
   saveOAuthCode,
   saveRepoPermission,
+  saveRepository,
   saveUserCredentials,
   takeApprovedConnectRequest,
   takeOAuthCode,
@@ -756,6 +758,51 @@ describe("the permission cache", () => {
     expect(await deleteStaleRepoPermissions(database, minutes(2))).toBe(0);
     expect(await deleteStaleRepoPermissions(database, minutes(3))).toBeGreaterThanOrEqual(1);
     expect(await findRepoPermission(database, scope)).toBeUndefined();
+  });
+});
+
+describe("a repository read by its name", () => {
+  it("is found by the person the host let see it, and is nothing to anyone else, as a name that is nothing is", async () => {
+    const [reader, refused, stranger] = [await signedIn(), await signedIn(), await signedIn()];
+    const { alias, repoId, accountId } = await savedRepository(
+      database,
+      {},
+      { visibility: "private" },
+      T0,
+    );
+    const readable = (userId: string, patch: Partial<typeof alias> = {}) =>
+      findReadableRepo(database, { userId, alias: { ...alias, ...patch } });
+    await saveRepoPermission(database, { userId: reader.id, repoId }, true, minutes(1));
+    await saveRepoPermission(database, { userId: refused.id, repoId }, false, minutes(1));
+
+    expect(await readable(reader.id)).toMatchObject({
+      checkedAt: minutes(1),
+      repo: { id: repoId, accountId, checkedAt: T0, repository: { visibility: "private" } },
+    });
+    expect(await readable(refused.id)).toBeUndefined();
+    expect(await readable(stranger.id)).toBeUndefined();
+    expect(await readable(reader.id, { repo: "no-such-name" })).toBeUndefined();
+    expect(await readable(reader.id, { host: "local" })).toBeUndefined();
+
+    // The host says no from now on: what it said before opens nothing.
+    await saveRepoPermission(database, { userId: reader.id, repoId }, false, minutes(2));
+    expect(await readable(reader.id)).toBeUndefined();
+  });
+
+  it("is the repository the name means now: a yes about the one before opens no other", async () => {
+    const reader = await signedIn();
+    const before = await privateRepo();
+    await saveRepoPermission(database, { userId: reader.id, repoId: before.repoId }, true, T0);
+    const renamed = { ...before.alias, repo: "renamed" };
+    const { repository } = (await findRepoByAlias(database, before.alias)) ?? {};
+    if (repository === undefined) throw new Error("the repository was not saved");
+    await saveRepository(database, renamed, repository, minutes(1));
+    // Someone else's repository takes the name the host freed.
+    await savedRepository(database, before.alias, { visibility: "private" }, minutes(2));
+    const readable = (alias: typeof renamed) =>
+      findReadableRepo(database, { userId: reader.id, alias });
+    expect(await readable(before.alias)).toBeUndefined();
+    expect((await readable(renamed))?.repo.id).toBe(before.repoId);
   });
 });
 

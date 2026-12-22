@@ -1,17 +1,27 @@
 import { readFileSync } from "node:fs";
-import { type IndexEntry, queryLexemes, queryWeights, type ShowcaseTexts } from "@skillcdn/core";
-import { eq, sql } from "drizzle-orm";
+import {
+  type IndexEntry,
+  queryLexemes,
+  queryWeights,
+  ROOT_PATH,
+  type ShowcaseTexts,
+} from "@skillcdn/core";
+import { eq, isNotNull, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { drizzleOf } from "./client.js";
 import {
   addOperatorRepository,
+  announceRepoRefs,
   claimSnapshot,
   countEntries,
   countLexemes,
   countRepositoriesToIndex,
   createBlobStore,
+  createIndexStore,
   type Database,
+  deleteCachedRef,
   deleteMissingRefs,
+  deleteMissingRepo,
   deleteRepoAlias,
   deleteStaleMissingRefs,
   deleteStaleMissingRepos,
@@ -34,9 +44,12 @@ import {
   getSchemaStatus,
   getSnapshot,
   getSnapshotDiagnostics,
+  listAliasIndexStates,
+  listAliasNamesOfHost,
   listDirectory,
   listEntries,
   listLegalDocuments,
+  listMovingRefs,
   listOperatorImages,
   listOperatorMedia,
   listOperatorRepositories,
@@ -70,7 +83,7 @@ import {
   searchEntries,
   writeSnapshotIndex,
 } from "./index.js";
-import { blobs, snapshots } from "./schema.js";
+import { blobs, repoRefs, snapshots } from "./schema.js";
 import {
   entry,
   hostRepository,
@@ -397,6 +410,98 @@ describe("repositories", () => {
     expect(await deleteStaleMissingRepos(database, minutes(1))).toBe(1);
     expect(await findMissingRepo(database, { ...alias, repo: "nor-here" })).toBeUndefined();
     expect(await findMissingRepo(database, alias)).toEqual(minutes(2));
+
+    // A pack published under the name is asked for at the next request, and no other name is.
+    await deleteMissingRepo(database, { ...alias, owner: "other" });
+    expect(await findMissingRepo(database, alias)).toEqual(minutes(2));
+    await deleteMissingRepo(database, alias);
+    expect(await findMissingRepo(database, alias)).toBeUndefined();
+  });
+
+  it("tells the refs that move from a commit that is pinned, and forgets one of them at a time", async () => {
+    const scope = await savedRepository(database);
+    const other = await savedRepository(database);
+    const pinned = `commit:${"c".repeat(40)}`;
+    for (const [ref, at] of [
+      ["", 1],
+      ["v1", 3],
+      ["main", 2],
+      [pinned, 4],
+    ] as const) {
+      await saveCachedRef(database, scope, ref, "c".repeat(40), minutes(at));
+    }
+    await saveCachedRef(database, other, "v1", "d".repeat(40), minutes(1));
+    const moving = async (limit = 10) =>
+      (await listMovingRefs(database, scope, limit)).map(({ ref }) => ref);
+    expect(await moving()).toEqual(["v1", "main", ""]);
+    expect(await moving(2)).toEqual(["v1", "main"]);
+    const stranger = { ...scope, accountId: NO_ID };
+    expect(await listMovingRefs(database, stranger, 10)).toEqual([]);
+
+    // A push says where to look: at every ref that moves, of this repository.
+    await announceRepoRefs(database, stranger, minutes(8));
+    await announceRepoRefs(database, scope, minutes(9));
+    const announced = await drizzleOf(database)
+      .select({ repoId: repoRefs.repoId, ref: repoRefs.ref, at: repoRefs.announcedAt })
+      .from(repoRefs)
+      .where(isNotNull(repoRefs.announcedAt))
+      .orderBy(repoRefs.ref);
+    expect(announced).toEqual(
+      ["", "main", "v1"].map((ref) => ({ repoId: scope.repoId, ref, at: minutes(9) })),
+    );
+
+    // A branch that was deleted: its own row, and only where the repository is the account's.
+    expect(await deleteCachedRef(database, stranger, "v1")).toBe(false);
+    expect(await deleteCachedRef(database, scope, "v1")).toBe(true);
+    expect(await deleteCachedRef(database, scope, "v1")).toBe(false);
+    expect(await moving()).toEqual(["main", ""]);
+    expect(await findCachedRef(database, other, "v1")).toBeDefined();
+  });
+
+  it("gives the state of the index of every pack of a host, at the commit it is at now", async () => {
+    // The host `local`, which no other test of the file names.
+    const pack = (repo: string, host: "local" | "gh" = "local") =>
+      savedRepository(database, { host, owner: "harbour", repo });
+    const [old, current] = ["a".repeat(40), "b".repeat(40)];
+    const moved = await pack("moved");
+    await indexCommit(database, moved, old, []);
+    await saveCachedRef(database, moved, "", current, T0);
+    const waiting = await ensureSnapshot(database, moved, current, 1, T0);
+    const ready = await pack("ready");
+    await indexCommit(database, ready, current, []);
+    await saveCachedRef(database, ready, "", current, T0);
+    // One nobody asked for yet has no index, and one of another host is not asked about.
+    await saveCachedRef(database, await pack("unasked"), "", current, T0);
+    const elsewhere = await pack("elsewhere", "gh");
+    await indexCommit(database, elsewhere, current, []);
+    await saveCachedRef(database, elsewhere, "", current, T0);
+
+    const states = async () =>
+      (await listAliasIndexStates(database, "local")).sort((a, b) => (a.name < b.name ? -1 : 1));
+    const state = (name: string, status: string, errorCode: string | null = null) => ({
+      owner: "harbour",
+      name,
+      status,
+      errorCode,
+    });
+    expect(await states()).toEqual([state("moved", "pending"), state("ready", "ready")]);
+    const failing = { ...moved, snapshotId: waiting.id };
+    await claimSnapshot(database, failing, "builder", T0, 60_000);
+    await failSnapshot(database, failing, "builder", {
+      errorCode: "host_unavailable",
+      now: minutes(1),
+      retryAt: minutes(5),
+    });
+    expect(await states()).toEqual([
+      state("moved", "failed", "host_unavailable"),
+      state("ready", "ready"),
+    ]);
+    expect((await listAliasNamesOfHost(database, "local", 10)).sort()).toEqual([
+      "harbour/moved",
+      "harbour/ready",
+      "harbour/unasked",
+    ]);
+    expect(await listAliasNamesOfHost(database, "local", 2)).toHaveLength(2);
   });
 });
 
@@ -875,6 +980,45 @@ describe("search", () => {
     expect(await search(stranger, "", "release", 10)).toEqual([]);
     expect(await listEntries(database, stranger, "", 10)).toEqual([]);
     expect(await getEntry(database, stranger, "docs/releasing.md")).toBeUndefined();
+  });
+});
+
+describe("the index store", () => {
+  it("gives the served entries as the indexer wrote them, to the account they are of", async () => {
+    const skill = entry({
+      path: "tides/SKILL.md",
+      kind: "skill",
+      skillDir: "tides",
+      name: "tides",
+      title: "Tides",
+      description: "Reads the tides.",
+      frontMatter: { metadata: { author: "acme" }, warnings: ["one"] },
+      digest: "d".repeat(64),
+      servedSize: 120,
+      listed: true,
+      licenseKind: "restrictive",
+    });
+    const document = entry({ path: "docs/tides.md", title: "The tide tables" });
+    const scope = await readySnapshot([
+      skill,
+      document,
+      entry({ path: "drafts/tides.md", title: "Tides, withheld", visible: false }),
+    ]);
+    const written = [{ ...document, listed: false }, skill];
+    const store = createIndexStore(database, scope);
+    expect(await store.entries()).toEqual(written);
+    const found = await store.search(ROOT_PATH, queryLexemes("tides"));
+    expect(new Set(found.map(({ path }) => path))).toEqual(new Set([skill.path, document.path]));
+    expect(found.find(({ path }) => path === skill.path)).toEqual(skill);
+    expect(await store.frequencies?.(ROOT_PATH, queryLexemes("tides"))).toEqual({
+      total: 2,
+      counts: [2],
+    });
+
+    const stranger = createIndexStore(database, { ...scope, accountId: NO_ID });
+    expect(await stranger.entries()).toEqual([]);
+    expect(await stranger.search(ROOT_PATH, queryLexemes("tides"))).toEqual([]);
+    expect(await stranger.diagnostics()).toEqual([]);
   });
 });
 

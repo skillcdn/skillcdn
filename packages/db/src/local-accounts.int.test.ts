@@ -31,7 +31,7 @@ import {
   setLocalAccountDisabled,
   setLocalPassword,
 } from "./index.js";
-import { NO_ID } from "./testing/fixtures.js";
+import { atOnce, NO_ID } from "./testing/fixtures.js";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "./testing.js";
 
 // Accounts of the installation (ADR-0171) and what they may read (ADR-0172): an account is a
@@ -548,6 +548,38 @@ describe("the tokens an account makes (ADR-0178)", () => {
       pack: first.pack,
     });
     expect(await findPackTokenAuthors(database, [first.id])).toEqual(new Map());
+  });
+
+  it("stand for nothing from their end on, and leave their place to another", async () => {
+    const account = await make("token-ended@example.test");
+    const limits = { all: LIMIT, perMaker: 1 };
+    const ending = { ...token(account.user.id, "h".repeat(64)), expiresAt: later };
+    expect(await createPackToken(database, ending, limits)).toMatchObject({ expiresAt: later });
+    const justBefore = new Date(later.getTime() - 1);
+    expect(await findPackToken(database, "h".repeat(64), justBefore)).toBeDefined();
+    expect(await findPackToken(database, "h".repeat(64), later)).toBeUndefined();
+    expect(await listPackTokensMadeBy(database, account.user.id, justBefore)).toHaveLength(1);
+    expect(await listPackTokensMadeBy(database, account.user.id, later)).toEqual([]);
+
+    const next = token(account.user.id, "i".repeat(64));
+    expect(await createPackToken(database, { ...next, now: justBefore }, limits)).toBe(
+      "maker_limit",
+    );
+    expect(await createPackToken(database, { ...next, now: later }, limits)).toMatchObject({
+      madeBy: account.user.id,
+    });
+  });
+
+  it("keep to the bound of their maker when several are made at once", async () => {
+    const account = await make("token-at-once@example.test");
+    const made = await atOnce(database, [..."jklmn"], (letter) =>
+      createPackToken(database, token(account.user.id, letter.repeat(64)), {
+        all: LIMIT,
+        perMaker: 1,
+      }),
+    );
+    expect(made.filter((outcome) => outcome === "maker_limit")).toHaveLength(4);
+    expect(await listPackTokensMadeBy(database, account.user.id, now)).toHaveLength(1);
   });
 
   it("are a page at a time, newest first, after the one a page ended at, by their label", async () => {

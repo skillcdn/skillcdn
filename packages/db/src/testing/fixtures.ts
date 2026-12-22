@@ -9,7 +9,9 @@ import {
   searchVectorOf,
   serializeSearchVector,
 } from "@skillcdn/core";
-import { expect } from "vitest";
+import { sql } from "drizzle-orm";
+import { expect, vi } from "vitest";
+import { type Drizzle, drizzleOf } from "../client.js";
 import {
   claimSnapshot,
   createBlobStore,
@@ -153,6 +155,44 @@ export async function indexCommit(
     ),
   ).toBe(true);
   return scope;
+}
+
+/**
+ * A change for each of `items` at once, each on a connection that is open already: where one has
+ * to be opened first, the change before it is over by then.
+ */
+export async function atOnce<S, T>(
+  database: Database,
+  items: readonly S[],
+  change: (item: S) => Promise<T>,
+): Promise<T[]> {
+  await Promise.all(items.map(() => drizzleOf(database).execute(sql`select 1`)));
+  return Promise.all(items.map(change));
+}
+
+/**
+ * Two changes at once, in the order that shows what the second makes of the first: `first` is
+ * written and not committed yet when `second` starts, and is committed once `second` waits for
+ * it. A `second` that waits for nothing fails here.
+ */
+export async function overlapping<T>(
+  database: Database,
+  first: (tx: Pick<Drizzle, "insert">) => Promise<unknown>,
+  second: () => Promise<T>,
+): Promise<T> {
+  const db = drizzleOf(database);
+  const { answer } = await db.transaction(async (tx) => {
+    await first(tx);
+    const started = { answer: second() };
+    await vi.waitFor(async () => {
+      const waiting = await db.execute(
+        sql`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+      );
+      expect(waiting.rows).toHaveLength(1);
+    });
+    return started;
+  });
+  return answer;
 }
 
 /** The vector of one section of a body. */

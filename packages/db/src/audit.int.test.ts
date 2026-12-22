@@ -3,14 +3,20 @@ import {
   type AuditEventInput,
   type Database,
   deleteAuditEventsBefore,
+  deletePublicationsBefore,
+  lastPublications,
   listAuditEvents,
+  listPublications,
+  type PublicationInput,
   recordAuditEvent,
+  recordPublication,
 } from "./index.js";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "./testing.js";
 
 // The audit record (ADR-0170): an event is written once with who acted, from where, what, on
 // what and how it ended; the list is newest first, by action and by time, a page after another;
-// and only age removes an event.
+// and only age removes an event. The record of what was published (ADR-0173) is kept the same way,
+// by the pack.
 
 let testDatabase: TestDatabase;
 let database: Database;
@@ -193,5 +199,69 @@ describe("the audit record", () => {
       "edge",
     ]);
     expect(await deleteAuditEventsBefore(database, at("2025-06-01T00:00:00Z"))).toBe(0);
+  });
+});
+
+describe("the record of publications", () => {
+  /** Writes a row of a pack, published unless said. */
+  const publish = (pack: string, now: Date, patch: Partial<PublicationInput> = {}) =>
+    recordPublication(database, { pack, action: "publish", outcome: "published", now, ...patch });
+  const NOBODY = { tokenId: null, tokenLabel: null, accountId: null, accountLabel: null };
+  const ID = "0198a1b2-0000-7000-8000-000000000021";
+
+  it.each<[string, PublicationInput["by"], object]>([
+    [
+      "a token",
+      { kind: "token", id: ID, label: "the nightly job" },
+      { actor: "token", tokenId: ID, tokenLabel: "the nightly job" },
+    ],
+    [
+      "an administrator's account",
+      { kind: "account", id: ID, label: "mina@example.test" },
+      { actor: "account", accountId: ID, accountLabel: "mina@example.test" },
+    ],
+    ["the operator", undefined, { actor: "operator" }],
+  ])("says that %s did it, and names nobody else", async (_who, by, named) => {
+    const row = await publish("quay/who", at("2026-12-13T10:00:00Z"), {
+      by,
+      outcome: "refused",
+      reason: "publish.too_large",
+    });
+    expect(row).toMatchObject({ ...NOBODY, ...named, reason: "publish.too_large" });
+    expect(row).toMatchObject({ commitBefore: null, commitAfter: null, diagnostics: 0 });
+    expect((await listPublications(database, { pack: "quay/who", limit: 1 }))[0]).toEqual(row);
+  });
+
+  it("is a page after another without losing the rows of one instant, and has a last row by pack", async () => {
+    const same = at("2026-12-13T09:00:00Z");
+    await publish("quay/berths", at("2026-12-13T08:00:00Z"), { version: "1" });
+    await publish("quay/berths", same, { version: "2" });
+    await publish("quay/cranes", same, { version: "of another pack" });
+    await publish("quay/berths", same, { version: "3" });
+    await publish("quay/berths", same, { version: "4" });
+    const seen: (string | null)[][] = [];
+    let before: { createdAt: Date; id: string } | undefined;
+    do {
+      const page = await listPublications(database, { pack: "quay/berths", before, limit: 2 });
+      seen.push(page.map((row) => row.version));
+      before = page.at(-1);
+    } while (before !== undefined);
+    expect(seen).toEqual([["4", "3"], ["2", "1"], []]);
+
+    const last = await lastPublications(database, ["quay/berths", "quay/cranes", "quay/none"]);
+    expect([...last].map(([pack, row]) => [pack, row.version]).sort()).toEqual([
+      ["quay/berths", "4"],
+      ["quay/cranes", "of another pack"],
+    ]);
+    expect(await lastPublications(database, [])).toEqual(new Map());
+  });
+
+  it("loses the rows older than a time and no other", async () => {
+    const edge = at("2025-06-01T00:00:00Z");
+    await publish("quay/old", new Date(edge.getTime() - 1));
+    await publish("quay/edge", edge);
+    expect(await deletePublicationsBefore(database, edge)).toBe(1);
+    expect(await listPublications(database, { pack: "quay/old", limit: 10 })).toEqual([]);
+    expect(await listPublications(database, { pack: "quay/edge", limit: 10 })).toHaveLength(1);
   });
 });
