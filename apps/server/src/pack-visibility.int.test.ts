@@ -27,6 +27,7 @@ import {
   recorded,
   ungrant,
 } from "./testing/accounts.js";
+import { movableClock } from "./testing/clock.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 import { packFiles, writePack } from "./testing/local-packs.js";
 import { bearer, codeOf, fromPage, get, initialize, page } from "./testing/requests.js";
@@ -261,7 +262,8 @@ describe("a private pack of the directory", () => {
   });
 
   it("is listed and found by a search for whoever reads it now, and for nobody who once did", async () => {
-    const h = installation();
+    const clock = movableClock();
+    const h = installation({ clock });
     await ready(h, RIVERS, {});
     await ready(h, ROADS, {});
     await setVisibility(h, "/local/atlas", "private");
@@ -274,7 +276,8 @@ describe("a private pack of the directory", () => {
     };
     const own = await makesFor("/local/atlas");
     const narrow = await makesFor(RIVERS);
-    const operators = bearer((await packToken(h, { address: ROADS })).token);
+    const week = { address: ROADS, expiresInDays: 7 };
+    const operators = bearer((await packToken(h, week)).token);
     const session = { cookie: member.cookie };
 
     /** What of the owner's packs a request is listed, which has to be what it finds in them. */
@@ -297,11 +300,14 @@ describe("a private pack of the directory", () => {
     expect((await grant(h, member.id, RIVERS)).status).toBe(201);
     expect(await shown(session)).toEqual([RIVERS]);
     expect(await shown(own)).toEqual([RIVERS]);
-    // Disabled, they read nothing by either. The operator's token is not theirs to lose.
+    // Disabled, they read nothing by either. The operator's token is not theirs to lose, and
+    // reads for the week it was made for.
     expect((await operator(h, "POST", `/accounts/${member.id}/disable`)).status).toBe(200);
     expect(await shown(session)).toEqual([]);
     expect(await shown(own)).toEqual([]);
     expect(await shown(operators)).toEqual([ROADS]);
+    clock.advance(8 * 86_400_000);
+    expect(await shown(operators)).toEqual([]);
   });
 
   it("is decided by its own setting, else its owner's, else the installation's default", async () => {
