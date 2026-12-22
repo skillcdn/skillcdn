@@ -47,10 +47,11 @@ The reverse also holds: business reasoning, comparisons with other products and 
 Prose is written one sentence per line.
 A line break inside a paragraph is a space to every reader of Markdown, so the page looks the same; a search then returns the sentence and not its paragraph, an edit quotes one sentence, and a diff shows the sentence that changed.
 
-- `pnpm check` holds a line of prose to 400 characters and a table row to its own bound (`scripts/check-doc-lines.mjs`).
+- `pnpm check` holds a line of prose to 400 characters and a row of a table, which cannot be broken, to 800 (`scripts/check-doc-lines.mjs`).
   `pnpm check:lines --write` breaks the paragraphs of what you wrote; write as you like and run it.
-- A table cell holds a phrase or a sentence.
-  What needs more goes under the table, in a list or a paragraph named after the row.
+- A table is for what a reader looks up by a key and compares across rows: a name, a default, a type, a clause that says what the thing is.
+  A cell that needs a paragraph keeps that clause, and the rest stands right under the table, in a list keyed by the row's key (`` - `NAME`: ... ``), in the table's order.
+  Where most cells would be paragraphs, write a list or a subsection a row in place of the table.
 - Agent files, changelogs, changesets and fixtures are left out: their lines are counted or their bytes are data.
 
 ## What an agent is handed stays short

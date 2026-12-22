@@ -387,11 +387,18 @@ What it serves comes from the same index, under the same publication policy, exc
 
 | Method | Answer |
 |---|---|
-| `skills/list` | The listed skills inside the mount in path order, 20 per page with `nextCursor`; a client that stops walking a list after a number of pages, 64 for the TypeScript SDK's client by default, reaches 1,280 skills at this size, and a mount that lists more is out of such a client's reach until the application around it raises the limit. Each entry carries the skill's `uri`, its served `frontmatter` as data, and `resources`: every served file inside the skill directory, the files of nested skills included, with `uri`, `digest` (`sha256:` and 64 hex digits over the bytes a read returns) and `size`. A file over the read limit is not among them: the skill's `SKILL.md` names it with its size and where to fetch it ([format](skill-repo.md#what-the-skills-extension-serves)). Neither is a shared page the skill includes: its text is inside the `SKILL.md` ([format](skill-repo.md#shared-pages)). The same listing is data over REST ([REST](rest.md#get-apiv1listingaddresscursor-and-uri)). |
+| `skills/list` | The listed skills inside the mount in path order, 20 per page with `nextCursor`; a client that stops walking a list after a number of pages, 64 for the TypeScript SDK's client by default, reaches 1,280 skills at this size, and a mount that lists more is out of such a client's reach until the application around it raises the limit. |
 | `skills/get` | The same entry for one listed skill by URI. |
 | `resources/read` | The bytes a URI names, as text (`text/markdown`, `application/json`, ...) or as base64 (`blob`) when they are not text. The `SKILL.md` of a skill is the assembled document, whole: it is not read in pages, however long it is ([format](skill-repo.md#what-the-skills-extension-serves)). |
 | `resources/directory/read` | The direct children of a directory URI: `name`, `uri` and `mimeType`, with `inode/directory` for a directory. |
 | `resources/list` | The `SKILL.md` resources of the listed skills, paged like `skills/list`; `resources/templates/list` is empty. |
+
+One method needs more than its row:
+
+- `skills/list`: Each entry carries the skill's `uri`, its served `frontmatter` as data, and `resources`: every served file inside the skill directory, the files of nested skills included, with `uri`, `digest` (`sha256:` and 64 hex digits over the bytes a read returns) and `size`.
+  A file over the read limit is not among them: the skill's `SKILL.md` names it with its size and where to fetch it ([format](skill-repo.md#what-the-skills-extension-serves)).
+  Neither is a shared page the skill includes: its text is inside the `SKILL.md` ([format](skill-repo.md#shared-pages)).
+  The same listing is data over REST ([REST](rest.md#get-apiv1listingaddresscursor-and-uri)).
 
 A file's URI is the address without its ref, then the file's repository-root path: `skill://gh/<owner>/<repo>/<path>` ([address](address.md#as-a-skill-uri)).
 A root-level skill takes its name as the directory segment of every file of the repository: `skill://gh/<owner>/<repo>/<name>/SKILL.md`.
