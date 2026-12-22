@@ -23,8 +23,10 @@ import { vectorKeyOf } from "./adapters/meaning.js";
 import { embedSnapshotSlice } from "./jobs/embed-snapshot.js";
 import { EMBED_QUEUE, ensureJobQueues, JOB_QUEUES } from "./jobs/queues.js";
 import { UsageRecorder } from "./stats/usage-recorder.js";
+import { ADMIN, operator, operatorReads } from "./testing/accounts.js";
 import { createFixtureHost, fixtureCommits } from "./testing/fixture-host.js";
-import { createHarness } from "./testing/harness.js";
+import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
+import { bearer, codeOf } from "./testing/requests.js";
 
 // The admin API (ADR-0026, ADR-0028): the operator's lists, the landing showcase with its
 // uploads, the takedown, and the usage statistics, behind one token.
@@ -37,8 +39,41 @@ afterAll(async () => {
   await testDatabase?.drop();
 });
 
-const TOKEN = "an-admin-token-that-is-long-enough-to-pass";
-const authorized = { authorization: `Bearer ${TOKEN}` };
+/** A deployment with an operator. */
+const operated = (options: HarnessOptions = {}): Harness =>
+  createHarness(testDatabase, { adminToken: ADMIN, ...options });
+
+/** What the operator is answered, whatever it is: a result, or what is wrong. */
+const answered = async (asked: Promise<Response>): Promise<unknown> => (await asked).json();
+
+interface Uploaded {
+  readonly sha: string;
+  readonly contentType: string;
+  readonly size: number;
+  readonly url: string;
+}
+const send = (h: Harness, body: Uint8Array<ArrayBuffer> | string, contentType: string) =>
+  h.request("/admin/v1/media", {
+    method: "POST",
+    headers: { ...bearer(ADMIN), "content-type": contentType },
+    body,
+  });
+const upload = async (h: Harness, text: string, contentType: string): Promise<Uploaded> => {
+  const sent = await send(h, text, contentType);
+  expect(sent.status).toBe(200);
+  return (await sent.json()) as Uploaded;
+};
+/** What shows each of these uploads, as the operator's list of them says. */
+const usersOf = async (h: Harness, ...uploads: Uploaded[]) => {
+  const { items } = await operatorReads<{ items: { sha: string; usedBy: string[] }[] }>(
+    h,
+    "/media",
+  );
+  return uploads.map(({ sha }) => items.find((item) => item.sha === sha)?.usedBy);
+};
+/** Removes something the operator wrote, and answers with the status. */
+const remove = async (h: Harness, path: string): Promise<number> =>
+  (await operator(h, "DELETE", path)).status;
 
 describe("the usage statistics over the admin API", () => {
   it("answer the deployment's totals, the rankings and one repository, naming public repositories only", async () => {
@@ -49,12 +84,7 @@ describe("the usage statistics over the admin API", () => {
       clock,
       logger: pino({ level: "silent" }),
     });
-    const h = createHarness(testDatabase, {
-      adminToken: TOKEN,
-      host: createFixtureHost("admin-usage"),
-      stats,
-      clock,
-    });
+    const h = operated({ host: createFixtureHost("admin-usage"), stats, clock });
     const commit = fixtureCommits("admin-usage").main;
     const client = await h.connect(`/gh/acme/multi-skill@${commit}`, { peer: "203.0.113.20" });
     await client.callTool({
@@ -102,9 +132,8 @@ describe("the usage statistics over the admin API", () => {
     );
     await stats.flush();
 
-    const get = (path: string) => h.request(path, { headers: authorized });
     const range = `from=${DAY}&to=${DAY}`;
-    expect(await (await get(`/admin/v1/usage?${range}`)).json()).toEqual({
+    expect(await operatorReads(h, `/usage?${range}`)).toEqual({
       from: DAY,
       to: DAY,
       items: [
@@ -121,18 +150,19 @@ describe("the usage statistics over the admin API", () => {
       owner: "Acme",
       name: "multi-skill",
     };
-    expect(
-      await (await get(`/admin/v1/usage/repositories?metric=tool_call&${range}`)).json(),
-    ).toEqual({ from: DAY, to: DAY, metric: "tool_call", items: [{ ...repository, count: 2 }] });
-    expect(
-      await (await get(`/admin/v1/usage/subjects?metric=skill_load&${range}&limit=5`)).json(),
-    ).toEqual({
+    expect(await operatorReads(h, `/usage/repositories?metric=tool_call&${range}`)).toEqual({
+      from: DAY,
+      to: DAY,
+      metric: "tool_call",
+      items: [{ ...repository, count: 2 }],
+    });
+    expect(await operatorReads(h, `/usage/subjects?metric=skill_load&${range}&limit=5`)).toEqual({
       from: DAY,
       to: DAY,
       metric: "skill_load",
       items: [{ ...repository, subject: "skills/release-notes", count: 1 }],
     });
-    expect(await (await get(`/admin/v1/usage/gh/Acme/Multi-Skill?${range}`)).json()).toEqual({
+    expect(await operatorReads(h, `/usage/gh/Acme/Multi-Skill?${range}`)).toEqual({
       address: "/gh/acme/multi-skill",
       from: DAY,
       to: DAY,
@@ -145,7 +175,7 @@ describe("the usage statistics over the admin API", () => {
       ],
     });
     // Without days, the last thirty.
-    expect(await (await get("/admin/v1/usage/repositories?metric=client")).json()).toEqual({
+    expect(await operatorReads(h, "/usage/repositories?metric=client")).toEqual({
       from: "2026-07-22",
       to: DAY,
       metric: "client",
@@ -153,24 +183,24 @@ describe("the usage statistics over the admin API", () => {
     });
 
     // What is wrong with a request is said; what is not public, or nothing, is not there.
-    const refused = async (path: string, code: string, status = 400) => {
-      const response = await get(path);
-      expect([path, response.status]).toEqual([path, status]);
-      expect(await response.json()).toMatchObject({ error: { code } });
-    };
-    await refused("/admin/v1/usage?from=2026-08-20&to=2026-08-19", "usage.invalid_range");
-    await refused("/admin/v1/usage?from=2026-02-30", "usage.invalid_range");
-    await refused("/admin/v1/usage?from=20-1-1", "usage.invalid_range");
-    await refused("/admin/v1/usage?from=2020-01-01&to=2026-08-20", "usage.invalid_range");
-    await refused("/admin/v1/usage/repositories", "usage.invalid_metric");
-    await refused("/admin/v1/usage/repositories?metric=nothing", "usage.invalid_metric");
-    await refused("/admin/v1/usage/subjects?metric=client", "usage.invalid_metric");
-    await refused("/admin/v1/usage/subjects?metric=skill_load&limit=0", "usage.invalid_limit");
-    await refused("/admin/v1/usage/subjects?metric=skill_load&limit=x", "usage.invalid_limit");
-    await refused(`/admin/v1/usage/gh/acme/secret-usage?${range}`, "usage.unknown_repository", 404);
-    await refused(`/admin/v1/usage/gh/acme/nothing?${range}`, "usage.unknown_repository", 404);
-    await refused("/admin/v1/usage/not-an-address", "operator.invalid_address");
-    await refused("/admin/v1/usage/gh/acme/multi-skill@main", "operator.invalid_address");
+    for (const [status, code, path] of [
+      [400, "usage.invalid_range", "?from=2026-08-20&to=2026-08-19"],
+      [400, "usage.invalid_range", "?from=2026-02-30"],
+      [400, "usage.invalid_range", "?from=20-1-1"],
+      [400, "usage.invalid_range", "?from=2020-01-01&to=2026-08-20"],
+      [400, "usage.invalid_metric", "/repositories"],
+      [400, "usage.invalid_metric", "/repositories?metric=nothing"],
+      [400, "usage.invalid_metric", "/subjects?metric=client"],
+      [400, "usage.invalid_limit", "/subjects?metric=skill_load&limit=0"],
+      [400, "usage.invalid_limit", "/subjects?metric=skill_load&limit=x"],
+      [404, "usage.unknown_repository", `/gh/acme/secret-usage?${range}`],
+      [404, "usage.unknown_repository", `/gh/acme/nothing?${range}`],
+      [400, "operator.invalid_address", "/not-an-address"],
+      [400, "operator.invalid_address", "/gh/acme/multi-skill@main"],
+    ] as const) {
+      const response = await operator(h, "GET", `/usage${path}`);
+      expect([path, response.status, await codeOf(response)]).toEqual([path, status, code]);
+    }
   });
 });
 
@@ -178,31 +208,29 @@ describe("the admin API", () => {
   it("does not exist without a token, and refuses every other token with one", async () => {
     const without = createHarness(testDatabase);
     expect((await without.request("/admin/v1/repositories")).status).toBe(404);
-    expect((await without.request("/admin/v1/repositories", { headers: authorized })).status).toBe(
-      404,
-    );
+    expect((await operator(without, "GET", "/repositories")).status).toBe(404);
 
-    const h = createHarness(testDatabase, { adminToken: TOKEN });
-    for (const headers of [{}, { authorization: "Bearer wrong" }, { authorization: TOKEN }]) {
+    const h = operated();
+    for (const headers of [{}, bearer("wrong"), { authorization: ADMIN }]) {
       const refused = await h.request("/admin/v1/repositories", { headers });
       expect(refused.status).toBe(401);
       expect(refused.headers.get("www-authenticate")).toContain("Bearer");
-      expect(await refused.json()).toMatchObject({ error: { code: "admin.unauthorized" } });
+      expect(await codeOf(refused)).toBe("admin.unauthorized");
     }
-    const allowed = await h.request("/admin/v1/repositories", { headers: authorized });
+    const allowed = await operator(h, "GET", "/repositories");
     expect(allowed.status).toBe(200);
     expect(allowed.headers.get("cache-control")).toBe("no-store");
   });
 
   it("adds, lists and removes entries, and writes them as addresses", async () => {
-    const h = createHarness(testDatabase, { adminToken: TOKEN });
+    const h = operated();
     const put = (kind: string, address: string) =>
-      h.request(`/admin/v1/repositories/${kind}${address}`, { method: "PUT", headers: authorized });
-    expect(await (await put("verified", "/gh/Acme/Single-Skill")).json()).toEqual({
+      operator(h, "PUT", `/repositories/${kind}${address}`);
+    expect(await answered(put("verified", "/gh/Acme/Single-Skill"))).toEqual({
       kind: "verified",
       address: "/gh/acme/single-skill",
     });
-    expect(await (await put("featured", "/gh/acme/multi-skill@main/skills")).json()).toEqual({
+    expect(await answered(put("featured", "/gh/acme/multi-skill@main/skills"))).toEqual({
       kind: "featured",
       address: "/gh/acme/multi-skill@main/skills",
     });
@@ -210,50 +238,34 @@ describe("the admin API", () => {
     // A vouched-for or blocked repository is a repository, not a ref or a path.
     const refused = await put("blocked", "/gh/acme/multi-skill@main");
     expect(refused.status).toBe(400);
-    expect(await refused.json()).toMatchObject({ error: { code: "operator.invalid_address" } });
+    expect(await codeOf(refused)).toBe("operator.invalid_address");
     expect((await put("blocked", "/not an address")).status).toBe(400);
     expect((await put("banned", "/gh/acme/multi-skill")).status).toBe(404);
 
-    const listed = await (
-      await h.request("/admin/v1/repositories", { headers: authorized })
-    ).json();
-    expect(listed).toMatchObject({
+    expect(await operatorReads(h, "/repositories")).toMatchObject({
       items: [
         { kind: "verified", address: "/gh/acme/single-skill" },
         { kind: "featured", address: "/gh/acme/multi-skill@main/skills" },
       ],
     });
-    const featured = await (
-      await h.request("/admin/v1/repositories?kind=featured", { headers: authorized })
-    ).json();
-    expect(featured).toMatchObject({ items: [{ kind: "featured" }] });
-    expect(
-      (await h.request("/admin/v1/repositories?kind=other", { headers: authorized })).status,
-    ).toBe(400);
-
-    const removed = await h.request("/admin/v1/repositories/verified/gh/acme/single-skill", {
-      method: "DELETE",
-      headers: authorized,
+    expect(await operatorReads(h, "/repositories?kind=featured")).toMatchObject({
+      items: [{ kind: "featured" }],
     });
-    expect(await removed.json()).toEqual({
+    expect((await operator(h, "GET", "/repositories?kind=other")).status).toBe(400);
+
+    const entry = "/repositories/verified/gh/acme/single-skill";
+    expect(await answered(operator(h, "DELETE", entry))).toEqual({
       kind: "verified",
       address: "/gh/acme/single-skill",
       removed: true,
     });
-    expect(
-      (
-        await h.request("/admin/v1/repositories/verified/gh/acme/single-skill", {
-          method: "DELETE",
-          headers: authorized,
-        })
-      ).status,
-    ).toBe(404);
+    expect(await remove(h, entry)).toBe(404);
     expect(await h.lists.all("verified")).toEqual([]);
   });
 
   it("purges what was indexed for a repository, and the bodies nothing references", async () => {
     const host = createFixtureHost("admin-purge");
-    const h = createHarness(testDatabase, { adminToken: TOKEN, host });
+    const h = operated({ host });
     const commit = fixtureCommits("admin-purge").main;
     const client = await h.connect(`/gh/acme/single-skill@${commit}`);
     await client.close();
@@ -263,11 +275,10 @@ describe("the admin API", () => {
     // What the deployment keeps of it, as the operator reads it: one index, of a pinned commit,
     // which no ref that moves holds.
     const kept = async () => {
-      const listing = await h.request("/admin/v1/indexes/repositories?limit=500", {
-        headers: authorized,
-      });
-      expect(listing.status).toBe(200);
-      const { items } = (await listing.json()) as { items: Record<string, unknown>[] };
+      const { items } = await operatorReads<{ items: Record<string, unknown>[] }>(
+        h,
+        "/indexes/repositories?limit=500",
+      );
       return items.find((item) => item.address === "/gh/acme/single-skill");
     };
     const item = await kept();
@@ -281,20 +292,11 @@ describe("the admin API", () => {
     });
     expect(item?.entries).toBeGreaterThan(0);
     expect(Date.parse(String(item?.lastReadAt))).not.toBeNaN();
-    expect(
-      (await h.request("/admin/v1/indexes/repositories?limit=0", { headers: authorized })).status,
-    ).toBe(400);
+    expect((await operator(h, "GET", "/indexes/repositories?limit=0")).status).toBe(400);
     expect((await h.request("/admin/v1/indexes/repositories")).status).toBe(401);
 
-    const unknown = await h.request("/admin/v1/purge/gh/acme/never-seen", {
-      method: "POST",
-      headers: authorized,
-    });
-    expect(unknown.status).toBe(404);
-    const purged = await h.request("/admin/v1/purge/gh/acme/single-skill", {
-      method: "POST",
-      headers: authorized,
-    });
+    expect((await operator(h, "POST", "/purge/gh/acme/never-seen")).status).toBe(404);
+    const purged = await operator(h, "POST", "/purge/gh/acme/single-skill");
     expect(purged.status).toBe(200);
     expect(await purged.json()).toMatchObject({ snapshots: 1 });
     expect(await kept()).toBeUndefined();
@@ -305,34 +307,14 @@ describe("the admin API", () => {
   });
 });
 
-interface Uploaded {
-  readonly sha: string;
-  readonly contentType: string;
-  readonly size: number;
-  readonly url: string;
-}
-
 describe("the landing showcase in the admin API (ADR-0028)", () => {
-  const upload = (
-    h: ReturnType<typeof createHarness>,
-    body: Uint8Array | string,
-    contentType: string,
-  ) =>
-    h.request("/admin/v1/media", {
-      method: "POST",
-      headers: { ...authorized, "content-type": contentType },
-      body,
-    });
-  const asJson = { ...authorized, "content-type": "application/json" };
-
   it("stores an upload by the hash of its bytes, and serves it to everyone, immutably, in ranges", async () => {
-    const h = createHarness(testDatabase, { adminToken: TOKEN });
-    expect((await upload(h, "hello", "text/plain")).status).toBe(415);
-    expect((await upload(h, new Uint8Array(), "image/png")).status).toBe(400);
-    const bytes = new TextEncoder().encode("not really a picture, but served like one");
-    const first = await upload(h, bytes, "image/png; charset=binary");
-    expect(first.status).toBe(200);
-    const uploaded = (await first.json()) as Uploaded;
+    const h = operated();
+    expect((await send(h, "hello", "text/plain")).status).toBe(415);
+    expect((await send(h, new Uint8Array(), "image/png")).status).toBe(400);
+    const text = "not really a picture, but served like one";
+    const bytes = new TextEncoder().encode(text);
+    const uploaded = await upload(h, text, "image/png; charset=binary");
     expect(uploaded.sha).toMatch(/^[0-9a-f]{64}$/);
     expect(uploaded).toMatchObject({
       contentType: "image/png",
@@ -340,7 +322,7 @@ describe("the landing showcase in the admin API (ADR-0028)", () => {
       url: `/media/${uploaded.sha}`,
     });
     // The same bytes again are the same upload, whatever type they are sent as.
-    expect(await (await upload(h, bytes, "image/webp")).json()).toMatchObject({
+    expect(await upload(h, text, "image/webp")).toMatchObject({
       sha: uploaded.sha,
       contentType: "image/png",
     });
@@ -367,27 +349,17 @@ describe("the landing showcase in the admin API (ADR-0028)", () => {
 
     // Anyone may read an upload; only the operator may list or remove one.
     expect((await h.request("/admin/v1/media")).status).toBe(401);
-    const listed = await (await h.request("/admin/v1/media", { headers: authorized })).json();
-    expect(listed).toMatchObject({ items: [{ sha: uploaded.sha, usedBy: [] }] });
-    expect(
-      (
-        await h.request(`/admin/v1/media/${uploaded.sha}`, {
-          method: "DELETE",
-          headers: authorized,
-        })
-      ).status,
-    ).toBe(200);
+    expect(await operatorReads(h, "/media")).toMatchObject({
+      items: [{ sha: uploaded.sha, usedBy: [] }],
+    });
+    expect(await remove(h, `/media/${uploaded.sha}`)).toBe(200);
     expect((await h.request(uploaded.url)).status).toBe(404);
   });
 
   it("writes an entry from uploads, shows it to everyone, and keeps an upload an entry uses", async () => {
-    const h = createHarness(testDatabase, { adminToken: TOKEN });
-    const poster = (await (
-      await upload(h, new TextEncoder().encode("poster"), "image/webp")
-    ).json()) as Uploaded;
-    const clip = (await (
-      await upload(h, new TextEncoder().encode("clip"), "video/mp4")
-    ).json()) as Uploaded;
+    const h = operated();
+    const poster = await upload(h, "poster", "image/webp");
+    const clip = await upload(h, "clip", "video/mp4");
     const entry = {
       address: "/gh/Acme/Multi-Skill@main/skills",
       position: 1,
@@ -405,52 +377,44 @@ describe("the landing showcase in the admin API (ADR-0028)", () => {
         },
       },
     };
-    const put = (id: string, body: unknown) =>
-      h.request(`/admin/v1/showcase/${id}`, {
-        method: "PUT",
-        headers: asJson,
-        body: JSON.stringify(body),
-      });
+    const put = (more: object, id = "spring") =>
+      operator(h, "PUT", `/showcase/${id}`, { ...entry, ...more });
 
     // What is wrong is said, and nothing is written.
-    expect(await (await put("Spring Ad", entry)).json()).toMatchObject({
-      error: { code: "showcase.invalid_id" },
-    });
-    const missing = await put("spring", { ...entry, media: { poster: "e".repeat(64) } });
-    expect(missing.status).toBe(400);
-    expect(await missing.json()).toMatchObject({
-      error: { code: "showcase.media_missing", problems: ["e".repeat(64)] },
-    });
-    expect(
-      await (await put("spring", { ...entry, media: { poster: clip.sha } })).json(),
-    ).toMatchObject({
-      error: { code: "showcase.media_wrong_kind", problems: ["poster: video/mp4"] },
-    });
-    const noDuration = await put("spring", { ...entry, durationMs: undefined });
-    expect(await noDuration.json()).toMatchObject({
-      error: { code: "showcase.invalid", problems: [expect.stringContaining("media.clip")] },
-    });
-    expect(await (await put("spring", { ...entry, texts: {} })).json()).toMatchObject({
-      error: { code: "showcase.invalid" },
-    });
-    expect(
-      await (await put("spring", { ...entry, address: "/not an address" })).json(),
-    ).toMatchObject({ error: { code: "operator.invalid_address" } });
+    expect(await codeOf(await put({}, "Spring Ad"))).toBe("showcase.invalid_id");
+    for (const [wrong, error] of [
+      [
+        { media: { poster: "e".repeat(64) } },
+        { code: "showcase.media_missing", problems: ["e".repeat(64)] },
+      ],
+      [
+        { media: { poster: clip.sha } },
+        { code: "showcase.media_wrong_kind", problems: ["poster: video/mp4"] },
+      ],
+      [
+        { durationMs: undefined },
+        { code: "showcase.invalid", problems: [expect.stringContaining("media.clip")] },
+      ],
+      [{ texts: {} }, { code: "showcase.invalid" }],
+      [{ address: "/not an address" }, { code: "operator.invalid_address" }],
+      [
+        { link: "ftp://x" },
+        { code: "showcase.invalid", problems: [expect.stringContaining("link")] },
+      ],
+    ] as const) {
+      const refused = await put(wrong);
+      expect(refused.status, JSON.stringify(wrong)).toBe(400);
+      expect(await refused.json()).toMatchObject({ error });
+    }
     const notJson = await h.request("/admin/v1/showcase/spring", {
       method: "PUT",
-      headers: asJson,
+      headers: bearer(ADMIN),
       body: "{",
     });
     expect(notJson.status).toBe(400);
-    expect(await (await h.request("/api/v1/showcase")).json()).toEqual({
-      items: [],
-      organizations: [],
-    });
-    expect(await (await put("spring", { ...entry, link: "ftp://x" })).json()).toMatchObject({
-      error: { code: "showcase.invalid", problems: [expect.stringContaining("link")] },
-    });
+    expect(await answered(h.request("/api/v1/showcase"))).toEqual({ items: [], organizations: [] });
 
-    const written = await put("spring", entry);
+    const written = await put({});
     expect(written.status).toBe(200);
     expect(await written.json()).toMatchObject({
       id: "spring",
@@ -474,40 +438,24 @@ describe("the landing showcase in the admin API (ADR-0028)", () => {
     expect(shown.headers.get("cache-control")).toBe("no-store");
     const body = restShowcaseSchema.parse(await shown.json());
     expect(body.items.map((item) => item.id)).toEqual(["spring"]);
-    expect(await (await h.request("/admin/v1/showcase", { headers: authorized })).json()).toEqual(
-      body,
-    );
-    const uploads = (await (
-      await h.request("/admin/v1/media", { headers: authorized })
-    ).json()) as {
-      items: { sha: string; usedBy: string[] }[];
-    };
-    expect(
-      uploads.items
-        .filter((upload) => upload.sha === poster.sha || upload.sha === clip.sha)
-        .map((upload) => upload.usedBy),
-    ).toEqual([["spring"], ["spring"]]);
+    expect(await operatorReads(h, "/showcase")).toEqual(body);
+    expect(await usersOf(h, poster, clip)).toEqual([["spring"], ["spring"]]);
 
     // Replacing an entry replaces its slots; an upload in use stays; removing the entry frees it.
     // The result itself may be linked, here a document the operator uploaded, and the entry
     // may be a builder's own case.
-    const deck = (await (
-      await upload(h, new TextEncoder().encode("%PDF-1.7 not really"), "application/pdf")
-    ).json()) as Uploaded;
-    expect(
-      await (await put("spring", { ...entry, media: { poster: deck.sha } })).json(),
-    ).toMatchObject({
+    const deck = await upload(h, "%PDF-1.7 not really", "application/pdf");
+    expect(await answered(put({ media: { poster: deck.sha } }))).toMatchObject({
       error: { code: "showcase.media_wrong_kind", problems: ["poster: application/pdf"] },
     });
-    await put("spring", {
-      ...entry,
+    await put({
       link: deck.url,
       origin: "builder",
       media: { poster: poster.sha },
       durationMs: null,
       published: null,
     });
-    const replaced = restShowcaseSchema.parse(await (await h.request("/api/v1/showcase")).json());
+    const replaced = restShowcaseSchema.parse(await answered(h.request("/api/v1/showcase")));
     expect(replaced.items[0]?.media.clip).toBeNull();
     expect(replaced.items[0]).toMatchObject({
       link: deck.url,
@@ -515,30 +463,25 @@ describe("the landing showcase in the admin API (ADR-0028)", () => {
       origin: "builder",
     });
     expect((await h.request(deck.url)).headers.get("content-type")).toBe("application/pdf");
-    const remove = (path: string) => h.request(path, { method: "DELETE", headers: authorized });
-    expect((await remove(`/admin/v1/media/${deck.sha}`)).status).toBe(200);
-    const inUse = await remove(`/admin/v1/media/${poster.sha}`);
+    expect(await remove(h, `/media/${deck.sha}`)).toBe(200);
+    const inUse = await operator(h, "DELETE", `/media/${poster.sha}`);
     expect(inUse.status).toBe(409);
-    expect(await inUse.json()).toMatchObject({ error: { code: "media.in_use" } });
-    expect((await remove(`/admin/v1/media/${clip.sha}`)).status).toBe(200);
-    expect((await remove(`/admin/v1/media/${clip.sha}`)).status).toBe(404);
+    expect(await codeOf(inUse)).toBe("media.in_use");
+    expect(await remove(h, `/media/${clip.sha}`)).toBe(200);
+    expect(await remove(h, `/media/${clip.sha}`)).toBe(404);
     expect((await h.request(clip.url)).status).toBe(404);
-    expect((await remove("/admin/v1/showcase/spring")).status).toBe(200);
-    expect((await remove("/admin/v1/showcase/spring")).status).toBe(404);
-    expect((await remove(`/admin/v1/media/${poster.sha}`)).status).toBe(200);
-    expect(await (await h.request("/api/v1/showcase")).json()).toEqual({
-      items: [],
-      organizations: [],
-    });
+    expect(await remove(h, "/showcase/spring")).toBe(200);
+    expect(await remove(h, "/showcase/spring")).toBe(404);
+    expect(await remove(h, `/media/${poster.sha}`)).toBe(200);
+    expect(await answered(h.request("/api/v1/showcase"))).toEqual({ items: [], organizations: [] });
   });
 
   it("cuts an entry's result per language, each cut from uploads of its own", async () => {
-    const h = createHarness(testDatabase, { adminToken: TOKEN });
-    const bytes = (text: string) => new TextEncoder().encode(text);
-    const poster = (await (await upload(h, bytes("poster"), "image/webp")).json()) as Uploaded;
-    const clip = (await (await upload(h, bytes("clip"), "video/mp4")).json()) as Uploaded;
-    const koClip = (await (await upload(h, bytes("clip ko"), "video/mp4")).json()) as Uploaded;
-    const koPoster = (await (await upload(h, bytes("poster ko"), "image/webp")).json()) as Uploaded;
+    const h = operated();
+    const poster = await upload(h, "poster", "image/webp");
+    const clip = await upload(h, "clip", "video/mp4");
+    const koClip = await upload(h, "clip ko", "video/mp4");
+    const koPoster = await upload(h, "poster ko", "image/webp");
     const entry = {
       address: "/gh/acme/skills",
       width: 720,
@@ -550,28 +493,28 @@ describe("the landing showcase in the admin API (ADR-0028)", () => {
       texts: { en: { title: "Card news", body: "Eight slides.", action: "See the result" } },
       cuts: { ko: { link: koClip.url, media: { clip: koClip.sha, poster: koPoster.sha } } },
     };
-    const put = (body: unknown) =>
-      h.request("/admin/v1/showcase/cards", {
-        method: "PUT",
-        headers: asJson,
-        body: JSON.stringify(body),
-      });
+    const put = (more: object) => operator(h, "PUT", "/showcase/cards", { ...entry, ...more });
 
     // A cut is checked as the entry is: its uploads must exist and fit their slots, and it is
     // named by a language tag.
-    expect(
-      await (await put({ ...entry, cuts: { ko: { media: { clip: "f".repeat(64) } } } })).json(),
-    ).toMatchObject({ error: { code: "showcase.media_missing", problems: ["f".repeat(64)] } });
-    expect(
-      await (await put({ ...entry, cuts: { ko: { media: { clip: koPoster.sha } } } })).json(),
-    ).toMatchObject({
-      error: { code: "showcase.media_wrong_kind", problems: ["cuts.ko.clip: image/webp"] },
-    });
-    expect(await (await put({ ...entry, cuts: { Korean: entry.cuts.ko } })).json()).toMatchObject({
-      error: { code: "showcase.invalid", problems: [expect.stringContaining("cuts")] },
-    });
+    for (const [cuts, error] of [
+      [
+        { ko: { media: { clip: "f".repeat(64) } } },
+        { code: "showcase.media_missing", problems: ["f".repeat(64)] },
+      ],
+      [
+        { ko: { media: { clip: koPoster.sha } } },
+        { code: "showcase.media_wrong_kind", problems: ["cuts.ko.clip: image/webp"] },
+      ],
+      [
+        { Korean: entry.cuts.ko },
+        { code: "showcase.invalid", problems: [expect.stringContaining("cuts")] },
+      ],
+    ] as const) {
+      expect(await answered(put({ cuts }))).toMatchObject({ error });
+    }
 
-    const written = await put(entry);
+    const written = await put({});
     expect(written.status).toBe(200);
     expect(await written.json()).toMatchObject({
       id: "cards",
@@ -589,49 +532,39 @@ describe("the landing showcase in the admin API (ADR-0028)", () => {
         },
       },
     });
-    const shown = restShowcaseSchema.parse(await (await h.request("/api/v1/showcase")).json());
+    const shown = restShowcaseSchema.parse(await answered(h.request("/api/v1/showcase")));
     expect(shown.items[0]?.cuts?.ko?.media.clip?.url).toBe(koClip.url);
     // The cut's uploads are in use as the entry's own are, and are freed with the entry.
-    const uploads = (await (
-      await h.request("/admin/v1/media", { headers: authorized })
-    ).json()) as { items: { sha: string; usedBy: string[] }[] };
-    expect(uploads.items.find((item) => item.sha === koClip.sha)?.usedBy).toEqual(["cards"]);
-    const remove = (path: string) => h.request(path, { method: "DELETE", headers: authorized });
-    expect((await remove(`/admin/v1/media/${koClip.sha}`)).status).toBe(409);
-    expect((await remove("/admin/v1/showcase/cards")).status).toBe(200);
+    expect(await usersOf(h, koClip)).toEqual([["cards"]]);
+    expect(await remove(h, `/media/${koClip.sha}`)).toBe(409);
+    expect(await remove(h, "/showcase/cards")).toBe(200);
     for (const file of [koClip, koPoster, clip, poster]) {
-      expect((await remove(`/admin/v1/media/${file.sha}`)).status).toBe(200);
+      expect(await remove(h, `/media/${file.sha}`)).toBe(200);
     }
   });
 
   it("names organizations beside the showcase, each with an upload as its mark", async () => {
-    const h = createHarness(testDatabase, { adminToken: TOKEN });
-    const mark = (await (
-      await upload(h, new TextEncoder().encode("a mark"), "image/png")
-    ).json()) as Uploaded;
-    const clip = (await (
-      await upload(h, new TextEncoder().encode("a clip"), "video/mp4")
-    ).json()) as Uploaded;
-    const put = (id: string, body: unknown) =>
-      h.request(`/admin/v1/organizations/${id}`, {
-        method: "PUT",
-        headers: asJson,
-        body: JSON.stringify(body),
-      });
+    const h = operated();
+    const mark = await upload(h, "a mark", "image/png");
+    const clip = await upload(h, "a clip", "video/mp4");
     const organization = { name: "Acme", url: "https://acme.example", logo: mark.sha };
-    expect(await (await put("Acme Corp", organization)).json()).toMatchObject({
-      error: { code: "organization.invalid_id" },
-    });
-    expect(
-      await (await put("acme", { ...organization, url: "acme.example" })).json(),
-    ).toMatchObject({ error: { code: "organization.invalid" } });
-    expect(
-      await (await put("acme", { ...organization, logo: "e".repeat(64) })).json(),
-    ).toMatchObject({ error: { code: "organization.media_missing", problems: ["e".repeat(64)] } });
-    expect(await (await put("acme", { ...organization, logo: clip.sha })).json()).toMatchObject({
-      error: { code: "organization.media_wrong_kind", problems: ["logo: video/mp4"] },
-    });
-    const written = await put("acme", { ...organization, position: 2 });
+    const put = (id: string, more: object) =>
+      operator(h, "PUT", `/organizations/${id}`, { ...organization, ...more });
+    expect(await codeOf(await put("Acme Corp", {}))).toBe("organization.invalid_id");
+    for (const [wrong, error] of [
+      [{ url: "acme.example" }, { code: "organization.invalid" }],
+      [
+        { logo: "e".repeat(64) },
+        { code: "organization.media_missing", problems: ["e".repeat(64)] },
+      ],
+      [
+        { logo: clip.sha },
+        { code: "organization.media_wrong_kind", problems: ["logo: video/mp4"] },
+      ],
+    ] as const) {
+      expect(await answered(put("acme", wrong))).toMatchObject({ error });
+    }
+    const written = await put("acme", { position: 2 });
     expect(written.status).toBe(200);
     expect(await written.json()).toEqual({
       id: "acme",
@@ -640,98 +573,67 @@ describe("the landing showcase in the admin API (ADR-0028)", () => {
       logo: { url: mark.url, type: "image/png" },
       position: 2,
     });
-    await put("zed", { ...organization, name: "Zed", url: "https://zed.example", position: 1 });
-    const shown = restShowcaseSchema.parse(await (await h.request("/api/v1/showcase")).json());
+    await put("zed", { name: "Zed", url: "https://zed.example", position: 1 });
+    const shown = restShowcaseSchema.parse(await answered(h.request("/api/v1/showcase")));
     expect(shown.organizations?.map((found) => found.id)).toEqual(["zed", "acme"]);
-    expect(
-      await (await h.request("/admin/v1/organizations", { headers: authorized })).json(),
-    ).toEqual({ items: shown.organizations });
+    expect(await operatorReads(h, "/organizations")).toEqual({ items: shown.organizations });
     // The mark is held while an organization shows it.
-    const remove = (path: string) => h.request(path, { method: "DELETE", headers: authorized });
-    expect((await remove(`/admin/v1/media/${mark.sha}`)).status).toBe(409);
-    expect((await remove("/admin/v1/organizations/zed")).status).toBe(200);
-    expect((await remove("/admin/v1/organizations/zed")).status).toBe(404);
-    expect((await remove("/admin/v1/organizations/acme")).status).toBe(200);
-    expect((await remove(`/admin/v1/media/${mark.sha}`)).status).toBe(200);
-    expect((await remove(`/admin/v1/media/${clip.sha}`)).status).toBe(200);
-    expect(await (await h.request("/api/v1/showcase")).json()).toEqual({
-      items: [],
-      organizations: [],
-    });
+    expect(await remove(h, `/media/${mark.sha}`)).toBe(409);
+    expect(await remove(h, "/organizations/zed")).toBe(200);
+    expect(await remove(h, "/organizations/zed")).toBe(404);
+    expect(await remove(h, "/organizations/acme")).toBe(200);
+    expect(await remove(h, `/media/${mark.sha}`)).toBe(200);
+    expect(await remove(h, `/media/${clip.sha}`)).toBe(200);
+    expect(await answered(h.request("/api/v1/showcase"))).toEqual({ items: [], organizations: [] });
   });
 });
 
 describe("the deployment's own pages in the admin API (ADR-0029)", () => {
   it("writes the terms and the privacy policy as Markdown per language, and serves them to everyone", async () => {
-    const h = createHarness(testDatabase, { adminToken: TOKEN });
-    const asJson = { ...authorized, "content-type": "application/json" };
-    const put = (kind: string, body: unknown) =>
-      h.request(`/admin/v1/legal/${kind}`, {
-        method: "PUT",
-        headers: asJson,
-        body: JSON.stringify(body),
-      });
+    const h = operated();
+    const put = (body: unknown, kind = "terms") => operator(h, "PUT", `/legal/${kind}`, body);
+    const x = { en: { title: "A title", body: "x" } };
     expect((await h.request("/api/v1/legal/terms")).status).toBe(404);
     expect((await h.request("/api/v1/legal/imprint")).status).toBe(404);
-    expect((await put("imprint", { texts: { en: { title: "Imprint", body: "x" } } })).status).toBe(
-      404,
-    );
-    const empty = await put("terms", { texts: {} });
+    expect((await put({ texts: x }, "imprint")).status).toBe(404);
+    const empty = await put({ texts: {} });
     expect(empty.status).toBe(400);
-    expect(await empty.json()).toMatchObject({ error: { code: "legal.invalid" } });
-    expect(
-      (await put("terms", { revised: "yesterday", texts: { en: { title: "Terms", body: "x" } } }))
-        .status,
-    ).toBe(400);
+    expect(await codeOf(empty)).toBe("legal.invalid");
+    expect((await put({ revised: "yesterday", texts: x })).status).toBe(400);
 
     const texts = {
       en: { title: "Terms of service", body: "Be **kind**." },
       ko: { title: "이용약관", body: "친절하세요." },
     };
-    const written = await put("terms", { revised: "2026-10-01", texts });
+    const written = await put({ revised: "2026-10-01", texts });
     expect(written.status).toBe(200);
     expect(await written.json()).toEqual({ kind: "terms", revised: "2026-10-01", texts });
     const shown = await h.request("/api/v1/legal/terms");
     expect(shown.status).toBe(200);
     expect(shown.headers.get("cache-control")).toBe("no-store");
     expect(restLegalDocumentSchema.parse(await shown.json()).texts.ko?.title).toBe("이용약관");
-    expect(await (await h.request("/admin/v1/legal", { headers: authorized })).json()).toEqual({
+    expect(await operatorReads(h, "/legal")).toEqual({
       items: [{ kind: "terms", revised: "2026-10-01", texts }],
     });
     // Replaced as a whole: a language left out is gone.
-    await put("terms", { texts: { en: texts.en } });
-    expect(
-      restLegalDocumentSchema.parse(await (await h.request("/api/v1/legal/terms")).json()),
-    ).toEqual({ kind: "terms", revised: null, texts: { en: texts.en } });
+    await put({ texts: { en: texts.en } });
+    expect(await answered(h.request("/api/v1/legal/terms"))).toEqual({
+      kind: "terms",
+      revised: null,
+      texts: { en: texts.en },
+    });
 
-    const remove = () =>
-      h.request("/admin/v1/legal/terms", { method: "DELETE", headers: authorized });
-    expect((await remove()).status).toBe(200);
-    expect((await remove()).status).toBe(404);
+    expect(await remove(h, "/legal/terms")).toBe(200);
+    expect(await remove(h, "/legal/terms")).toBe(404);
     expect((await h.request("/api/v1/legal/terms")).status).toBe(404);
   });
 });
 
 describe("the pictures of addresses in the admin API (ADR-0031)", () => {
-  const asJson = { ...authorized, "content-type": "application/json" };
-
   it("keeps one picture per address, an upload or a URL, and frees an upload only when nothing shows it", async () => {
-    const h = createHarness(testDatabase, { adminToken: TOKEN });
-    const put = (address: string, body: unknown) =>
-      h.request(`/admin/v1/images${address}`, {
-        method: "PUT",
-        headers: asJson,
-        body: JSON.stringify(body),
-      });
-    const upload = async (contentType: string, body: Uint8Array) =>
-      (await (
-        await h.request("/admin/v1/media", {
-          method: "POST",
-          headers: { ...authorized, "content-type": contentType },
-          body,
-        })
-      ).json()) as Uploaded;
-    const remove = (path: string) => h.request(path, { method: "DELETE", headers: authorized });
+    const h = operated();
+    const SKILL = "/gh/acme/single-skill";
+    const put = (address: string, body: unknown) => operator(h, "PUT", `/images${address}`, body);
 
     // One source, and only one: an upload by hash or an https URL.
     for (const body of [
@@ -742,67 +644,54 @@ describe("the pictures of addresses in the admin API (ADR-0031)", () => {
       { url: "https://example.com/a.png", media: "a".repeat(64) },
       { url: "https://example.com/a.png", extra: true },
     ]) {
-      const refused = await put("/gh/acme/single-skill", body);
+      const refused = await put(SKILL, body);
       expect(refused.status).toBe(400);
-      expect(await refused.json()).toMatchObject({ error: { code: "image.invalid" } });
+      expect(await codeOf(refused)).toBe("image.invalid");
     }
     expect((await put("/not an address", { url: "https://example.com/a.png" })).status).toBe(400);
-    expect(
-      await (await put("/gh/acme/single-skill", { media: "b".repeat(64) })).json(),
-    ).toMatchObject({ error: { code: "image.media_missing" } });
-    const clip = await upload("video/mp4", new Uint8Array([1, 2, 3]));
-    expect(await (await put("/gh/acme/single-skill", { media: clip.sha })).json()).toMatchObject({
-      error: { code: "image.media_wrong_kind" },
-    });
+    expect(await codeOf(await put(SKILL, { media: "b".repeat(64) }))).toBe("image.media_missing");
+    const clip = await upload(h, "a clip of an address", "video/mp4");
+    expect(await codeOf(await put(SKILL, { media: clip.sha }))).toBe("image.media_wrong_kind");
 
-    const picture = await upload("image/png", new TextEncoder().encode("a picture of an address"));
+    const picture = await upload(h, "a picture of an address", "image/png");
     const written = await put("/gh/Acme/Single-Skill", { media: picture.sha });
     expect(written.status).toBe(200);
     expect(await written.json()).toMatchObject({
-      address: "/gh/acme/single-skill",
+      address: SKILL,
       media: picture.sha,
       url: picture.url,
     });
     expect(
-      await (
-        await put("/gh/acme/multi-skill@main/skills", { url: "https://example.com/skills.png" })
-      ).json(),
+      await answered(
+        put("/gh/acme/multi-skill@main/skills", { url: "https://example.com/skills.png" }),
+      ),
     ).toMatchObject({
       address: "/gh/acme/multi-skill@main/skills",
       media: null,
       url: "https://example.com/skills.png",
     });
-    const listed = (await (
-      await h.request("/admin/v1/images", { headers: authorized })
-    ).json()) as {
-      items: { address: string; url: string }[];
-    };
-    expect(listed.items.map((item) => [item.address, item.url])).toEqual([
-      ["/gh/acme/single-skill", picture.url],
-      ["/gh/acme/multi-skill@main/skills", "https://example.com/skills.png"],
-    ]);
+    expect(await operatorReads(h, "/images")).toMatchObject({
+      items: [
+        { address: SKILL, url: picture.url },
+        { address: "/gh/acme/multi-skill@main/skills", url: "https://example.com/skills.png" },
+      ],
+    });
 
     // The upload is in use until the picture is replaced or removed.
-    expect((await remove(`/admin/v1/media/${picture.sha}`)).status).toBe(409);
-    const uploads = (await (
-      await h.request("/admin/v1/media", { headers: authorized })
-    ).json()) as {
-      items: { sha: string; usedBy: string[] }[];
-    };
-    expect(uploads.items.find((item) => item.sha === picture.sha)?.usedBy).toEqual([
-      "/gh/acme/single-skill",
-    ]);
-    expect(
-      await (await put("/gh/acme/single-skill", { url: "https://example.com/single.png" })).json(),
-    ).toMatchObject({ media: null, url: "https://example.com/single.png" });
-    expect((await remove(`/admin/v1/media/${picture.sha}`)).status).toBe(200);
-    expect(await (await remove("/admin/v1/images/gh/acme/single-skill")).json()).toEqual({
-      address: "/gh/acme/single-skill",
+    expect(await remove(h, `/media/${picture.sha}`)).toBe(409);
+    expect(await usersOf(h, picture)).toEqual([[SKILL]]);
+    expect(await answered(put(SKILL, { url: "https://example.com/single.png" }))).toMatchObject({
+      media: null,
+      url: "https://example.com/single.png",
+    });
+    expect(await remove(h, `/media/${picture.sha}`)).toBe(200);
+    expect(await answered(operator(h, "DELETE", `/images${SKILL}`))).toEqual({
+      address: SKILL,
       removed: true,
     });
-    expect((await remove("/admin/v1/images/gh/acme/single-skill")).status).toBe(404);
-    expect((await remove("/admin/v1/images/gh/acme/multi-skill@main/skills")).status).toBe(200);
-    expect((await remove(`/admin/v1/media/${clip.sha}`)).status).toBe(200);
+    expect(await remove(h, `/images${SKILL}`)).toBe(404);
+    expect(await remove(h, "/images/gh/acme/multi-skill@main/skills")).toBe(200);
+    expect(await remove(h, `/media/${clip.sha}`)).toBe(200);
   });
 });
 
@@ -827,7 +716,6 @@ describe("the search by meaning in the admin API (ADR-0064)", () => {
     },
   };
   const KEY = vectorKeyOf(embedder);
-  const json = { ...authorized, "content-type": "application/json" };
   interface State {
     readonly configured: unknown;
     readonly vectors: boolean;
@@ -850,20 +738,12 @@ describe("the search by meaning in the admin API (ADR-0064)", () => {
   }
 
   it("says it is not configured, and has no queue to ask, where the search by meaning is off", async () => {
-    const h = createHarness(testDatabase, {
-      adminToken: TOKEN,
-      host: createFixtureHost("admin-meaning-off"),
-    });
-    const state = (await (
-      await h.request("/admin/v1/embeddings", { headers: authorized })
-    ).json()) as State;
+    const h = operated({ host: createFixtureHost("admin-meaning-off") });
+    const state = await operatorReads<State>(h, "/embeddings");
     expect(state).toMatchObject({ configured: null, pending: null, queues: null, failures: null });
     expect(typeof state.vectors).toBe("boolean");
     // Without the search by meaning there is no queue: what is said is how an address is indexed.
-    const unqueued = await h.request("/admin/v1/embeddings/index/gh/acme/single-skill", {
-      method: "POST",
-      headers: authorized,
-    });
+    const unqueued = await operator(h, "POST", "/embeddings/index/gh/acme/single-skill");
     expect(unqueued.status).toBe(503);
     expect(await unqueued.json()).toMatchObject({
       error: {
@@ -871,18 +751,9 @@ describe("the search by meaning in the admin API (ADR-0064)", () => {
         message: expect.stringContaining("indexed when it is next read"),
       },
     });
-    expect(
-      (
-        await h.request("/admin/v1/embeddings/import", {
-          method: "POST",
-          headers: json,
-          body: JSON.stringify({ ...KEY, items: [] }),
-        })
-      ).status,
-    ).toBe(503);
-    expect(
-      await (await h.request("/admin/v1/embeddings/repositories", { headers: authorized })).json(),
-    ).toEqual({ items: [] });
+    const nothing = { ...KEY, items: [] };
+    expect((await operator(h, "POST", "/embeddings/import", nothing)).status).toBe(503);
+    expect(await operatorReads(h, "/embeddings/repositories")).toEqual({ items: [] });
   });
 
   it("reads the queues, designates a repository, shows where the embedding went and what it took, and imports vectors", async () => {
@@ -891,8 +762,7 @@ describe("the search by meaning in the admin API (ADR-0064)", () => {
     try {
       const host = createFixtureHost("admin-meaning");
       const commit = fixtureCommits("admin-meaning").main;
-      const h = createHarness(testDatabase, {
-        adminToken: TOKEN,
+      const h = operated({
         host,
         embedding: { jobs, key: KEY, scope: "public", vectors: true },
         meaning: { embedder, reranker: undefined, rerankCandidates: undefined, key: KEY },
@@ -903,9 +773,7 @@ describe("the search by meaning in the admin API (ADR-0064)", () => {
       await client.close();
       await h.snapshots.idle();
 
-      const state = (await (
-        await h.request("/admin/v1/embeddings", { headers: authorized })
-      ).json()) as State;
+      const state = await operatorReads<State>(h, "/embeddings");
       expect(state).toMatchObject({
         configured: { model: KEY.model, dimensions: DIMENSIONS, scope: "public", reranker: null },
         vectors: true,
@@ -919,36 +787,17 @@ describe("the search by meaning in the admin API (ADR-0064)", () => {
       expect(queues.find((queue) => queue.name === EMBED_QUEUE)?.queued).toBe(1);
 
       // Designated: queued once, and not again while it waits.
-      const designated = await h.request("/admin/v1/embeddings/index/gh/acme/single-skill", {
-        method: "POST",
-        headers: authorized,
-      });
+      const designate = (address: string) => operator(h, "POST", `/embeddings/index${address}`);
+      const designated = await designate("/gh/acme/single-skill");
       expect(designated.status).toBe(202);
       expect(await designated.json()).toEqual({ address: "/gh/acme/single-skill", queued: true });
-      expect(
-        await (
-          await h.request("/admin/v1/embeddings/index/gh/acme/single-skill", {
-            method: "POST",
-            headers: authorized,
-          })
-        ).json(),
-      ).toMatchObject({ queued: false });
+      expect(await answered(designate("/gh/acme/single-skill"))).toMatchObject({ queued: false });
       // A pack of the deployment's directory is asked for by its address as well: how a pack
       // just written there is read at once, and not at the worker's next look.
-      const pack = await h.request("/admin/v1/embeddings/index/local/acme/handbook", {
-        method: "POST",
-        headers: authorized,
-      });
+      const pack = await designate("/local/acme/handbook");
       expect(pack.status).toBe(202);
       expect(await pack.json()).toEqual({ address: "/local/acme/handbook", queued: true });
-      expect(
-        (
-          await h.request("/admin/v1/embeddings/index/gh/acme/single-skill/skills", {
-            method: "POST",
-            headers: authorized,
-          })
-        ).status,
-      ).toBe(400);
+      expect((await designate("/gh/acme/single-skill/skills")).status).toBe(400);
 
       // Embedded as the worker would embed it: where it went, and what it took.
       const known = await findRepoByAlias(testDatabase.database, {
@@ -981,9 +830,7 @@ describe("the search by meaning in the admin API (ADR-0064)", () => {
       );
       expect(embedded).toMatchObject({ status: "embedded", next: undefined });
 
-      const repositories = (await (
-        await h.request("/admin/v1/embeddings/repositories", { headers: authorized })
-      ).json()) as Repositories;
+      const repositories = await operatorReads<Repositories>(h, "/embeddings/repositories");
       expect(repositories.items).toHaveLength(1);
       expect(repositories.items[0]).toMatchObject({
         address: "/gh/acme/document-pack",
@@ -993,15 +840,11 @@ describe("the search by meaning in the admin API (ADR-0064)", () => {
       });
       expect(repositories.items[0]?.sections).toBeGreaterThan(0);
       expect(repositories.items[0]?.bytes).toBeGreaterThan(0);
-      const usage = (await (
-        await h.request("/admin/v1/embeddings/usage", { headers: authorized })
-      ).json()) as Usage;
+      const usage = await operatorReads<Usage>(h, "/embeddings/usage");
       expect(usage.items).toHaveLength(1);
       expect(usage.items[0]).toMatchObject({ day: usageDayOf(new Date()) });
       expect(usage.items[0]?.tokens).toBeGreaterThan(0);
-      const after = (await (
-        await h.request("/admin/v1/embeddings", { headers: authorized })
-      ).json()) as State;
+      const after = await operatorReads<State>(h, "/embeddings");
       expect(after.pending).toBe(pending - 1);
 
       // Imports: vectors of a stored body under the deployment's key; anything else is refused.
@@ -1009,12 +852,7 @@ describe("the search by meaning in the admin API (ADR-0064)", () => {
         (entry) => entry.kind === "markdown",
       );
       if (body === undefined) throw new Error("a document");
-      const post = (payload: unknown) =>
-        h.request("/admin/v1/embeddings/import", {
-          method: "POST",
-          headers: json,
-          body: JSON.stringify(payload),
-        });
+      const post = (payload: unknown) => operator(h, "POST", "/embeddings/import", payload);
       const item = {
         blobSha: body.blobSha,
         section: 99,
@@ -1023,20 +861,12 @@ describe("the search by meaning in the admin API (ADR-0064)", () => {
         length: 10,
         vector: Array.from({ length: DIMENSIONS }, (_, at) => (at === 0 ? 1 : 0)),
       };
-      expect(await (await post({ ...KEY, items: [item] })).json()).toEqual({
-        written: 1,
-        skipped: 0,
-      });
-      expect(await (await post({ ...KEY, items: [item] })).json()).toEqual({
-        written: 0,
-        skipped: 1,
-      });
+      const vectors = { ...KEY, items: [item] };
+      expect(await answered(post(vectors))).toEqual({ written: 1, skipped: 0 });
+      expect(await answered(post(vectors))).toEqual({ written: 0, skipped: 1 });
       // A skill's head comes in under the number of the head (ADR-0094), and nothing below it.
       const head = { ...item, section: -1, heading: [], length: 0 };
-      expect(await (await post({ ...KEY, items: [head] })).json()).toEqual({
-        written: 1,
-        skipped: 0,
-      });
+      expect(await answered(post({ ...KEY, items: [head] }))).toEqual({ written: 1, skipped: 0 });
       expect((await post({ ...KEY, items: [{ ...item, section: -2 }] })).status).toBe(400);
       expect((await post({ ...KEY, model: "another-model", items: [item] })).status).toBe(409);
       expect((await post({ ...KEY, items: [{ ...item, vector: [1, 0] }] })).status).toBe(400);

@@ -2,12 +2,21 @@ import { REST_ROUTES } from "@skillcdn/core";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadWebBundle, type WebBundle } from "./http/web.js";
-import { parseRateLimits, RATE_LIMIT_DEFAULTS, type RateLimits } from "./limits/limits.js";
+import { RATE_LIMIT_DEFAULTS } from "./limits/limits.js";
 import { movableClock } from "./testing/clock.js";
 import { createFixtureHost } from "./testing/fixture-host.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
-import { BROWSER, inputOf, LIST_TOOLS, MCP_HEADERS } from "./testing/requests.js";
+import {
+  BROWSER,
+  HERE,
+  inputOf,
+  jsonPost,
+  LIST_TOOLS,
+  limitsOf,
+  MCP_HEADERS,
+  THERE,
+} from "./testing/requests.js";
 import { textOf } from "./testing/tool-text.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
@@ -29,34 +38,17 @@ afterAll(async () => {
   await testDatabase?.drop();
 });
 
-/** What `RATE_LIMITS` set to this would configure. */
-function limits(text: string): RateLimits {
-  const parsed = parseRateLimits(text);
-  if (!parsed.ok) {
-    throw new Error(parsed.error);
-  }
-  return parsed.value;
-}
-
 /** A deployment where people sign in, with the limits a test names. */
 function harness(text: string, options: HarnessOptions = {}) {
   const login = options.login ?? createFixtureLogin();
-  return createHarness(testDatabase, { login, rateLimits: limits(text), ...options });
+  return createHarness(testDatabase, { login, rateLimits: limitsOf(text), ...options });
 }
 
-/** Client addresses of the networks reserved for documentation: nobody's. */
-const HERE = "203.0.113.7";
-const THERE = "203.0.113.8";
+/** A client address of another network reserved for documentation: nobody's. */
 const ELSEWHERE = "198.51.100.9";
 
 const SENTENCE = /^Too many requests\. Try again in \d+ seconds?\.$/;
 const INDEXED_WITHIN = { timeout: 15_000, interval: 50 };
-
-const json = (body: unknown): RequestInit => ({
-  method: "POST",
-  headers: { "content-type": "application/json" },
-  body: JSON.stringify(body),
-});
 
 /** The refusal of the REST API: when to ask again, for no cache, in the form of its errors. */
 async function expectLimited(response: Response, within: number): Promise<void> {
@@ -94,14 +86,10 @@ describe("a client registering itself", () => {
   const register = (h: Pick<Harness, "request">, peer?: string, headers = {}) =>
     h.request(
       "/oauth/register",
-      {
-        method: "POST",
-        headers: { "content-type": "application/json", ...headers },
-        body: JSON.stringify({
-          client_name: "Test client",
-          redirect_uris: ["http://127.0.0.1:43110/callback"],
-        }),
-      },
+      jsonPost(
+        { client_name: "Test client", redirect_uris: ["http://127.0.0.1:43110/callback"] },
+        headers,
+      ),
       peer === undefined ? {} : { peer },
     );
 
@@ -233,7 +221,7 @@ describe("a command asking to connect", () => {
   const begin = (h: Pick<Harness, "request">, peer: string) =>
     h.request(
       REST_ROUTES.connect,
-      json({ address: "/gh/acme/secret-skills", agent: "An agent on a laptop" }),
+      jsonPost({ address: "/gh/acme/secret-skills", agent: "An agent on a laptop" }),
       { peer },
     );
 
@@ -243,7 +231,7 @@ describe("a command asking to connect", () => {
     expect((await begin(h, HERE)).status).toBe(201);
     await expectLimited(await begin(h, HERE), 600);
     // A body that is nothing is refused the same way: the count comes before it is read.
-    await expectLimited(await h.request(REST_ROUTES.connect, json({}), { peer: HERE }), 600);
+    await expectLimited(await h.request(REST_ROUTES.connect, jsonPost({}), { peer: HERE }), 600);
     expect((await begin(h, THERE)).status).toBe(201);
   });
 

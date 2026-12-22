@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findRepoByAlias } from "@skillcdn/db";
@@ -9,7 +9,8 @@ import { ADMIN } from "./testing/accounts.js";
 import { createFixtureHost } from "./testing/fixture-host.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
-import { BROWSER, LIST_TOOLS } from "./testing/requests.js";
+import { packFiles, writePack } from "./testing/local-packs.js";
+import { BROWSER, bearer, LIST_TOOLS, MCP_HEADERS } from "./testing/requests.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
 // What a browser may be used for (ADR-0177). A deployment with a git host serves what anyone
@@ -52,22 +53,8 @@ beforeAll(async () => {
   });
   root = mkdtempSync(join(tmpdir(), "skillcdn-browser-rules-"));
   quay = mkdtempSync(join(tmpdir(), "skillcdn-browser-rules-quay-"));
-  for (const [directory, owner, name, title] of [
-    [root, "harbor", "tides", "Tides"],
-    [quay, "quay", "moorings", "Moorings"],
-  ] as const) {
-    const pack = join(directory, owner, name);
-    mkdirSync(join(pack, "docs"), { recursive: true });
-    writeFileSync(
-      join(pack, "SKILLCDN.md"),
-      `---\nname: ${title}\ndescription: ${title} of the harbor, kept by the harbor office as a pack of documents for its crews.\ndocuments:\n  - docs\nlicense: MIT\n---\n`,
-    );
-    writeFileSync(join(pack, "docs", "README.md"), `# ${title}\n\n- spring.md\n`);
-    writeFileSync(
-      join(pack, "docs", "spring.md"),
-      "# Spring\n\nThe spring tide covers the lower quay for an hour.\n",
-    );
-  }
+  writePack(root, "harbor", "tides", packFiles("Tides"));
+  writePack(quay, "quay", "moorings", packFiles("Moorings"));
 });
 afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
@@ -98,15 +85,7 @@ const rest = (h: Harness, path: string, host: string, headers: Record<string, st
 const mcp = (h: Harness, address: string, host: string, headers: Record<string, string> = {}) =>
   h.request(
     address,
-    {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        ...headers,
-      },
-      body: LIST_TOOLS,
-    },
+    { method: "POST", headers: { ...MCP_HEADERS, ...headers }, body: LIST_TOOLS },
     { host },
   );
 const preflight = (h: Harness, path: string, host: string, origin: string, method = "GET") =>
@@ -173,7 +152,7 @@ describe("a deployment with a git host", () => {
       corsOrigins: "*",
     });
     const listed = await h.request("/admin/v1/legal", {
-      headers: { origin: ELSEWHERE, authorization: `Bearer ${ADMIN}` },
+      headers: { origin: ELSEWHERE, ...bearer(ADMIN) },
     });
     expect(listed.status).toBe(200);
     expect(corsHeadersOf(listed)).toEqual([]);

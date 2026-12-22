@@ -1,5 +1,5 @@
 import { createHmac, randomUUID } from "node:crypto";
-import { restMeSchema, restMountSchema, restSearchSchema } from "@skillcdn/core";
+import { restMountSchema, restSearchSchema } from "@skillcdn/core";
 import {
   findRepoByAlias,
   findUserByHostAccount,
@@ -13,6 +13,8 @@ import { HUB_DEFAULTS } from "./config/config.js";
 import { createFixtureHost, fixtureCommits, fixtureRepoId } from "./testing/fixture-host.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
+import { whoIs } from "./testing/people.js";
+import { codeOf, get } from "./testing/requests.js";
 
 let testDatabase: TestDatabase;
 
@@ -66,10 +68,7 @@ const repository = (name: string) => ({ id: Number(fixtureRepoId(name)), name })
 
 const MOUNT = "/api/v1/mounts/gh/acme";
 async function mountOf(h: Pick<Harness, "request">, repo: string, cookie?: string) {
-  const response = await h.request(
-    `${MOUNT}/${repo}`,
-    cookie === undefined ? {} : { headers: { cookie } },
-  );
+  const response = await get(h, `${MOUNT}/${repo}`, cookie);
   expect(response.status).toBe(200);
   return restMountSchema.parse(await response.json());
 }
@@ -153,7 +152,7 @@ describe("the receiver of the git host's events", () => {
     // Signed by the host, and not what the event is read by.
     const lacking = await deliver(h, "push", { ref: "refs/heads/main" });
     expect(lacking.status).toBe(400);
-    expect(await lacking.json()).toMatchObject({ error: { code: "webhook.malformed" } });
+    expect(await codeOf(lacking)).toBe("webhook.malformed");
     const notJson = "payload=%7B%7D";
     const form = await h.request("/webhooks/gh", {
       method: "POST",
@@ -305,9 +304,7 @@ describe("what an event ends", () => {
       repository: { ...repository("secret-skills"), private: true },
     });
     expect(response.status).toBe(204);
-    expect((await h.request(`${MOUNT}/secret-skills`, { headers: { cookie: bob } })).status).toBe(
-      404,
-    );
+    expect((await get(h, `${MOUNT}/secret-skills`, bob)).status).toBe(404);
     // Whoever still sees it is asked about again too, and served.
     await commitOf(h, "secret-skills", alice);
     expect(login.calls.visibleRepository).toBe(asked + 2);
@@ -375,9 +372,7 @@ describe("what an event ends", () => {
     // Nothing of it is left to remove.
     const alias = { host: "gh", owner: "acme", repo: "secret-skills" } as const;
     expect((await purgeRepository(testDatabase.database, alias))?.snapshots).toBe(0);
-    expect((await h.request(`${MOUNT}/secret-skills`, { headers: { cookie: alice } })).status).toBe(
-      404,
-    );
+    expect((await get(h, `${MOUNT}/secret-skills`, alice)).status).toBe(404);
     // What is public was read as anyone reads it, and stays.
     expect(await indexOf(h, "multi-skill")).toBe("ready");
   });
@@ -411,10 +406,7 @@ describe("what an event ends", () => {
     const h = harness({ login });
     const alice = await h.signIn("alice");
     const bob = await h.signIn("bob");
-    const me = async (cookie: string) =>
-      restMeSchema.parse(await (await h.request("/api/v1/me", { headers: { cookie } })).json())
-        .user;
-    expect((await me(alice))?.login).toBe("Alice");
+    expect((await whoIs(h, alice))?.login).toBe("Alice");
 
     // Somebody else's revocation, and one of an account that never signed in here.
     for (const sender of [1001, 5555]) {
@@ -424,8 +416,8 @@ describe("what an event ends", () => {
       });
       expect(response.status).toBe(204);
     }
-    expect(await me(alice)).toBeNull();
-    expect((await me(bob))?.login).toBe("bob");
+    expect(await whoIs(h, alice)).toBeNull();
+    expect((await whoIs(h, bob))?.login).toBe("bob");
     // An event about nobody this deployment knows is not worth a line of the log.
     const noted = h.logs.filter((line) => line.msg === "git host event");
     expect(noted.map((line) => [line.event, line.concerned])).toEqual([

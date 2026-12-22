@@ -4,10 +4,11 @@ import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "./config/config.js";
 import { loadWebBundle, type WebBundle } from "./http/web.js";
-import { parseRateLimits, type RateLimits } from "./limits/limits.js";
 import { startApi } from "./roles/api.js";
+import { ADMIN, operator, operatorReads } from "./testing/accounts.js";
 import { movableClock } from "./testing/clock.js";
 import { createHarness } from "./testing/harness.js";
+import { bearer, codeOf, HERE, limitsOf, THERE } from "./testing/requests.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
 // Where the admin API answers, and what a token that is not the operator's is answered
@@ -29,23 +30,9 @@ afterAll(async () => {
   await testDatabase?.drop();
 });
 
-const TOKEN = "an-admin-token-that-is-long-enough-to-pass";
-const WRONG = "another-token-that-is-just-as-long-as-that";
-const authorized = { authorization: `Bearer ${TOKEN}` };
-const guessing = { authorization: `Bearer ${WRONG}` };
-
-/** Client addresses of the networks reserved for documentation: nobody's. */
-const HERE = "203.0.113.31";
-const THERE = "203.0.113.32";
-
-/** What `RATE_LIMITS` set to this would configure. */
-function limits(text: string): RateLimits {
-  const parsed = parseRateLimits(text);
-  if (!parsed.ok) {
-    throw new Error(parsed.error);
-  }
-  return parsed.value;
-}
+const WRONG = "another-token-that-is-just-as-long-as-that-one";
+const authorized = bearer(ADMIN);
+const guessing = bearer(WRONG);
 
 /** What a response says, without what differs from one request to the next. */
 async function said(response: Response) {
@@ -69,7 +56,7 @@ function freePort(): Promise<number> {
 
 describe("the admin API on a port of its own", () => {
   it("is nothing on the listener everyone reaches, with the operator's token and without", async () => {
-    const h = createHarness(testDatabase, { adminToken: TOKEN, adminPort: 11187 });
+    const h = createHarness(testDatabase, { adminToken: ADMIN, adminPort: 11187 });
     for (const init of [{}, { headers: authorized }, { headers: guessing }]) {
       for (const [admin, unknown] of [
         ["/admin/v1/repositories", "/nothing/v1/repositories"],
@@ -95,7 +82,7 @@ describe("the admin API on a port of its own", () => {
   });
 
   it("is a page that is not there for a browser, like any path that is nothing", async () => {
-    const h = createHarness(testDatabase, { adminToken: TOKEN, adminPort: 11187, web });
+    const h = createHarness(testDatabase, { adminToken: ADMIN, adminPort: 11187, web });
     const browser = { accept: "text/html", ...authorized };
     const answer = await said(await h.request("/admin/v1/repositories", { headers: browser }));
     expect(answer.status).toBe(404);
@@ -105,8 +92,8 @@ describe("the admin API on a port of its own", () => {
   });
 
   it("answers the operator on their own listener, and nothing else is there", async () => {
-    const h = createHarness(testDatabase, { adminToken: TOKEN, adminPort: 11187 });
-    const listed = await h.operatorRequest("/admin/v1/repositories", { headers: authorized });
+    const h = createHarness(testDatabase, { adminToken: ADMIN, adminPort: 11187 });
+    const listed = await operator(h, "GET", "/repositories");
     expect(listed.status).toBe(200);
     expect(listed.headers.get("cache-control")).toBe("no-store");
     expect(listed.headers.get("x-request-id")).toBeTruthy();
@@ -115,7 +102,7 @@ describe("the admin API on a port of its own", () => {
     const refused = await h.operatorRequest("/admin/v1/repositories");
     expect(refused.status).toBe(401);
     expect(refused.headers.get("www-authenticate")).toBe('Bearer realm="admin"');
-    expect(await refused.json()).toMatchObject({ error: { code: "admin.unauthorized" } });
+    expect(await codeOf(refused)).toBe("admin.unauthorized");
 
     // What a visitor needs is on the other listener: a probe, a page, an address, the REST API.
     for (const path of ["/", "/healthz", "/readyz", "/gh/acme/skills", "/api/v1/featured"]) {
@@ -130,9 +117,9 @@ describe("the admin API on a port of its own", () => {
   });
 
   it("is one listener without a port of its own, as before", async () => {
-    const h = createHarness(testDatabase, { adminToken: TOKEN });
+    const h = createHarness(testDatabase, { adminToken: ADMIN });
     expect(h.operator).toBeUndefined();
-    expect((await h.request("/admin/v1/repositories", { headers: authorized })).status).toBe(200);
+    expect(await operatorReads(h, "/repositories")).toEqual({ items: [] });
     expect((await h.request("/admin/v1/repositories")).status).toBe(401);
     // A port without a token opens nothing: there is no admin API to answer there.
     const tokenless = createHarness(testDatabase, { adminPort: 11187 });
@@ -143,11 +130,11 @@ describe("the admin API on a port of its own", () => {
 
 describe("a token that is not the operator's", () => {
   it("is refused ten times, and the eleventh request is told to wait", async () => {
-    const h = createHarness(testDatabase, { adminToken: TOKEN, adminPort: 11187 });
+    const h = createHarness(testDatabase, { adminToken: ADMIN, adminPort: 11187 });
     for (let attempt = 1; attempt <= 10; attempt += 1) {
       const response = await h.operatorRequest(
         "/admin/v1/repositories",
-        { headers: { authorization: `Bearer ${WRONG}-${attempt}` } },
+        { headers: bearer(`${WRONG}-${attempt}`) },
         { peer: HERE },
       );
       expect(response.status, `attempt ${attempt}`).toBe(401);
@@ -162,15 +149,15 @@ describe("a token that is not the operator's", () => {
     expect(wait).toBeGreaterThan(0);
     expect(wait).toBeLessThanOrEqual(600);
     expect(eleventh.headers.get("cache-control")).toBe("no-store");
-    expect(await eleventh.json()).toMatchObject({ error: { code: "request.limited" } });
+    expect(await codeOf(eleventh)).toBe("request.limited");
   });
 
   it("is counted for its address, a missing one with it, and the right token waits as well", async () => {
     const clock = movableClock();
     const h = createHarness(testDatabase, {
-      adminToken: TOKEN,
+      adminToken: ADMIN,
       adminPort: 11187,
-      rateLimits: limits("operator=3/60"),
+      rateLimits: limitsOf("operator=3/60"),
       clock,
     });
     const ask = (headers: Record<string, string>, peer: string, path = "/admin/v1/repositories") =>
@@ -202,8 +189,8 @@ describe("a token that is not the operator's", () => {
 
   it("is bounded on the one listener too, and not at all where the bucket is off", async () => {
     const one = createHarness(testDatabase, {
-      adminToken: TOKEN,
-      rateLimits: limits("operator=2/60"),
+      adminToken: ADMIN,
+      rateLimits: limitsOf("operator=2/60"),
     });
     const ask = (h: typeof one, headers: Record<string, string>) =>
       h.request("/admin/v1/repositories", { headers }, { peer: HERE });
@@ -214,8 +201,8 @@ describe("a token that is not the operator's", () => {
     expect((await one.request("/healthz", {}, { peer: HERE })).status).toBe(200);
 
     const off = createHarness(testDatabase, {
-      adminToken: TOKEN,
-      rateLimits: limits("operator=off"),
+      adminToken: ADMIN,
+      rateLimits: limitsOf("operator=off"),
     });
     for (let attempt = 0; attempt < 12; attempt += 1) {
       expect((await ask(off, guessing)).status).toBe(401);
@@ -224,7 +211,7 @@ describe("a token that is not the operator's", () => {
   });
 
   it("leaves a warning that says where from and never what was presented", async () => {
-    const h = createHarness(testDatabase, { adminToken: TOKEN, adminPort: 11187 });
+    const h = createHarness(testDatabase, { adminToken: ADMIN, adminPort: 11187 });
     await h.operatorRequest(
       "/admin/v1/pack-tokens?token=in-the-query",
       { method: "POST", headers: guessing },
@@ -247,22 +234,21 @@ describe("a token that is not the operator's", () => {
     expect(written).not.toContain(WRONG);
     expect(written).not.toContain(WRONG.slice(0, 8));
     expect(written).not.toContain("in-the-query");
-    expect(written).not.toContain(TOKEN);
+    expect(written).not.toContain(ADMIN);
   });
 });
 
 describe("the api role", () => {
-  it("opens the two listeners, each with its own answers, and closes both", async () => {
-    const [main, operator] = [await freePort(), await freePort()];
-    const api = await startApi(
+  /** The api role on this machine, with these variables beside the ones every one of them has. */
+  const started = (more: Readonly<Record<string, string>>) =>
+    startApi(
       loadConfig(
         {
           DATABASE_URL: testDatabase.connectionString,
           HOST: "127.0.0.1",
-          PORT: String(main),
-          ADMIN_PORT: String(operator),
-          ADMIN_TOKEN: TOKEN,
+          ADMIN_TOKEN: ADMIN,
           USAGE_STATS: "false",
+          ...more,
         },
         () => {
           throw new Error("no file expected");
@@ -270,6 +256,10 @@ describe("the api role", () => {
       ),
       pino({ level: "silent" }),
     );
+
+  it("opens the two listeners, each with its own answers, and closes both", async () => {
+    const [main, operator] = [await freePort(), await freePort()];
+    const api = await started({ PORT: String(main), ADMIN_PORT: String(operator) });
     try {
       expect(api.ports).toEqual({ main, operator });
       const ready = await fetch(`http://127.0.0.1:${main}/readyz`);
@@ -278,7 +268,7 @@ describe("the api role", () => {
         headers: authorized,
       });
       expect(visitor.status).toBe(404);
-      expect(await visitor.json()).toMatchObject({ error: { code: "not_found" } });
+      expect(await codeOf(visitor)).toBe("not_found");
 
       const listed = await fetch(`http://127.0.0.1:${operator}/admin/v1/repositories`, {
         headers: authorized,
@@ -296,21 +286,7 @@ describe("the api role", () => {
 
   it("opens one listener where the admin API has no port of its own", async () => {
     const main = await freePort();
-    const api = await startApi(
-      loadConfig(
-        {
-          DATABASE_URL: testDatabase.connectionString,
-          HOST: "127.0.0.1",
-          PORT: String(main),
-          ADMIN_TOKEN: TOKEN,
-          USAGE_STATS: "false",
-        },
-        () => {
-          throw new Error("no file expected");
-        },
-      ),
-      pino({ level: "silent" }),
-    );
+    const api = await started({ PORT: String(main) });
     try {
       expect(api.ports).toEqual({ main, operator: undefined });
       const listed = await fetch(`http://127.0.0.1:${main}/admin/v1/repositories`, {
