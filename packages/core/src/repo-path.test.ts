@@ -19,6 +19,7 @@ describe("parseRepoPath", () => {
     "docs/my file (1).md",
     "문서/가이드.md",
     "a:b@c",
+    "a".repeat(MAX_REPO_PATH_LENGTH),
   ])("accepts %j", (input) => {
     expect(path(input)).toBe(input);
   });
@@ -86,6 +87,8 @@ describe("resolveRepoPath", () => {
     expect(resolveRepoPath(ROOT_PATH, "docs/a.md")).toBe("docs/a.md");
     expect(resolveRepoPath(ROOT_PATH, "/docs/a.md")).toBe("docs/a.md");
     expect(resolveRepoPath(ROOT_PATH, "../a.md")).toBeUndefined();
+    const longest = "a".repeat(MAX_REPO_PATH_LENGTH);
+    expect(resolveRepoPath(ROOT_PATH, longest)).toBe(longest);
   });
 
   it.each([

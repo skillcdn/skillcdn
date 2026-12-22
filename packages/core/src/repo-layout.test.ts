@@ -168,6 +168,24 @@ describe("selectReadmePaths", () => {
     ]);
     expect([...selectReadmePaths([path("README.ko.md")], directories)]).toEqual([]);
   });
+
+  it("prefers README.md, then readme.md, then Markdown before its other extensions", () => {
+    const worstFirst = [
+      "readme.mdx",
+      "README.mdx",
+      "README.markdown",
+      "readme.MD",
+      "ReadMe.MD",
+      "readme.md",
+      "README.md",
+    ].map(path);
+    for (const [index, best] of worstFirst.entries()) {
+      const there = worstFirst.slice(0, index + 1);
+      for (const files of [there, there.toReversed()]) {
+        expect([...selectReadmePaths(files, new Set([path("")]))]).toEqual([best]);
+      }
+    }
+  });
 });
 
 describe("classifyRepoFile", () => {

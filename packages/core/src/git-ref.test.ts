@@ -11,6 +11,7 @@ describe("isValidRefName", () => {
     "@scope/pkg@1.0.0",
     "0123456",
     "기능/검색",
+    "a".repeat(MAX_REF_LENGTH),
   ])("accepts %j", (name) => {
     expect(isValidRefName(name)).toBe(true);
   });

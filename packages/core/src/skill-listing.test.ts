@@ -21,6 +21,12 @@ describe("what the skills extension lists", () => {
     expect(skillListingProblem({ directory: path(""), name: "anything", files: [file()] })).toBe(
       undefined,
     );
+    // As many files as a skill may have, which come to as many bytes as it may.
+    const size = SKILL_LISTING_MAX_BYTES / SKILL_LISTING_MAX_FILES;
+    const files = Array.from({ length: SKILL_LISTING_MAX_FILES }, () => file(size));
+    expect(skillListingProblem({ directory: path("skills/ads"), name: "ads", files })).toBe(
+      undefined,
+    );
   });
 
   it("names the first reason a skill cannot be listed", () => {
@@ -71,7 +77,9 @@ describe("what the skills extension lists", () => {
       "hidden",
       "uri_collision",
     ] as const) {
-      expect(describeListingProblem(problem).length).toBeGreaterThan(20);
+      const said = describeListingProblem(problem);
+      expect(said.length).toBeGreaterThan(20);
+      expect(said).not.toContain("undefined");
     }
     expect(describeListingProblem("duplicate", "skills/ads")).toContain("as skills/ads");
   });

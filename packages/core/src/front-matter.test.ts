@@ -86,17 +86,29 @@ describe("parseFrontMatter", () => {
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 
+  it("takes a merge key for a key like any other, and merges nothing", () => {
+    const fields = parsed("<<: { name: hidden }\ndescription: d\n");
+    expect([...fields.keys()]).toEqual(["<<", "description"]);
+  });
+
   it.each([
     ["a sequence", "- a\n- b\n", "not_a_mapping"],
     ["a scalar", "just text\n", "not_a_mapping"],
     ["a syntax error", 'name: "unclosed\n', "invalid_yaml"],
     ["bad indentation", "a:\n  b: 1\n c: 2\n", "invalid_yaml"],
     ["duplicate keys", "name: a\nname: b\n", "invalid_yaml"],
+    ["a key that is a sequence", "? [a, b]\n: c\n", "invalid_yaml"],
     ["several documents", "name: a\n---\nname: b\n", "invalid_yaml"],
     ["oversized input", `name: ${"a".repeat(MAX_FRONT_MATTER_LENGTH)}\n`, "too_large"],
   ])("rejects %s", (_name, source, code) => {
     const result = parseFrontMatter(source);
     expect(result.ok ? undefined : result.error.code).toBe(code);
+  });
+
+  it("reads front-matter up to its length", () => {
+    const longest = "a".repeat(MAX_FRONT_MATTER_LENGTH - "name: ".length);
+    expect(parsed(`name: ${longest}`).get("name")).toBe(longest);
+    expect(parseFrontMatter(`name: ${longest}a`).ok).toBe(false);
   });
 });
 

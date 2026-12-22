@@ -72,6 +72,17 @@ describe("Markdown references", () => {
     ).toEqual([{ href: "/good.md", path: "good.md" }]);
   });
 
+  it.each([
+    ["an angle-bracketed destination with an opening bracket in it", "[x](</a<b.md>)"],
+    ["a definition whose angle bracket never closes", "[x]\n\n[x]: </a.md"],
+    ["a definition whose parenthesis never closes", "[x]\n\n[x]: /a(1.md"],
+    ["a label over its length", `[${"x".repeat(1000)}](/a.md)`],
+  ])("takes no link from %s", (_, text) => {
+    expect(extractMarkdownReferences(source, `${text}\n\n[Good](/good.md)`)).toEqual([
+      { href: "/good.md", path: "good.md" },
+    ]);
+  });
+
   it("never closes a code span within a longer backtick run", () => {
     const tick = String.fromCharCode(96);
     const secret = "[secret](/.private/hidden.md)";
@@ -216,6 +227,11 @@ describe("Markdown references", () => {
     expect(inspectMarkdownReferences(source, "a".repeat(MAX_LINK_MARKDOWN_LENGTH + 1))).toEqual({
       references: [],
       truncated: true,
+    });
+    const longest = `[${"x".repeat(999)}](/a.md)`.padEnd(MAX_LINK_MARKDOWN_LENGTH);
+    expect(inspectMarkdownReferences(source, longest)).toEqual({
+      references: [{ href: "/a.md", path: "a.md" }],
+      truncated: false,
     });
     expect(inspectMarkdownReferences(source, "No links.")).toEqual({
       references: [],

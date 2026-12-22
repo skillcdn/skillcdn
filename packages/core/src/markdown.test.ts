@@ -307,6 +307,12 @@ describe("summarizeMarkdown with hostile input", () => {
     expect(summary.description).toHaveLength(200);
   });
 
+  it("keeps a first paragraph of 200 characters whole, and marks a longer one as cut", () => {
+    const paragraph = "a".repeat(200);
+    expect(summarizeMarkdown(`# T\n\n${paragraph}\n`).description).toBe(paragraph);
+    expect(summarizeMarkdown(`# T\n\n${paragraph}a\n`).description).toBe(`${"a".repeat(199)}…`);
+  });
+
   it("cuts a title, a description and a source between whole characters", () => {
     const emoji = String.fromCodePoint(0x1f600);
     expect(summarizeMarkdown(`# ${"t".repeat(199)}${emoji}\n`).title).toBe("t".repeat(199));
@@ -347,7 +353,9 @@ describe("documentSources", () => {
     ]);
     expect(resolveDocumentSource(document, "../sources/a.pdf")).toBe("docs/sources/a.pdf");
     expect(resolveDocumentSource(document, "/originals/b.docx")).toBe("originals/b.docx");
-    expect(resolveDocumentSource(document, "https://example.com/spec")).toBe(undefined);
+    for (const text of ["https://example.com/spec", "//example.com/spec", "#part-2"]) {
+      expect(resolveDocumentSource(document, text), text).toBe(undefined);
+    }
     expect(resolveDocumentSource(document, "../../../etc/passwd")).toBe(undefined);
   });
 

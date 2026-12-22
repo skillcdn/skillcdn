@@ -83,6 +83,10 @@ describe("dataOfMarkdown: tables", () => {
       dataOfMarkdown(lines("---", "title: x", "note: |", "  | a |", "---", "Body.")).tables,
     ).toEqual([]);
     expect(dataOfMarkdown(lines("    | a |", "    |---|", "    | 1 |")).tables).toEqual([]);
+    // Under a heading, a quote or a list item, whose line has a pipe and is no header row.
+    for (const above of ["## a | b", "> a | b", "- a | b"]) {
+      expect(dataOfMarkdown(lines(above, "---|---", "1 | 2")).tables, above).toEqual([]);
+    }
   });
 
   it("keeps the first columns of a table wider than a table may be", () => {
@@ -136,6 +140,14 @@ describe("dataOfMarkdown: code blocks", () => {
   it("takes the indentation of the opening fence off every line, and no more", () => {
     const { code } = dataOfMarkdown(lines("  ```", "  two", "      six", " one", "  ```"));
     expect(code[0]?.text).toBe("two\n    six\none");
+  });
+
+  it("reads a document whose lines end in CRLF as one whose lines end in LF", () => {
+    const { tables, code } = dataOfMarkdown(
+      ["| a | b |", "|---|---|", "| 1 | 2 |", "", "```sh", "one", "two", "```", ""].join("\r\n"),
+    );
+    expect(tables).toEqual([{ offset: 0, columns: ["a", "b"], rows: [["1", "2"]] }]);
+    expect(code).toMatchObject([{ language: "sh", text: "one\ntwo" }]);
   });
 
   it("keeps a table inside a block as the text it is, and runs an open fence to the end", () => {

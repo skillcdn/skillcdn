@@ -35,6 +35,15 @@ describe("hasForbiddenCodePoint", () => {
     ["an interlinear annotation terminator", 0xfffb],
     ["a tag letter", 0xe0061],
     ["a cancel tag", 0xe007f],
+    // The ends of the ranges, where a bound written one off would let a character through.
+    ["the last of the first control characters", 0x1f],
+    ["a delete", 0x7f],
+    ["the last of the second control characters", 0x9f],
+    ["a right-to-left mark", 0x200f],
+    ["a line separator", 0x2028],
+    ["a word joiner", 0x2060],
+    ["a pop directional isolate", 0x2069],
+    ["the first of the tags", 0xe0000],
   ])("refuses %s, which a reader does not see", (_, point) => {
     expect(hasForbiddenCodePoint(`ad${character(point)}copy`)).toBe(true);
   });
@@ -43,7 +52,9 @@ describe("hasForbiddenCodePoint", () => {
     const heart = `${character(0x2764)}${character(0xfe0f)}`;
     expect(hasForbiddenCodePoint(`${heart}${character(0xfe0f)}`)).toBe(true);
     expect(hasForbiddenCodePoint(`a${character(0xe0100)}${character(0xe0101)}b`)).toBe(true);
-    expect(hasForbiddenCodePoint(`${character(0xfe0f)}a`)).toBe(true);
+    for (const selector of [0xfe00, 0xfe0f, 0xe0100, 0xe01ef]) {
+      expect(hasForbiddenCodePoint(`${character(selector)}a`), String(selector)).toBe(true);
+    }
   });
 
   it("refuses text whose two halves of a character are parted", () => {
@@ -59,5 +70,9 @@ describe("cutWhole", () => {
     expect(cutWhole(`ab${emoji}`, 3)).toBe("ab");
     expect(cutWhole(`ab${emoji}`, 4)).toBe(`ab${emoji}`);
     expect(cutWhole(`${emoji}x`, 1)).toBe("");
+    // The first and the last character that is written in two halves.
+    for (const point of [0x10000, 0x10ffff]) {
+      expect(cutWhole(`ab${character(point)}`, 3), String(point)).toBe("ab");
+    }
   });
 });

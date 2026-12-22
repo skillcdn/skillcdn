@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { MAX_TRANSLATIONS } from "./manifest-fields.js";
 import { ROOT_PATH } from "./repo-path.js";
 import {
+  MAX_INCLUDED_FILES,
   MAX_SKILL_DESCRIPTION_LENGTH,
   MAX_SKILL_MANIFEST_LENGTH,
   MAX_SKILL_NAME_LENGTH,
@@ -120,6 +122,34 @@ describe("parseSkillManifest", () => {
     expect(warnings.map((warning) => warning.code)).toEqual(["ignored_field", "ignored_field"]);
     expect(warnings[0]?.message).toContain('7 "skillcdn.include" entries are ignored');
     expect(warnings[1]?.message).toContain('3 "translations" entries are ignored');
+  });
+
+  it("keeps as many included files and translations as it may, and counts the rest", () => {
+    // Two letters a language, as many as the alphabet has room for.
+    const tags = Array.from({ length: MAX_TRANSLATIONS + 1 }, (_, i) =>
+      String.fromCodePoint(0x61 + Math.floor(i / 26), 0x61 + (i % 26)),
+    );
+    const listing = (files: number, languages: number) =>
+      parsed(
+        withFields(
+          "skillcdn:",
+          "  include:",
+          ...Array.from({ length: files }, (_, i) => `    - references/${i}.md`),
+          "  translations:",
+          ...tags.slice(0, languages).map((tag) => `    ${tag}: { title: x }`),
+        ),
+      );
+    const most = listing(MAX_INCLUDED_FILES, MAX_TRANSLATIONS);
+    expect(most.warnings).toEqual([]);
+    const over = listing(MAX_INCLUDED_FILES + 1, MAX_TRANSLATIONS + 1);
+    expect(over.warnings.map((warning) => warning.message)).toEqual([
+      expect.stringMatching(/^1 "skillcdn.include" entries are ignored/),
+      expect.stringMatching(/^1 "translations" entries are ignored/),
+    ]);
+    for (const { manifest } of [most, over]) {
+      expect(manifest.include).toHaveLength(MAX_INCLUDED_FILES);
+      expect(Object.keys(manifest.translations)).toEqual(tags.slice(0, MAX_TRANSLATIONS));
+    }
   });
 
   it("resolves an include written from the repository root or through the parent directories", () => {
@@ -249,6 +279,20 @@ describe("parseSkillManifest", () => {
     ]);
   });
 
+  it("keeps 64 entries of metadata, and keys of up to 128 characters", () => {
+    const entries = Array.from({ length: 64 }, (_, i) => `  key${i}: x`);
+    const most = parsed(withFields("metadata:", ...entries));
+    expect(Object.keys(most.manifest.metadata)).toHaveLength(64);
+    expect(most.warnings).toEqual([]);
+    const over = parsed(withFields("metadata:", ...entries, "  last: x"));
+    expect(over.manifest.metadata).toEqual(most.manifest.metadata);
+    expect(over.warnings[0]?.message).toContain('1 "metadata" entries are ignored');
+
+    const long = "k".repeat(128);
+    const keys = parsed(withFields("metadata:", `  ${long}: x`, `  ${long}k: x`));
+    expect(Object.keys(keys.manifest.metadata)).toEqual([long]);
+  });
+
   it("keeps author-chosen metadata keys away from the prototype", () => {
     const { manifest } = parsed(
       withFields("metadata:", "  __proto__: polluted", "  constructor: x"),
@@ -280,6 +324,15 @@ describe("parseSkillManifest", () => {
 });
 
 describe("parseSkillManifest with hostile input", () => {
+  it("takes a name, a description and a file that are exactly as long as they may be", () => {
+    const name = "a".repeat(MAX_SKILL_NAME_LENGTH);
+    const description = "d".repeat(MAX_SKILL_DESCRIPTION_LENGTH);
+    const text = `---\nname: ${name}\ndescription: ${description}\n---\n`;
+    const { manifest, warnings } = parsed(text.padEnd(MAX_SKILL_MANIFEST_LENGTH, "x"), name);
+    expect(manifest).toMatchObject({ name, description });
+    expect(warnings).toEqual([]);
+  });
+
   it("preserves long descriptions with a compatibility warning inside the YAML size bound", () => {
     const description = "d".repeat(MAX_SKILL_DESCRIPTION_LENGTH + 100);
     const { manifest, warnings } = parsed(
@@ -291,7 +344,7 @@ describe("parseSkillManifest with hostile input", () => {
   });
 
   it.each<[string, string, SkillManifestErrorCode]>([
-    ["an oversized file", `${MINIMAL}${"x".repeat(MAX_SKILL_MANIFEST_LENGTH)}`, "too_large"],
+    ["an oversized file", MINIMAL.padEnd(MAX_SKILL_MANIFEST_LENGTH + 1, "x"), "too_large"],
     [
       "an alias bomb",
       "---\nname: &a [x, x]\ndescription: &b [*a, *a]\nmetadata: [*b, *b]\n---\n",

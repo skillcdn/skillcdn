@@ -200,6 +200,18 @@ describe("parseAddress with hostile input", () => {
     expect(errorCode(input)).toBe(code);
   });
 
+  it("takes an address up to its length and no longer", () => {
+    // Every character of the path is written in three, so that the path stays within its own bound.
+    const encoded = (length: number): string => {
+      const start = "/gh/acme/skills/";
+      const letters = Math.floor((length - start.length) / 3);
+      return `${start}${"%61".repeat(letters)}${"a".repeat(length - start.length - letters * 3)}`;
+    };
+    expect(encoded(MAX_ADDRESS_LENGTH)).toHaveLength(MAX_ADDRESS_LENGTH);
+    expect(errorCode(encoded(MAX_ADDRESS_LENGTH))).toBeUndefined();
+    expect(errorCode(encoded(MAX_ADDRESS_LENGTH + 1))).toBe("too_long");
+  });
+
   it("decodes exactly once", () => {
     expect(parsed("/gh/acme/skills/%252e%252e").path).toBe("%2e%2e");
     expect(parsed("/gh/acme/skills/%252F").path).toBe("%2F");

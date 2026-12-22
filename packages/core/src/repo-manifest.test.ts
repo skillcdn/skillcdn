@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MAX_IMAGE_URL_LENGTH } from "./image-source.js";
 import {
   MAX_DOCUMENT_DIRECTORIES,
   MAX_EXCLUDED_PATHS,
@@ -153,6 +154,9 @@ describe("parseRepoManifest", () => {
       kind: "url",
       url: "https://example.com/banner.png?v=2",
     });
+    const longest = "https://example.com/".padEnd(MAX_IMAGE_URL_LENGTH, "a");
+    expect(image(longest).manifest.image).toEqual({ kind: "url", url: longest });
+    expect(image(`${longest}a`).manifest.image).toBeUndefined();
     expect(image("assets/banner.png").warnings).toEqual([]);
   });
 
@@ -162,6 +166,9 @@ describe("parseRepoManifest", () => {
     "/banner.png",
     "data:image/png;base64,AAAA",
     "'https://example.com/a b.png'",
+    // What a browser would read as another host than the one the eye does.
+    "https://example.com@evil.example/banner.png",
+    "'https://example.com\\@evil.example/banner.png'",
     "''",
     "[a, b]",
   ])("ignores a picture written as %s and says so", (value) => {
@@ -218,6 +225,8 @@ describe("parseRepoManifest", () => {
       parsed(withFields("exclude: [fixtures, fixtures/, .data/file.md, '.']")).manifest.exclude,
     ).toEqual(["fixtures", ".data/file.md", ""]);
     expect(parsed(withFields("exclude: []")).manifest.exclude).toEqual([]);
+    const most = Array.from({ length: MAX_EXCLUDED_PATHS }, (_, i) => `file${i}`);
+    expect(parsed(withFields(`exclude: [${most.join(",")}]`)).manifest.exclude).toEqual(most);
   });
 
   it.each([
@@ -266,6 +275,15 @@ describe("parseRepoManifest", () => {
     expect(warnings.map((warning) => warning.code)).toEqual(["ignored_field"]);
   });
 
+  it("takes a name, a description and a file that are exactly as long as they may be", () => {
+    const name = "n".repeat(MAX_REPO_NAME_LENGTH);
+    const description = "d".repeat(MAX_REPO_DESCRIPTION_LENGTH);
+    const text = `---\nname: ${name}\ndescription: ${description}\n---\n`;
+    const { manifest, warnings } = parsed(text.padEnd(MAX_REPO_MANIFEST_LENGTH, "x"));
+    expect(manifest).toMatchObject({ name, description });
+    expect(warnings).toEqual([]);
+  });
+
   it("ignores a name that is too long or not one line", () => {
     const long = parsed(
       `---\nname: ${"n".repeat(MAX_REPO_NAME_LENGTH + 1)}\ndescription: D.\n---\n`,
@@ -294,7 +312,7 @@ describe("parseRepoManifest", () => {
     ],
     [
       "too much text",
-      `---\ndescription: D.\n---\n${"x".repeat(MAX_REPO_MANIFEST_LENGTH)}`,
+      "---\ndescription: D.\n---\n".padEnd(MAX_REPO_MANIFEST_LENGTH + 1, "x"),
       "too_large",
     ],
   ])("cannot be read with %s", (_, text, code) => {

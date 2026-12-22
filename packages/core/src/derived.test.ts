@@ -46,6 +46,12 @@ describe("documentDerivation", () => {
     });
   });
 
+  it("reads the first twenty of the documents one was made from", () => {
+    const from = Array.from({ length: 21 }, (_, index) => `${index}.md`);
+    const text = `---\nderived:\n  from: [${from.join(", ")}]\n---\n`;
+    expect(documentDerivation(text)?.from).toEqual(from.slice(0, 20));
+  });
+
   it("cuts a long value between whole characters", () => {
     const emoji = String.fromCodePoint(0x1f600);
     const text = `---\nderived: ${"k".repeat(199)}${emoji}\n---\n`;
