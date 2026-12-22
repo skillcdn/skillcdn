@@ -6,7 +6,7 @@ import { mount } from "../testing/mounts.js";
 import { address, path } from "../testing/parsed.js";
 import { HUB_DEFAULT_LIMIT, HUB_MAX_LIMIT, searchPacksTool } from "./contracts.js";
 import { renderFindResult, renderHubInstructions, renderHubResult } from "./render.js";
-import type { FindResult, HubResult } from "./results.js";
+import { answeredInPart, type FindResult, type HubResult } from "./results.js";
 
 // The search across every pack a deployment serves (ADR-0070): what the model is told on connect
 // and in a result, and the REST body that says the same as data and reads back as the result.
@@ -266,5 +266,22 @@ describe("the line that says how a search was ranked", () => {
     expect(found({ meaning: false, reranked: false, identifiers: true })).toContain(
       "Ranked by words alone: a query of numbers and names is matched as written.",
     );
+  });
+
+  // An answer in part is for whoever asked and for no cache (ADR-0096): the same question a moment
+  // later may be answered in full.
+  it.each<[string, FindResult["ranking"], boolean]>([
+    ["nothing said of a ranking", undefined, false],
+    ["words and meaning", { meaning: true, reranked: false }, false],
+    ["identifiers, by their words", { meaning: false, reranked: false, identifiers: true }, false],
+    ["no answer by meaning", { meaning: false, reranked: false }, true],
+    ["no answer by words", { meaning: true, reranked: true, words: false }, true],
+    [
+      "an embedding that goes on",
+      { meaning: true, reranked: true, embedding: { embedded: 1, total: 2 } },
+      true,
+    ],
+  ])("tells an answer in part from a whole one: %s", (_, ranking, inPart) => {
+    expect(answeredInPart(ranking)).toBe(inPart);
   });
 });

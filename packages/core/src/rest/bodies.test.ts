@@ -19,6 +19,7 @@ import {
   listedBody,
   listingBody,
   mountBody,
+  rowsCsv,
   skillOutcome,
 } from "./bodies.js";
 import {
@@ -32,6 +33,7 @@ import {
   restSkillSchema,
 } from "./contracts.js";
 import {
+  addressOfMount,
   browseResultOf,
   catalogStateOf,
   directoryResultOf,
@@ -62,6 +64,10 @@ function findThereAndBack(result: FindResult) {
   expect(findResultOf(body, mount)).toEqual(result);
   return body;
 }
+
+/** A body as another server could send it: with `to` wherever it says `from`. */
+const swapped = <T>(body: T, from: string, to: string): T =>
+  JSON.parse(JSON.stringify(body).replaceAll(from, to)) as T;
 
 const COMMIT = acme.commit;
 
@@ -177,6 +183,24 @@ describe("the mounts body", () => {
     expect(renderInstructions(state)).toContain("Acme skills: The skills of Acme.");
   });
 
+  it("drops what names no path, and takes the address from the repository where it is none", () => {
+    const readBack = (body: RestMount) => {
+      const state = catalogStateOf(body);
+      if (state.status !== "ready") throw new Error("not ready");
+      return state.catalog;
+    };
+    expect(readBack(swapped(restMount, "marketing/ads", "../ads")).skills).toEqual([]);
+    expect(readBack(swapped(restMount, '"marketing"', '"/marketing"')).groups).toEqual([]);
+    expect(readBack(swapped(restMount, "broken/SKILL.md", "../SKILL.md")).diagnostics).toEqual([]);
+    const nameless = readBack(swapped(restMount, "SKILLCDN.md", "../SKILLCDN.md")).manifest;
+    expect(nameless).toMatchObject({ name: "Acme skills", path: undefined });
+    expect(addressOfMount({ ...restMount, address: "nowhere" })).toMatchObject({
+      host: "gh",
+      ref: { kind: "name", name: "main" },
+      path: "",
+    });
+  });
+
   it("says that the index is not ready, and reads that back", () => {
     const indexing = mountBody(facts, { status: "indexing" });
     expect(indexing.index).toEqual({ status: "indexing" });
@@ -274,6 +298,7 @@ describe("the browse body", () => {
           kind: "skill",
           path: path("marketing/ads/SKILL.md"),
           browsePath: path("marketing/ads"),
+          overviewPath: path("marketing/ads/README.md"),
           name: "ads",
           description: "Writes ads.",
           skillCount: 1,
@@ -365,9 +390,12 @@ describe("the browse body", () => {
         totalLength: 1990,
         headings: [
           { level: 1, text: "Billing", offset: 0, length: 120 },
-          { level: 2, text: "", offset: 120, length: 1870 },
+          { level: 2, text: "", offset: 120, length: 1870, rows: 12 },
         ],
         truncated: true,
+        tables: { count: 1, rows: 12 },
+        codeBlocks: 2,
+        data: { rows: "https://packs.example/rows", code: "https://packs.example/code" },
       },
     };
     expect(browseThereAndBack(result).outline?.totalLength).toBe(1990);
@@ -471,12 +499,55 @@ describe("the find body", () => {
           moreFiles: 2,
           translations: { ko: { title: "광고", description: undefined } },
           license: { kind: "permissive", name: "MIT", source: path("LICENSE") },
+          describedOnly: true,
+          match: { strength: "close", by: ["words"], words: 1 },
         },
       ],
       totals: undefined,
       diagnostics: [],
       nextCursor: "more",
+      ranking: { meaning: true, reranked: false, embedding: { embedded: 3, total: 12 } },
     });
+  });
+
+  it("drops a result whose path is not one, and keeps the others", () => {
+    const body = findBody({
+      status: "ready",
+      result: {
+        mount,
+        query: "ads",
+        path: path("folder"),
+        items: [
+          {
+            kind: "skill",
+            path: path("marketing/ads/SKILL.md"),
+            name: "ads",
+            directory: path("marketing/ads"),
+            description: "Writes ads.",
+            files: [{ path: path("notes/ads.md"), title: "Notes", summary: undefined }],
+            moreFiles: 0,
+            translations: {},
+          },
+          {
+            kind: "document",
+            path: path("docs/guide.md"),
+            title: "Guide",
+            summary: undefined,
+            skillDirectory: undefined,
+          },
+        ],
+        totals: undefined,
+        diagnostics: [],
+        nextCursor: undefined,
+      },
+    });
+    if (body.status !== "ready") throw new Error("not ready");
+    const readBack = (from: string, to: string) => findResultOf(swapped(body, from, to), mount);
+    const kinds = (result: FindResult) => result.items.map((item) => item.kind);
+    expect(kinds(readBack("docs/", "../docs/"))).toEqual(["skill"]);
+    expect(kinds(readBack("marketing/", "/marketing/"))).toEqual(["document"]);
+    expect(readBack("notes/", "../notes/").items[0]).toMatchObject({ name: "ads", files: [] });
+    expect(readBack("folder", "../folder")).not.toHaveProperty("path");
   });
 
   it("round-trips the sections of a document result (ADR-0063)", () => {
@@ -521,11 +592,14 @@ describe("the find body", () => {
       totals: null,
     });
     if (earlier.status !== "ready") throw new Error("not ready");
-    const item = findResultOf(earlier, mount).items[0];
+    const read = findResultOf(earlier, mount);
+    const [item] = read.items;
     expect(item?.kind === "document" && "sections" in item).toBe(false);
+    // It names no commit either: it is of the commit the address was read at.
+    expect(read.mount).toEqual(mount);
   });
 
-  it("round-trips the mark of a document that is the map of its folder", () => {
+  it("round-trips the marks of a map of a folder and of a document made from others", () => {
     findThereAndBack({
       mount,
       query: "items",
@@ -538,6 +612,14 @@ describe("the find body", () => {
           summary: undefined,
           skillDirectory: undefined,
           overview: true,
+        },
+        {
+          kind: "document",
+          path: path("docs/summary.md"),
+          title: "The manual in short",
+          summary: undefined,
+          skillDirectory: undefined,
+          derived: true,
         },
       ],
       nextCursor: undefined,
@@ -560,6 +642,9 @@ describe("the skills body", () => {
         status: "available",
       },
     ],
+    packReferences: [{ href: "/gh/acme/tone/tone.md", pack: "/gh/acme/tone", path: "tone.md" }],
+    tableHead: "| Size | Price |\n|---|---|",
+    pagesLeft: 1,
     complete: false,
     nextCursor: "page2",
     name: "ads",
@@ -593,6 +678,24 @@ describe("the skills body", () => {
     expect(skillResultOf(outcome.body, mount)).toEqual(skill);
   });
 
+  it("drops the files whose path is not one, and a skill whose folder is not one", () => {
+    const outcome = skillOutcome({ status: "ready", lookup: { kind: "found", skill } });
+    if (!("body" in outcome) || outcome.body.status !== "ready") throw new Error("not ready");
+    const { body } = outcome;
+    const readBack = (from: string, to: string) => skillResultOf(swapped(body, from, to), mount);
+    expect(readBack("marketing/ads/guide.md", "../guide.md")).toMatchObject({
+      files: [],
+      included: [],
+    });
+    // The rules stand; where they are from is not known.
+    expect(readBack("SKILLCDN.md", "/SKILLCDN.md")?.rules).toEqual({
+      path: undefined,
+      body: "Be brief.",
+      truncated: false,
+    });
+    expect(readBack('"marketing/ads"', '"../ads"')).toBeUndefined();
+  });
+
   it("names the commit a result was read at, when it differs from the summary's", () => {
     const outcome = skillOutcome({ status: "ready", lookup: { kind: "found", skill } });
     if (!("body" in outcome) || outcome.body.status !== "ready") throw new Error("not ready");
@@ -614,6 +717,22 @@ describe("the skills body", () => {
         directories: ["a", "b"],
       },
     });
+    // A skill that is there and cannot be read now is no missing one: asked again, it may be had.
+    expect(skillOutcome({ status: "ready", lookup: { kind: "unavailable" } })).toMatchObject({
+      failure: { status: 503, code: "skill.unavailable" },
+    });
+    expect(
+      skillOutcome({
+        status: "ready",
+        lookup: { kind: "not_found", available: ["ads"], diagnostics: [] },
+      }),
+    ).toEqual({
+      failure: {
+        status: 404,
+        code: "skill.not_found",
+        message: "No skill at that SKILL.md path in this mount.",
+      },
+    });
     expect(skillOutcome({ status: "failed", errorCode: "boom" })).toEqual({
       body: { status: "failed", errorCode: "boom" },
     });
@@ -630,6 +749,7 @@ describe("the files body", () => {
       nextOffset: 7,
       totalLength: 100,
       references: [{ href: "./a.md", path: "docs/a.md", status: "missing" }],
+      packReferences: [{ href: "/gh/acme/tone/a.md", pack: "/gh/acme/tone", path: "a.md" }],
       sources: [
         { text: "sources/guide.pdf", path: path("docs/sources/guide.pdf"), url: "https://x/g.pdf" },
         { text: "The guide, third edition" },
@@ -640,6 +760,10 @@ describe("the files body", () => {
     if (page.kind !== "file") throw new Error("not a file");
     expect(page.commit).toBe(COMMIT);
     expect(fileResultOf(page, mount)).toEqual(file);
+    // A source whose path is not one keeps its words; a file whose path is not one is none.
+    const [source] = fileResultOf(swapped(page, "docs/sources/", "../"), mount)?.sources ?? [];
+    expect(source).toEqual({ text: "sources/guide.pdf", url: "https://x/g.pdf" });
+    expect(fileResultOf({ ...page, path: "../guide.md" }, mount)).toBeUndefined();
 
     const directory: DirectoryResult = {
       mount,
@@ -654,6 +778,29 @@ describe("the files body", () => {
     expect(restFileSchema.parse(listing)).toEqual(listing);
     if (listing.kind !== "directory") throw new Error("not a directory");
     expect(directoryResultOf(listing, mount)).toEqual(directory);
+    expect(directoryResultOf(swapped(listing, "docs/sub", "../sub"), mount)?.entries).toEqual([
+      directory.entries[1],
+    ]);
+    expect(directoryResultOf({ ...listing, path: "/docs" }, mount)).toBeUndefined();
+  });
+});
+
+describe("the rows of tables as one CSV (ADR-0080)", () => {
+  it("puts each cell under the name of its own table's column, whatever columns the others have", () => {
+    const csv = rowsCsv([
+      { path: "a.md", heading: ["Fees", "Late"], columns: ["Code", "Fee"], rows: [["A", "1"]] },
+      { path: "b.md", heading: [], columns: ["Fee", "Note"], rows: [["2", "x, y"], ["3"]] },
+      // A name a table has twice keeps its first cell.
+      { path: "c.md", heading: [], columns: ["Code", "Code"], rows: [["C", "D"]] },
+    ]);
+    expect(csv.split("\r\n")).toEqual([
+      "path,heading,Code,Fee,Note",
+      "a.md,Fees > Late,A,1,",
+      'b.md,,,2,"x, y"',
+      "b.md,,,3,",
+      "c.md,,C,,",
+      "",
+    ]);
   });
 });
 

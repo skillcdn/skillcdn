@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { compactSummary, serializedResultBytes } from "./response-budget.js";
+import {
+  COMMAND_OUTPUT_MAX_BYTES,
+  compactSummary,
+  fitsCommandOutput,
+  serializedResultBytes,
+} from "./response-budget.js";
 
 describe("MCP response budgets", () => {
   it("counts JSON escaping and the envelope around the text", () => {
@@ -12,6 +17,15 @@ describe("MCP response budgets", () => {
     const emoji = String.fromCodePoint(0x1f600);
     expect(serializedResultBytes({ text: `aé한${emoji}` })).toBe(21);
     expect(serializedResultBytes({ text: String.fromCharCode(0xd800) })).toBe(17);
+  });
+
+  it("prints a command's output up to its bound, counted in bytes", () => {
+    // Three bytes a syllable and one for the letter.
+    const syllables = (COMMAND_OUTPUT_MAX_BYTES - 1) / 3;
+    const longest = `${"한".repeat(syllables)}x`;
+    expect(longest).toHaveLength(9_334);
+    expect(fitsCommandOutput(longest)).toBe(true);
+    expect(fitsCommandOutput(`${longest}x`)).toBe(false);
   });
 
   it("flattens summaries without splitting an astral character or mutating source text", () => {

@@ -45,12 +45,14 @@ describe("joinSkillPages", () => {
       warnings: ["one", "two"],
       complete: false,
       nextCursor: "c2",
+      pagesLeft: 1,
     });
     const third = page({
       body: " them.",
       included: [{ path: path("ads/guide.md"), content: "de", truncated: false }],
       complete: true,
       nextCursor: undefined,
+      pagesLeft: 0,
     });
     const whole = joinSkillPages([first, second, third]);
     expect(whole).toMatchObject({
@@ -63,6 +65,9 @@ describe("joinSkillPages", () => {
       complete: true,
       nextCursor: undefined,
     });
+    // Joined to its end, it is not a skill read in pages; before that, what is left is said.
+    expect(whole?.pagesLeft).toBeUndefined();
+    expect(joinSkillPages([first, second])).toMatchObject({ complete: false, pagesLeft: 1 });
   });
 
   it("joins each included file by its path when every page lists them all", () => {
@@ -95,22 +100,20 @@ describe("joinSkillPages", () => {
     ]);
   });
 
-  it("keeps two rules apart when the first is complete, and answers nothing for no page", () => {
-    const whole = joinSkillPages([
-      page({
-        ruleChain: [{ path: path("SKILLCDN.md"), body: "Root.", truncated: false }],
-        complete: false,
-        nextCursor: "c1",
-      }),
-      page({
-        ruleChain: [{ path: path("ads/SKILLCDN.md"), body: "Ads.", truncated: false }],
-      }),
-    ]);
-    expect(whole?.ruleChain).toEqual([
-      { path: path("SKILLCDN.md"), body: "Root.", truncated: false },
-      { path: path("ads/SKILLCDN.md"), body: "Ads.", truncated: false },
-    ]);
-    expect(whole?.complete).toBe(true);
+  it("keeps two rules apart, whether the first is whole or cut", () => {
+    for (const truncated of [false, true]) {
+      const root = { path: path("SKILLCDN.md"), body: "Root.", truncated };
+      const ads = { path: path("ads/SKILLCDN.md"), body: "Ads.", truncated: false };
+      const whole = joinSkillPages([
+        page({ ruleChain: [root], complete: false, nextCursor: "c1" }),
+        page({ ruleChain: [ads] }),
+      ]);
+      expect(whole?.ruleChain).toEqual([root, ads]);
+      expect(whole?.complete).toBe(true);
+    }
+  });
+
+  it("answers nothing for no page", () => {
     expect(joinSkillPages([])).toBeUndefined();
   });
 });

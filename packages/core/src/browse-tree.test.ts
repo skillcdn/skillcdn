@@ -155,6 +155,20 @@ describe("browsing a published repository tree", () => {
     ]);
   });
 
+  it("counts the pictures below a folder, and says nothing of them where there are none", () => {
+    const files = [
+      file("docs/guide.md"),
+      file("docs/images/a.png", { kind: "other", searchable: false }),
+      file("docs/images/deep/b.svg", { kind: "other", searchable: false }),
+      file("docs/data.bin", { kind: "other", searchable: false }),
+      file("notes/plain.md"),
+    ];
+    const [docs, notes] = browseCatalogFiles(files, ROOT_PATH);
+    expect(docs).toMatchObject({ path: "docs", documentCount: 1, imageCount: 2 });
+    expect(notes).toMatchObject({ path: "notes", documentCount: 1 });
+    expect(notes).not.toHaveProperty("imageCount");
+  });
+
   it("keeps a root skill and a nested skill separately reachable", () => {
     const files = [
       skill("SKILL.md"),

@@ -37,6 +37,9 @@ describe("contextPage", () => {
     expect(contextPage(text, 0, 5)).toEqual({ content: text.slice(0, 3), bytes: 5, more: true });
     expect(contextPage(text, 3, 3)).toEqual({ content: "", bytes: 0, more: true });
     expect(contextPage(text, 3, 5)).toEqual({ content: text.slice(3), bytes: 5, more: false });
+    // The last character of one byte, and the first and the last of two, of three and of four.
+    const edges = String.fromCodePoint(0x7f, 0x80, 0x7ff, 0x800, 0xffff, 0x10000, 0x10ffff);
+    expect(contextPage(edges, 0, 19)).toEqual({ content: edges, bytes: 19, more: false });
   });
 
   it("uses replacement-character byte size for isolated surrogates", () => {
@@ -107,6 +110,21 @@ describe("a page of Markdown (ADR-0118)", () => {
     // A fence of tildes, and a longer fence that holds a shorter one, are blocks as well.
     const nested = `${before}~~~~\n\`\`\`\ninner\n\`\`\`\n${"line\n".repeat(20)}~~~~\n\nEnd.\n`;
     expect(contextLinesPage(nested, 0, before.length + 60).content).toBe(before);
+  });
+
+  it("ends a code block at the fence that closes it, and at no line that only looks like one", () => {
+    const cut = (before: string, after: string) => contextCutAt(before + after, before.length);
+    // A shorter fence, one of another mark, and one with a word behind it close nothing.
+    for (const [open, inside] of [
+      ["````", "```"],
+      ["```", "~~~"],
+      ["```", "``` sh"],
+    ]) {
+      expect(cut(`${open}\n${inside}\n`, `one\n${open}\n`), inside).toBe("code");
+    }
+    const block = "```sh\none\n```\n";
+    expect(cut(block, "Text.\n")).toBeUndefined();
+    expect(cut(`${block}\n${table(1)}`, "| item 1 | another |\n")).toBe("table");
   });
 
   it("does not end right after a heading, nor after a line that opens a list", () => {

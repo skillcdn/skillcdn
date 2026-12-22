@@ -49,6 +49,7 @@ describe("a result link", () => {
 
   it("is optional in what the operator writes, with whose work the entry shows", () => {
     expect(showcaseInputSchema.safeParse(entry).success).toBe(true);
+    expect(showcaseInputSchema.safeParse({ ...entry, texts: {} }).success).toBe(false);
     const linked = showcaseInputSchema.safeParse({
       ...entry,
       link: "https://example.com/result",
@@ -64,6 +65,11 @@ describe("a result link", () => {
     expect(MEDIA_CONTENT_TYPES).toContain("application/pdf");
     expect(mediaFitsSlot("poster", "application/pdf")).toBe(false);
     expect(mediaFitsSlot("clip", "application/pdf")).toBe(false);
+    // The clip is a video, and every other slot a picture.
+    expect(mediaFitsSlot("clip", "video/mp4")).toBe(true);
+    expect(mediaFitsSlot("clip", "image/webp")).toBe(false);
+    expect(mediaFitsSlot("poster", "image/webp")).toBe(true);
+    expect(mediaFitsSlot("poster", "video/mp4")).toBe(false);
   });
 
   it("names an upload of the deployment by its hash, and nothing else", () => {
@@ -134,6 +140,9 @@ describe("the showcase on the wire", () => {
     expect(showcaseInputSchema.safeParse({ ...entry, cuts: cut }).success).toBe(false);
     const dated = { ...entry, durationMs: 9000, published: "2026-10-30", cuts: cut };
     expect(showcaseInputSchema.safeParse(dated).success).toBe(true);
+    for (const one of [{ durationMs: undefined }, { published: undefined }]) {
+      expect(showcaseInputSchema.safeParse({ ...dated, ...one }).success).toBe(false);
+    }
     expect(showcaseInputSchema.safeParse({ ...dated, cuts: { Korean: cut.ko } }).success).toBe(
       false,
     );

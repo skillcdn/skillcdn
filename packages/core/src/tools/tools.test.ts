@@ -94,6 +94,8 @@ describe("tool contracts", () => {
   it("tells the model that search is by words, in the language of the content", () => {
     expect(searchTool.description).toContain("original content, usually English");
     expect(getSkillTool.description).toContain("inherited rules and required files");
+    // A page of a skill is text that ends with the call that goes on; it names no such field.
+    expect(getSkillTool.description).not.toContain("nextCursor");
   });
 
   it("accepts the documented inputs", () => {
