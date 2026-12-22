@@ -121,6 +121,64 @@ describe("summarizeMarkdown", () => {
     expect(summarizeMarkdown(text).description).toBe("See the guide for details, really.");
   });
 
+  // A list item and a quote are skipped whole, however many lines they are written on: the
+  // documents that open with a list of a few facts got the second line of an item as their
+  // description once their paragraphs were written one sentence a line.
+  it.each<[string, readonly string[]]>([
+    ["the second line of an item, indented to its text", ["- Status: draft.", "  Made by a few."]],
+    ["a line that carries an item on with no indentation", ["- Status: draft.", "Made by a few."]],
+    ["the second paragraph of an item", ["- Status: draft.", "", "  Made by a few."]],
+    ["the second line of every item", ["* Status: draft.", "  By a few.", "* Kept.", "  Here."]],
+    ["an item's line indented by a tab", ["-\tStatus: draft.", "\tMade by a few."]],
+    ["the second line of a numbered item", ["1. Fetch the tree.", "   Then read it."]],
+    ["a line that carries a numbered item on", ["1) Fetch the tree.", "Then read it."]],
+    ["the second paragraph of a numbered item", ["10. Fetch the tree.", "", "    Then read it."]],
+    [
+      "an item under an item, four spaces in",
+      ["1. Status: draft.", "    - made by a few", "who wrote."],
+    ],
+    ["a picture that carries an item on", ["- Status: draft.", "![made](by.png)", "a few."]],
+    ["a line that carries a quote on without its mark", ["> Status: draft.", "Made by a few."]],
+    ["a line that carries on an item in a quote", ["> - Status: draft.", "Made by a few."]],
+    [
+      "an item's fenced code and its next paragraph",
+      ["- Run it:", "  ```", "  go", "  ```", "", "  Wait."],
+    ],
+  ])("does not take %s for the first paragraph", (_what, above) => {
+    const text = ["# Title", "", ...above, "", "The introduction.", ""].join("\n");
+    expect(summarizeMarkdown(text).description).toBe("The introduction.");
+    // With no paragraph after it there is nothing to describe the document by.
+    expect(summarizeMarkdown(["# Title", "", ...above, ""].join("\n")).description).toBeUndefined();
+  });
+
+  it.each<[string, readonly string[]]>([
+    [
+      "under a list, indented less than the item's text",
+      ["1. Fetch the tree.", "", "  The introduction."],
+    ],
+    [
+      "right under a block of code that closed an item's text",
+      ["- Run it:", "  ```", "  go", "  ```", "The introduction."],
+    ],
+    [
+      "right under a heading in a quote, which no line carries on",
+      ["> ## Note", "The introduction."],
+    ],
+    [
+      "right under indented code in an item, which no line carries on",
+      ["- Run it:", "", "      go", "The introduction."],
+    ],
+    ["right under a rule that ended a list", ["- Status: draft.", "***", "The introduction."]],
+    [
+      "under a quote in a list that a blank line ended",
+      ["- > Status: draft.", "", "The introduction."],
+    ],
+    ["on two lines, the second indented", ["- Status: draft.", "", "The", "    introduction."]],
+  ])("takes the paragraph %s", (_what, lines) => {
+    const text = ["# Title", "", ...lines, "", "Not this one.", ""].join("\n");
+    expect(summarizeMarkdown(text).description).toBe("The introduction.");
+  });
+
   it("skips an HTML block to the blank line that ends it, however its lines are indented", () => {
     const text = [
       '<div align="center">',
@@ -234,6 +292,22 @@ describe("summarizeMarkdown with hostile input", () => {
     const started = Date.now();
     expect(summarizeMarkdown(hostile).description).toMatch(/^\[+…$/);
     expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it("stays fast on lines that are the marks of quotes and list items and little else", () => {
+    const lines = [
+      `${"> ".repeat(499)}\n`,
+      `${"- ".repeat(499)}x\n`,
+      `${"1. ".repeat(333)}\n`,
+      `-${" ".repeat(998)}x\n${" ".repeat(999)}y\n`,
+      `${"- ".repeat(499)}-\n`,
+    ];
+    for (const line of lines) {
+      const started = Date.now();
+      // Each is a list or a quote to the end of what is scanned, so nothing describes the document.
+      expect(summarizeMarkdown(`# T\n\n${line.repeat(200)}`).description).toBeUndefined();
+      expect(Date.now() - started).toBeLessThan(1000);
+    }
   });
 
   it("reads the glimpse from the start of a long paragraph", () => {

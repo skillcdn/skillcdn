@@ -110,8 +110,10 @@ import { gitBlobHash, sha256Hex } from "./git-hash.js";
  * 23: the links of a document are bounded by their number alone, whatever number of files they
  *     name; a file whose links were not all inspected is told which bound it passed, and leaves
  *     the index whole unless it is a skill's links to Markdown files that were cut (ADR-0186).
+ * 24: no line of a list item or of a quote is the first paragraph a document is described by:
+ *     the line that carries an item on and an item's second paragraph are skipped with it.
  */
-export const INDEX_VERSION = 23;
+export const INDEX_VERSION = 24;
 
 /**
  * The lowest version of the reading rules whose index is still served while the commit is

@@ -51,6 +51,39 @@ function shortText(value: unknown, maxLength: number): string | undefined {
 const NOT_PROSE =
   /^ {0,3}(?:[>|!]|[-*+][ \t]|\d{1,9}[.)][ \t]|\[!\[|\[[^\]]+\]:|(?:[-*_][ \t]*){3,}$)/;
 
+/** The line that opens a list item: its indentation, its marker, and the space before its text. */
+const LIST_ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+)/;
+/** A line that draws a rule. It ends a list, where a line that opens an item goes on with one. */
+const RULE = /^ {0,3}(?:[-*_][ \t]*){3,}$/;
+const QUOTE = /^ {0,3}>/;
+/** The marks of the quotes and the list items a line opens or goes on, before what it says. */
+const MARKS = /^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t])))*[ \t]*/;
+/**
+ * What stands behind those marks and is no text that the next line could carry on: nothing, a
+ * rule or an item with no text, a heading, a fence, HTML.
+ */
+const NO_TEXT = /^(?:[-*+_ \t]*$|#{1,6}(?:[ \t]|$)|`{3}|~{3}|<)/;
+
+/** The column the text of a line starts at, a tab reaching to the next multiple of four. */
+function indentOf(head: string): number {
+  let column = 0;
+  for (const character of head) {
+    if (character === " ") {
+      column += 1;
+    } else if (character === "\t") {
+      column += 4 - (column % 4);
+    } else {
+      break;
+    }
+  }
+  return column;
+}
+
+/** Whether a line of a list item or of a quote ends in text, which the line after it may carry on. */
+function leavesText(head: string): boolean {
+  return !NO_TEXT.test(head.slice(MARKS.exec(head)?.[0].length ?? 0));
+}
+
 /** What the top of a document says about itself: its title and its first paragraph of prose. */
 function scanTop(body: string): { readonly title?: string; readonly paragraph?: string } {
   const blocks = openBlocks();
@@ -58,6 +91,14 @@ function scanTop(body: string): { readonly title?: string; readonly paragraph?: 
   let beforeTitle: string | undefined;
   let afterTitle: string | undefined;
   let lines: string[] = [];
+  // A list item and a quote are more than the line that opens them, and none of it is the
+  // introduction. `item` is the column at which the text of the open list item starts: a line
+  // indented that far is the item's, its next line, its next paragraph or an item under it, also
+  // below a blank line. `carried` says that the line before left text of an item or of a quote
+  // open, which the next line carries on though it has neither that indentation nor the quote's
+  // mark.
+  let item: number | undefined;
+  let carried = false;
   const endParagraph = (): void => {
     if (lines.length > 0) {
       const text = lines.join(" ");
@@ -80,16 +121,25 @@ function scanTop(body: string): { readonly title?: string; readonly paragraph?: 
     }
     // Patterns only ever see the head of a line; the rest of a long line is prose or nothing.
     const head = cutWhole(line, MAX_HEADING_LINE_LENGTH);
+    const blank = BLANK.test(head);
+    const indent = indentOf(head);
+    // The item goes on under a blank line and with a line indented to its text; a block or a
+    // heading that is neither ends it.
+    const within = blank || (item !== undefined && indent >= item) ? item : undefined;
 
     // A fence, an HTML block and what is inside them are markup: a paragraph ends there, and a
     // picture or a paragraph inside a centred `<div>` is not the introduction.
     if (consumeBlockLine(blocks, head)) {
       endParagraph();
+      carried = false;
+      item = within;
       continue;
     }
     const heading = line.length <= MAX_HEADING_LINE_LENGTH ? HEADING.exec(line) : null;
     if (heading !== null) {
       endParagraph();
+      carried = false;
+      item = within;
       if (title === undefined && heading[1] === "#") {
         title = shortText(heading[2]?.replace(/[ \t]+#+$/, ""), MAX_TITLE_LENGTH);
         if (title === undefined) {
@@ -99,10 +149,41 @@ function scanTop(body: string): { readonly title?: string; readonly paragraph?: 
       }
       continue;
     }
-    if (BLANK.test(head) || NOT_PROSE.test(head)) {
+    if (blank) {
+      // A blank line ends a quote and what a line could carry on; a list item goes on below it.
       endParagraph();
+      carried = false;
       continue;
     }
+    if (within !== undefined) {
+      // Four columns behind the item's text and under no text, the line is code, which no line
+      // carries on.
+      carried = (carried || indent < within + 4) && leavesText(head);
+      continue;
+    }
+    if (NOT_PROSE.test(head)) {
+      endParagraph();
+      const opened = RULE.test(head) ? null : LIST_ITEM.exec(head);
+      if (opened !== null) {
+        // The text starts behind the marker and its spaces; behind five or more, or a tab, it is
+        // taken to start one column behind the marker, which is the least it can be.
+        const [, indentation = "", marker = "", space = ""] = opened;
+        item = indentation.length + marker.length + (/^ {1,4}$/.test(space) ? space.length : 1);
+        carried = leavesText(head);
+      } else if (QUOTE.test(head)) {
+        item = undefined;
+        carried = leavesText(head);
+      } else if (!carried || RULE.test(head)) {
+        item = undefined;
+        carried = false;
+      }
+      // Any other markup right under such text, a picture or a row, carries it on as words would.
+      continue;
+    }
+    if (carried) {
+      continue;
+    }
+    item = undefined;
     lines.push(head);
   }
   endParagraph();
