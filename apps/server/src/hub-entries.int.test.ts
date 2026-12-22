@@ -12,7 +12,7 @@ import { makeSnapshot } from "./testing/made-snapshot.js";
 let testDatabase: TestDatabase;
 
 beforeAll(async () => {
-  testDatabase = await createTestDatabase(DEV_DATABASE_URL);
+  testDatabase = await createTestDatabase(process.env.TEST_DATABASE_URL ?? DEV_DATABASE_URL);
 });
 afterAll(async () => {
   await testDatabase?.drop();

@@ -87,7 +87,7 @@ let testDatabase: TestDatabase;
 const closing: Worker[] = [];
 
 beforeAll(async () => {
-  testDatabase = await createTestDatabase(DEV_DATABASE_URL);
+  testDatabase = await createTestDatabase(process.env.TEST_DATABASE_URL ?? DEV_DATABASE_URL);
 });
 afterAll(async () => {
   for (const worker of closing) {
@@ -458,7 +458,7 @@ describe("the worker role, with the indexing ahead of requests on", () => {
   const errors: Error[] = [];
 
   beforeAll(async () => {
-    own = await createTestDatabase(DEV_DATABASE_URL);
+    own = await createTestDatabase(process.env.TEST_DATABASE_URL ?? DEV_DATABASE_URL);
     jobs = await createJobQueue(own.database, {
       role: "worker",
       onError: (error) => errors.push(error),

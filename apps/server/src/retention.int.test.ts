@@ -46,7 +46,7 @@ let testDatabase: TestDatabase;
 const closing: Worker[] = [];
 
 beforeAll(async () => {
-  testDatabase = await createTestDatabase(DEV_DATABASE_URL);
+  testDatabase = await createTestDatabase(process.env.TEST_DATABASE_URL ?? DEV_DATABASE_URL);
 });
 afterAll(async () => {
   for (const worker of closing) {
