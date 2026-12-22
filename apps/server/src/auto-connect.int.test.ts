@@ -1,15 +1,5 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
-import {
-  restAuthorizationSchema,
-  restAutoConnectItemSchema,
-  restAutoConnectsSchema,
-} from "@skillcdn/core";
-import {
-  findRepoByAlias,
-  findUserByHostAccount,
-  saveRepoPermission,
-  saveRepository,
-} from "@skillcdn/db";
+import { randomBytes, randomUUID } from "node:crypto";
+import { restAutoConnectItemSchema, restAutoConnectsSchema } from "@skillcdn/core";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -26,7 +16,20 @@ import {
   type HarnessOptions,
   SIGN_IN_URL,
 } from "./testing/harness.js";
-import { mcp } from "./testing/requests.js";
+import {
+  authorizePath,
+  backOf,
+  consent,
+  consentPage,
+  decide,
+  form,
+  pkce,
+  redeem,
+  sealedOf,
+  shownOf,
+} from "./testing/oauth.js";
+import { newcomer, OTHER, SECRET, whileAnotherHasTheName } from "./testing/people.js";
+import { bearer, codeOf, fromPage, get, jsonPost, mcp } from "./testing/requests.js";
 
 // Auto-connect (docs/specs/permissions.md#auto-connect, ADR-0153), end to end: the grants a
 // person makes on their pages and by express setup, and the identity assertions an app exchanges
@@ -44,8 +47,6 @@ afterAll(async () => {
   await testDatabase?.drop();
 });
 
-const SECRET = "/gh/acme/secret-skills";
-const OTHER = "/gh/acme/other-secrets";
 const PUBLIC = "/gh/acme/multi-skill";
 /** This deployment's issuer: the audience of every assertion it takes. */
 const AUDIENCE = `${SIGN_IN_URL}/oauth`;
@@ -156,25 +157,9 @@ function harness(options: HarnessOptions = {}) {
   };
 }
 
-let newcomers = 0;
-/**
- * A person nobody else in this file is: what a person made stays theirs from test to test. They
- * administer what they see, unless told otherwise.
- */
-function newcomer(
-  login: FixtureLogin,
-  sees = ["secret-skills", "other-secrets"],
-  administers = sees,
-): string {
-  newcomers += 1;
-  const name = `member-maker-${newcomers}`;
-  login.people[name] = {
-    user: { hostAccountId: String(9000 + newcomers), login: name, name: undefined },
-    sees: [...sees],
-    administers: [...administers],
-  };
-  return name;
-}
+/** A newcomer who administers what they see, as whoever sets auto-connect up has to. */
+const administrator = (login: FixtureLogin, sees = ["secret-skills", "other-secrets"]): string =>
+  newcomer(login, sees, sees);
 
 /** An assertion an issuer signs for a member, for the app, to this deployment. */
 async function assertion(
@@ -201,12 +186,6 @@ async function assertion(
     })
     .sign(issuer.privateKey);
 }
-
-const form = (fields: Record<string, string>): RequestInit => ({
-  method: "POST",
-  headers: { "content-type": "application/x-www-form-urlencoded" },
-  body: new URLSearchParams(fields).toString(),
-});
 
 /** What the app sends to exchange an assertion. */
 const exchange = (
@@ -270,26 +249,8 @@ const NOT_HERE = {
   description: "The assertion is not valid here.",
 };
 
-/** What the person's own pages send: from the deployment's origin, with the session. */
-const own = (
-  h: Pick<Harness, "request" | "origin">,
-  cookie: string,
-  method: string,
-  path: string,
-  body?: unknown,
-) =>
-  h.request(path, {
-    method,
-    headers: {
-      cookie,
-      origin: h.origin,
-      ...(body === undefined ? {} : { "content-type": "application/json" }),
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-
 async function grantOf(h: Pick<Harness, "request" | "origin">, cookie: string, address = SECRET) {
-  const response = await own(h, cookie, "POST", AUTO_CONNECT, { address });
+  const response = await fromPage(h, cookie, "POST", AUTO_CONNECT, { address });
   expect(response.status).toBe(201);
   return restAutoConnectItemSchema.parse(await response.json()).item;
 }
@@ -300,7 +261,9 @@ async function trust(
   grantId: string,
   issuer: string,
 ) {
-  const response = await own(h, cookie, "POST", `${AUTO_CONNECT}/${grantId}/issuers`, { issuer });
+  const response = await fromPage(h, cookie, "POST", `${AUTO_CONNECT}/${grantId}/issuers`, {
+    issuer,
+  });
   expect(response.status, issuer).toBe(201);
   return restAutoConnectItemSchema.parse(await response.json()).item;
 }
@@ -311,7 +274,7 @@ async function turn(
   grantId: string,
   enabled: boolean,
 ) {
-  const response = await own(h, cookie, "PATCH", `${AUTO_CONNECT}/${grantId}`, { enabled });
+  const response = await fromPage(h, cookie, "PATCH", `${AUTO_CONNECT}/${grantId}`, { enabled });
   expect(response.status).toBe(200);
   return restAutoConnectItemSchema.parse(await response.json()).item;
 }
@@ -331,51 +294,26 @@ async function allow(
 }
 
 const listOf = async (h: Pick<Harness, "request">, cookie: string) =>
-  restAutoConnectsSchema.parse(
-    await (await h.request(AUTO_CONNECT, { headers: { cookie } })).json(),
-  );
+  restAutoConnectsSchema.parse(await (await get(h, AUTO_CONNECT, cookie)).json());
 
-function pkce() {
-  const verifier = randomBytes(32).toString("base64url");
-  return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
-}
-
-function setupUrl(
-  h: Pick<Harness, "origin">,
-  challenge: string,
-  parameters: Record<string, string> = {},
-): string {
-  return `/oauth/authorize?${new URLSearchParams({
-    response_type: "code",
+/** What the app asks for to run express setup, unless a test says otherwise. */
+const setupUrl = (parameters: Record<string, string> = {}): string =>
+  authorizePath({
     client_id: APP,
     redirect_uri: APP_CALLBACK,
     scope: SETUP_SCOPE,
-    resource: `${h.origin}${SECRET}`,
+    resource: `${SIGN_IN_URL}${SECRET}`,
     state: "opaque-value",
-    code_challenge: challenge,
-    code_challenge_method: "S256",
+    code_challenge: pkce().challenge,
     ...parameters,
-  })}`;
-}
+  });
 
-/** Where the browser is sent for an authorization request: the consent page, or an error. */
-async function consentPage(h: Pick<Harness, "request" | "origin">, url: string, cookie: string) {
-  const started = await h.request(url, { headers: { cookie } });
-  expect(started.status).toBe(302);
-  return new URL(started.headers.get("location") ?? "", h.origin);
-}
-
-const decide = (
+/** A person approves express setup, or is refused: the answer to their approval. */
+const approveSetup = async (
   h: Pick<Harness, "request" | "origin">,
   cookie: string,
-  request: string,
-  approve = true,
-) =>
-  h.request("/api/v1/oauth/decision", {
-    method: "POST",
-    headers: { cookie, origin: h.origin, "content-type": "application/json" },
-    body: JSON.stringify({ request, approve }),
-  });
+  parameters: Record<string, string> = {},
+) => decide(h, cookie, await sealedOf(h, setupUrl(parameters), cookie));
 
 interface SetupToken {
   readonly access_token: string;
@@ -394,36 +332,33 @@ async function setupToken(
   h: Pick<Harness, "request" | "origin">,
   cookie: string,
   address = SECRET,
+  scope = SETUP_SCOPE,
 ): Promise<SetupToken> {
   const { verifier, challenge } = pkce();
   const resource = `${h.origin}${address}`;
-  const page = await consentPage(h, setupUrl(h, challenge, { resource }), cookie);
-  expect(page.pathname).toBe("/oauth/consent");
-  const decided = await decide(h, cookie, page.searchParams.get("request") ?? "");
-  expect(decided.status).toBe(200);
-  const back = new URL(((await decided.json()) as { redirect: string }).redirect);
+  const url = setupUrl({ code_challenge: challenge, resource, scope });
+  const back = await consent(h, url, cookie);
   expect(`${back.origin}${back.pathname}`).toBe(APP_CALLBACK);
   expect(back.searchParams.get("iss")).toBe(AUDIENCE);
-  const response = await h.request(
-    "/oauth/token",
-    form({
-      grant_type: "authorization_code",
-      client_id: APP,
-      code: back.searchParams.get("code") ?? "",
-      code_verifier: verifier,
-      redirect_uri: APP_CALLBACK,
-      resource,
-    }),
-  );
+  expect(back.searchParams.get("state")).toBe("opaque-value");
+  const response = await redeem(h, back, {
+    client_id: APP,
+    code_verifier: verifier,
+    redirect_uri: APP_CALLBACK,
+    resource,
+  });
   expect(response.status).toBe(200);
   return (await response.json()) as SetupToken;
 }
 
 /** The app's one call to the setup endpoint. */
-const putIssuer = (h: Pick<Harness, "request">, token: string, issuer: unknown) =>
+const putIssuer = (h: Pick<Harness, "request">, token: string | undefined, issuer: unknown) =>
   h.request(SETUP_ENDPOINT, {
     method: "PUT",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      ...(token === undefined ? {} : bearer(token)),
+    },
     body: JSON.stringify({ ema_issuer: issuer }),
   });
 
@@ -437,7 +372,7 @@ async function setUp(h: Harness, cookie: string, issuer: string, address = SECRE
 describe("an assertion from an issuer a grant trusts", () => {
   it("reads the repository as the person who allowed it, with resource and without", async () => {
     const h = harness();
-    const maker = newcomer(h.login);
+    const maker = administrator(h.login);
     const issuer = await newIssuer();
     const { cookie, grant } = await allow(h, maker, issuer);
 
@@ -472,21 +407,21 @@ describe("an assertion from an issuer a grant trusts", () => {
     // The grant was used, and says when; tokens it issued are not apps its maker connected.
     const listed = await listOf(h, cookie);
     expect(listed.items.find((item) => item.id === grant.id)?.lastUsedAt).not.toBeNull();
-    const connected = await h.request("/api/v1/me/grants", { headers: { cookie } });
+    const connected = await get(h, "/api/v1/me/grants", cookie);
     expect(JSON.stringify(await connected.json())).not.toContain(APP);
   });
 
   it("takes an identity provider's issuer, whose URL has a path, and an audience as an array", async () => {
     const h = harness();
     const issuer = await newIssuer("idp");
-    await allow(h, newcomer(h.login), issuer);
+    await allow(h, administrator(h.login), issuer);
     const issued = await tokenOf(h, await assertion(issuer, { aud: [AUDIENCE] }));
     expect((await mcp(h, SECRET, issued.access_token)).status).toBe(200);
   });
 
   it("reads as the person who allowed it whoever the assertion names, and looks nobody up", async () => {
     const h = harness();
-    const maker = newcomer(h.login, ["secret-skills"]);
+    const maker = administrator(h.login, ["secret-skills"]);
     const issuer = await newIssuer();
     await allow(h, maker, issuer);
     // A member at a domain nobody verified, and one that bears the name and address of a person
@@ -505,7 +440,7 @@ describe("an assertion from an issuer a grant trusts", () => {
   it("refuses an issuer no grant trusts, one that differs from a trusted one only in its path too", async () => {
     const h = harness();
     const trusted = await newIssuer("idp");
-    await allow(h, newcomer(h.login), trusted);
+    await allow(h, administrator(h.login), trusted);
     // The trusted issuer itself, for comparison.
     await tokenOf(h, await assertion(trusted));
     const unknown = await newIssuer("idp");
@@ -523,7 +458,7 @@ describe("an assertion from an issuer a grant trusts", () => {
 
   it("refuses an issuer that was removed from the grant, and one that express setup replaced", async () => {
     const h = harness();
-    const maker = newcomer(h.login);
+    const maker = administrator(h.login);
     const first = await newIssuer();
     const second = await newIssuer();
     const { cookie, grant } = await allow(h, maker, first);
@@ -533,7 +468,7 @@ describe("an assertion from an issuer a grant trusts", () => {
 
     // Removed: its assertions are refused, and what was issued for them ends.
     const removed = withSecond.issuers.find((entry) => entry.issuer === first.url);
-    const response = await own(
+    const response = await fromPage(
       h,
       cookie,
       "DELETE",
@@ -554,7 +489,7 @@ describe("an assertion from an issuer a grant trusts", () => {
 
   it("refuses an issuer several grants trust when no aud_tenant picks one", async () => {
     const h = harness();
-    const maker = newcomer(h.login);
+    const maker = administrator(h.login);
     const issuer = await newIssuer();
     const { cookie, grant: secret } = await allow(h, maker, issuer, SECRET);
     const { grant: other } = await allow(h, maker, issuer, OTHER);
@@ -589,7 +524,7 @@ describe("an assertion from an issuer a grant trusts", () => {
       },
     });
     const issuer = await newIssuer("idp");
-    const maker = newcomer(h.login);
+    const maker = administrator(h.login);
     await allow(h, maker, issuer);
     const before = asked.length;
     // A tenant id of no grant, and a resource of a repository no grant is for: the keys are
@@ -623,8 +558,8 @@ describe("an assertion from an issuer a grant trusts", () => {
     const h = harness();
     const issuer = await newIssuer();
     const elsewhere = await newIssuer();
-    const { grant: mine } = await allow(h, newcomer(h.login), issuer);
-    const { grant: theirs } = await allow(h, newcomer(h.login), elsewhere);
+    const { grant: mine } = await allow(h, administrator(h.login), issuer);
+    const { grant: theirs } = await allow(h, administrator(h.login), elsewhere);
     expect(await refusalOf(h, await assertion(issuer, { aud_tenant: theirs.tenant }))).toEqual(
       NOT_HERE,
     );
@@ -637,7 +572,7 @@ describe("an assertion from an issuer a grant trusts", () => {
   it("refuses an assertion presented a second time", async () => {
     const h = harness();
     const issuer = await newIssuer();
-    await allow(h, newcomer(h.login), issuer);
+    await allow(h, administrator(h.login), issuer);
     const once = await assertion(issuer);
     await tokenOf(h, once);
     expect(await refusalOf(h, once)).toEqual({
@@ -654,7 +589,7 @@ describe("an assertion from an issuer a grant trusts", () => {
   it("refuses an audience that is not this deployment's issuer", async () => {
     const h = harness();
     const issuer = await newIssuer();
-    await allow(h, newcomer(h.login), issuer);
+    await allow(h, administrator(h.login), issuer);
     for (const aud of [
       SIGN_IN_URL,
       `${AUDIENCE}/`,
@@ -674,7 +609,7 @@ describe("an assertion from an issuer a grant trusts", () => {
     const h = harness();
     const issuer = await newIssuer();
     // Its maker can open the other private repository as well: the grant is for one.
-    const { grant } = await allow(h, newcomer(h.login), issuer);
+    const { grant } = await allow(h, administrator(h.login), issuer);
     for (const resource of [
       "https://elsewhere.example/gh/acme/secret-skills",
       `${h.origin}/api/v1/mounts${SECRET}`,
@@ -707,7 +642,7 @@ describe("an assertion from an issuer a grant trusts", () => {
   it("refuses what is not an assertion of the profile, for this client, now", async () => {
     const h = harness();
     const issuer = await newIssuer();
-    await allow(h, newcomer(h.login), issuer);
+    await allow(h, administrator(h.login), issuer);
     const seconds = Math.floor(Date.now() / 1000);
     const refusals: [string, string][] = [
       [
@@ -749,7 +684,7 @@ describe("an assertion from an issuer a grant trusts", () => {
   it("is refused while auto-connect is off, and before it trusts anyone", async () => {
     const h = harness();
     const issuer = await newIssuer();
-    const cookie = await h.signIn(newcomer(h.login));
+    const cookie = await h.signIn(administrator(h.login));
     const made = await grantOf(h, cookie);
     expect(made).toMatchObject({ enabled: false, issuers: [] });
     expect(await refusalOf(h, await assertion(issuer, { aud_tenant: made.tenant }))).toEqual(
@@ -768,12 +703,10 @@ describe("a token issued for an assertion", () => {
   it("reads its address over MCP and the REST API, and nothing else", async () => {
     const h = harness();
     const issuer = await newIssuer();
-    await allow(h, newcomer(h.login), issuer);
+    await allow(h, administrator(h.login), issuer);
     const { access_token } = await tokenOf(h, await assertion(issuer));
     expect((await mcp(h, SECRET, access_token)).status).toBe(200);
-    const rest = await h.request(`/api/v1/mounts${SECRET}`, {
-      headers: { authorization: `Bearer ${access_token}` },
-    });
+    const rest = await h.request(`/api/v1/mounts${SECRET}`, { headers: bearer(access_token) });
     expect(rest.status).toBe(200);
     // The maker's other private repository, and an address of its own repository it was not
     // issued for: a token issued at the token endpoint is good at its one address.
@@ -781,16 +714,14 @@ describe("a token issued for an assertion", () => {
       expect((await mcp(h, address, access_token)).status, address).toBe(401);
     }
     // It is not a session of its maker's, and changes nothing of theirs.
-    const pages = await h.request(AUTO_CONNECT, {
-      headers: { authorization: `Bearer ${access_token}` },
-    });
+    const pages = await h.request(AUTO_CONNECT, { headers: bearer(access_token) });
     expect(pages.status).toBe(401);
   });
 
   it("ends when auto-connect is turned off or removed", async () => {
     const h = harness();
     const issuer = await newIssuer();
-    const { cookie, grant } = await allow(h, newcomer(h.login), issuer);
+    const { cookie, grant } = await allow(h, administrator(h.login), issuer);
     const first = await tokenOf(h, await assertion(issuer));
     await turn(h, cookie, grant.id, false);
     expect((await mcp(h, SECRET, first.access_token)).status).toBe(401);
@@ -800,7 +731,7 @@ describe("a token issued for an assertion", () => {
     expect((await mcp(h, SECRET, first.access_token)).status).toBe(200);
     const second = await tokenOf(h, await assertion(issuer));
 
-    const removed = await own(h, cookie, "DELETE", `${AUTO_CONNECT}/${grant.id}`);
+    const removed = await fromPage(h, cookie, "DELETE", `${AUTO_CONNECT}/${grant.id}`);
     expect(removed.status).toBe(200);
     expect((await mcp(h, SECRET, second.access_token)).status).toBe(401);
     expect(await refusalOf(h, await assertion(issuer))).toEqual(NOT_HERE);
@@ -809,7 +740,7 @@ describe("a token issued for an assertion", () => {
   it("reads only what the git host still shows the person who allowed it", async () => {
     const login = createFixtureLogin();
     const h = harness({ login, permissionTtlMs: 0 });
-    const maker = newcomer(login, ["secret-skills"]);
+    const maker = administrator(login, ["secret-skills"]);
     const issuer = await newIssuer();
     await allow(h, maker, issuer);
     const { access_token } = await tokenOf(h, await assertion(issuer));
@@ -817,7 +748,7 @@ describe("a token issued for an assertion", () => {
     login.people[maker]?.sees.splice(0);
     const gone = await mcp(h, SECRET, access_token);
     expect(gone.status).toBe(404);
-    expect(await gone.json()).toMatchObject({ error: { code: "mount.repo_not_found" } });
+    expect(await codeOf(gone)).toBe("mount.repo_not_found");
     // A member who comes now is told why, for whoever tests the connection to see.
     expect(await refusalOf(h, await assertion(issuer))).toEqual(NO_LONGER);
     // While the host cannot be asked there is no answer, and no token.
@@ -832,7 +763,7 @@ describe("a token issued for an assertion", () => {
     const [grant] = (await listOf(h, cookie)).items;
     await turn(h, cookie, grant?.id ?? "", false);
     login.people[maker]?.sees.splice(0);
-    const refused = await own(h, cookie, "PATCH", `${AUTO_CONNECT}/${grant?.id}`, {
+    const refused = await fromPage(h, cookie, "PATCH", `${AUTO_CONNECT}/${grant?.id}`, {
       enabled: true,
     });
     expect(refused.status).toBe(404);
@@ -841,7 +772,7 @@ describe("a token issued for an assertion", () => {
   it("is lost with everything of its maker's when the git host stops vouching for them", async () => {
     const login = createFixtureLogin();
     const h = harness({ login, permissionTtlMs: 0 });
-    const maker = newcomer(login);
+    const maker = administrator(login);
     const issuer = await newIssuer();
     await allow(h, maker, issuer);
     const { access_token } = await tokenOf(h, await assertion(issuer));
@@ -858,36 +789,17 @@ describe("a token issued for an assertion", () => {
   it("is not good for another repository that was given the name it was issued under", async () => {
     const login = createFixtureLogin();
     const h = harness({ login });
-    const maker = newcomer(login);
+    const maker = administrator(login);
     const issuer = await newIssuer();
     await allow(h, maker, issuer);
     const { access_token } = await tokenOf(h, await assertion(issuer));
     expect((await mcp(h, SECRET, access_token)).status).toBe(200);
 
-    const { database } = testDatabase;
-    const alias = { host: "gh", owner: "acme", repo: "secret-skills" } as const;
-    const original = await findRepoByAlias(database, alias);
-    const user = await findUserByHostAccount(database, {
-      host: "gh",
-      hostAccountId: login.people[maker]?.user.hostAccountId ?? "",
-    });
-    if (original === undefined || user === undefined) {
-      throw new Error("the repository and its reader were not saved");
-    }
-    const other = await saveRepository(
-      database,
-      alias,
-      { ...original.repository, hostRepoId: "434343" },
-      new Date(),
-    );
-    await saveRepoPermission(database, { userId: user.id, repoId: other.id }, true, new Date());
-    try {
+    await whileAnotherHasTheName(testDatabase, login, maker, async () => {
       expect((await mcp(h, SECRET, access_token)).status).toBe(401);
       // Nor does the grant issue one for it: the name is not the repository it was made for.
       expect((await refusalOf(h, await assertion(issuer))).error).toBe("access_denied");
-    } finally {
-      await saveRepository(database, alias, original.repository, new Date());
-    }
+    });
     expect((await mcp(h, SECRET, access_token)).status).toBe(200);
   });
 });
@@ -895,45 +807,19 @@ describe("a token issued for an assertion", () => {
 describe("express setup", () => {
   it("sets auto-connect up with one approval, and the app's assertions read at once", async () => {
     const h = harness();
-    const maker = newcomer(h.login);
+    const maker = administrator(h.login);
     const cookie = await h.signIn(maker);
     const issuer = await newIssuer();
 
     // The consent page is told what is asked: express setup, for the repository.
-    const { verifier, challenge } = pkce();
-    const page = await consentPage(h, setupUrl(h, challenge), cookie);
-    expect(page.pathname).toBe("/oauth/consent");
-    const request = page.searchParams.get("request") ?? "";
-    const shown = restAuthorizationSchema.parse(
-      await (
-        await h.request(`/api/v1/oauth/request?request=${encodeURIComponent(request)}`)
-      ).json(),
-    );
-    expect(shown).toMatchObject({ address: SECRET, scope: [SETUP_SCOPE] });
+    const sealed = await sealedOf(h, setupUrl(), cookie);
+    expect(await shownOf(h, sealed)).toMatchObject({ address: SECRET, scope: [SETUP_SCOPE] });
     // A refusal goes back to the app too, and says who answers.
-    const declined = await decide(h, cookie, request, false);
-    const no = new URL(((await declined.json()) as { redirect: string }).redirect);
+    const no = await backOf(await decide(h, cookie, sealed, false));
     expect(no.searchParams.get("error")).toBe("access_denied");
     expect(no.searchParams.get("iss")).toBe(AUDIENCE);
 
-    const again = await consentPage(h, setupUrl(h, challenge), cookie);
-    const approved = await decide(h, cookie, again.searchParams.get("request") ?? "");
-    const back = new URL(((await approved.json()) as { redirect: string }).redirect);
-    expect(back.searchParams.get("iss")).toBe(AUDIENCE);
-    expect(back.searchParams.get("state")).toBe("opaque-value");
-    const exchanged = await h.request(
-      "/oauth/token",
-      form({
-        grant_type: "authorization_code",
-        client_id: APP,
-        code: back.searchParams.get("code") ?? "",
-        code_verifier: verifier,
-        redirect_uri: APP_CALLBACK,
-        resource: `${h.origin}${SECRET}`,
-      }),
-    );
-    expect(exchanged.status).toBe(200);
-    const setup = (await exchanged.json()) as SetupToken;
+    const setup = await setupToken(h, cookie);
     expect(setup).toMatchObject({
       token_type: "Bearer",
       expires_in: 300,
@@ -966,7 +852,7 @@ describe("express setup", () => {
 
   it("replaces the issuers a grant trusts when it runs again, and keeps its tenant id", async () => {
     const h = harness();
-    const maker = newcomer(h.login);
+    const maker = administrator(h.login);
     const first = await newIssuer();
     const { cookie, grant } = await allow(h, maker, first);
     const added = await newIssuer("idp");
@@ -993,15 +879,14 @@ describe("express setup", () => {
     const h = harness();
     const outsider = newcomer(h.login, []);
     const cookie = await h.signIn(outsider);
-    const page = await consentPage(h, setupUrl(h, pkce().challenge), cookie);
-    const decided = await decide(h, cookie, page.searchParams.get("request") ?? "");
-    expect(decided.status).toBe(403);
-    expect(await decided.json()).toMatchObject({ error: { code: "oauth.not_visible" } });
+    const refused = await approveSetup(h, cookie);
+    expect(refused.status).toBe(403);
+    expect(await codeOf(refused)).toBe("oauth.not_visible");
 
     // One who could when they approved, and cannot by the time the issuer arrives.
     const login = createFixtureLogin();
     const strict = harness({ login, permissionTtlMs: 0 });
-    const maker = newcomer(login, ["secret-skills"]);
+    const maker = administrator(login, ["secret-skills"]);
     const theirs = await strict.signIn(maker);
     const { access_token } = await setupToken(strict, theirs);
     login.people[maker]?.sees.splice(0);
@@ -1013,58 +898,39 @@ describe("express setup", () => {
 
   it("refuses the scope for another client, and for a redirect URI that does not match in full", async () => {
     const h = harness();
-    const cookie = await h.signIn(newcomer(h.login));
-    const { challenge } = pkce();
+    const cookie = await h.signIn(administrator(h.login));
+    // A client that registered itself is another client too, whatever it calls itself.
+    const registered = await h.request(
+      "/oauth/register",
+      jsonPost({ client_name: "Claude", redirect_uris: [APP_CALLBACK] }),
+    );
+    const { client_id } = (await registered.json()) as { client_id: string };
     const asked: Record<string, string>[] = [
       { client_id: OTHER_APP, redirect_uri: OTHER_APP_CALLBACK },
       { redirect_uri: APP_OTHER_CALLBACK },
+      { client_id },
     ];
     for (const parameters of asked) {
-      const page = await consentPage(h, setupUrl(h, challenge, parameters), cookie);
+      const page = await consentPage(h, setupUrl(parameters), cookie);
       expect(`${page.pathname}${page.search}`, JSON.stringify(parameters)).toBe(
         "/oauth/consent?error=invalid_scope",
       );
     }
-    // A client that registered itself is another client too, whatever it calls itself.
-    const registered = await h.request("/oauth/register", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ client_name: "Claude", redirect_uris: [APP_CALLBACK] }),
-    });
-    const { client_id } = (await registered.json()) as { client_id: string };
-    const page = await consentPage(h, setupUrl(h, challenge, { client_id }), cookie);
-    expect(page.searchParams.get("error")).toBe("invalid_scope");
   });
 
   it("refuses the scope in an ordinary sign-in, and an ordinary sign-in's token at the setup endpoint", async () => {
     const h = harness();
-    const cookie = await h.signIn(newcomer(h.login));
-    const { verifier, challenge } = pkce();
+    const cookie = await h.signIn(administrator(h.login));
     // Asked for with reading, the scope is refused: express setup asks for it alone.
     for (const scope of [`read ${SETUP_SCOPE}`, `${SETUP_SCOPE} ${SETUP_SCOPE} other`]) {
-      const page = await consentPage(h, setupUrl(h, challenge, { scope }), cookie);
+      const page = await consentPage(h, setupUrl({ scope }), cookie);
       expect(page.searchParams.get("error"), scope).toBe("invalid_scope");
     }
     // An ordinary sign-in of the same app: its token reads, and sets nothing up.
-    const page = await consentPage(h, setupUrl(h, challenge, { scope: "read" }), cookie);
-    const decided = await decide(h, cookie, page.searchParams.get("request") ?? "");
-    const back = new URL(((await decided.json()) as { redirect: string }).redirect);
-    expect(back.searchParams.get("iss")).toBe(AUDIENCE);
-    const exchanged = await h.request(
-      "/oauth/token",
-      form({
-        grant_type: "authorization_code",
-        client_id: APP,
-        code: back.searchParams.get("code") ?? "",
-        code_verifier: verifier,
-        redirect_uri: APP_CALLBACK,
-        resource: `${h.origin}${SECRET}`,
-      }),
-    );
-    const ordinary = (await exchanged.json()) as Record<string, string>;
+    const ordinary = await setupToken(h, cookie, SECRET, "read");
     expect(ordinary).toMatchObject({ scope: "read" });
     expect(ordinary).not.toHaveProperty("ema_setup_endpoint");
-    for (const token of [ordinary.access_token ?? "", ordinary.refresh_token ?? ""]) {
+    for (const token of [ordinary.access_token, ordinary.refresh_token ?? ""]) {
       const put = await putIssuer(h, token, (await newIssuer()).url);
       expect(put.status).toBe(401);
       expect(await put.json()).toMatchObject({ error: "invalid_token" });
@@ -1075,8 +941,8 @@ describe("express setup", () => {
   it("refuses an issuer another person's grant of the repository trusts", async () => {
     const h = harness();
     const issuer = await newIssuer();
-    await allow(h, newcomer(h.login), issuer);
-    const second = newcomer(h.login);
+    await allow(h, administrator(h.login), issuer);
+    const second = administrator(h.login);
     const cookie = await h.signIn(second);
     expect(await setUp(h, cookie, issuer.url)).toEqual({
       status: 409,
@@ -1088,21 +954,21 @@ describe("express setup", () => {
     expect((await listOf(h, cookie)).items).toEqual([]);
     // On the pages as well.
     const made = await grantOf(h, cookie);
-    const refused = await own(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
+    const refused = await fromPage(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
       issuer: issuer.url,
     });
     expect(refused.status).toBe(409);
-    expect(await refused.json()).toMatchObject({ error: { code: "auto_connect.issuer_in_use" } });
+    expect(await codeOf(refused)).toBe("auto_connect.issuer_in_use");
     // The same person's grant of another repository may trust it.
     const firstOther = await newIssuer();
-    const maker = newcomer(h.login);
+    const maker = administrator(h.login);
     await allow(h, maker, firstOther, SECRET);
     await allow(h, maker, firstOther, OTHER);
   });
 
   it("refuses an issuer that is not one of the app's issuer URLs, and changes nothing", async () => {
     const h = harness();
-    const maker = newcomer(h.login);
+    const maker = administrator(h.login);
     const trusted = await newIssuer();
     const { cookie, grant } = await allow(h, maker, trusted);
     const idp = await newIssuer("idp");
@@ -1138,36 +1004,18 @@ describe("express setup", () => {
   it("is refused for a public repository, and once its token has expired", async () => {
     const clock = movableClock();
     const h = harness({ clock });
-    const cookie = await h.signIn(newcomer(h.login));
-    const page = await consentPage(
-      h,
-      setupUrl(h, pkce().challenge, { resource: `${h.origin}${PUBLIC}` }),
-      cookie,
-    );
-    const decided = await decide(h, cookie, page.searchParams.get("request") ?? "");
-    expect(decided.status).toBe(400);
-    expect(await decided.json()).toMatchObject({ error: { code: "oauth.public_repository" } });
+    const cookie = await h.signIn(administrator(h.login));
+    const open = await approveSetup(h, cookie, { resource: `${h.origin}${PUBLIC}` });
+    expect(open.status).toBe(400);
+    expect(await codeOf(open)).toBe("oauth.public_repository");
 
     const { access_token } = await setupToken(h, cookie);
     clock.advance(5 * 60_000 + 1_000);
     const late = await putIssuer(h, access_token, (await newIssuer()).url);
     expect(late.status).toBe(401);
     // Without a token, or without an issuer.
-    const bare = await h.request(SETUP_ENDPOINT, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ema_issuer: (await newIssuer()).url }),
-    });
-    expect(bare.status).toBe(401);
-    const fresh = await setupToken(h, cookie);
-    const empty = await h.request(SETUP_ENDPOINT, {
-      method: "PUT",
-      headers: {
-        authorization: `Bearer ${fresh.access_token}`,
-        "content-type": "application/json",
-      },
-      body: "{}",
-    });
+    expect((await putIssuer(h, undefined, (await newIssuer()).url)).status).toBe(401);
+    const empty = await putIssuer(h, (await setupToken(h, cookie)).access_token, undefined);
     expect(empty.status).toBe(400);
     expect(await empty.json()).toMatchObject({ error: "invalid_request" });
   });
@@ -1176,15 +1024,13 @@ describe("express setup", () => {
 describe("auto-connect on a person's own pages", () => {
   it("makes, lists, changes and removes a grant, only from the deployment's pages", async () => {
     const h = harness();
-    const cookie = await h.signIn(newcomer(h.login));
+    const cookie = await h.signIn(administrator(h.login));
     // Not signed in, and from another origin.
     expect((await h.request(AUTO_CONNECT)).status).toBe(401);
-    const foreign = await h.request(AUTO_CONNECT, {
-      method: "POST",
-      headers: { cookie, origin: "https://elsewhere.example", "content-type": "application/json" },
-      body: JSON.stringify({ address: SECRET }),
-    });
-    expect(foreign.status).toBe(403);
+    const elsewhere = "https://elsewhere.example";
+    expect(
+      (await fromPage(h, cookie, "POST", AUTO_CONNECT, { address: SECRET }, elsewhere)).status,
+    ).toBe(403);
 
     const empty = await listOf(h, cookie);
     expect(empty).toEqual({
@@ -1196,13 +1042,13 @@ describe("auto-connect on a person's own pages", () => {
     expect(made).toMatchObject({ address: SECRET, enabled: false, issuers: [], lastUsedAt: null });
     expect(made.tenant).toMatch(/^[0-9a-f-]{36}$/);
     // Asked again, the same grant.
-    const same = await own(h, cookie, "POST", AUTO_CONNECT, { address: SECRET });
+    const same = await fromPage(h, cookie, "POST", AUTO_CONNECT, { address: SECRET });
     expect(same.status).toBe(200);
     expect(restAutoConnectItemSchema.parse(await same.json()).item.id).toBe(made.id);
     expect((await listOf(h, cookie)).items.map((item) => item.id)).toEqual([made.id]);
 
     // Another person sees none of it, and changes none of it.
-    const other = await h.signIn(newcomer(h.login));
+    const other = await h.signIn(administrator(h.login));
     expect((await listOf(h, other)).items).toEqual([]);
     for (const [method, path, body] of [
       ["PATCH", `${AUTO_CONNECT}/${made.id}`, { enabled: true }],
@@ -1210,24 +1056,26 @@ describe("auto-connect on a person's own pages", () => {
       ["POST", `${AUTO_CONNECT}/${made.id}/issuers`, { issuer: "https://idp.example/x" }],
       ["PATCH", `${AUTO_CONNECT}/not-an-id`, { enabled: true }],
     ] as const) {
-      const response = await own(h, other, method, path, body);
+      const response = await fromPage(h, other, method, path, body);
       expect(response.status, `${method} ${path}`).toBe(404);
-      expect(await response.json()).toMatchObject({ error: { code: "auto_connect.not_found" } });
+      expect(await codeOf(response)).toBe("auto_connect.not_found");
     }
 
-    const bad = await own(h, cookie, "PATCH", `${AUTO_CONNECT}/${made.id}`, { enabled: "yes" });
+    const bad = await fromPage(h, cookie, "PATCH", `${AUTO_CONNECT}/${made.id}`, {
+      enabled: "yes",
+    });
     expect(bad.status).toBe(400);
     expect((await turn(h, cookie, made.id, true)).enabled).toBe(true);
     expect((await turn(h, cookie, made.id, false)).enabled).toBe(false);
-    const removed = await own(h, cookie, "DELETE", `${AUTO_CONNECT}/${made.id}`);
+    const removed = await fromPage(h, cookie, "DELETE", `${AUTO_CONNECT}/${made.id}`);
     expect(await removed.json()).toEqual({ id: made.id, removed: true });
-    expect((await own(h, cookie, "DELETE", `${AUTO_CONNECT}/${made.id}`)).status).toBe(404);
+    expect((await fromPage(h, cookie, "DELETE", `${AUTO_CONNECT}/${made.id}`)).status).toBe(404);
     expect((await listOf(h, cookie)).items).toEqual([]);
   });
 
   it("is made for a private repository the person administers, named alone", async () => {
     const h = harness();
-    const cookie = await h.signIn(newcomer(h.login, ["secret-skills"]));
+    const cookie = await h.signIn(administrator(h.login, ["secret-skills"]));
     for (const [address, status, code] of [
       [`${SECRET}@main`, 400, "auto_connect.not_a_repository"],
       [`${SECRET}/skills`, 400, "auto_connect.not_a_repository"],
@@ -1237,21 +1085,21 @@ describe("auto-connect on a person's own pages", () => {
       ["not an address", 400, "auto_connect.invalid"],
       ["/local/pack", 400, "auto_connect.invalid"],
     ] as const) {
-      const response = await own(h, cookie, "POST", AUTO_CONNECT, { address });
+      const response = await fromPage(h, cookie, "POST", AUTO_CONNECT, { address });
       expect(response.status, address).toBe(status);
-      expect(await response.json(), address).toMatchObject({ error: { code } });
+      expect(await codeOf(response), address).toBe(code);
     }
     expect((await listOf(h, cookie)).items).toEqual([]);
   });
 
   it("trusts issuers whose documents can be read, up to its bound", async () => {
     const h = harness();
-    const cookie = await h.signIn(newcomer(h.login));
+    const cookie = await h.signIn(administrator(h.login));
     const made = await grantOf(h, cookie);
     const issuer = await newIssuer("idp");
     await trust(h, cookie, made.id, ` ${issuer.url} `);
     // Again, the same issuer: nothing changes.
-    const again = await own(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
+    const again = await fromPage(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
       issuer: issuer.url,
     });
     expect(again.status).toBe(200);
@@ -1264,11 +1112,11 @@ describe("auto-connect on a person's own pages", () => {
       ["https://idp.example/oauth2/unpublished", "auto_connect.issuer_unreadable"],
       [42, "auto_connect.invalid_issuer"],
     ] as const) {
-      const response = await own(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
+      const response = await fromPage(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
         issuer: value,
       });
       expect(response.status, String(value)).toBe(400);
-      expect(await response.json(), String(value)).toMatchObject({ error: { code } });
+      expect(await codeOf(response), String(value)).toBe(code);
     }
     // A discovery document that names another issuer is no document of this one.
     const liar = await newIssuer("idp");
@@ -1276,31 +1124,31 @@ describe("auto-connect on a person's own pages", () => {
       issuer: "https://idp.example/oauth2/someone-else",
       jwks_uri: "https://keys.example/liar.json",
     });
-    const lied = await own(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
+    const lied = await fromPage(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
       issuer: liar.url,
     });
-    expect(await lied.json()).toMatchObject({ error: { code: "auto_connect.issuer_unreadable" } });
+    expect(await codeOf(lied)).toBe("auto_connect.issuer_unreadable");
 
     for (let count = 1; count < MAX_ISSUERS_PER_AUTO_CONNECT_GRANT; count += 1) {
       await trust(h, cookie, made.id, (await newIssuer()).url);
     }
-    const over = await own(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
+    const over = await fromPage(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
       issuer: (await newIssuer()).url,
     });
     expect(over.status).toBe(409);
-    expect(await over.json()).toMatchObject({ error: { code: "auto_connect.issuer_limit" } });
+    expect(await codeOf(over)).toBe("auto_connect.issuer_limit");
 
     // Removed, one at a time; one it does not trust is not found.
     const [first] = (await listOf(h, cookie)).items[0]?.issuers ?? [];
     const path = `${AUTO_CONNECT}/${made.id}/issuers/${first?.id}`;
-    const removed = await own(h, cookie, "DELETE", path);
+    const removed = await fromPage(h, cookie, "DELETE", path);
     expect(removed.status).toBe(200);
     expect(restAutoConnectItemSchema.parse(await removed.json()).item.issuers).toHaveLength(
       MAX_ISSUERS_PER_AUTO_CONNECT_GRANT - 1,
     );
-    const twice = await own(h, cookie, "DELETE", path);
+    const twice = await fromPage(h, cookie, "DELETE", path);
     expect(twice.status).toBe(404);
-    expect(await twice.json()).toMatchObject({ error: { code: "auto_connect.issuer_not_found" } });
+    expect(await codeOf(twice)).toBe("auto_connect.issuer_not_found");
   });
 
   it("reads nothing of an issuer it would refuse anyway", async () => {
@@ -1311,19 +1159,19 @@ describe("auto-connect on a person's own pages", () => {
         return fetchIssuerDocument(url);
       },
     });
-    const maker = newcomer(h.login, ["secret-skills"]);
+    const maker = administrator(h.login, ["secret-skills"]);
     const cookie = await h.signIn(maker);
     const made = await grantOf(h, cookie);
     const issuer = await newIssuer();
     await trust(h, cookie, made.id, issuer.url);
     expect(asked).toHaveLength(2);
     const add = (who: string, grantId: string, url: string) =>
-      own(h, who, "POST", `${AUTO_CONNECT}/${grantId}/issuers`, { issuer: url });
+      fromPage(h, who, "POST", `${AUTO_CONNECT}/${grantId}/issuers`, { issuer: url });
 
     // Trusted already.
     expect((await add(cookie, made.id, issuer.url)).status).toBe(200);
     // Trusted by another administrator's grant of the repository, here and by express setup.
-    const colleague = await h.signIn(newcomer(h.login, ["secret-skills"]));
+    const colleague = await h.signIn(administrator(h.login, ["secret-skills"]));
     const theirs = await grantOf(h, colleague);
     expect((await add(colleague, theirs.id, issuer.url)).status).toBe(409);
     expect((await setUp(h, colleague, issuer.url)).status).toBe(409);
@@ -1340,35 +1188,33 @@ describe("auto-connect on a person's own pages", () => {
   it("asks the git host before an issuer is trusted, as before a grant is turned on", async () => {
     const login = createFixtureLogin();
     const h = harness({ login, permissionTtlMs: 0 });
-    const maker = newcomer(login, ["secret-skills"]);
+    const maker = administrator(login, ["secret-skills"]);
     const cookie = await h.signIn(maker);
     const made = await grantOf(h, cookie);
     login.people[maker]?.sees.splice(0);
-    const refused = await own(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
+    const refused = await fromPage(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
       issuer: (await newIssuer()).url,
     });
     expect(refused.status).toBe(404);
-    expect(await refused.json()).toMatchObject({ error: { code: "mount.repo_not_found" } });
+    expect(await codeOf(refused)).toBe("mount.repo_not_found");
     // Turning it off needs nothing of the host, and removing it neither.
     expect((await turn(h, cookie, made.id, false)).enabled).toBe(false);
-    expect((await own(h, cookie, "DELETE", `${AUTO_CONNECT}/${made.id}`)).status).toBe(200);
+    expect((await fromPage(h, cookie, "DELETE", `${AUTO_CONNECT}/${made.id}`)).status).toBe(200);
   });
 });
 
 describe("only an administrator of the repository", () => {
   it("makes a grant, turns it on and adds its issuers", async () => {
     const h = harness();
-    const reader = newcomer(h.login, ["secret-skills"], []);
+    const reader = newcomer(h.login, ["secret-skills"]);
     const cookie = await h.signIn(reader);
-    const refused = await own(h, cookie, "POST", AUTO_CONNECT, { address: SECRET });
+    const refused = await fromPage(h, cookie, "POST", AUTO_CONNECT, { address: SECRET });
     expect(refused.status).toBe(403);
-    expect(await refused.json()).toMatchObject({
-      error: { code: "auto_connect.not_administrator" },
-    });
+    expect(await codeOf(refused)).toBe("auto_connect.not_administrator");
     expect((await listOf(h, cookie)).items).toEqual([]);
 
     // One who administered the repository when they made the grant, and no longer does.
-    const maker = newcomer(h.login, ["secret-skills"]);
+    const maker = administrator(h.login, ["secret-skills"]);
     const theirs = await h.signIn(maker);
     const grant = await grantOf(h, theirs);
     h.login.people[maker]?.administers?.splice(0);
@@ -1377,29 +1223,26 @@ describe("only an administrator of the repository", () => {
       ["PATCH", `${AUTO_CONNECT}/${grant.id}`, { enabled: true }],
     ];
     for (const [method, path, body] of asked) {
-      const response = await own(h, theirs, method, path, body);
+      const response = await fromPage(h, theirs, method, path, body);
       expect(response.status, path).toBe(403);
-      expect(await response.json(), path).toMatchObject({
-        error: { code: "auto_connect.not_administrator" },
-      });
+      expect(await codeOf(response), path).toBe("auto_connect.not_administrator");
     }
     // Turning it off and removing it take nothing from anyone, and need nothing of the host.
     expect((await turn(h, theirs, grant.id, false)).enabled).toBe(false);
-    expect((await own(h, theirs, "DELETE", `${AUTO_CONNECT}/${grant.id}`)).status).toBe(200);
+    expect((await fromPage(h, theirs, "DELETE", `${AUTO_CONNECT}/${grant.id}`)).status).toBe(200);
   });
 
   it("approves express setup, and is who the setup endpoint sets it up for", async () => {
     const h = harness();
-    const reader = newcomer(h.login, ["secret-skills"], []);
+    const reader = newcomer(h.login, ["secret-skills"]);
     const cookie = await h.signIn(reader);
-    const page = await consentPage(h, setupUrl(h, pkce().challenge), cookie);
-    const decided = await decide(h, cookie, page.searchParams.get("request") ?? "");
-    expect(decided.status).toBe(403);
-    expect(await decided.json()).toMatchObject({ error: { code: "oauth.not_administrator" } });
+    const unapproved = await approveSetup(h, cookie);
+    expect(unapproved.status).toBe(403);
+    expect(await codeOf(unapproved)).toBe("oauth.not_administrator");
     expect((await listOf(h, cookie)).items).toEqual([]);
 
     // One who administered it when they approved, and no longer does when the issuer arrives.
-    const maker = newcomer(h.login, ["secret-skills"]);
+    const maker = administrator(h.login, ["secret-skills"]);
     const theirs = await h.signIn(maker);
     const { access_token } = await setupToken(h, theirs);
     h.login.people[maker]?.administers?.splice(0);
@@ -1411,7 +1254,7 @@ describe("only an administrator of the repository", () => {
 
   it("is what the maker of an assertion's grant still is, asked of the host once", async () => {
     const h = harness();
-    const maker = newcomer(h.login, ["secret-skills"]);
+    const maker = administrator(h.login, ["secret-skills"]);
     const issuer = await newIssuer();
     await allow(h, maker, issuer);
     await tokenOf(h, await assertion(issuer));
@@ -1430,32 +1273,29 @@ describe("only an administrator of the repository", () => {
   it("is nobody where the git host does not say who administers a repository", async () => {
     const login = createFixtureLogin();
     const h = harness({ login });
-    const maker = newcomer(login);
+    const maker = administrator(login);
     const issuer = await newIssuer();
     const { cookie } = await allow(h, maker, issuer);
     await tokenOf(h, await assertion(issuer));
 
     delete login.repositoryPermission;
     expect(await refusalOf(h, await assertion(issuer))).toEqual(NO_LONGER);
-    const refused = await own(h, cookie, "POST", AUTO_CONNECT, { address: OTHER });
+    const refused = await fromPage(h, cookie, "POST", AUTO_CONNECT, { address: OTHER });
     expect(refused.status).toBe(403);
-    expect(await refused.json()).toMatchObject({
-      error: { code: "auto_connect.not_administrator" },
-    });
-    const page = await consentPage(h, setupUrl(h, pkce().challenge), cookie);
-    const decided = await decide(h, cookie, page.searchParams.get("request") ?? "");
-    expect(decided.status).toBe(403);
-    expect(await decided.json()).toMatchObject({ error: { code: "oauth.not_administrator" } });
+    expect(await codeOf(refused)).toBe("auto_connect.not_administrator");
+    const unapproved = await approveSetup(h, cookie);
+    expect(unapproved.status).toBe(403);
+    expect(await codeOf(unapproved)).toBe("oauth.not_administrator");
   });
 });
 
 describe("a tenant of an issuer", () => {
   it("is stored with the issuer, and an assertion must name it", async () => {
     const h = harness();
-    const cookie = await h.signIn(newcomer(h.login, ["secret-skills"]));
+    const cookie = await h.signIn(administrator(h.login, ["secret-skills"]));
     const made = await grantOf(h, cookie);
     const issuer = await newIssuer("idp");
-    const added = await own(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
+    const added = await fromPage(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
       issuer: issuer.url,
       tenant: " tenant-a ",
     });
@@ -1464,7 +1304,7 @@ describe("a tenant of an issuer", () => {
       { issuer: issuer.url, tenant: "tenant-a" },
     ]);
     // Added again with another tenant, it keeps the one it has: removed and added, it changes.
-    const again = await own(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
+    const again = await fromPage(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
       issuer: issuer.url,
       tenant: "tenant-b",
     });
@@ -1476,11 +1316,9 @@ describe("a tenant of an issuer", () => {
 
     await tokenOf(h, await assertion(issuer, { tenant: "tenant-a" }));
     for (const claims of [{ tenant: "tenant-b" }, { tenant: "TENANT-A" }, {}]) {
-      expect(await refusalOf(h, await assertion(issuer, claims)), JSON.stringify(claims)).toEqual({
-        status: 400,
-        error: "invalid_grant",
-        description: "The assertion is not valid here.",
-      });
+      expect(await refusalOf(h, await assertion(issuer, claims)), JSON.stringify(claims)).toEqual(
+        NOT_HERE,
+      );
     }
     expect(await refusalOf(h, await assertion(issuer, { tenant: 7 }))).toEqual({
       status: 400,
@@ -1491,7 +1329,7 @@ describe("a tenant of an issuer", () => {
 
   it("is named by no assertion of an issuer trusted without one, but the app's own", async () => {
     const h = harness();
-    const cookie = await h.signIn(newcomer(h.login));
+    const cookie = await h.signIn(administrator(h.login));
     const made = await grantOf(h, cookie);
     const provider = await newIssuer("idp");
     const app = await newIssuer("app");
@@ -1502,32 +1340,26 @@ describe("a tenant of an issuer", () => {
 
     await tokenOf(h, await assertion(provider));
     // An issuer several tenants share would let every one of them in.
-    expect(await refusalOf(h, await assertion(provider, { tenant: "tenant-a" }))).toEqual({
-      status: 400,
-      error: "invalid_grant",
-      description: "The assertion is not valid here.",
-    });
+    expect(await refusalOf(h, await assertion(provider, { tenant: "tenant-a" }))).toEqual(NOT_HERE);
     // An issuer URL of the app is one organization's alone.
     await tokenOf(h, await assertion(app, { tenant: "tenant-a" }));
   });
 
   it("is a short string without spaces", async () => {
     const h = harness();
-    const cookie = await h.signIn(newcomer(h.login));
+    const cookie = await h.signIn(administrator(h.login));
     const made = await grantOf(h, cookie);
     const issuer = await newIssuer("idp");
     for (const tenant of ["two words", "x".repeat(257), 42, ["tenant-a"]]) {
-      const response = await own(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
+      const response = await fromPage(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
         issuer: issuer.url,
         tenant,
       });
       expect(response.status, String(tenant)).toBe(400);
-      expect(await response.json(), String(tenant)).toMatchObject({
-        error: { code: "auto_connect.invalid_tenant" },
-      });
+      expect(await codeOf(response), String(tenant)).toBe("auto_connect.invalid_tenant");
     }
     // An empty one is none.
-    const none = await own(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
+    const none = await fromPage(h, cookie, "POST", `${AUTO_CONNECT}/${made.id}/issuers`, {
       issuer: issuer.url,
       tenant: "  ",
     });

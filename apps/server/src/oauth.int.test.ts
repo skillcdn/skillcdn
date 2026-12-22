@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
   Client,
   type OAuthClientMetadata,
@@ -9,7 +9,7 @@ import {
   StreamableHTTPClientTransport,
   UnauthorizedError,
 } from "@modelcontextprotocol/client";
-import { PROVENANCE_NOTICE, restAuthorizationSchema, restGrantsSchema } from "@skillcdn/core";
+import { PROVENANCE_NOTICE, restGrantsSchema } from "@skillcdn/core";
 import { countUnusedOAuthClients } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -22,7 +22,29 @@ import {
   type HarnessOptions,
   SIGN_IN_URL,
 } from "./testing/harness.js";
-import { LIST_TOOLS, MCP_HEADERS, mcp } from "./testing/requests.js";
+import {
+  authorizePath,
+  backOf,
+  consent,
+  decide,
+  form,
+  pkce,
+  redeem,
+  sealedOf,
+  shownOf,
+  shownPath,
+} from "./testing/oauth.js";
+import { OTHER, SECRET } from "./testing/people.js";
+import {
+  bearer,
+  codeOf,
+  fromPage,
+  get,
+  jsonPost,
+  LIST_TOOLS,
+  MCP_HEADERS,
+  mcp,
+} from "./testing/requests.js";
 import { textOf } from "./testing/tool-text.js";
 
 let testDatabase: TestDatabase;
@@ -40,90 +62,49 @@ function harness(options: HarnessOptions = {}) {
   return { login, ...createHarness(testDatabase, { login, ...options }) };
 }
 
-const SECRET = "/gh/acme/secret-skills";
 /** Who issues the tokens: the deployment, under a path of its own. */
 const ISSUER = `${SIGN_IN_URL}/oauth`;
 const REDIRECT = "http://127.0.0.1:43110/callback";
-
-const form = (fields: Record<string, string>): RequestInit => ({
-  method: "POST",
-  headers: { "content-type": "application/x-www-form-urlencoded" },
-  body: new URLSearchParams(fields).toString(),
-});
-
-const json = (body: unknown, headers: Record<string, string> = {}): RequestInit => ({
-  method: "POST",
-  headers: { "content-type": "application/json", ...headers },
-  body: JSON.stringify(body),
-});
 
 /** A client that registers itself, as most do today. */
 async function register(h: Harness, metadata: Record<string, unknown> = {}) {
   const response = await h.request(
     "/oauth/register",
-    json({ client_name: "Test client", redirect_uris: [REDIRECT], ...metadata }),
+    jsonPost({ client_name: "Test client", redirect_uris: [REDIRECT], ...metadata }),
   );
-  return { response, client: (await response.json()) as Record<string, string> };
+  const client = (await response.json()) as Record<string, string>;
+  return { response, client, clientId: client.client_id ?? "" };
 }
 
-function pkce() {
-  const verifier = randomBytes(32).toString("base64url");
-  return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
-}
-
-/** The authorization URL a client would open, as a path of the deployment. */
-function authorizeUrl(h: Harness, parameters: Record<string, string>): string {
-  return `/oauth/authorize?${new URLSearchParams({
-    response_type: "code",
-    code_challenge_method: "S256",
+/** What a client asks for unless a test says otherwise: to read {@link SECRET}. */
+const authorizeUrl = (parameters: Record<string, string>): string =>
+  authorizePath({
+    code_challenge: pkce().challenge,
     redirect_uri: REDIRECT,
-    resource: `${h.origin}${SECRET}`,
+    resource: `${SIGN_IN_URL}${SECRET}`,
     state: "client-state",
     ...parameters,
-  })}`;
-}
+  });
 
-/**
- * What a person's browser does with an authorization URL: follows it to the consent page, and
- * sends the person's answer. Answers with where the browser is sent then.
- */
-async function consent(h: Harness, url: string, cookie: string, approve = true): Promise<URL> {
-  const started = await h.request(url, { headers: { cookie } });
-  expect(started.status).toBe(302);
-  const page = new URL(started.headers.get("location") ?? "", h.origin);
-  expect(page.pathname).toBe("/oauth/consent");
-  const decided = await h.request(
-    "/api/v1/oauth/decision",
-    json({ request: page.searchParams.get("request"), approve }, { cookie, origin: h.origin }),
-  );
-  expect(decided.status).toBe(200);
-  return new URL(((await decided.json()) as { redirect: string }).redirect);
-}
+/** The error of a refusal of the authorization server. */
+const errorOf = async (response: Response) => ((await response.json()) as { error: string }).error;
 
 /** Registers a client, has a person approve it, and exchanges the code: tokens for an address. */
 async function authorize(h: Harness, person: string, address = SECRET) {
-  const { client } = await register(h);
+  const { clientId } = await register(h);
   const { verifier, challenge } = pkce();
+  const resource = `${h.origin}${address}`;
   const back = await consent(
     h,
-    authorizeUrl(h, {
-      client_id: client.client_id ?? "",
-      code_challenge: challenge,
-      resource: `${h.origin}${address}`,
-    }),
+    authorizeUrl({ client_id: clientId, code_challenge: challenge, resource }),
     await h.signIn(person),
   );
-  const response = await h.request(
-    "/oauth/token",
-    form({
-      grant_type: "authorization_code",
-      client_id: client.client_id ?? "",
-      code: back.searchParams.get("code") ?? "",
-      code_verifier: verifier,
-      redirect_uri: REDIRECT,
-      resource: `${h.origin}${address}`,
-    }),
-  );
+  const response = await redeem(h, back, {
+    client_id: clientId,
+    code_verifier: verifier,
+    redirect_uri: REDIRECT,
+    resource,
+  });
   expect(response.status).toBe(200);
   const tokens = (await response.json()) as {
     access_token: string;
@@ -132,7 +113,7 @@ async function authorize(h: Harness, person: string, address = SECRET) {
     token_type: string;
     scope: string;
   };
-  return { clientId: client.client_id ?? "", tokens };
+  return { clientId, tokens };
 }
 
 describe("what a client is told about asking for access", () => {
@@ -343,42 +324,30 @@ describe("a client asking a person for access", () => {
 
   it("never sends a person to a redirect URI the client did not register", async () => {
     const h = harness();
-    const { client } = await register(h);
-    const { challenge } = pkce();
-    const unknown = await h.request(
-      authorizeUrl(h, { client_id: "scdn_client_nobody", code_challenge: challenge }),
-    );
-    expect(unknown.headers.get("location")).toBe("/oauth/consent?error=invalid_client");
-    const elsewhere = await h.request(
-      authorizeUrl(h, {
-        client_id: client.client_id ?? "",
-        code_challenge: challenge,
-        redirect_uri: "https://evil.test/callback",
-      }),
-    );
-    expect(elsewhere.headers.get("location")).toBe("/oauth/consent?error=invalid_redirect_uri");
-    // A client on this computer learns its port when it starts listening: the port may differ.
-    const otherPort = await h.request(
-      authorizeUrl(h, {
-        client_id: client.client_id ?? "",
-        code_challenge: challenge,
-        redirect_uri: "http://127.0.0.1:5999/callback",
-      }),
-    );
-    expect(otherPort.headers.get("location")).toMatch(/^\/oauth\/consent\?request=/);
+    const { clientId } = await register(h);
+    for (const [parameters, sentTo] of [
+      [{ client_id: "scdn_client_nobody" }, /^\/oauth\/consent\?error=invalid_client$/],
+      [
+        { client_id: clientId, redirect_uri: "https://evil.test/callback" },
+        /^\/oauth\/consent\?error=invalid_redirect_uri$/,
+      ],
+      // A client on this computer learns its port when it starts listening: the port may differ.
+      [
+        { client_id: clientId, redirect_uri: "http://127.0.0.1:5999/callback" },
+        /^\/oauth\/consent\?request=/,
+      ],
+    ] as const) {
+      const response = await h.request(authorizeUrl(parameters));
+      expect(response.headers.get("location")).toMatch(sentTo);
+    }
   });
 
   it("sends nobody to a client because a request was wrong: anyone can register one", async () => {
     const h = harness();
     // A client anyone could have registered, with a redirect URI of its author's choosing.
     const elsewhere = "https://elsewhere.test/landing";
-    const { client } = await register(h, { redirect_uris: [elsewhere] });
-    const { challenge } = pkce();
-    const base = {
-      client_id: client.client_id ?? "",
-      code_challenge: challenge,
-      redirect_uri: elsewhere,
-    };
+    const { clientId } = await register(h, { redirect_uris: [elsewhere] });
+    const base = { client_id: clientId, redirect_uri: elsewhere };
     for (const [parameters, error] of [
       [{ ...base, response_type: "token" }, "unsupported_response_type"],
       [{ ...base, code_challenge: "" }, "invalid_request"],
@@ -388,18 +357,18 @@ describe("a client asking a person for access", () => {
       [{ ...base, resource: `${SIGN_IN_URL}/gh/acme` }, "invalid_target"],
       [{ ...base, resource: `${SIGN_IN_URL}/gh/acme/x?y=1` }, "invalid_target"],
     ] as const) {
-      const response = await h.request(authorizeUrl(h, parameters));
+      const response = await h.request(authorizeUrl(parameters));
       expect(response.status).toBe(302);
       // What is wrong is shown on a page of this deployment. The browser goes nowhere else.
       expect(response.headers.get("location"), error).toBe(`/oauth/consent?error=${error}`);
     }
-    const missing = new URLSearchParams(authorizeUrl(h, base).slice("/oauth/authorize?".length));
+    const missing = new URLSearchParams(authorizeUrl(base).slice("/oauth/authorize?".length));
     missing.delete("resource");
     expect((await h.request(`/oauth/authorize?${missing}`)).headers.get("location")).toBe(
       "/oauth/consent?error=invalid_target",
     );
     // The link an attacker would hand out: this deployment's name, and their client behind it.
-    const bare = await h.request(`/oauth/authorize?client_id=${client.client_id}`);
+    const bare = await h.request(`/oauth/authorize?client_id=${clientId}`);
     expect(bare.headers.get("location")).toBe("/oauth/consent?error=unsupported_response_type");
   });
 
@@ -430,9 +399,8 @@ describe("a client asking a person for access", () => {
       },
     });
     const unseen = await withDocuments.request(
-      authorizeUrl(withDocuments, {
+      authorizeUrl({
         client_id: "https://client.example/too-many/client.json",
-        code_challenge: pkce().challenge,
         redirect_uri: "https://client.example/callback",
       }),
     );
@@ -442,18 +410,9 @@ describe("a client asking a person for access", () => {
 
   it("shows the consent page who asks, for what, where the answer goes, and whether it will work", async () => {
     const h = harness();
-    const { client } = await register(h, { client_uri: "https://client.example/about" });
-    const { challenge } = pkce();
-    const started = await h.request(
-      authorizeUrl(h, { client_id: client.client_id ?? "", code_challenge: challenge }),
-    );
-    const sealed = new URL(started.headers.get("location") ?? "", h.origin).searchParams.get(
-      "request",
-    );
-    const path = `/api/v1/oauth/request?request=${encodeURIComponent(sealed ?? "")}`;
-
-    const anonymous = restAuthorizationSchema.parse(await (await h.request(path)).json());
-    expect(anonymous).toEqual({
+    const { clientId } = await register(h, { client_uri: "https://client.example/about" });
+    const sealed = await sealedOf(h, authorizeUrl({ client_id: clientId }));
+    expect(await shownOf(h, sealed)).toEqual({
       client: {
         name: "Test client",
         uri: "https://client.example/about",
@@ -466,47 +425,27 @@ describe("a client asking a person for access", () => {
       visible: null,
       installUrl: null,
     });
-    const alice = restAuthorizationSchema.parse(
-      await (await h.request(path, { headers: { cookie: await h.signIn("alice") } })).json(),
-    );
-    expect(alice).toMatchObject({ user: { login: "Alice" }, visible: true });
-    const carol = restAuthorizationSchema.parse(
-      await (await h.request(path, { headers: { cookie: await h.signIn("carol") } })).json(),
-    );
-    expect(carol).toMatchObject({
+    expect(await shownOf(h, sealed, await h.signIn("alice"))).toMatchObject({
+      user: { login: "Alice" },
+      visible: true,
+    });
+    expect(await shownOf(h, sealed, await h.signIn("carol"))).toMatchObject({
       user: { login: "carol" },
       visible: false,
       installUrl: FIXTURE_INSTALL_URL,
     });
 
-    const tampered = await h.request(`${path.slice(0, -4)}AAAA`);
+    const tampered = await h.request(shownPath(`${sealed.slice(0, -4)}AAAA`));
     expect(tampered.status).toBe(400);
-    expect(await tampered.json()).toMatchObject({ error: { code: "oauth.invalid_request" } });
+    expect(await codeOf(tampered)).toBe("oauth.invalid_request");
 
     // An app's own scheme leads to that app. What it writes after the scheme is not a host,
     // and the page is never told that the answer goes to a site of that name: it is told the
     // scheme, and the link whole beside it, for the person to read where the app goes with it.
     const scheme = "com.evil.app://github.com/callback";
-    const { client: native } = await register(h, {
-      client_name: "A trusted name",
-      redirect_uris: [scheme],
-    });
-    const begun = await h.request(
-      authorizeUrl(h, {
-        client_id: native.client_id ?? "",
-        code_challenge: challenge,
-        redirect_uri: scheme,
-      }),
-    );
-    const request = new URL(begun.headers.get("location") ?? "", h.origin).searchParams.get(
-      "request",
-    );
-    const shown = restAuthorizationSchema.parse(
-      await (
-        await h.request(`/api/v1/oauth/request?request=${encodeURIComponent(request ?? "")}`)
-      ).json(),
-    );
-    expect(shown.client).toEqual({
+    const native = await register(h, { client_name: "A trusted name", redirect_uris: [scheme] });
+    const asked = authorizeUrl({ client_id: native.clientId, redirect_uri: scheme });
+    expect((await shownOf(h, await sealedOf(h, asked))).client).toEqual({
       name: "A trusted name",
       uri: null,
       redirectHost: "com.evil.app:",
@@ -517,35 +456,15 @@ describe("a client asking a person for access", () => {
 
   it("takes an answer only from a signed-in person on its own pages", async () => {
     const h = harness();
-    const { client } = await register(h);
-    const { challenge } = pkce();
-    const started = await h.request(
-      authorizeUrl(h, { client_id: client.client_id ?? "", code_challenge: challenge }),
-    );
-    const request = new URL(started.headers.get("location") ?? "", h.origin).searchParams.get(
-      "request",
-    );
+    const { clientId } = await register(h);
+    const url = authorizeUrl({ client_id: clientId });
+    const sealed = await sealedOf(h, url);
     const cookie = await h.signIn("alice");
-    const body = { request, approve: true };
-    expect(
-      (await h.request("/api/v1/oauth/decision", json(body, { origin: h.origin }))).status,
-    ).toBe(401);
-    expect(
-      (
-        await h.request(
-          "/api/v1/oauth/decision",
-          json(body, { cookie, origin: "https://evil.test" }),
-        )
-      ).status,
-    ).toBe(403);
-    expect((await h.request("/api/v1/oauth/decision", json(body, { cookie }))).status).toBe(403);
+    expect((await decide(h, undefined, sealed)).status).toBe(401);
+    expect((await decide(h, cookie, sealed, true, "https://evil.test")).status).toBe(403);
+    expect((await decide(h, cookie, sealed, true, null)).status).toBe(403);
 
-    const declined = await consent(
-      h,
-      authorizeUrl(h, { client_id: client.client_id ?? "", code_challenge: challenge }),
-      cookie,
-      false,
-    );
+    const declined = await consent(h, url, cookie, false);
     expect(declined.searchParams.get("error")).toBe("access_denied");
     expect(declined.searchParams.get("code")).toBeNull();
     expect(declined.searchParams.get("state")).toBe("client-state");
@@ -555,53 +474,38 @@ describe("a client asking a person for access", () => {
   it("forgets a request the person took too long over", async () => {
     const clock = movableClock();
     const h = harness({ clock });
-    const { client } = await register(h);
-    const started = await h.request(
-      authorizeUrl(h, { client_id: client.client_id ?? "", code_challenge: pkce().challenge }),
-    );
-    const request = new URL(started.headers.get("location") ?? "", h.origin).searchParams.get(
-      "request",
-    );
+    const { clientId } = await register(h);
+    const sealed = await sealedOf(h, authorizeUrl({ client_id: clientId }));
     const cookie = await h.signIn("alice");
     clock.advance(11 * 60_000);
-    const late = await h.request(
-      "/api/v1/oauth/decision",
-      json({ request, approve: true }, { cookie, origin: h.origin }),
-    );
+    const late = await decide(h, cookie, sealed);
     expect(late.status).toBe(400);
-    expect(await late.json()).toMatchObject({ error: { code: "oauth.invalid_request" } });
+    expect(await codeOf(late)).toBe("oauth.invalid_request");
   });
 });
 
 describe("tokens", () => {
   it("exchanges a code once, for the client it was issued to, with the verifier of its challenge", async () => {
     const h = harness();
-    const { client } = await register(h);
+    const { clientId } = await register(h);
     const other = await register(h);
     const cookie = await h.signIn("alice");
     const exchange = async (fields: Record<string, string>) => {
       const { verifier, challenge } = pkce();
       const back = await consent(
         h,
-        authorizeUrl(h, { client_id: client.client_id ?? "", code_challenge: challenge }),
+        authorizeUrl({ client_id: clientId, code_challenge: challenge }),
         cookie,
       );
       expect(back.searchParams.get("iss")).toBe(ISSUER);
       expect(back.searchParams.get("state")).toBe("client-state");
-      const code = back.searchParams.get("code") ?? "";
-      const fieldsOf = {
-        grant_type: "authorization_code",
-        client_id: client.client_id ?? "",
-        code,
-        code_verifier: verifier,
-        ...fields,
-      };
-      return { code, verifier, response: await h.request("/oauth/token", form(fieldsOf)) };
+      const sent = { client_id: clientId, code_verifier: verifier, ...fields };
+      return { response: await redeem(h, back, sent), again: () => redeem(h, back, sent) };
     };
 
     for (const [fields, error] of [
       [{ code_verifier: pkce().verifier }, "invalid_grant"],
-      [{ client_id: other.client.client_id ?? "" }, "invalid_grant"],
+      [{ client_id: other.clientId }, "invalid_grant"],
       [{ redirect_uri: "http://127.0.0.1:43110/other" }, "invalid_grant"],
       [{ resource: `${SIGN_IN_URL}/gh/acme/other-secrets` }, "invalid_target"],
       [{ client_id: "scdn_client_nobody" }, "invalid_client"],
@@ -609,11 +513,11 @@ describe("tokens", () => {
     ] as const) {
       const { response } = await exchange(fields);
       expect(response.status, error).toBe(error === "invalid_client" ? 401 : 400);
-      expect(((await response.json()) as { error: string }).error).toBe(error);
+      expect(await errorOf(response)).toBe(error);
       expect(response.headers.get("cache-control")).toBe("no-store");
     }
 
-    const { code, verifier, response } = await exchange({});
+    const { response, again } = await exchange({});
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toMatchObject({
@@ -623,40 +527,25 @@ describe("tokens", () => {
       expires_in: 3600,
       scope: "read",
     });
-    const again = await h.request(
-      "/oauth/token",
-      form({
-        grant_type: "authorization_code",
-        client_id: client.client_id ?? "",
-        code,
-        code_verifier: verifier,
-      }),
-    );
-    expect(again.status).toBe(400);
-    expect(((await again.json()) as { error: string }).error).toBe("invalid_grant");
+    const second = await again();
+    expect(second.status).toBe(400);
+    expect(await errorOf(second)).toBe("invalid_grant");
   });
 
   it("does not exchange a code the client was slow to bring", async () => {
     const clock = movableClock();
     const h = harness({ clock });
-    const { client } = await register(h);
+    const { clientId } = await register(h);
     const { verifier, challenge } = pkce();
     const back = await consent(
       h,
-      authorizeUrl(h, { client_id: client.client_id ?? "", code_challenge: challenge }),
+      authorizeUrl({ client_id: clientId, code_challenge: challenge }),
       await h.signIn("alice"),
     );
     clock.advance(61_000);
-    const response = await h.request(
-      "/oauth/token",
-      form({
-        grant_type: "authorization_code",
-        client_id: client.client_id ?? "",
-        code: back.searchParams.get("code") ?? "",
-        code_verifier: verifier,
-      }),
-    );
+    const response = await redeem(h, back, { client_id: clientId, code_verifier: verifier });
     expect(response.status).toBe(400);
+    expect(await errorOf(response)).toBe("invalid_grant");
   });
 
   it("opens the one address a token was issued for, to the person who allowed it, and nothing else", async () => {
@@ -669,7 +558,7 @@ describe("tokens", () => {
 
     // Another repository the same person can see and another path of the same repository are
     // other addresses: the token is not for them.
-    for (const address of ["/gh/acme/other-secrets", `${SECRET}/skills`]) {
+    for (const address of [OTHER, `${SECRET}/skills`]) {
       const refused = await mcp(h, address, tokens.access_token);
       expect(refused.status, address).toBe(401);
       expect(refused.headers.get("www-authenticate"), address).toContain('error="invalid_token"');
@@ -696,16 +585,14 @@ describe("tokens", () => {
     const h = harness({ host });
     const { tokens } = await authorize(h, "alice");
     const rest = (address: string, token?: string) =>
-      h.request(`/api/v1/mounts${address}`, {
-        headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
-      });
+      h.request(`/api/v1/mounts${address}`, { headers: token === undefined ? {} : bearer(token) });
     const served = await rest(SECRET, tokens.access_token);
     expect(served.status).toBe(200);
     expect(served.headers.get("cache-control")).toBe("no-store");
     // Without the token the API answers as it always has: to nobody, not found.
     expect((await rest(SECRET)).status).toBe(404);
     // Another address, a public one, and a credential that is no good: as at the MCP endpoint.
-    for (const address of ["/gh/acme/other-secrets", `${SECRET}/skills`]) {
+    for (const address of [OTHER, `${SECRET}/skills`]) {
       const refused = await rest(address, tokens.access_token);
       expect(refused.status, address).toBe(401);
       expect(refused.headers.get("www-authenticate"), address).toContain('error="invalid_token"');
@@ -720,11 +607,10 @@ describe("tokens", () => {
     const h = harness({ login, permissionTtlMs: 0 });
     const { tokens } = await authorize(h, "bob");
     expect((await mcp(h, SECRET, tokens.access_token)).status).toBe(200);
-    const bob = login.people.bob;
-    if (bob !== undefined) bob.sees.length = 0;
+    login.people.bob?.sees.splice(0);
     const gone = await mcp(h, SECRET, tokens.access_token);
     expect(gone.status).toBe(404);
-    expect(await gone.json()).toMatchObject({ error: { code: "mount.repo_not_found" } });
+    expect(await codeOf(gone)).toBe("mount.repo_not_found");
 
     // And when the git host no longer accepts the person at all, the client is told to ask again.
     const alice = await authorize(h, "alice");
@@ -747,7 +633,7 @@ describe("tokens", () => {
         form({ grant_type: "refresh_token", client_id: client, refresh_token: token }),
       );
     const other = await register(h);
-    expect((await refresh(tokens.refresh_token, other.client.client_id)).status).toBe(400);
+    expect((await refresh(tokens.refresh_token, other.clientId)).status).toBe(400);
 
     const renewed = await refresh(tokens.refresh_token);
     expect(renewed.status).toBe(200);
@@ -766,7 +652,7 @@ describe("tokens", () => {
     clock.advance(120_000);
     const reused = await refresh(tokens.refresh_token);
     expect(reused.status).toBe(400);
-    expect(((await reused.json()) as { error: string }).error).toBe("invalid_grant");
+    expect(await errorOf(reused)).toBe("invalid_grant");
     expect((await mcp(h, SECRET, next.access_token)).status).toBe(401);
     expect((await refresh(next.refresh_token)).status).toBe(400);
   });
@@ -782,7 +668,7 @@ describe("tokens", () => {
     const grant = await vi.waitFor(
       async () => {
         const listed = restGrantsSchema.parse(
-          await (await h.request("/api/v1/me/grants", { headers: { cookie } })).json(),
+          await (await get(h, "/api/v1/me/grants", cookie)).json(),
         );
         const [newest] = listed.items;
         expect(newest).toMatchObject({
@@ -796,18 +682,10 @@ describe("tokens", () => {
     );
 
     const path = `/api/v1/me/grants/${grant?.id}`;
-    const others = await h.signIn("bob");
-    expect(
-      (await h.request(path, { method: "DELETE", headers: { cookie: others, origin: h.origin } }))
-        .status,
-    ).toBe(404);
-    expect((await h.request(path, { method: "DELETE", headers: { cookie } })).status).toBe(403);
+    expect((await fromPage(h, await h.signIn("bob"), "DELETE", path)).status).toBe(404);
+    expect((await fromPage(h, cookie, "DELETE", path, undefined, null)).status).toBe(403);
     expect((await mcp(h, SECRET, tokens.access_token)).status).toBe(200);
-    const removed = await h.request(path, {
-      method: "DELETE",
-      headers: { cookie, origin: h.origin },
-    });
-    expect(removed.status).toBe(200);
+    expect((await fromPage(h, cookie, "DELETE", path)).status).toBe(200);
     expect((await mcp(h, SECRET, tokens.access_token)).status).toBe(401);
   });
 
@@ -817,7 +695,7 @@ describe("tokens", () => {
     const other = await register(h);
     const revoke = (client: string) =>
       h.request("/oauth/revoke", form({ client_id: client, token: tokens.refresh_token }));
-    expect((await revoke(other.client.client_id ?? "")).status).toBe(200);
+    expect((await revoke(other.clientId)).status).toBe(200);
     expect((await mcp(h, SECRET, tokens.access_token)).status).toBe(200);
     expect((await revoke(clientId)).status).toBe(200);
     expect((await mcp(h, SECRET, tokens.access_token)).status).toBe(401);
@@ -825,65 +703,46 @@ describe("tokens", () => {
 
   it("asks a client that registered with a secret to prove it holds it", async () => {
     const h = harness();
-    const { client } = await register(h, { token_endpoint_auth_method: "client_secret_post" });
+    const { client, clientId } = await register(h, {
+      token_endpoint_auth_method: "client_secret_post",
+    });
     expect(client.client_secret).toMatch(/^scdn_cs_/);
     const { verifier, challenge } = pkce();
+    const url = authorizeUrl({ client_id: clientId, code_challenge: challenge });
     const cookie = await h.signIn("alice");
-    const codeOf = async () =>
-      (
-        await consent(
-          h,
-          authorizeUrl(h, { client_id: client.client_id ?? "", code_challenge: challenge }),
-          cookie,
-        )
-      ).searchParams.get("code") ?? "";
-    const fields = {
-      grant_type: "authorization_code",
-      client_id: client.client_id ?? "",
-      code_verifier: verifier,
-    };
-    const without = await h.request("/oauth/token", form({ ...fields, code: await codeOf() }));
-    expect(without.status).toBe(401);
-    const wrong = await h.request(
-      "/oauth/token",
-      form({ ...fields, code: await codeOf(), client_secret: "scdn_cs_guess" }),
+    const codeOnce = async () => (await consent(h, url, cookie)).searchParams.get("code") ?? "";
+    const exchange = async (fields: Record<string, string>, headers: Record<string, string> = {}) =>
+      h.request("/oauth/token", {
+        ...form({
+          grant_type: "authorization_code",
+          code: await codeOnce(),
+          code_verifier: verifier,
+          ...fields,
+        }),
+        headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
+      });
+    const proven = `${clientId}:${client.client_secret}`;
+    const basic = { authorization: `Basic ${Buffer.from(proven).toString("base64")}` };
+    expect((await exchange({ client_id: clientId })).status).toBe(401);
+    expect((await exchange({ client_id: clientId, client_secret: "scdn_cs_guess" })).status).toBe(
+      401,
     );
-    expect(wrong.status).toBe(401);
-    const basic = await h.request("/oauth/token", {
-      ...form({ grant_type: "authorization_code", code: await codeOf(), code_verifier: verifier }),
-      headers: {
-        "content-type": "application/x-www-form-urlencoded",
-        authorization: `Basic ${Buffer.from(`${client.client_id}:${client.client_secret}`).toString("base64")}`,
-      },
-    });
-    expect(basic.status).toBe(200);
+    expect((await exchange({}, basic)).status).toBe(200);
   });
 });
 
 describe("an address its person cannot open", () => {
   /** Starts an authorization for an address and has a person approve it: the server's answer. */
   const approve = async (h: Harness, clientId: string, address: string, cookie: string) => {
-    const begun = await h.request(
-      authorizeUrl(h, {
-        client_id: clientId,
-        code_challenge: pkce().challenge,
-        resource: `${h.origin}${address}`,
-      }),
-    );
-    const sealed =
-      new URL(begun.headers.get("location") ?? "", h.origin).searchParams.get("request") ?? "";
-    const answer = await h.request(
-      "/api/v1/oauth/decision",
-      json({ request: sealed, approve: true }, { cookie, origin: h.origin }),
-    );
-    return { sealed, answer };
+    const resource = `${h.origin}${address}`;
+    const sealed = await sealedOf(h, authorizeUrl({ client_id: clientId, resource }));
+    return { sealed, answer: await decide(h, cookie, sealed) };
   };
 
   it("is asked about like any other, and allowed nothing once its person is known", async () => {
     const login = createFixtureLogin();
     const h = harness({ login, host: createFixtureHost("oauth-not-visible") });
-    const { client } = await register(h);
-    const clientId = client.client_id ?? "";
+    const { clientId } = await register(h);
 
     // Up to the sign-in a name that is nothing goes the way a private repository goes: the
     // same challenge, the same document, the same page. Only a person is told, and a person
@@ -903,42 +762,29 @@ describe("an address its person cannot open", () => {
 
     // What is left to them is to go back to the app, which is told no and not why: the same
     // answer a person gives who could have said yes.
-    const declined = await h.request(
-      "/api/v1/oauth/decision",
-      json({ request: hidden.sealed, approve: false }, { cookie: carol, origin: h.origin }),
-    );
-    const back = new URL(((await declined.json()) as { redirect: string }).redirect);
+    const back = await backOf(await decide(h, carol, hidden.sealed, false));
     expect(back.searchParams.get("error")).toBe("access_denied");
     expect(back.searchParams.get("error_description")).toBe("The request was declined.");
     expect(back.searchParams.get("code")).toBeNull();
 
     // A person who can open it is asked and answers, as before.
     const allowed = await approve(h, clientId, SECRET, await h.signIn("alice"));
-    expect(allowed.answer.status).toBe(200);
-    expect(
-      new URL(((await allowed.answer.json()) as { redirect: string }).redirect).searchParams.get(
-        "code",
-      ),
-    ).toMatch(/^scdn_c_/);
+    expect((await backOf(allowed.answer)).searchParams.get("code")).toMatch(/^scdn_c_/);
   });
 
   it("is allowed nothing while the git host cannot say who may open it", async () => {
     const login = createFixtureLogin();
     // An answer is believed for no time at all here, so the host is asked for every one.
     const h = harness({ login, permissionTtlMs: 0 });
-    const { client } = await register(h);
+    const { clientId } = await register(h);
     const bob = await h.signIn("bob");
     login.unreachable(true);
-    const unsure = await approve(h, client.client_id ?? "", SECRET, bob);
+    const unsure = await approve(h, clientId, SECRET, bob);
     expect(unsure.answer.status).toBe(503);
-    expect(await unsure.answer.json()).toMatchObject({ error: { code: "mount.unavailable" } });
+    expect(await codeOf(unsure.answer)).toBe("mount.unavailable");
     // The request is still there once the host answers again.
     login.unreachable(false);
-    const again = await h.request(
-      "/api/v1/oauth/decision",
-      json({ request: unsure.sealed, approve: true }, { cookie: bob, origin: h.origin }),
-    );
-    expect(again.status).toBe(200);
+    expect((await decide(h, bob, unsure.sealed)).status).toBe(200);
   });
 });
 
@@ -962,22 +808,14 @@ describe("a client that identifies itself with a metadata document", () => {
       },
     });
     const { verifier, challenge } = pkce();
-    const url = authorizeUrl(h, {
+    const url = authorizeUrl({
       client_id: CLIENT_ID,
       code_challenge: challenge,
       redirect_uri: "https://client.example/callback",
     });
     const back = await consent(h, url, await h.signIn("alice"));
     expect(`${back.origin}${back.pathname}`).toBe("https://client.example/callback");
-    const response = await h.request(
-      "/oauth/token",
-      form({
-        grant_type: "authorization_code",
-        client_id: CLIENT_ID,
-        code: back.searchParams.get("code") ?? "",
-        code_verifier: verifier,
-      }),
-    );
+    const response = await redeem(h, back, { client_id: CLIENT_ID, code_verifier: verifier });
     expect(response.status).toBe(200);
     expect(fetched).toBe(1);
   });
@@ -1085,37 +923,24 @@ describe("a client that identifies itself with a metadata document", () => {
       });
       const cookie = await h.signIn("alice");
       const { verifier, challenge } = pkce();
-      const url = authorizeUrl(h, {
+      const url = authorizeUrl({
         client_id: published.client_id,
         code_challenge: challenge,
         redirect_uri: presented,
       });
       // The consent page names the app as it names itself, and who the answer really goes to.
-      const begun = await h.request(url, { headers: { cookie } });
-      const request = new URL(begun.headers.get("location") ?? "", h.origin).searchParams.get(
-        "request",
-      );
-      const shown = restAuthorizationSchema.parse(
-        await (
-          await h.request(`/api/v1/oauth/request?request=${encodeURIComponent(request ?? "")}`)
-        ).json(),
-      );
+      const shown = await shownOf(h, await sealedOf(h, url, cookie));
       expect(shown.client).toMatchObject({ name: published.client_name, ...recipient });
 
       const back = await consent(h, url, cookie);
       expect(`${back.origin}${back.pathname}`).toBe(presented);
       // A public client: its id and the verifier, and nothing else to prove itself with.
-      const response = await h.request(
-        "/oauth/token",
-        form({
-          grant_type: "authorization_code",
-          client_id: published.client_id,
-          code: back.searchParams.get("code") ?? "",
-          code_verifier: verifier,
-          redirect_uri: presented,
-          resource: `${h.origin}${SECRET}`,
-        }),
-      );
+      const response = await redeem(h, back, {
+        client_id: published.client_id,
+        code_verifier: verifier,
+        redirect_uri: presented,
+        resource: `${h.origin}${SECRET}`,
+      });
       expect(response.status).toBe(200);
     },
   );
@@ -1137,11 +962,7 @@ describe("a client that identifies itself with a metadata document", () => {
       }),
     });
     const response = await h.request(
-      authorizeUrl(h, {
-        client_id: id,
-        code_challenge: pkce().challenge,
-        redirect_uri: "https://client.example/callback",
-      }),
+      authorizeUrl({ client_id: id, redirect_uri: "https://client.example/callback" }),
     );
     expect(response.headers.get("location")).toBe("/oauth/consent?error=invalid_client");
   });
@@ -1162,9 +983,7 @@ describe("a client that identifies itself with a metadata document", () => {
       "https://client.example/a/../client.json",
       "https://client.example/client.json#x",
     ]) {
-      const response = await h.request(
-        authorizeUrl(h, { client_id: id, code_challenge: pkce().challenge }),
-      );
+      const response = await h.request(authorizeUrl({ client_id: id }));
       expect(response.headers.get("location"), id).toBe("/oauth/consent?error=invalid_client");
     }
     expect(fetched).toBe(0);

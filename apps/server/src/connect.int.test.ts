@@ -12,9 +12,10 @@ import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillc
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CONNECT_REQUEST_TTL_MS } from "./auth/connections.js";
 import { movableClock } from "./testing/clock.js";
-import { createFixtureLogin, type FixtureLogin } from "./testing/fixture-login.js";
+import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
-import { mcp } from "./testing/requests.js";
+import { newcomer, OTHER, SECRET } from "./testing/people.js";
+import { codeOf, fromPage, get, jsonPost, mcp } from "./testing/requests.js";
 
 // A command connecting with a code a person approves (docs/specs/permissions.md, ADR-0059).
 
@@ -33,30 +34,12 @@ function harness(options: HarnessOptions = {}) {
   return { login, ...createHarness(testDatabase, { login, ...options }) };
 }
 
-let newcomers = 0;
-/** A person nobody else in this file is: what a person made stays theirs from one test to the next. */
-function newcomer(login: FixtureLogin, sees = ["secret-skills", "other-secrets"]): string {
-  newcomers += 1;
-  const name = `connecting-${newcomers}`;
-  login.people[name] = {
-    user: { hostAccountId: String(8000 + newcomers), login: name, name: undefined },
-    sees: [...sees],
-  };
-  return name;
-}
-
 const CONNECT = REST_ROUTES.connect;
-const SECRET = "/gh/acme/secret-skills";
 const DAY_MS = 86_400_000;
 const CODE = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 
 /** What the command sends to begin: as nobody, from nowhere in particular. */
-const begin = (h: Pick<Harness, "request">, body: unknown) =>
-  h.request(CONNECT, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+const begin = (h: Pick<Harness, "request">, body: unknown) => h.request(CONNECT, jsonPost(body));
 
 async function started(
   h: Pick<Harness, "request">,
@@ -68,38 +51,24 @@ async function started(
   return restConnectStartedSchema.parse(await response.json());
 }
 
-/** What the person's browser sends: with the session, from the deployment's own origin, or `null` for none. */
 const decide = (
   h: Pick<Harness, "request" | "origin">,
-  cookie: string,
+  cookie: string | undefined,
   code: string,
   body: unknown,
-  origin: string | null = h.origin,
-) =>
-  h.request(`${CONNECT}/${code}/decision`, {
-    method: "POST",
-    headers: {
-      cookie,
-      "content-type": "application/json",
-      ...(origin === null ? {} : { origin }),
-    },
-    body: JSON.stringify(body),
-  });
+  origin?: string | null,
+) => fromPage(h, cookie, "POST", `${CONNECT}/${code}/decision`, body, origin);
 
 const look = (h: Pick<Harness, "request">, cookie: string | undefined, code: string) =>
-  h.request(`${CONNECT}/${code}`, { headers: cookie === undefined ? {} : { cookie } });
+  get(h, `${CONNECT}/${code}`, cookie);
+const viewOf = async (response: Promise<Response>) =>
+  restConnectViewSchema.parse(await (await response).json());
 
 const claim = (h: Pick<Harness, "request">, secret: unknown) =>
-  h.request(`${CONNECT}/claim`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ secret }),
-  });
+  h.request(`${CONNECT}/claim`, jsonPost({ secret }));
 
 const tokensOf = async (h: Pick<Harness, "request">, cookie: string) =>
-  restRepoTokensSchema.parse(
-    await (await h.request(`${REST_ROUTES.me}/tokens`, { headers: { cookie } })).json(),
-  );
+  restRepoTokensSchema.parse(await (await get(h, `${REST_ROUTES.me}/tokens`, cookie)).json());
 
 describe("beginning a connection", () => {
   it("gives the command a code for the person and a secret for itself, and asks nothing about the repository", async () => {
@@ -140,17 +109,17 @@ describe("beginning a connection", () => {
     ]) {
       const response = await begin(h, body);
       expect(response.status, JSON.stringify(body)).toBe(400);
-      expect(await response.json()).toMatchObject({ error: { code: "connect.invalid" } });
+      expect(await codeOf(response)).toBe("connect.invalid");
     }
     for (const address of [`${SECRET}@main`, `${SECRET}/skills`]) {
       const response = await begin(h, { ...good, address });
       expect(response.status).toBe(400);
-      expect(await response.json()).toMatchObject({ error: { code: "token.not_a_repository" } });
+      expect(await codeOf(response)).toBe("token.not_a_repository");
     }
     // A repository is read and changed by a push: a command asks to read it, and nothing else.
     const publishing = await begin(h, { ...good, may: "publish" });
     expect(publishing.status).toBe(400);
-    expect(await publishing.json()).toMatchObject({ error: { code: "connect.not_published" } });
+    expect(await codeOf(publishing)).toBe("connect.not_published");
     expect((await begin(h, { ...good, may: "read" })).status).toBe(201);
   });
 
@@ -166,7 +135,8 @@ describe("looking at what asks to connect", () => {
     const h = harness();
     const { code } = await started(h);
     expect((await look(h, undefined, code)).status).toBe(401);
-    const cookie = await h.signIn(newcomer(h.login));
+    const person = newcomer(h.login);
+    const cookie = await h.signIn(person);
     for (const typed of [code, code.toLowerCase(), code.replace("-", "")]) {
       const response = await look(h, cookie, typed);
       expect(response.status, typed).toBe(200);
@@ -180,17 +150,13 @@ describe("looking at what asks to connect", () => {
         visible: true,
         installUrl: expect.stringContaining("https://"),
       });
-      expect(view.user.login).toMatch(/^connecting-/);
+      expect(view.user.login).toBe(person);
     }
     // One that cannot open the repository is told so, in the same words as for a name that is nothing.
     const outsider = await h.signIn(newcomer(h.login, []));
-    expect(restConnectViewSchema.parse(await (await look(h, outsider, code)).json()).visible).toBe(
-      false,
-    );
+    expect((await viewOf(look(h, outsider, code))).visible).toBe(false);
     const nothing = await started(h, "/gh/acme/nothing-by-this-name");
-    expect(
-      restConnectViewSchema.parse(await (await look(h, cookie, nothing.code)).json()).visible,
-    ).toBe(false);
+    expect((await viewOf(look(h, cookie, nothing.code))).visible).toBe(false);
   });
 
   it("finds nothing under a code that is not one, is unknown, or whose time is up", async () => {
@@ -201,7 +167,7 @@ describe("looking at what asks to connect", () => {
     for (const wrong of ["ABCD", "ABCD-EFG0", "ZZZZ-ZZZZ"]) {
       const response = await look(h, cookie, wrong);
       expect(response.status, wrong).toBe(404);
-      expect(await response.json()).toMatchObject({ error: { code: "connect.not_found" } });
+      expect(await codeOf(response)).toBe("connect.not_found");
     }
     // A person has fifteen minutes: one who comes back after fourteen still finds it.
     clock.advance(14 * 60_000);
@@ -222,34 +188,28 @@ describe("looking at what asks to connect", () => {
     const cookie = await h.signIn(newcomer(h.login));
     const begun = await h.request(
       CONNECT,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
+      jsonPost(
+        { address: SECRET, agent: "An agent on a server" },
+        {
           "user-agent": "skillcdn-cli/0.7.0 (node 22.11.0; linux)",
           "x-forwarded-for": "203.0.113.7",
           "x-country": "kr",
           "x-region": "Seoul",
           "x-city": "Gangnam-gu",
         },
-        body: JSON.stringify({ address: SECRET, agent: "An agent on a server" }),
-      },
+      ),
       { peer: proxy },
     );
     expect(begun.status).toBe(201);
     const { code, expiresAt } = restConnectStartedSchema.parse(await begun.json());
     /** What a browser at `address` is shown; one whose address nobody knows when it is left out. */
-    const viewFrom = async (address: string | undefined) =>
-      restConnectViewSchema.parse(
-        await (
-          await h.request(
-            `${CONNECT}/${code}`,
-            {
-              headers: { cookie, ...(address === undefined ? {} : { "x-forwarded-for": address }) },
-            },
-            address === undefined ? undefined : { peer: proxy },
-          )
-        ).json(),
+    const viewFrom = (address: string | undefined) =>
+      viewOf(
+        h.request(
+          `${CONNECT}/${code}`,
+          { headers: { cookie, ...(address === undefined ? {} : { "x-forwarded-for": address }) } },
+          address === undefined ? undefined : { peer: proxy },
+        ),
       );
     const same = await viewFrom("203.0.113.7");
     expect(same).toMatchObject({
@@ -275,37 +235,31 @@ describe("looking at what asks to connect", () => {
     const nowhere = { address: null, country: null, region: null, city: null };
     // No address on the socket, and nothing that calls itself the command.
     const { code } = await started(h);
-    const unknown = restConnectViewSchema.parse(
-      await (
-        await h.request(`${CONNECT}/${code}`, { headers: { cookie } }, { peer: "203.0.113.7" })
-      ).json(),
+    const unknown = await viewOf(
+      h.request(`${CONNECT}/${code}`, { headers: { cookie } }, { peer: "203.0.113.7" }),
     );
     expect(unknown).toMatchObject({ from: nowhere, command: null, sameAddress: null });
 
     // Straight to the server, with the headers a proxy would have set and a user agent of its own.
     const direct = await h.request(
       CONNECT,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
+      jsonPost(
+        { address: SECRET, agent: "An agent" },
+        {
           "user-agent": `<script>${"x".repeat(600)}`,
           "x-forwarded-for": "203.0.113.7",
           "x-country": "KR",
           "x-city": "Seoul",
         },
-        body: JSON.stringify({ address: SECRET, agent: "An agent" }),
-      },
+      ),
       { peer: "198.51.100.99" },
     );
-    const view = restConnectViewSchema.parse(
-      await (
-        await h.request(
-          `${CONNECT}/${restConnectStartedSchema.parse(await direct.json()).code}`,
-          { headers: { cookie } },
-          { peer: "198.51.100.99" },
-        )
-      ).json(),
+    const view = await viewOf(
+      h.request(
+        `${CONNECT}/${restConnectStartedSchema.parse(await direct.json()).code}`,
+        { headers: { cookie } },
+        { peer: "198.51.100.99" },
+      ),
     );
     expect(view).toMatchObject({
       from: { ...nowhere, address: "198.51.100.99" },
@@ -325,7 +279,7 @@ describe("deciding", () => {
     expect(
       (await decide(h, cookie, code, { approve: true }, "https://elsewhere.example")).status,
     ).toBe(403);
-    expect((await decide(h, "", code, { approve: true })).status).toBe(401);
+    expect((await decide(h, undefined, code, { approve: true })).status).toBe(401);
     for (const body of [
       undefined,
       {},
@@ -335,7 +289,7 @@ describe("deciding", () => {
     ]) {
       const response = await decide(h, cookie, code, body);
       expect(response.status, JSON.stringify(body)).toBe(400);
-      expect(await response.json()).toMatchObject({ error: { code: "connect.invalid" } });
+      expect(await codeOf(response)).toBe("connect.invalid");
     }
     // Meanwhile the command waits.
     expect(await (await claim(h, secret)).json()).toMatchObject({ status: "pending" });
@@ -352,10 +306,10 @@ describe("deciding", () => {
   it("approves only a private repository the person can open", async () => {
     const h = harness();
     const bob = await h.signIn(newcomer(h.login, ["secret-skills"]));
-    const hidden = await started(h, "/gh/acme/other-secrets");
+    const hidden = await started(h, OTHER);
     const refused = await decide(h, bob, hidden.code, { approve: true });
     expect(refused.status).toBe(404);
-    expect(await refused.json()).toMatchObject({ error: { code: "mount.repo_not_found" } });
+    expect(await codeOf(refused)).toBe("mount.repo_not_found");
     // Refused, not spent: someone who can open it may still approve it.
     const alice = await h.signIn(newcomer(h.login));
     expect(await (await decide(h, alice, hidden.code, { approve: true })).json()).toEqual({
@@ -366,13 +320,11 @@ describe("deciding", () => {
     const open = await started(h, "/gh/acme/multi-skill");
     const pointless = await decide(h, alice, open.code, { approve: true });
     expect(pointless.status).toBe(400);
-    expect(await pointless.json()).toMatchObject({ error: { code: "token.public_repository" } });
+    expect(await codeOf(pointless)).toBe("token.public_repository");
     expect((await claim(h, open.secret)).status).toBe(404);
 
     // Approved once: the view says so, and a second answer finds nothing to decide.
-    expect(
-      restConnectViewSchema.parse(await (await look(h, alice, hidden.code)).json()).approved,
-    ).toBe(true);
+    expect((await viewOf(look(h, alice, hidden.code))).approved).toBe(true);
     expect((await decide(h, alice, hidden.code, { approve: true })).status).toBe(404);
     expect((await decide(h, alice, hidden.code, { approve: false })).status).toBe(404);
   });
@@ -426,7 +378,7 @@ describe("claiming", () => {
     // The token is the person's, listed with theirs, and reads the repository as they do.
     expect((await tokensOf(h, cookie)).items).toEqual([claimed.item]);
     expect((await mcp(h, SECRET, claimed.token)).status).toBe(200);
-    expect((await mcp(h, "/gh/acme/other-secrets", claimed.token)).status).toBe(401);
+    expect((await mcp(h, OTHER, claimed.token)).status).toBe(401);
     expect((await mcp(h, SECRET)).status).toBe(401);
     expect(JSON.stringify(h.logs)).not.toContain(claimed.token);
     expect(JSON.stringify(h.logs)).not.toContain(secret);
@@ -470,13 +422,10 @@ describe("claiming", () => {
     // Approved, then taken away at the host before the command claimed: nothing is handed over.
     const second = await started(h);
     await decide(h, cookie, second.code, { approve: true });
-    h.login.people[person] = {
-      ...h.login.people[person],
-      sees: [],
-    } as (typeof h.login.people)[string];
+    login.people[person]?.sees.splice(0);
     const lost = await claim(h, second.secret);
     expect(lost.status).toBe(404);
-    expect(await lost.json()).toMatchObject({ error: { code: "mount.repo_not_found" } });
+    expect(await codeOf(lost)).toBe("mount.repo_not_found");
     expect((await claim(h, second.secret)).status).toBe(404);
   });
 });

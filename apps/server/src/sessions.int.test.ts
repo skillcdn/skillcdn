@@ -1,11 +1,13 @@
-import { AUTH_ROUTES, REST_ROUTES, restMeSchema, restSessionsSchema } from "@skillcdn/core";
+import { AUTH_ROUTES, REST_ROUTES, restSessionsSchema } from "@skillcdn/core";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import pino from "pino";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Janitor } from "./janitor.js";
 import { movableClock } from "./testing/clock.js";
-import { createFixtureLogin, type FixtureLogin } from "./testing/fixture-login.js";
+import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
+import { newcomer, whoIs } from "./testing/people.js";
+import { bearer, codeOf, fromPage, get } from "./testing/requests.js";
 
 // The browsers a person is signed in on, and their past sign-ins (docs/specs/permissions.md,
 // ADR-0166).
@@ -32,18 +34,6 @@ const PLACED: HarnessOptions = {
 function harness(options: HarnessOptions = {}) {
   const login = options.login ?? createFixtureLogin();
   return { login, ...createHarness(testDatabase, { login, ...PLACED, ...options }) };
-}
-
-let newcomers = 0;
-/** A person nobody else in this file is: the sessions a person has stay theirs between tests. */
-function newcomer(login: FixtureLogin): string {
-  newcomers += 1;
-  const name = `signed-in-${newcomers}`;
-  login.people[name] = {
-    user: { hostAccountId: String(9000 + newcomers), login: name, name: undefined },
-    sees: [],
-  };
-  return name;
 }
 
 const SESSIONS = `${REST_ROUTES.me}/sessions`;
@@ -82,16 +72,11 @@ const listed = async (h: H, cookie: string, headers: Record<string, string> = {}
   return restSessionsSchema.parse(await response.json());
 };
 
-/** What the person's browser sends to end sessions: from the deployment's own origin, or `null` for none. */
-const end = (h: H, cookie: string, which: string, origin: string | null = h.origin) =>
-  h.request(`${SESSIONS}/${which}`, {
-    method: "DELETE",
-    headers: { cookie, ...(origin === null ? {} : { origin }) },
-  });
+/** A page ends a session, or every other one: from the deployment's own origin unless said. */
+const end = (h: H, cookie: string | undefined, which: string, origin?: string | null) =>
+  fromPage(h, cookie, "DELETE", `${SESSIONS}/${which}`, undefined, origin);
 
-const who = async (h: H, cookie: string) =>
-  restMeSchema.parse(await (await h.request(REST_ROUTES.me, { headers: { cookie } })).json()).user
-    ?.login;
+const who = async (h: H, cookie: string) => (await whoIs(h, cookie))?.login;
 
 describe("the list of a person's sessions", () => {
   it("names the browsers they are signed in on, the one that asks first, by what each said and where it was", async () => {
@@ -106,10 +91,7 @@ describe("the list of a person's sessions", () => {
 
     expect((await h.request(SESSIONS)).status).toBe(401);
     // A session reads the list, and nothing else does.
-    const bearer = await h.request(SESSIONS, {
-      headers: { authorization: "Bearer scdn_r_nothing" },
-    });
-    expect(bearer.status).toBe(401);
+    expect((await h.request(SESSIONS, { headers: bearer("scdn_r_nothing") })).status).toBe(401);
 
     const body = await listed(h, phone, via("198.51.100.20"));
     expect(body.idleDays).toBe(30);
@@ -174,7 +156,7 @@ describe("the list of a person's sessions", () => {
     });
     // With no address on the socket at all, not even that is known.
     const nowhere = await h.signIn(newcomer(h.login));
-    const response = await h.request(SESSIONS, { headers: { cookie: nowhere } });
+    const response = await get(h, SESSIONS, nowhere);
     expect(restSessionsSchema.parse(await response.json()).items[0]?.signedInFrom).toEqual({
       address: null,
       country: null,
@@ -237,7 +219,7 @@ describe("ending a session from the list", () => {
 
     expect((await end(h, desk, other, null)).status).toBe(403);
     expect((await end(h, desk, other, "https://elsewhere.example")).status).toBe(403);
-    expect((await end(h, "", other)).status).toBe(401);
+    expect((await end(h, undefined, other)).status).toBe(401);
     // Another person's session is nothing to end, as one that never was.
     for (const [cookie, id] of [
       [stranger, other],
@@ -246,7 +228,7 @@ describe("ending a session from the list", () => {
     ] as const) {
       const response = await end(h, cookie, id);
       expect(response.status, id).toBe(404);
-      expect(await response.json()).toMatchObject({ error: { code: "session.not_found" } });
+      expect(await codeOf(response)).toBe("session.not_found");
     }
     expect(await who(h, phone)).toBe(person);
 
@@ -287,7 +269,7 @@ describe("ending a session from the list", () => {
     expect(await ended.json()).toEqual({ id: own, ended: true });
     expect(ended.headers.getSetCookie()[0]).toMatch(/^__Host-skillcdn_session=; .*Max-Age=0/);
     expect(await who(h, phone)).toBeUndefined();
-    expect((await h.request(SESSIONS, { headers: { cookie: phone } })).status).toBe(401);
+    expect((await get(h, SESSIONS, phone)).status).toBe(401);
     expect((await listed(h, desk)).past.map((past) => [past.id, past.endedBy])).toEqual([
       [own, "ended"],
     ]);
@@ -299,11 +281,12 @@ describe("ending a session from the list", () => {
     const first = await h.signIn(person, { headers: PHONE });
     const second = await h.signIn(person);
     const kept = await h.signIn(person, { headers: DESK });
-    const stranger = await h.signIn(newcomer(h.login));
+    const other = newcomer(h.login);
+    const stranger = await h.signIn(other);
 
     expect((await end(h, kept, "others", null)).status).toBe(403);
     expect((await end(h, kept, "others", "https://elsewhere.example")).status).toBe(403);
-    expect((await end(h, "", "others")).status).toBe(401);
+    expect((await end(h, undefined, "others")).status).toBe(401);
     expect(await who(h, first)).toBe(person);
 
     const ended = await end(h, kept, "others");
@@ -313,7 +296,7 @@ describe("ending a session from the list", () => {
     expect(await who(h, kept)).toBe(person);
     expect(await who(h, first)).toBeUndefined();
     expect(await who(h, second)).toBeUndefined();
-    expect(await who(h, stranger)).toMatch(/^signed-in-/);
+    expect(await who(h, stranger)).toBe(other);
     expect(await (await end(h, kept, "others")).json()).toEqual({ ended: 0 });
 
     const after = await listed(h, kept);
@@ -328,11 +311,7 @@ describe("a past sign-in", () => {
     const person = newcomer(h.login);
     const desk = await h.signIn(person, { headers: DESK });
     const phone = await h.signIn(person, { headers: PHONE });
-    const out = await h.request(AUTH_ROUTES.logout, {
-      method: "POST",
-      headers: { cookie: phone, origin: h.origin },
-    });
-    expect(out.status).toBe(204);
+    expect((await fromPage(h, phone, "POST", AUTH_ROUTES.logout)).status).toBe(204);
     expect(await who(h, phone)).toBeUndefined();
     const after = await listed(h, desk);
     expect(after.items).toHaveLength(1);
@@ -377,12 +356,11 @@ describe("a past sign-in", () => {
     const login = createFixtureLogin();
     const h = harness({ login, permissionTtlMs: 0 });
     const person = newcomer(login);
-    login.people[person]?.sees.push("secret-skills");
     const desk = await h.signIn(person, { headers: DESK });
     const phone = await h.signIn(person, { headers: PHONE });
     login.revoke(person);
     // The next question to the host as the person finds the credential refused.
-    await h.request("/api/v1/mounts/gh/acme/secret-skills", { headers: { cookie: desk } });
+    await get(h, "/api/v1/mounts/gh/acme/secret-skills", desk);
     expect(await who(h, desk)).toBeUndefined();
     expect(await who(h, phone)).toBeUndefined();
     const again = await h.signIn(person, { headers: DESK });
@@ -426,9 +404,6 @@ describe("the sessions of a deployment where nobody signs in", () => {
   it("do not exist", async () => {
     const h = createHarness(testDatabase);
     expect((await h.request(SESSIONS)).status).toBe(404);
-    expect(
-      (await h.request(`${SESSIONS}/others`, { method: "DELETE", headers: { origin: h.origin } }))
-        .status,
-    ).toBe(404);
+    expect((await end(h, undefined, "others")).status).toBe(404);
   });
 });

@@ -19,6 +19,8 @@ import {
   type HarnessOptions,
   SIGN_IN_URL,
 } from "./testing/harness.js";
+import { whoIs } from "./testing/people.js";
+import { codeOf, fromPage, get } from "./testing/requests.js";
 
 let testDatabase: TestDatabase;
 
@@ -36,6 +38,22 @@ function harness(options: HarnessOptions = {}) {
 }
 
 const SECRET = "/api/v1/mounts/gh/acme/secret-skills";
+
+/** A browser leaves for the git host: the state it left with, and the cookie that remembers it. */
+async function leave(h: Pick<Harness, "request">, returnTo: string) {
+  const begun = await h.request(`${AUTH_ROUTES.login}?return_to=${encodeURIComponent(returnTo)}`);
+  return {
+    state: new URL(begun.headers.get("location") ?? "").searchParams.get("state") ?? "",
+    cookie: begun.headers.getSetCookie()[0]?.split(";")[0] ?? "",
+  };
+}
+
+/** A browser arrives from the git host, with what the host sent it back with. */
+const arrive = (
+  h: Pick<Harness, "request">,
+  query: Record<string, string>,
+  cookie?: string,
+): Promise<Response> => get(h, `${AUTH_ROUTES.callback}?${new URLSearchParams(query)}`, cookie);
 
 describe("signing in", () => {
   it("sends the browser to the git host with a state and a challenge, and remembers both", async () => {
@@ -60,16 +78,9 @@ describe("signing in", () => {
   });
 
   it("comes back signed in, to the page it left for, with a session only the server reads", async () => {
-    const { request, login } = harness();
-    const begun = await request(
-      `${AUTH_ROUTES.login}?return_to=${encodeURIComponent("/gh/acme/secret-skills?lang=ko")}`,
-    );
-    const state = new URL(begun.headers.get("location") ?? "").searchParams.get("state") ?? "";
-    const pending = begun.headers.getSetCookie()[0]?.split(";")[0] ?? "";
-    const done = await request(
-      `${AUTH_ROUTES.callback}?code=${login.codeFor("alice", state)}&state=${state}`,
-      { headers: { cookie: pending } },
-    );
+    const h = harness();
+    const { state, cookie: pending } = await leave(h, "/gh/acme/secret-skills?lang=ko");
+    const done = await arrive(h, { code: h.login.codeFor("alice", state), state }, pending);
     expect(done.status).toBe(302);
     expect(done.headers.get("location")).toBe("/gh/acme/secret-skills?lang=ko");
     const cookies = done.headers.getSetCookie();
@@ -82,9 +93,7 @@ describe("signing in", () => {
       expect(session).toContain(attribute);
     }
 
-    const me = await request("/api/v1/me", {
-      headers: { cookie: session?.split(";")[0] ?? "" },
-    });
+    const me = await get(h, "/api/v1/me", session?.split(";")[0] ?? "");
     expect(me.headers.get("cache-control")).toBe("no-store");
     expect(restMeSchema.parse(await me.json())).toEqual({
       user: {
@@ -95,14 +104,13 @@ describe("signing in", () => {
         role: null,
       },
     });
-    expect(restMeSchema.parse(await (await request("/api/v1/me")).json())).toEqual({ user: null });
+    expect(await whoIs(h)).toBeNull();
   });
 
   it("keeps the git host's credential encrypted, and out of everything it answers", async () => {
     const h = harness();
     const cookie = await h.signIn("alice");
-    const me = await h.request("/api/v1/me", { headers: { cookie } });
-    expect(JSON.stringify(await me.json())).not.toContain("ghu_");
+    expect(await (await get(h, "/api/v1/me", cookie)).text()).not.toContain("ghu_");
     expect(JSON.stringify(h.logs)).not.toContain("ghu_");
     const users = await h.auth?.sessions.resolve(cookie);
     const stored = await getUserCredentials(testDatabase.database, users?.id ?? "");
@@ -118,47 +126,36 @@ describe("signing in", () => {
     ["explore", "/"],
     ["/account/apps?x=1#frag", "/account/apps?x=1"],
   ])("only comes back to a page of its own: %s", async (returnTo, expected) => {
-    const { request, login } = harness();
-    const begun = await request(`${AUTH_ROUTES.login}?return_to=${encodeURIComponent(returnTo)}`);
-    const state = new URL(begun.headers.get("location") ?? "").searchParams.get("state") ?? "";
-    const done = await request(
-      `${AUTH_ROUTES.callback}?code=${login.codeFor("alice", state)}&state=${state}`,
-      { headers: { cookie: begun.headers.getSetCookie()[0]?.split(";")[0] ?? "" } },
-    );
+    const h = harness();
+    const { state, cookie } = await leave(h, returnTo);
+    const done = await arrive(h, { code: h.login.codeFor("alice", state), state }, cookie);
     expect(done.headers.get("location")).toBe(expected);
   });
 
   it("does not finish a sign-in that this browser did not start", async () => {
-    const { request, login } = harness();
-    const begun = await request(`${AUTH_ROUTES.login}?return_to=/gh/acme/secret-skills`);
-    const state = new URL(begun.headers.get("location") ?? "").searchParams.get("state") ?? "";
-    const cookie = begun.headers.getSetCookie()[0]?.split(";")[0] ?? "";
-    const code = login.codeFor("alice", state);
+    const h = harness();
+    const { state, cookie } = await leave(h, "/gh/acme/secret-skills");
+    const code = h.login.codeFor("alice", state);
     // What did not complete goes back to the page the attempt was for, which says why over
     // itself and offers to try again: the front page, once the browser no longer carries which.
     const kept = "/gh/acme/secret-skills?sign_in=";
 
-    const noCookie = await request(`${AUTH_ROUTES.callback}?code=${code}&state=${state}`);
+    const noCookie = await arrive(h, { code, state });
     expect(noCookie.headers.get("location")).toBe("/?sign_in=expired");
-    const otherState = await request(`${AUTH_ROUTES.callback}?code=${code}&state=someone-elses`, {
-      headers: { cookie },
-    });
+    const otherState = await arrive(h, { code, state: "someone-elses" }, cookie);
     expect(otherState.headers.get("location")).toBe(`${kept}failed`);
-    const denied = await request(`${AUTH_ROUTES.callback}?error=access_denied&state=${state}`, {
-      headers: { cookie },
-    });
+    const denied = await arrive(h, { error: "access_denied", state }, cookie);
     expect(denied.headers.get("location")).toBe(`${kept}denied`);
-    const badCode = await request(`${AUTH_ROUTES.callback}?code=not-a-code&state=${state}`, {
-      headers: { cookie },
-    });
+    const badCode = await arrive(h, { code: "not-a-code", state }, cookie);
     expect(badCode.headers.get("location")).toBe(`${kept}failed`);
     // The same sealed value under the name without the prefix, as a neighbouring host could
     // set it for this one: that is not the cookie this server reads.
-    const planted = await request(
-      `${AUTH_ROUTES.callback}?code=${login.codeFor("alice", state)}&state=${state}`,
-      { headers: { cookie: cookie.replace(/^__Host-/, "") } },
-    );
     expect(cookie).toMatch(/^__Host-/);
+    const planted = await arrive(
+      h,
+      { code: h.login.codeFor("alice", state), state },
+      cookie.replace(/^__Host-/, ""),
+    );
     expect(planted.headers.get("location")).toBe("/?sign_in=expired");
     for (const response of [noCookie, otherState, denied, badCode, planted]) {
       expect(response.headers.get("cache-control")).toBe("no-store");
@@ -207,27 +204,16 @@ describe("signing in", () => {
   it("signs out only when its own pages ask, and the session is gone for good", async () => {
     const h = harness();
     const cookie = await h.signIn("bob");
-    const foreign = await h.request(AUTH_ROUTES.logout, {
-      method: "POST",
-      headers: { cookie, origin: "https://evil.test" },
-    });
-    expect(foreign.status).toBe(403);
-    const unnamed = await h.request(AUTH_ROUTES.logout, { method: "POST", headers: { cookie } });
-    expect(unnamed.status).toBe(403);
-    expect(
-      restMeSchema.parse(await (await h.request("/api/v1/me", { headers: { cookie } })).json()).user
-        ?.login,
-    ).toBe("bob");
+    for (const origin of ["https://evil.test", null]) {
+      const foreign = await fromPage(h, cookie, "POST", AUTH_ROUTES.logout, undefined, origin);
+      expect(foreign.status, String(origin)).toBe(403);
+    }
+    expect((await whoIs(h, cookie))?.login).toBe("bob");
 
-    const out = await h.request(AUTH_ROUTES.logout, {
-      method: "POST",
-      headers: { cookie, origin: h.origin },
-    });
+    const out = await fromPage(h, cookie, "POST", AUTH_ROUTES.logout);
     expect(out.status).toBe(204);
     expect(out.headers.getSetCookie()[0]).toMatch(/^__Host-skillcdn_session=; .*Max-Age=0/);
-    expect(
-      restMeSchema.parse(await (await h.request("/api/v1/me", { headers: { cookie } })).json()),
-    ).toEqual({ user: null });
+    expect(await whoIs(h, cookie)).toBeNull();
   });
 
   it("does not exist on a deployment that is not configured for it", async () => {
@@ -264,16 +250,14 @@ describe("a private repository", () => {
     const host = createFixtureHost("auth-alice");
     const h = harness({ host });
     const cookie = await h.signIn("alice");
-    const response = await h.request(SECRET, { headers: { cookie } });
+    const response = await get(h, SECRET, cookie);
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     const mount = restMountSchema.parse(await response.json());
     expect(mount.repository).toMatchObject({ name: "secret-skills", visibility: "private" });
 
     await h.snapshots.idle();
-    const ready = restMountSchema.parse(
-      await (await h.request(SECRET, { headers: { cookie } })).json(),
-    );
+    const ready = restMountSchema.parse(await (await get(h, SECRET, cookie)).json());
     expect(ready.index).toMatchObject({ status: "ready", skillCount: 2 });
     const reads = host.asked.filter(
       (call) => call.repo === "secret-skills" && call.method !== "getRepository",
@@ -281,17 +265,11 @@ describe("a private repository", () => {
     expect(reads.length).toBeGreaterThan(0);
     expect(reads.every((call) => call.credential === "installation")).toBe(true);
 
-    const skill = await h.request(
-      "/api/v1/skills/gh/acme/secret-skills?path=skills/release-notes/SKILL.md",
-      { headers: { cookie } },
-    );
-    expect(skill.status).toBe(200);
+    const skill = "/api/v1/skills/gh/acme/secret-skills?path=skills/release-notes/SKILL.md";
+    expect((await get(h, skill, cookie)).status).toBe(200);
     // The same request from nobody is still a repository that does not exist.
-    expect((await h.request(SECRET)).status).toBe(404);
-    expect(
-      (await h.request("/api/v1/skills/gh/acme/secret-skills?path=skills/release-notes/SKILL.md"))
-        .status,
-    ).toBe(404);
+    expect((await get(h, SECRET)).status).toBe(404);
+    expect((await get(h, skill)).status).toBe(404);
   });
 
   it("is nothing to a person who cannot see it, and the app is not asked for them either", async () => {
@@ -299,21 +277,16 @@ describe("a private repository", () => {
     const h = harness({ host });
     const carol = await h.signIn("carol");
     const bob = await h.signIn("bob");
-    const missing = await h.request("/api/v1/mounts/gh/acme/no-such-repo", {
-      headers: { cookie: carol },
-    });
-    const hidden = await h.request(SECRET, { headers: { cookie: carol } });
+    const missing = await get(h, "/api/v1/mounts/gh/acme/no-such-repo", carol);
+    const hidden = await get(h, SECRET, carol);
     expect(hidden.status).toBe(404);
     expect(await hidden.json()).toEqual(await missing.json());
     expect(host.asked.some((call) => call.credential === "installation")).toBe(false);
 
     // One person's access is not another's.
-    expect((await h.request(SECRET, { headers: { cookie: bob } })).status).toBe(200);
-    expect(
-      (await h.request("/api/v1/mounts/gh/acme/other-secrets", { headers: { cookie: bob } }))
-        .status,
-    ).toBe(404);
-    expect((await h.request(SECRET, { headers: { cookie: carol } })).status).toBe(404);
+    expect((await get(h, SECRET, bob)).status).toBe(200);
+    expect((await get(h, "/api/v1/mounts/gh/acme/other-secrets", bob)).status).toBe(404);
+    expect((await get(h, SECRET, carol)).status).toBe(404);
   });
 
   it("answers an outsider after the same work, whether the name is nothing or a repository in use", async () => {
@@ -323,7 +296,7 @@ describe("a private repository", () => {
     // Somebody who may see it has it open, again and again: the server knows it, freshly.
     const alice = await h.signIn("alice");
     for (let visit = 0; visit < 3; visit += 1) {
-      expect((await h.request(SECRET, { headers: { cookie: alice } })).status).toBe(200);
+      expect((await get(h, SECRET, alice)).status).toBe(200);
     }
     // Indexing asks the host too; what follows counts only what a request causes.
     await h.snapshots.idle();
@@ -334,10 +307,7 @@ describe("a private repository", () => {
     /** One request, and everything the git host was asked because of it. */
     const probe = async (replica: Harness, path: string, cookie?: string) => {
       const before = { host: host.asked.length, person: login.calls.visibleRepository };
-      const response = await replica.request(
-        path,
-        cookie === undefined ? {} : { headers: { cookie } },
-      );
+      const response = await get(replica, path, cookie);
       return {
         status: response.status,
         body: await response.json(),
@@ -378,7 +348,7 @@ describe("a private repository", () => {
     expect(await probe(another, SECRET, carol)).toEqual(await probe(another, NOTHING, carol));
     expect(await probe(another, SECRET, carol)).toMatchObject({ status: 404 });
     // And the people who may see it still do.
-    expect((await h.request(SECRET, { headers: { cookie: alice } })).status).toBe(200);
+    expect((await get(h, SECRET, alice)).status).toBe(200);
   });
 
   it("asks the git host again once its answer is older than it is believed for", async () => {
@@ -386,18 +356,18 @@ describe("a private repository", () => {
     const login = createFixtureLogin();
     const h = harness({ login, clock, permissionTtlMs: 60_000, ttlMs: 3_600_000 });
     const cookie = await h.signIn("bob");
-    expect((await h.request(SECRET, { headers: { cookie } })).status).toBe(200);
+    expect((await get(h, SECRET, cookie)).status).toBe(200);
     const asked = login.calls.visibleRepository;
-    expect((await h.request(SECRET, { headers: { cookie } })).status).toBe(200);
+    expect((await get(h, SECRET, cookie)).status).toBe(200);
     expect(login.calls.visibleRepository).toBe(asked);
 
     // The host takes the access back. The old answer stands until it is too old, and no longer.
     const bob = login.people.bob;
     if (bob !== undefined) bob.sees.length = 0;
     clock.advance(30_000);
-    expect((await h.request(SECRET, { headers: { cookie } })).status).toBe(200);
+    expect((await get(h, SECRET, cookie)).status).toBe(200);
     clock.advance(31_000);
-    expect((await h.request(SECRET, { headers: { cookie } })).status).toBe(404);
+    expect((await get(h, SECRET, cookie)).status).toBe(404);
     expect(login.calls.visibleRepository).toBe(asked + 1);
   });
 
@@ -406,14 +376,14 @@ describe("a private repository", () => {
     const login = createFixtureLogin();
     const h = harness({ login, clock, permissionTtlMs: 60_000, ttlMs: 3_600_000 });
     const cookie = await h.signIn("alice");
-    expect((await h.request(SECRET, { headers: { cookie } })).status).toBe(200);
+    expect((await get(h, SECRET, cookie)).status).toBe(200);
     clock.advance(61_000);
     login.unreachable(true);
-    const response = await h.request(SECRET, { headers: { cookie } });
+    const response = await get(h, SECRET, cookie);
     expect(response.status).toBe(503);
-    expect(await response.json()).toMatchObject({ error: { code: "mount.unavailable" } });
+    expect(await codeOf(response)).toBe("mount.unavailable");
     login.unreachable(false);
-    expect((await h.request(SECRET, { headers: { cookie } })).status).toBe(200);
+    expect((await get(h, SECRET, cookie)).status).toBe(200);
   });
 
   it("renews a credential the git host issued with an expiry, without the person noticing", async () => {
@@ -421,15 +391,15 @@ describe("a private repository", () => {
     const login = createFixtureLogin({ expiring: true, now: clock.now });
     const h = harness({ login, clock, permissionTtlMs: 0 });
     const cookie = await h.signIn("alice");
-    expect((await h.request(SECRET, { headers: { cookie } })).status).toBe(200);
+    expect((await get(h, SECRET, cookie)).status).toBe(200);
     expect(login.calls.refresh).toBe(0);
 
     clock.advance(9 * 3_600_000);
     login.expireAccessTokens();
-    expect((await h.request(SECRET, { headers: { cookie } })).status).toBe(200);
+    expect((await get(h, SECRET, cookie)).status).toBe(200);
     expect(login.calls.refresh).toBe(1);
     // The renewed credential is the one that is kept and used from then on.
-    expect((await h.request(SECRET, { headers: { cookie } })).status).toBe(200);
+    expect((await get(h, SECRET, cookie)).status).toBe(200);
     expect(login.calls.refresh).toBe(1);
   });
 
@@ -437,25 +407,21 @@ describe("a private repository", () => {
     const login = createFixtureLogin();
     const h = harness({ login, permissionTtlMs: 0 });
     const cookie = await h.signIn("alice");
-    expect((await h.request(SECRET, { headers: { cookie } })).status).toBe(200);
+    expect((await get(h, SECRET, cookie)).status).toBe(200);
     login.revoke("alice");
-    const refused = await h.request(SECRET, { headers: { cookie } });
+    const refused = await get(h, SECRET, cookie);
     expect(refused.status).toBe(404);
-    expect(await refused.json()).toMatchObject({ error: { code: "mount.repo_not_found" } });
-    expect(
-      restMeSchema.parse(await (await h.request("/api/v1/me", { headers: { cookie } })).json()),
-    ).toEqual({ user: null });
+    expect(await codeOf(refused)).toBe("mount.repo_not_found");
+    expect(await whoIs(h, cookie)).toBeNull();
     // Signing in again is all it takes to be back.
     const again = await h.signIn("alice");
-    expect((await h.request(SECRET, { headers: { cookie: again } })).status).toBe(200);
+    expect((await get(h, SECRET, again)).status).toBe(200);
   });
 
   it("is listed for the person who can reach it through the app, and for nobody else", async () => {
     const h = harness();
     expect((await h.request("/api/v1/me/repositories")).status).toBe(401);
-    const bob = await h.request("/api/v1/me/repositories", {
-      headers: { cookie: await h.signIn("bob") },
-    });
+    const bob = await get(h, "/api/v1/me/repositories", await h.signIn("bob"));
     expect(restMyRepositoriesSchema.parse(await bob.json())).toEqual({
       installUrl: FIXTURE_INSTALL_URL,
       installations: [
@@ -481,9 +447,7 @@ describe("a private repository", () => {
       ],
       truncated: false,
     });
-    const carol = await h.request("/api/v1/me/repositories", {
-      headers: { cookie: await h.signIn("carol") },
-    });
+    const carol = await get(h, "/api/v1/me/repositories", await h.signIn("carol"));
     expect(restMyRepositoriesSchema.parse(await carol.json())).toMatchObject({
       installUrl: FIXTURE_INSTALL_URL,
       installations: [],

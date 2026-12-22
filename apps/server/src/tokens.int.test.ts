@@ -6,26 +6,21 @@ import {
   restNewRepoTokenSchema,
   restRepoTokensSchema,
 } from "@skillcdn/core";
-import {
-  findRepoByAlias,
-  findUserByHostAccount,
-  saveRepoPermission,
-  saveRepository,
-} from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { SURFACE_TTL_MS } from "@skillcdn/serve";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as z from "zod";
 import { MAX_REPO_TOKENS_PER_USER } from "./auth/repo-tokens.js";
 import { movableClock } from "./testing/clock.js";
-import { createFixtureLogin, type FixtureLogin } from "./testing/fixture-login.js";
+import { createFixtureLogin } from "./testing/fixture-login.js";
 import {
   CURRENT_REVISION,
   createHarness,
   type Harness,
   type HarnessOptions,
 } from "./testing/harness.js";
-import { mcp } from "./testing/requests.js";
+import { newcomer, OTHER, SECRET, whileAnotherHasTheName } from "./testing/people.js";
+import { bearer, codeOf, fromPage, get, jsonPost, mcp } from "./testing/requests.js";
 
 let testDatabase: TestDatabase;
 
@@ -42,37 +37,15 @@ function harness(options: HarnessOptions = {}) {
   return { login, ...createHarness(testDatabase, { login, ...options }) };
 }
 
-let newcomers = 0;
-/**
- * A person nobody else in this file is. The tests share a database, and what a person made
- * stays theirs from one test to the next: each test has people of its own.
- */
-function newcomer(login: FixtureLogin, sees = ["secret-skills", "other-secrets"]): string {
-  newcomers += 1;
-  const name = `newcomer-${newcomers}`;
-  login.people[name] = {
-    user: { hostAccountId: String(7000 + newcomers), login: name, name: undefined },
-    sees: [...sees],
-  };
-  return name;
-}
-
 const TOKENS = "/api/v1/me/tokens";
-const SECRET = "/gh/acme/secret-skills";
 const DAY_MS = 86_400_000;
 
-/** What the pages send to make a token: from the deployment's own origin, with the session. */
-const make = (
-  h: Pick<Harness, "request" | "origin">,
-  cookie: string,
-  body: unknown,
-  headers: Record<string, string> = {},
-) =>
-  h.request(TOKENS, {
-    method: "POST",
-    headers: { cookie, origin: h.origin, "content-type": "application/json", ...headers },
-    body: JSON.stringify(body),
-  });
+const make = (h: Pick<Harness, "request" | "origin">, cookie: string, body: unknown) =>
+  fromPage(h, cookie, "POST", TOKENS, body);
+
+/** Its maker takes a token back, or somebody else tries to. */
+const takeBack = (h: Pick<Harness, "request" | "origin">, cookie: string, id: string) =>
+  fromPage(h, cookie, "DELETE", `${TOKENS}/${id}`);
 
 async function tokenFor(
   h: Pick<Harness, "request" | "origin">,
@@ -86,33 +59,20 @@ async function tokenFor(
 }
 
 const listOf = async (h: Pick<Harness, "request">, cookie: string) =>
-  restRepoTokensSchema.parse(await (await h.request(TOKENS, { headers: { cookie } })).json());
+  restRepoTokensSchema.parse(await (await get(h, TOKENS, cookie)).json());
 
 describe("making a token", () => {
   it("takes a person who is signed in, on the deployment's own pages", async () => {
     const h = harness();
     const cookie = await h.signIn(newcomer(h.login));
     const body = { address: SECRET, label: "CI", expiresInDays: 30 };
-    const anonymous = await h.request(TOKENS, {
-      method: "POST",
-      headers: { origin: h.origin, "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    expect(anonymous.status).toBe(401);
+    expect((await h.request(TOKENS, jsonPost(body, { origin: h.origin }))).status).toBe(401);
     expect((await h.request(TOKENS)).status).toBe(401);
     // The cookie alone is not enough: the request has to come from the site itself.
-    for (const origin of [undefined, "https://elsewhere.example"]) {
-      const foreign = await h.request(TOKENS, {
-        method: "POST",
-        headers: {
-          cookie,
-          "content-type": "application/json",
-          ...(origin === undefined ? {} : { origin }),
-        },
-        body: JSON.stringify(body),
-      });
+    for (const origin of [null, "https://elsewhere.example"]) {
+      const foreign = await fromPage(h, cookie, "POST", TOKENS, body, origin);
       expect(foreign.status).toBe(403);
-      expect(await foreign.json()).toMatchObject({ error: { code: "auth.forbidden_origin" } });
+      expect(await codeOf(foreign)).toBe("auth.forbidden_origin");
     }
     expect((await listOf(h, cookie)).items).toEqual([]);
   });
@@ -159,7 +119,7 @@ describe("making a token", () => {
     // Bob sees one of the two private repositories. The other is to him what a name that is
     // nothing is: the same answer, in the same words.
     expect((await attempt(SECRET)).status).toBe(201);
-    const hidden = await attempt("/gh/acme/other-secrets");
+    const hidden = await attempt(OTHER);
     expect(hidden).toEqual(await attempt("/gh/acme/nothing-by-this-name"));
     expect(hidden).toMatchObject({
       status: 404,
@@ -201,11 +161,7 @@ describe("making a token", () => {
     expect((await mcp(h, SECRET, made.token)).status).toBe(200);
     const later = await h.signIn(person);
     expect((await listOf(h, later)).items.map((item) => item.id)).toEqual([made.item.id]);
-    const removal = await h.request(`${TOKENS}/${made.item.id}`, {
-      method: "DELETE",
-      headers: { cookie: later, origin: h.origin },
-    });
-    expect(removal.status).toBe(200);
+    expect((await takeBack(h, later, made.item.id)).status).toBe(200);
     expect((await mcp(h, SECRET, made.token)).status).toBe(401);
   });
 
@@ -232,7 +188,7 @@ describe("making a token", () => {
     ]) {
       const response = await make(h, cookie, body);
       expect(response.status, JSON.stringify(body)).toBe(400);
-      expect(await response.json()).toMatchObject({ error: { code: "token.invalid" } });
+      expect(await codeOf(response)).toBe("token.invalid");
     }
     const huge = await make(h, cookie, { ...good, label: "x".repeat(70_000) });
     expect(huge.status).toBe(413);
@@ -255,12 +211,12 @@ describe("making a token", () => {
     const h = harness({ clock });
     const cookie = await h.signIn(newcomer(h.login));
     const first = await tokenFor(h, cookie, SECRET, 1);
-    for (let made = 1; made < MAX_REPO_TOKENS_PER_USER; made += 1) {
-      await tokenFor(h, cookie, SECRET, 30);
-    }
+    await Promise.all(
+      Array.from({ length: MAX_REPO_TOKENS_PER_USER - 1 }, () => tokenFor(h, cookie, SECRET, 30)),
+    );
     const full = await make(h, cookie, { address: SECRET, label: "One more", expiresInDays: 30 });
     expect(full.status).toBe(409);
-    expect(await full.json()).toMatchObject({ error: { code: "token.limit" } });
+    expect(await codeOf(full)).toBe("token.limit");
     expect((await mcp(h, SECRET, first.token)).status).toBe(200);
     // One that has expired is held no longer.
     clock.advance(DAY_MS + 1000);
@@ -308,7 +264,7 @@ describe("an agent with a token", () => {
     );
     await client.connect(
       new StreamableHTTPClientTransport(new URL(`${h.origin}${SECRET}`), {
-        requestInit: { headers: { authorization: `Bearer ${token}` } },
+        requestInit: { headers: bearer(token) },
         fetch: async (input, init) => h.app.fetch(new Request(input, init)),
       }),
     );
@@ -332,7 +288,7 @@ describe("an agent with a token", () => {
     // Another private repository of the same person, a name that is nothing, and a path that
     // is not an address of the repository at all: one answer.
     const refusals = [];
-    for (const address of ["/gh/acme/other-secrets", "/gh/acme/nothing-by-this-name"]) {
+    for (const address of [OTHER, "/gh/acme/nothing-by-this-name"]) {
       const response = await mcp(h, address, token);
       expect(response.status, address).toBe(401);
       expect(response.headers.get("www-authenticate")).toContain('error="invalid_token"');
@@ -343,7 +299,7 @@ describe("an agent with a token", () => {
     // What everyone is served is served with it as without it.
     expect((await mcp(h, "/gh/acme/multi-skill", token)).status).toBe(200);
     // The routes that are a person's know them by their session, never by a token.
-    const me = await h.request("/api/v1/me", { headers: { authorization: `Bearer ${token}` } });
+    const me = await h.request("/api/v1/me", { headers: bearer(token) });
     expect(restMeSchema.parse(await me.json()).user).toBeNull();
   });
 
@@ -358,34 +314,21 @@ describe("an agent with a token", () => {
     clock.advance(DAY_MS + 1000);
     const expired = await mcp(h, SECRET, short.token);
     expect(expired.status).toBe(401);
-    expect(await expired.json()).toMatchObject({ error: { code: "auth.invalid_token" } });
+    expect(await codeOf(expired)).toBe("auth.invalid_token");
     expect((await listOf(h, alice)).items.map((item) => item.id)).toEqual([long.item.id]);
 
-    const path = `${TOKENS}/${long.item.id}`;
     const bob = await h.signIn(newcomer(h.login));
-    const byAnother = await h.request(path, {
-      method: "DELETE",
-      headers: { cookie: bob, origin: h.origin },
-    });
-    expect(byAnother.status).toBe(404);
-    expect((await h.request(path, { method: "DELETE", headers: { cookie: alice } })).status).toBe(
-      403,
-    );
+    expect((await takeBack(h, bob, long.item.id)).status).toBe(404);
+    const path = `${TOKENS}/${long.item.id}`;
+    expect((await fromPage(h, alice, "DELETE", path, undefined, null)).status).toBe(403);
     expect((await mcp(h, SECRET, long.token)).status).toBe(200);
 
-    const removed = await h.request(path, {
-      method: "DELETE",
-      headers: { cookie: alice, origin: h.origin },
-    });
+    const removed = await takeBack(h, alice, long.item.id);
     expect(removed.status).toBe(200);
     expect(await removed.json()).toEqual({ id: long.item.id, removed: true });
     expect((await mcp(h, SECRET, long.token)).status).toBe(401);
     for (const id of [long.item.id, "not-an-id"]) {
-      const again = await h.request(`${TOKENS}/${id}`, {
-        method: "DELETE",
-        headers: { cookie: alice, origin: h.origin },
-      });
-      expect(again.status).toBe(404);
+      expect((await takeBack(h, alice, id)).status).toBe(404);
     }
     // Something that only looks like a token of this kind is no better than none.
     expect((await mcp(h, SECRET, `${REPO_TOKEN_PREFIX}made-up`)).status).toBe(401);
@@ -402,7 +345,7 @@ describe("an agent with a token", () => {
     login.people[maker]?.sees.splice(0);
     const gone = await mcp(h, SECRET, token);
     expect(gone.status).toBe(404);
-    expect(await gone.json()).toMatchObject({ error: { code: "mount.repo_not_found" } });
+    expect(await codeOf(gone)).toBe("mount.repo_not_found");
     // While the host cannot be asked there is no answer, and no access.
     login.people[maker]?.sees.push("secret-skills");
     expect((await mcp(h, SECRET, token)).status).toBe(200);
@@ -420,7 +363,7 @@ describe("an agent with a token", () => {
     login.revoke(maker);
     const refused = await mcp(h, SECRET, token);
     expect(refused.status).toBe(401);
-    expect(await refused.json()).toMatchObject({ error: { code: "auth.invalid_token" } });
+    expect(await codeOf(refused)).toBe("auth.invalid_token");
     // Signing in again does not bring it back: it went with the credential it stood on.
     const again = await h.signIn(maker);
     expect((await listOf(h, again)).items).toEqual([]);
@@ -434,34 +377,12 @@ describe("an agent with a token", () => {
     const { token } = await tokenFor(h, await h.signIn(maker));
     expect((await mcp(h, SECRET, token)).status).toBe(200);
 
-    // The name comes to mean another repository, one its maker can read as well: what the
-    // token is bound to is the repository, and the name alone does not make an address its own.
-    const { database } = testDatabase;
-    const alias = { host: "gh", owner: "acme", repo: "secret-skills" } as const;
-    const original = await findRepoByAlias(database, alias);
-    const user = await findUserByHostAccount(database, {
-      host: "gh",
-      hostAccountId: login.people[maker]?.user.hostAccountId ?? "",
-    });
-    if (original === undefined || user === undefined) {
-      throw new Error("the repository and its reader were not saved");
-    }
-    const other = await saveRepository(
-      database,
-      alias,
-      { ...original.repository, hostRepoId: "424242" },
-      new Date(),
-    );
-    await saveRepoPermission(database, { userId: user.id, repoId: other.id }, true, new Date());
-    try {
+    await whileAnotherHasTheName(testDatabase, login, maker, async () => {
       const refused = await mcp(h, SECRET, token);
       expect(refused.status).toBe(401);
       expect(refused.headers.get("www-authenticate")).toContain('error="invalid_token"');
-      expect(await refused.json()).toMatchObject({ error: { code: "auth.invalid_token" } });
-    } finally {
-      // The name goes back to the repository the other tests of this file know it as.
-      await saveRepository(database, alias, original.repository, new Date());
-    }
+      expect(await codeOf(refused)).toBe("auth.invalid_token");
+    });
     expect((await mcp(h, SECRET, token)).status).toBe(200);
   });
 });
@@ -470,9 +391,7 @@ describe("a program with a token, over the REST API", () => {
   const MOUNT = `/api/v1/mounts${SECRET}`;
   /** A request a program makes to a route that reads an address, with the token it was given. */
   const rest = (h: Pick<Harness, "request">, path: string, token?: string) =>
-    h.request(path, {
-      headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
-    });
+    h.request(path, { headers: token === undefined ? {} : bearer(token) });
 
   it("reads the repository the token was made for at every route that reads an address", async () => {
     const h = harness();
@@ -499,7 +418,7 @@ describe("a program with a token, over the REST API", () => {
     expect(mount.repository.visibility).toBe("private");
     // A session sent along changes nothing: the token's person is who the request is for.
     const both = await h.request(MOUNT, {
-      headers: { cookie: await h.signIn(newcomer(h.login, [])), authorization: `Bearer ${token}` },
+      headers: { cookie: await h.signIn(newcomer(h.login, [])), ...bearer(token) },
     });
     expect(both.status).toBe(200);
   });
@@ -528,7 +447,7 @@ describe("a program with a token, over the REST API", () => {
     for (const header of [`Bearer ${REPO_TOKEN_PREFIX}made-up`, "Basic bm9ib2R5"]) {
       const refused = await h.request(MOUNT, { headers: { authorization: header } });
       expect(refused.status, header).toBe(401);
-      expect(await refused.json()).toMatchObject({ error: { code: "auth.invalid_token" } });
+      expect(await codeOf(refused)).toBe("auth.invalid_token");
     }
     // What everyone is served is served with a token that is no good as with one that is.
     const everyone = "/api/v1/mounts/gh/acme/multi-skill";
@@ -549,15 +468,11 @@ describe("a program with a token, over the REST API", () => {
     clock.advance(DAY_MS + 1000);
     const expired = await rest(h, MOUNT, short.token);
     expect(expired.status).toBe(401);
-    expect(await expired.json()).toMatchObject({ error: { code: "auth.invalid_token" } });
+    expect(await codeOf(expired)).toBe("auth.invalid_token");
 
     // Taken back by its maker.
     expect((await rest(h, MOUNT, long.token)).status).toBe(200);
-    const removed = await h.request(`${TOKENS}/${long.item.id}`, {
-      method: "DELETE",
-      headers: { cookie, origin: h.origin },
-    });
-    expect(removed.status).toBe(200);
+    expect((await takeBack(h, cookie, long.item.id)).status).toBe(200);
     expect((await rest(h, MOUNT, long.token)).status).toBe(401);
 
     // The host takes the repository away from the maker: a token that is good reads nothing,
@@ -566,7 +481,7 @@ describe("a program with a token, over the REST API", () => {
     login.people[maker]?.sees.splice(0);
     const gone = await rest(h, MOUNT, fresh.token);
     expect(gone.status).toBe(404);
-    expect(await gone.json()).toMatchObject({ error: { code: "mount.repo_not_found" } });
+    expect(await codeOf(gone)).toBe("mount.repo_not_found");
     login.people[maker]?.sees.push("secret-skills");
     expect((await rest(h, MOUNT, fresh.token)).status).toBe(200);
 
@@ -574,6 +489,6 @@ describe("a program with a token, over the REST API", () => {
     login.revoke(maker);
     const refused = await rest(h, MOUNT, fresh.token);
     expect(refused.status).toBe(401);
-    expect(await refused.json()).toMatchObject({ error: { code: "auth.invalid_token" } });
+    expect(await codeOf(refused)).toBe("auth.invalid_token");
   });
 });

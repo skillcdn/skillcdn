@@ -1,4 +1,5 @@
 import { restErrorSchema } from "@skillcdn/core";
+import { parseRateLimits, type RateLimits } from "../limits/limits.js";
 import type { Harness } from "./harness.js";
 
 // Test support: the requests browsers and agents send, and what a test reads of the answers.
@@ -31,6 +32,43 @@ const INITIALIZE = JSON.stringify({
 });
 
 export const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+
+/** A GET, with the session of whoever is signed in. */
+export const get = (
+  h: Pick<Harness, "request">,
+  path: string,
+  cookie?: string,
+): Promise<Response> => h.request(path, cookie === undefined ? {} : { headers: { cookie } });
+
+/** A POST of JSON from nowhere in particular, as a program sends it. */
+export const jsonPost = (body: unknown, headers: Record<string, string> = {}): RequestInit => ({
+  method: "POST",
+  headers: { "content-type": "application/json", ...headers },
+  body: JSON.stringify(body),
+});
+
+/**
+ * What a page sends for the person who is signed in: with their session, and from the
+ * deployment's own origin, without which nothing is changed for them (or from `origin`, and from
+ * none that says so where it is `null`).
+ */
+export const fromPage = (
+  h: Pick<Harness, "request" | "origin">,
+  cookie: string | undefined,
+  method: string,
+  path: string,
+  body?: unknown,
+  origin: string | null = h.origin,
+): Promise<Response> =>
+  h.request(path, {
+    method,
+    headers: {
+      ...(cookie === undefined ? {} : { cookie }),
+      ...(origin === null ? {} : { origin }),
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
 
 /** An MCP client's request for the tools of an address, with a token when it has one. */
 export const mcp = (h: Pick<Harness, "request">, address: string, token?: string) =>
@@ -77,4 +115,17 @@ export async function inputOf<T = Record<string, unknown>>(page: Response): Prom
     throw new Error(`not a rendered page: ${html.slice(0, 200)}`);
   }
   return JSON.parse(match[1]) as T;
+}
+
+/** Client addresses of the networks reserved for documentation: nobody's. */
+export const HERE = "203.0.113.7";
+export const THERE = "203.0.113.8";
+
+/** What `RATE_LIMITS` set to this would configure. */
+export function limitsOf(text: string): RateLimits {
+  const parsed = parseRateLimits(text);
+  if (!parsed.ok) {
+    throw new Error(parsed.error);
+  }
+  return parsed.value;
 }
