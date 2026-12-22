@@ -551,8 +551,7 @@ describe("who may publish", () => {
     const other = await packToken(h, { address: "/local/harbour/other", may: "publish" });
     const archive = await tarOf(packWithOriginal("Ledger", "Dues are paid at the gate."));
 
-    const asked = async (address: string, token: string | undefined) => {
-      const headers = token === undefined ? {} : bearer(token);
+    const asked = async (address: string, headers: Record<string, string>) => {
       const answers: [string, Response][] = [
         [
           "PUT",
@@ -573,27 +572,31 @@ describe("who may publish", () => {
     };
 
     // Nothing presented: a challenge that says a credential is needed, and nothing else.
-    const anonymous = await asked(there, undefined);
+    const anonymous = await asked(there, {});
     for (const answer of anonymous) {
       expect(answer.status).toBe(401);
       expect(answer.challenge).toBe('Bearer realm="packs"');
       expect(answer.cache).toBe("no-store");
       expect(JSON.parse(answer.body)).toMatchObject({ error: { code: "auth.required" } });
     }
-    expect(await asked(nothing, undefined)).toEqual(anonymous);
+    expect(await asked(nothing, {})).toEqual(anonymous);
 
     // Anything presented that may not: a token that reads, one of another owner, one of another
-    // pack, the operator's token, which is taken at the admin API and nowhere else, and a word
-    // that is no token. One answer, for a pack that is there and for a name that is nothing.
-    const refused = await asked(there, reads.token);
+    // pack, the operator's token, which is taken at the admin API and nowhere else, a word that is
+    // no token, and a credential of another kind. One answer, for a pack that is there and for a
+    // name that is nothing.
+    const refused = await asked(there, bearer(reads.token));
     for (const answer of refused) {
       expect(answer.status).toBe(401);
       expect(answer.challenge).toContain('error="invalid_token"');
       expect(JSON.parse(answer.body)).toMatchObject({ error: { code: "auth.invalid_token" } });
     }
-    for (const token of [reads.token, elsewhere.token, other.token, ADMIN, "a-word"]) {
-      expect(await asked(there, token)).toEqual(refused);
-      expect(await asked(nothing, token)).toEqual(refused);
+    for (const headers of [
+      ...[reads.token, elsewhere.token, other.token, ADMIN, "a-word"].map(bearer),
+      { authorization: "Basic YS13b3Jk" },
+    ]) {
+      expect(await asked(there, headers)).toEqual(refused);
+      expect(await asked(nothing, headers)).toEqual(refused);
     }
     // Putting a version back and withdrawing are no routes here, whatever is presented: they
     // are the operator's, at the admin API.
@@ -914,6 +917,35 @@ describe("one publish of a pack at a time", () => {
     expect(existsSync(join(h.root, "dock", "lost"))).toBe(false);
     expect(cornerOf(h.root, "staging")).toEqual([]);
   });
+
+  it("reads on what a refused upload still sends, as far as an upload may go, so that its answer arrives", async () => {
+    const h = publishing({ packsPublish: { maxBytes: 100_000 } });
+    // No archive from its first block on. A client that is still sending reads no answer.
+    const upload = async (chunks: number) => {
+      const sent = { chunks: 0, cancelled: false };
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (sent.chunks === chunks) {
+            controller.close();
+            return;
+          }
+          sent.chunks += 1;
+          controller.enqueue(new Uint8Array(10_000).fill(0x61));
+        },
+        cancel() {
+          sent.cancelled = true;
+        },
+      });
+      const response = await put(h, "/local/dock/endless", body);
+      expect(response.status).toBe(422);
+      expect(await codeOf(response)).toBe("publish.archive_refused");
+      return { ...sent, connection: response.headers.get("connection") };
+    };
+    expect(await upload(9)).toEqual({ chunks: 9, cancelled: false, connection: null });
+    const endless = await upload(Number.POSITIVE_INFINITY);
+    expect(endless).toMatchObject({ cancelled: true, connection: "close" });
+    expect(endless.chunks).toBeLessThan(15);
+  });
 });
 
 describe("the trees before, going back, and withdrawing", () => {
@@ -1115,10 +1147,15 @@ describe("the trees before, going back, and withdrawing", () => {
     expect(back).toMatchObject({ commit: null, published: null });
     expect(back.versions.map((version) => version.id)).toEqual([first.version]);
     expect(await readBack(h, address)).toEqual(back);
-    // A name the directory never held is nothing to read.
-    const never = await operator(h, "GET", "/packs/local/harbour/never");
-    expect(never.status).toBe(404);
-    expect(await codeOf(never)).toBe("publish.not_found");
+    // It has no archive, and a name the directory never held is nothing to read.
+    const headers = bearer((await publisher(h)).token);
+    for (const nothing of [
+      await h.request(`/api/v1/packs${address}/archive`, { headers }),
+      await operator(h, "GET", "/packs/local/harbour/never"),
+    ]) {
+      expect(nothing.status).toBe(404);
+      expect(await codeOf(nothing)).toBe("publish.not_found");
+    }
     expect((await recordOf(h, address)).items[0]).toMatchObject({
       action: "withdraw",
       outcome: "withdrawn",

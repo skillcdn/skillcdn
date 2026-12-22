@@ -152,8 +152,8 @@ describe("the server's corner of the directory of packs", () => {
     const inPlace = await store.inPlace(PACK);
     expect(inPlace?.directory).toBe(join(root, "acme", "handbook"));
     expect(inPlace?.manifest).toBeUndefined();
-    // So does one of another size at the same time, and a file added; what was kept is still
-    // what was written.
+    // So does one of another size at the same time, a file added and a file taken away; what was
+    // kept is still what was written.
     const time = upload.manifest.files.find((file) => file.path === "docs/a.md")?.mtimeMs ?? 0;
     writeFileSync(changed, "another");
     await setFileTime(changed, time);
@@ -164,6 +164,9 @@ describe("the server's corner of the directory of packs", () => {
     writeFileSync(join(root, "acme", "handbook", "zz.md"), "added");
     expect((await store.inPlace(PACK))?.manifest).toBeUndefined();
     rmSync(join(root, "acme", "handbook", "zz.md"));
+    rmSync(changed);
+    expect((await store.inPlace(PACK))?.manifest).toBeUndefined();
+    writeFileSync(changed, "a");
     expect(await store.manifestOf(PACK)).toEqual(upload.manifest);
     const described = await store.describe(join(root, "acme", "handbook"));
     expect(described.publishedAt).toBeNull();
