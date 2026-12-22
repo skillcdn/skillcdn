@@ -93,6 +93,9 @@
       "includes": ["scripts/**/*.mjs", "apps/*/scripts/**/*.mjs", "apps/web/bin/*.mjs"],
       "linter": {
         "rules": {
+          "correctness": {
+            "useImportExtensions": "off"
+          },
           "style": {
             "noProcessEnv": "off"
           }

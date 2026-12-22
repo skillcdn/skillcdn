@@ -42,8 +42,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --passWithNoTests",
     "clean": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\"",
-    "prepack": "node ../../scripts/pack-license.mjs copy && node ../../apps/web/scripts/package-documentation.mjs copy",
-    "postpack": "node ../../scripts/pack-license.mjs remove && node ../../apps/web/scripts/package-documentation.mjs remove"
+    "prepack": "node ../../scripts/pack-license.mjs copy && node ../../apps/web/scripts/package-documentation.mjs copy && node ../../scripts/pack-links.mjs pin",
+    "postpack": "node ../../scripts/pack-links.mjs restore && node ../../scripts/pack-license.mjs remove && node ../../apps/web/scripts/package-documentation.mjs remove"
   },
   "dependencies": {
     "@skillcdn/core": "workspace:^"

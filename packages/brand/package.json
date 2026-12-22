@@ -60,8 +60,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "render": "node scripts/render.mjs",
-    "prepack": "node ../../scripts/pack-license.mjs copy TRADEMARKS.md",
-    "postpack": "node ../../scripts/pack-license.mjs remove TRADEMARKS.md"
+    "prepack": "node ../../scripts/pack-license.mjs copy TRADEMARKS.md && node ../../scripts/pack-links.mjs pin",
+    "postpack": "node ../../scripts/pack-links.mjs restore && node ../../scripts/pack-license.mjs remove TRADEMARKS.md"
   },
   "devDependencies": {
     "@napi-rs/canvas": "^1.2.1",

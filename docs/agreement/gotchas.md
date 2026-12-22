@@ -22,10 +22,11 @@ Read it when a tool fails here as nothing in the code explains, and add what you
 - Right after a publish the registry shows a placeholder version `0.0.0-stage` (`stub: true`) and makes the real version `latest` a minute or three later; `pnpm stage list` stays empty, since nothing was staged.
   An `npm install` that answers `notarget` in that window has cached the stub-only document: `--prefer-online` asks again.
   The registry answers a run whose trusted publisher does not match with `404 Not Found` on the publish, and one whose publisher lacks the `publish` action with `403`; the job logs are readable only when signed in.
-- A pack that stops between `prepack` and `postpack` (a failed step, a killed process, a machine that went down) leaves what `prepack` wrote: `LICENSE.md` and `docs/` in a library package, and in `apps/web` the license files, `documentation/` and `types/`.
+- A pack that stops between `prepack` and `postpack` (a failed step, a killed process, a machine that went down) leaves what `prepack` wrote: `LICENSE`, `NOTICE` and `docs/` in a library package, and in `apps/web` the license files, `documentation/` and `types/`.
   Git ignores all of it, so `git status` shows a clean checkout; `git status --ignored` names them.
+  It also leaves the package's README and changelog with their links at the tag of the release (`scripts/pack-links.mjs`), which git shows as changed and `pnpm check` fails on.
   The next pack writes them again, but until then whatever reads the working tree reads them: `skillcdn check .` counts them as documents of the repository's own pack and fails on their links.
-  Take them out by running the package's `postpack`: `pnpm --filter <package> run postpack`. pnpm also writes and removes empty `_tmp_<pid>_<hex>` files in a package's directory while it works there (a script, a pack, a deploy); one that outlived a crash is safe to delete.
+  Take them out, and the tag with them, by running the package's `postpack`: `pnpm --filter <package> run postpack`. pnpm also writes and removes empty `_tmp_<pid>_<hex>` files in a package's directory while it works there (a script, a pack, a deploy); one that outlived a crash is safe to delete.
 - `tsc -b` never removes the output of a source file that is gone, and turbo's cache keeps `dist/` as it found it, so a `dist/` restored from the cache can hold a module deleted long ago, and a pack made there carries it.
   The release workflow builds a clean checkout.
   Before packing or publishing by hand: `pnpm clean`, then `pnpm turbo run build --force`.

@@ -9,11 +9,15 @@
 //
 // The check also holds what the rest of the decision asks of a package: the changelog is among
 // the files it publishes, its homepage is a page of the documentation, and the repository's own
-// pack serves its directory, where its README and its changelog are.
+// pack serves its directory, where its README and its changelog are. And it holds the links of a
+// README into the repository's files: each is written to the default branch and leads to
+// something that is there, and the package is packed with them at the tag of its release
+// (scripts/pack-links.mjs).
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { BRANCH, pin, repositoryLinks, restore, tagOf } from "./pack-links.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const check = process.argv.includes("--check");
@@ -79,6 +83,45 @@ for (const { directory, manifest } of workspaces()) {
   }
   const file = join(ROOT, directory, "README.md");
   const text = readFileSync(file, "utf8");
+  const links = repositoryLinks(text);
+  const elsewhere = links.filter((link) => link.ref !== BRANCH);
+  if (elsewhere.length > 0) {
+    problems.push(
+      `${directory}/README.md links into the repository at another ref than ${BRANCH}, ${elsewhere.length} times (the first: ${elsewhere[0].path}): a pack that stopped leaves the tag there, and \`pnpm --filter ${name} run postpack\` takes it out`,
+    );
+  }
+  for (const link of links) {
+    if (
+      link.ref === BRANCH &&
+      !existsSync(join(ROOT, ...decodeURIComponent(link.path).split("/")))
+    ) {
+      problems.push(`${directory}/README.md links to ${link.path}, which is not in the repository`);
+    }
+  }
+  // The changelog is packed the same way; what an old entry links to is not held to be there.
+  const tag = tagOf(name, version);
+  for (const packed of ["README.md", "CHANGELOG.md"]) {
+    const path = join(ROOT, directory, packed);
+    if (!existsSync(path)) continue;
+    const as = readFileSync(path, "utf8");
+    if (restore(pin(as, tag), tag) !== as) {
+      problems.push(
+        `${directory}/${packed} names ${tag} in a link into the repository, so it would not come back as written from being packed: \`pnpm --filter ${name} run postpack\` where a pack stopped, other words where it is written so`,
+      );
+    }
+  }
+  // A package that carries pages carries their links too, so it is held to the same.
+  const prepack = String(manifest.scripts?.prepack ?? "");
+  const postpack = String(manifest.scripts?.postpack ?? "");
+  const pages = prepack.indexOf("package-documentation.mjs copy");
+  if (links.length > 0 || pages !== -1) {
+    const step = prepack.indexOf("pack-links.mjs pin");
+    if (step === -1 || step < pages || !postpack.includes("pack-links.mjs restore")) {
+      problems.push(
+        `${directory}/package.json: "prepack" ends with \`node ../../scripts/pack-links.mjs pin\` and "postpack" runs \`node ../../scripts/pack-links.mjs restore\`, so that what is packed links to the files of its version`,
+      );
+    }
+  }
   // The ref is the release's tag, which holds a slash, so it ends with a colon.
   const pinned = new RegExp(
     `(${PACK}@${name.replace(/[/@.-]/g, "\\$&")}@)(\\d+\\.\\d+\\.\\d+)(:)`,
@@ -114,6 +157,6 @@ if (problems.length > 0) {
 }
 process.stdout.write(
   check
-    ? "ok: every published package names the documentation of its own version\n"
+    ? "ok: every published package names the documentation of its own version, and its links are packed at its tag\n"
     : `Wrote the version into ${written} README${written === 1 ? "" : "s"}.\n`,
 );
