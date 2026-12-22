@@ -301,7 +301,8 @@ describe("prerendered pages", () => {
       }
       expect(body).toContain(t.landing.showcase.origins.pack);
       // The ad leads, in the cut of the page's language: its clip is loaded only when played,
-      // nothing is loaded from elsewhere, and no style is written into the page.
+      // nothing is loaded from elsewhere, and no style is written into the page, the scene of the
+      // agent accounts included, for the policy to refuse.
       const ad = DEFAULT_SHOWCASE_MEDIA.entries.ad;
       expect(body).toContain(t.landing.showcase.entries.ad.title);
       expect(body).toContain(`src="${localizedPath(ad.clip, language)}"`);
@@ -317,8 +318,7 @@ describe("prerendered pages", () => {
       // The promotion calls an agent account an employee, in every language.
       expect(body).not.toMatch(/에이전트 계정|agent account/i);
       // The agent accounts come first after the first screen, before the organizations, with the
-      // AI apps named under them; what the scene shows is said once, and the scene carries no
-      // inline style for the policy to refuse.
+      // AI apps named under them; what the scene shows is said once.
       const [said = "missing"] = t.landing.agents.scene.description.split(".");
       expect(body.split(said)).toHaveLength(2);
       expect(body.indexOf(said)).toBeLessThan(body.indexOf(t.landing.clients));
