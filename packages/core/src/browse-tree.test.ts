@@ -1,13 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { browseCatalogFiles, type CatalogFile, folderOverview } from "./browse-tree.js";
 import { parentDirectory } from "./repo-layout.js";
-import { parseRepoPath, type RepoPath, ROOT_PATH } from "./repo-path.js";
-
-function path(value: string): RepoPath {
-  const parsed = parseRepoPath(value);
-  if (!parsed.ok) throw new Error("invalid test path");
-  return parsed.value;
-}
+import { ROOT_PATH } from "./repo-path.js";
+import { path } from "./testing/parsed.js";
 
 function file(value: string, fields: Partial<Omit<CatalogFile, "path">> = {}): CatalogFile {
   return { path: path(value), kind: "markdown", searchable: true, size: 20, ...fields };

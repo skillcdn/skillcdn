@@ -1,26 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { parseAddress } from "../address.js";
-import { parseRepoPath, type RepoPath } from "../repo-path.js";
 import { hubBody } from "../rest/bodies.js";
 import { restSearchSchema } from "../rest/contracts.js";
 import { hubResultOf } from "../rest/results.js";
+import { mount } from "../testing/mounts.js";
+import { address, path } from "../testing/parsed.js";
 import { HUB_DEFAULT_LIMIT, HUB_MAX_LIMIT, searchPacksTool } from "./contracts.js";
 import { renderFindResult, renderHubInstructions, renderHubResult } from "./render.js";
 import type { FindResult, HubResult } from "./results.js";
 
 // The search across every pack a deployment serves (ADR-0070): what the model is told on connect
 // and in a result, and the REST body that says the same as data and reads back as the result.
-
-function path(value: string): RepoPath {
-  const parsed = parseRepoPath(value);
-  if (!parsed.ok) throw new Error(value);
-  return parsed.value;
-}
-function address(value: string) {
-  const parsed = parseAddress(value);
-  if (!parsed.ok) throw new Error(value);
-  return parsed.value;
-}
 
 const result: HubResult = {
   query: "release notes",
@@ -241,20 +230,12 @@ describe("a search across every pack", () => {
 describe("the line that says how a search was ranked", () => {
   const found = (ranking: FindResult["ranking"]): string =>
     renderFindResult({
-      mount: {
-        repository: "acme/docs",
-        ref: undefined,
-        commit: "0".repeat(40),
-        path: "" as RepoPath,
-        verified: true,
-        truncated: false,
-        skillUri: "skill://gh/acme/docs",
-      },
+      mount,
       query: "late fee",
       items: [
         {
           kind: "document",
-          path: "docs/fees.md" as RepoPath,
+          path: path("docs/fees.md"),
           title: "Fees",
           summary: undefined,
           skillDirectory: undefined,

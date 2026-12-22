@@ -8,16 +8,7 @@ import {
   pageOfContext,
   tableHeadAt,
 } from "./context-page.js";
-
-/** Far more than a line of any document: 256 KiB. */
-const LONG = 256 * 1024;
-
-/** What `work` answers, and how long it took to answer, in milliseconds. */
-function timed<T>(work: () => T): { readonly value: T; readonly ms: number } {
-  const started = Date.now();
-  const value = work();
-  return { value, ms: Date.now() - started };
-}
+import { LONG, timed } from "./testing/timed.js";
 
 describe("contextPage", () => {
   it("bounds mixed-language text by bytes without splitting characters", () => {

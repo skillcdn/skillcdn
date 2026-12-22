@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { parseRepoPath, type RepoPath } from "./repo-path.js";
 import {
   describeListingProblem,
   describeOmittedFile,
@@ -10,12 +9,7 @@ import {
   SKILL_LISTING_MAX_LENGTH,
   skillListingProblem,
 } from "./skill-listing.js";
-
-function path(value: string): RepoPath {
-  const parsed = parseRepoPath(value);
-  if (!parsed.ok) throw new Error(value);
-  return parsed.value;
-}
+import { path } from "./testing/parsed.js";
 
 const file = (size = 10) => ({ size });
 

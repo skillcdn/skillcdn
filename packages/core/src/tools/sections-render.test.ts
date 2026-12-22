@@ -1,28 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { parseRepoPath, type RepoPath } from "../repo-path.js";
+import { mount as acme } from "../testing/mounts.js";
+import { path } from "../testing/parsed.js";
 import { renderBrowseResult, renderFindResult } from "./render.js";
 import type { FileOutline, MountSummary } from "./results.js";
 
 // What a model is told of the sections a search matched and of the outline of a file
 // (ADR-0063): each with the offset and the limit that read it with read_repo_file.
 
-function path(input: string): RepoPath {
-  const result = parseRepoPath(input);
-  if (!result.ok) {
-    throw new Error(`invalid test path ${input}`);
-  }
-  return result.value;
-}
-
-const mount: MountSummary = {
-  repository: "acme/handbook",
-  ref: undefined,
-  commit: "0123456789abcdef0123456789abcdef01234567",
-  path: path(""),
-  verified: true,
-  truncated: false,
-  skillUri: "skill://gh/acme/handbook",
-};
+const mount: MountSummary = { ...acme, ref: undefined };
 
 const outline = (patch: Partial<FileOutline> = {}): FileOutline => ({
   path: path("docs/billing.md"),
@@ -147,7 +132,7 @@ describe("the outline of a file", () => {
     expect(text).toBe(
       [
         "File: docs/billing.md (1990 characters; 4 headings)",
-        "Source: acme/handbook (commit 0123456)",
+        "Source: acme/skills (commit 0123456)",
         "",
         "Outline; a section is read with read_repo_file: the path, its offset and its limit.",
         "- # Billing (offset 0, limit 120)",

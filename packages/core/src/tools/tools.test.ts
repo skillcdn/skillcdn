@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as z from "zod";
-import { parseRepoPath, type RepoPath } from "../repo-path.js";
+import { mount } from "../testing/mounts.js";
+import { path } from "../testing/parsed.js";
 import {
   browseInputSchema,
   browseTool,
@@ -36,24 +37,6 @@ import {
   type SkillResult,
 } from "./results.js";
 import { skillShown } from "./shown.js";
-
-function path(input: string): RepoPath {
-  const result = parseRepoPath(input);
-  if (!result.ok) {
-    throw new Error(`invalid test path ${input}`);
-  }
-  return result.value;
-}
-
-const mount: MountSummary = {
-  repository: "acme/skills",
-  ref: "main",
-  commit: "0123456789abcdef0123456789abcdef01234567",
-  path: path(""),
-  verified: true,
-  truncated: false,
-  skillUri: "skill://gh/acme/skills",
-};
 
 const skillItem = (name: string, description = `About ${name}.`) => ({
   kind: "skill" as const,

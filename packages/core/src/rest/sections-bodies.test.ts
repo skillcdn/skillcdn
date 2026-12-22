@@ -1,31 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { parseRepoPath, type RepoPath } from "../repo-path.js";
-import type { BrowseResult, FindResult, MountSummary } from "../tools/results.js";
+import { mount } from "../testing/mounts.js";
+import { path } from "../testing/parsed.js";
+import type { BrowseResult, FindResult } from "../tools/results.js";
 import { browseBody, findBody } from "./bodies.js";
 import { restBrowseSchema, restFindSchema } from "./contracts.js";
 import { browseResultOf, findResultOf } from "./results.js";
 
 // The sections of a search result and the outline of a file travel through the REST API as data
 // (ADR-0063), and read back as the results they were made from.
-
-function path(input: string): RepoPath {
-  const result = parseRepoPath(input);
-  if (!result.ok) {
-    throw new Error(`invalid test path ${input}`);
-  }
-  return result.value;
-}
-
-const COMMIT = "0123456789abcdef0123456789abcdef01234567";
-const mount: MountSummary = {
-  repository: "acme/handbook",
-  ref: undefined,
-  commit: COMMIT,
-  path: path(""),
-  verified: true,
-  truncated: false,
-  skillUri: "skill://gh/acme/handbook",
-};
 
 describe("sections in the find body", () => {
   it("round-trips the sections of a document result", () => {
@@ -128,7 +110,7 @@ describe("the outline in the browse body", () => {
   it("drops an outline whose path is not one", () => {
     const hostile = restBrowseSchema.parse({
       status: "ready",
-      commit: COMMIT,
+      commit: mount.commit,
       path: "docs",
       entries: [],
       outline: { path: "../x", size: 1, totalLength: 1, headings: [], truncated: false },

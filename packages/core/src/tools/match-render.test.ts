@@ -1,33 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { parseRepoPath, type RepoPath } from "../repo-path.js";
 import { findBody } from "../rest/bodies.js";
 import { restFindSchema } from "../rest/contracts.js";
 import { findResultOf } from "../rest/results.js";
 import type { FindMatch } from "../search/match.js";
+import { mount } from "../testing/mounts.js";
+import { path } from "../testing/parsed.js";
 import { MCP_TOOL_WORDS, renderFindResult } from "./render.js";
-import type { FindItem, FindResult, MountSummary } from "./results.js";
+import type { FindItem, FindResult } from "./results.js";
 
 // How a search says which of its results answer the query (ADR-0138): a close match says so
 // after its name, a loose one follows the others on one line with what counts against it, and
 // where every result is loose the search says first that nothing matches closely.
-
-function path(input: string): RepoPath {
-  const result = parseRepoPath(input);
-  if (!result.ok) {
-    throw new Error(`invalid test path ${input}`);
-  }
-  return result.value;
-}
-
-const mount: MountSummary = {
-  repository: "acme/skills",
-  ref: "main",
-  commit: "0123456789abcdef0123456789abcdef01234567",
-  path: path(""),
-  verified: true,
-  truncated: false,
-  skillUri: "skill://gh/acme/skills",
-};
 
 const skill = (name: string, match?: FindMatch): Extract<FindItem, { kind: "skill" }> => ({
   kind: "skill",

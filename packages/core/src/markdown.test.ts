@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { documentSources, resolveDocumentSource, summarizeMarkdown } from "./markdown.js";
-import { parseRepoPath, type RepoPath } from "./repo-path.js";
-
-function path(value: string): RepoPath {
-  const parsed = parseRepoPath(value);
-  if (!parsed.ok) throw new Error("invalid test path");
-  return parsed.value;
-}
+import { path } from "./testing/parsed.js";
 
 describe("summarizeMarkdown", () => {
   it("uses the first level-one heading as the title", () => {

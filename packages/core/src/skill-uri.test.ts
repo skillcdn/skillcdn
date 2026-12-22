@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseRepoPath, type RepoPath } from "./repo-path.js";
 import { formatSkillUri, parseSkillUri, skillUriPrefix } from "./skill-uri.js";
-
-function path(value: string): RepoPath {
-  const parsed = parseRepoPath(value);
-  if (!parsed.ok) throw new Error(value);
-  return parsed.value;
-}
+import { path } from "./testing/parsed.js";
 
 const address = { host: "gh" as const, owner: "acme", repo: "skills" };
 

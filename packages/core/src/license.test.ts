@@ -13,13 +13,7 @@ import {
   servesInFull,
   sourceFileUrl,
 } from "./license.js";
-import { parseRepoPath, type RepoPath } from "./repo-path.js";
-
-const path = (value: string): RepoPath => {
-  const parsed = parseRepoPath(value);
-  if (!parsed.ok) throw new Error("invalid test path");
-  return parsed.value;
-};
+import { path } from "./testing/parsed.js";
 
 const MIT =
   'MIT License\n\nCopyright (c) 2026 Acme\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction...';

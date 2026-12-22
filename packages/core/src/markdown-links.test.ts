@@ -11,13 +11,7 @@ import {
   resolveLocalLink,
   resolveMarkdownReference,
 } from "./markdown-links.js";
-import { parseRepoPath, type RepoPath } from "./repo-path.js";
-
-function path(value: string): RepoPath {
-  const result = parseRepoPath(value);
-  if (!result.ok) throw new Error("invalid test path");
-  return result.value;
-}
+import { path } from "./testing/parsed.js";
 
 describe("Markdown references", () => {
   const source = path("team/skills/write/SKILL.md");

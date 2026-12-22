@@ -16,15 +16,7 @@ import {
   type ServedScope,
   selectReadmePaths,
 } from "./repo-layout.js";
-import { parseRepoPath, type RepoPath } from "./repo-path.js";
-
-function path(input: string): RepoPath {
-  const result = parseRepoPath(input);
-  if (!result.ok) {
-    throw new Error(`expected ${input} to be a valid path`);
-  }
-  return result.value;
-}
+import { path } from "./testing/parsed.js";
 
 describe("isHiddenPath", () => {
   it.each([

@@ -4,20 +4,12 @@ import {
   joinRepoPath,
   MAX_REPO_PATH_LENGTH,
   parseRepoPath,
-  type RepoPath,
   type RepoPathErrorCode,
   ROOT_PATH,
   relativeRepoPath,
   resolveRepoPath,
 } from "./repo-path.js";
-
-function path(input: string): RepoPath {
-  const result = parseRepoPath(input);
-  if (!result.ok) {
-    throw new Error(`expected ${input} to be a valid path, got ${result.error.code}`);
-  }
-  return result.value;
-}
+import { path } from "./testing/parsed.js";
 
 describe("parseRepoPath", () => {
   it.each([

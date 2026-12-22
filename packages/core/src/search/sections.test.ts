@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { LONG, timed } from "../testing/timed.js";
 import { queryLexemes } from "./lexemes.js";
 import {
   embeddedTextsOf,
@@ -13,16 +14,6 @@ import {
   sectionsNamedFor,
   sectionsOf,
 } from "./sections.js";
-
-/** Far more than a line or a paragraph of any document: 256 KiB. */
-const LONG = 256 * 1024;
-
-/** What `work` answers, and how long it took to answer, in milliseconds. */
-function timed<T>(work: () => T): { readonly value: T; readonly ms: number } {
-  const started = Date.now();
-  const value = work();
-  return { value, ms: Date.now() - started };
-}
 
 const DOCUMENT = [
   "---",

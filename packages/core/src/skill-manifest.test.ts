@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseRepoPath, type RepoPath, ROOT_PATH } from "./repo-path.js";
+import { ROOT_PATH } from "./repo-path.js";
 import {
   MAX_SKILL_DESCRIPTION_LENGTH,
   MAX_SKILL_MANIFEST_LENGTH,
@@ -7,6 +7,7 @@ import {
   parseSkillManifest,
   type SkillManifestErrorCode,
 } from "./skill-manifest.js";
+import { path } from "./testing/parsed.js";
 
 const MINIMAL = [
   "---",
@@ -18,12 +19,6 @@ const MINIMAL = [
   "Collect the merged changes first.",
   "",
 ].join("\n");
-
-function path(value: string): RepoPath {
-  const result = parseRepoPath(value);
-  if (!result.ok) throw new Error(`invalid test path ${value}`);
-  return result.value;
-}
 
 function parsed(text: string, directory = "skills/release-notes") {
   const result = parseSkillManifest(text, { directory: path(directory) });

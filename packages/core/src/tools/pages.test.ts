@@ -1,23 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { parseRepoPath, type RepoPath } from "../repo-path.js";
+import { mount } from "../testing/mounts.js";
+import { path } from "../testing/parsed.js";
 import { joinSkillPages } from "./pages.js";
-import type { MountSummary, SkillResult } from "./results.js";
-
-function path(input: string): RepoPath {
-  const parsed = parseRepoPath(input);
-  if (!parsed.ok) throw new Error(`invalid test path ${input}`);
-  return parsed.value;
-}
-
-const mount: MountSummary = {
-  repository: "acme/skills",
-  ref: undefined,
-  commit: "0".repeat(40),
-  path: path(""),
-  verified: true,
-  truncated: false,
-  skillUri: "skill://gh/acme/skills",
-};
+import type { SkillResult } from "./results.js";
 
 const page = (patch: Partial<SkillResult>): SkillResult => ({
   mount,

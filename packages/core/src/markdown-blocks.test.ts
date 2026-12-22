@@ -1,14 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { plainText } from "./markdown-blocks.js";
-
-/** Far more than a line or a paragraph of any document: 256 KiB. */
-const LONG = 256 * 1024;
-
-const elapsed = (work: () => unknown): number => {
-  const started = Date.now();
-  work();
-  return Date.now() - started;
-};
+import { LONG, timed } from "./testing/timed.js";
 
 /** What `plainText` answered while it was these patterns, kept to hold it to them on short text. */
 const asPatterns = (markdown: string): string =>
@@ -62,6 +54,6 @@ describe("plainText with hostile input", () => {
     ["one link whose target never closes", `[a](${"b".repeat(LONG)}`],
     ["a run of underscores between two letters", `a${"_".repeat(LONG)}a`],
   ])("stays fast on %s", (_, markdown) => {
-    expect(elapsed(() => plainText(markdown))).toBeLessThan(500);
+    expect(timed(() => plainText(markdown)).ms).toBeLessThan(500);
   });
 });

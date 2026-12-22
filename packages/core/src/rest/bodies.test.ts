@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseAddress } from "../address.js";
-import { parseRepoPath, type RepoPath } from "../repo-path.js";
+import { mount as acme } from "../testing/mounts.js";
+import { address, path } from "../testing/parsed.js";
 import { renderInstructions } from "../tools/catalog.js";
 import type { MountOverview } from "../tools/reads.js";
 import type {
@@ -44,29 +44,13 @@ import {
 // program on the REST API renders what an MCP client's model is given. The bodies are also
 // parsed with the schemas, as a client parses them.
 
-function path(input: string): RepoPath {
-  const parsed = parseRepoPath(input);
-  if (!parsed.ok) throw new Error(`invalid test path ${input}`);
-  return parsed.value;
-}
-
-function address(input: string) {
-  const parsed = parseAddress(input);
-  if (!parsed.ok) throw new Error(`invalid test address ${input}`);
-  return parsed.value;
-}
-
-const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+const COMMIT = acme.commit;
 
 const mount: MountSummary = {
+  ...acme,
   repository: "Acme/Skills",
   host: "gh",
-  ref: "main",
-  commit: COMMIT,
-  path: path(""),
   verified: false,
-  truncated: false,
-  skillUri: "skill://gh/acme/skills",
 };
 
 const overview: MountOverview = {

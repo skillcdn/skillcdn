@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseRepoPath, type RepoPath } from "../repo-path.js";
+import { emptyCatalog as base, mount } from "../testing/mounts.js";
+import { path } from "../testing/parsed.js";
 import {
   catalogGroups,
   describeFindTool,
@@ -10,30 +11,8 @@ import {
   renderInstructions,
 } from "./catalog.js";
 import { MCP_TOOL_WORDS } from "./render.js";
-import type { BrowseEntry, MountSummary } from "./results.js";
+import type { BrowseEntry } from "./results.js";
 
-function path(value: string): RepoPath {
-  const parsed = parseRepoPath(value);
-  if (!parsed.ok) throw new Error(value);
-  return parsed.value;
-}
-const mount: MountSummary = {
-  repository: "acme/skills",
-  ref: "main",
-  commit: "0123456789abcdef0123456789abcdef01234567",
-  path: path(""),
-  verified: true,
-  truncated: false,
-  skillUri: "skill://gh/acme/skills",
-};
-const base: MountCatalog = {
-  mount,
-  manifest: undefined,
-  skills: [],
-  skillCount: 0,
-  documentCount: 0,
-  diagnostics: [],
-};
 const folder = (value: string): BrowseEntry => ({
   kind: "directory",
   path: path(value),

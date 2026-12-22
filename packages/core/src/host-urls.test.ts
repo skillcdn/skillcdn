@@ -6,13 +6,7 @@ import {
   lfsFileUrl,
   rawFileUrl,
 } from "./host-urls.js";
-import { parseRepoPath, type RepoPath } from "./repo-path.js";
-
-const path = (value: string): RepoPath => {
-  const parsed = parseRepoPath(value);
-  if (!parsed.ok) throw new Error("invalid test path");
-  return parsed.value;
-};
+import { path } from "./testing/parsed.js";
 
 describe("the URLs at a host", () => {
   it("names the bytes of a file of a commit as the git host serves them", () => {
