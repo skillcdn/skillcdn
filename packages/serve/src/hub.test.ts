@@ -1,58 +1,28 @@
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { RequestLimitedError } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
-import * as z from "zod";
 import { createHubServer, type HubServerOptions } from "./hub.js";
 import { SURFACE_TTL_MS } from "./mount.js";
+import { clientAt, kept, listed, type Revision, readingTool } from "./testing/client.js";
+import { SERVER, SILENT } from "./testing/pack.js";
 
 // What a client is told to keep of what the root of a deployment says of itself: its
 // `server/discover` and its list of tools (docs/specs/tools.md). And what its tool says of itself.
 
-async function clientOf(
-  options: Partial<HubServerOptions>,
-  revision: "current" | "earlier" = "current",
-): Promise<Client> {
+async function clientOf(options: Partial<HubServerOptions>, revision: Revision = "current") {
   const handler = createMcpHandler(async () =>
     createHubServer({
       search: async () => {
         throw new Error("no search is made here");
       },
       packs: async () => 3,
-      server: { name: "skillcdn", version: "0.0.0-test" },
-      logger: { warn: () => {}, error: () => {} },
+      server: SERVER,
+      logger: SILENT,
       origin: "http://deployment.test",
       ...options,
     }),
   );
-  const client = new Client(
-    { name: "skillcdn-test", version: "0.0.0" },
-    revision === "current" ? { versionNegotiation: { mode: { pin: "2026-07-28" } } } : {},
-  );
-  await client.connect(
-    new StreamableHTTPClientTransport(new URL("http://deployment.test/"), {
-      fetch: async (input, init) => handler.fetch(new Request(input, init)),
-    }),
-  );
-  return client;
-}
-
-const cacheFields = z.looseObject({
-  ttlMs: z.number().optional(),
-  cacheScope: z.string().optional(),
-});
-
-async function kept(client: Client) {
-  const fields = (result: z.infer<typeof cacheFields>) => ({
-    ttlMs: result.ttlMs,
-    cacheScope: result.cacheScope,
-  });
-  const answers = {
-    discover: fields(cacheFields.parse(await client.discover())),
-    tools: fields(await client.request({ method: "tools/list", params: {} }, cacheFields)),
-  };
-  await client.close();
-  return answers;
+  return clientAt("http://deployment.test/", (request) => handler.fetch(request), revision);
 }
 
 describe("the cache fields of the root of a deployment", () => {
@@ -85,7 +55,7 @@ describe("the cache fields of the root of a deployment", () => {
   it("adds nothing to the answers of the revisions before the current one", async () => {
     const client = await clientOf({ surfaceTtlMs: SURFACE_TTL_MS }, "earlier");
     expect(client.getNegotiatedProtocolVersion()).not.toBe("2026-07-28");
-    const tools = await client.request({ method: "tools/list", params: {} }, cacheFields);
+    const tools = await listed(client, "tools/list");
     await client.close();
     expect(tools).not.toHaveProperty("ttlMs");
     expect(tools).not.toHaveProperty("cacheScope");
@@ -100,13 +70,7 @@ describe("what the tool of the root says of itself", () => {
     expect(tools.map((tool) => tool.name)).toEqual(["search_packs"]);
     for (const tool of tools) {
       expect(tool.title, tool.name).toMatch(/\S/);
-      expect(tool.annotations, tool.name).toEqual({
-        title: tool.title,
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-      });
+      expect(tool.annotations, tool.name).toEqual(readingTool(tool.title));
     }
   });
 });
@@ -118,7 +82,7 @@ describe("a search the deployment takes no more of from the client for now", () 
       search: async () => {
         throw new RequestLimitedError(40);
       },
-      logger: { warn: () => {}, error: (fields) => failures.push(fields) },
+      logger: { ...SILENT, error: (fields) => failures.push(fields) },
     });
     const answer = await client.callTool({ name: "search_packs", arguments: { query: "ads" } });
     await client.close();

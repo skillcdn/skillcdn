@@ -1,15 +1,10 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import {
-  parseAddress,
-  type ReadableIndex,
   type RepoPath,
-  ROOT_PATH,
   restBrowseSchema,
   restCodeSchema,
   restListedSchema,
@@ -18,28 +13,31 @@ import {
   restRowsSchema,
   restSkillSchema,
 } from "@skillcdn/core";
-import { INDEX_LIMIT_DEFAULTS, openWorkingTreeFile, readDirectory } from "@skillcdn/indexer";
-import { createMemoryIndex, Reader } from "@skillcdn/reader";
-import { Hono } from "hono";
+import { openWorkingTreeFile } from "@skillcdn/indexer";
+import type { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import * as z from "zod";
 import {
   answersAt,
   createLocalApp,
   listensBeyondLoopback,
-  localMountBody,
   localNames,
   serveOverStdio,
 } from "./local.js";
-import type { ServedMount } from "./mount.js";
-import { clientAppOf, registerAddressRoutes } from "./rest.js";
+import { clientAppOf } from "./rest.js";
+import { clientAt, type Revision, textOf } from "./testing/client.js";
+import {
+  mountAt,
+  packOf,
+  readerOf,
+  routesOf,
+  SERVER,
+  SILENT,
+  type TestMount,
+} from "./testing/pack.js";
 
 // A directory served from a machine, as an MCP client and a REST client meet it: the tools,
 // the prompt, the skills extension and the address routes, over an index in memory.
-
-interface LocalMount extends ServedMount {
-  readonly index: ReadableIndex;
-}
 
 const OUTLINE_SECTIONS = 25;
 
@@ -60,119 +58,58 @@ function outlineDocument(): string {
 
 async function pack(
   extra: Record<string, string | Uint8Array> = {},
-): Promise<{ readonly root: string; readonly mount: LocalMount }> {
-  const parent = await mkdtemp(join(tmpdir(), "skillcdn-serve-"));
-  const root = join(parent, "acme");
-  const files: Record<string, string | Uint8Array> = {
-    "SKILLCDN.md": "---\nname: Acme skills\ndescription: The skills of Acme.\n---\nBe brief.\n",
-    "marketing/ads/SKILL.md":
-      "---\nname: ads\ndescription: Writes ad copy for a product page.\n---\n# Ads\n\nWrite three variants.\n",
-    "docs/guide.md": "# Guide\n\nHow the skills are used.\n",
-    "docs/outline.md": outlineDocument(),
-    ...extra,
-  };
-  for (const [file, contents] of Object.entries(files)) {
-    const parts = file.split("/");
-    await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
-    await writeFile(join(root, ...parts), contents);
-  }
-  const read = await readDirectory({
-    directory: root,
-    limits: INDEX_LIMIT_DEFAULTS,
-    repository: { owner: "packs", name: "acme" },
-  });
-  const address = parseAddress("/local/packs/acme");
-  if (!address.ok) throw new Error("invalid test address");
+): Promise<{ readonly root: string; readonly mount: TestMount }> {
+  const { root, commit, index } = await packOf(
+    {
+      "SKILLCDN.md": "---\nname: Acme skills\ndescription: The skills of Acme.\n---\nBe brief.\n",
+      "marketing/ads/SKILL.md":
+        "---\nname: ads\ndescription: Writes ad copy for a product page.\n---\n# Ads\n\nWrite three variants.\n",
+      "docs/guide.md": "# Guide\n\nHow the skills are used.\n",
+      "docs/outline.md": outlineDocument(),
+      ...extra,
+    },
+    { owner: "packs", name: "acme" },
+  );
   const fileUrl = (path: RepoPath): string =>
     pathToFileURL(path.length === 0 ? root : join(root, ...path.split("/"))).href;
-  const mount: LocalMount = {
-    address: { ...address.value, path: ROOT_PATH },
-    commit: read.commit,
-    verified: true,
-    limits: {},
-    repository: "packs/acme",
-    description: undefined,
+  // As the command mounts a directory: one machine's own, and never trusted for a moment.
+  const mount = mountAt("/local/packs/acme", {
+    commit,
+    outcome: { status: "ready", index },
     sourceUrl: fileUrl,
     rawUrl: fileUrl,
     trustedUntil: new Date(0),
     visibility: "private",
-    index: createMemoryIndex({ index: read.index, blobs: read.blobs }),
-  };
+  });
   return { root, mount };
 }
 
 const options = () => ({
-  reader: new Reader<LocalMount>({
-    limits: INDEX_LIMIT_DEFAULTS,
-    index: async (served) => ({ status: "ready", index: served.index }),
-  }),
+  reader: readerOf(),
   clock: { now: () => new Date("2026-10-18T00:00:00Z") },
-  logger: { warn: () => {}, error: () => {} },
-  server: { name: "skillcdn", version: "0.0.0-test" },
+  logger: SILENT,
+  server: SERVER,
 });
 
-function appOf(mount: LocalMount) {
-  return createLocalApp({ mounts: [mount], ...options(), host: "local.test" });
-}
+const appOf = (mount: TestMount): Hono =>
+  createLocalApp({ mounts: [mount], ...options(), host: "local.test" });
 
-/** The responses on a stream, one JSON object per line, by id. */
-function responsesOf(stream: PassThrough): (id: number) => Promise<Record<string, unknown>> {
-  const waiting = new Map<number, (value: Record<string, unknown>) => void>();
-  const arrived = new Map<number, Record<string, unknown>>();
-  let buffered = "";
-  stream.setEncoding("utf8");
-  stream.on("data", (chunk: string) => {
-    buffered += chunk;
-    for (;;) {
-      const newline = buffered.indexOf("\n");
-      if (newline < 0) {
-        break;
-      }
-      const line = buffered.slice(0, newline);
-      buffered = buffered.slice(newline + 1);
-      if (line.trim().length === 0) {
-        continue;
-      }
-      const message = JSON.parse(line) as Record<string, unknown>;
-      if (typeof message.id !== "number") {
-        continue;
-      }
-      const waiter = waiting.get(message.id);
-      if (waiter === undefined) {
-        arrived.set(message.id, message);
-      } else {
-        waiting.delete(message.id);
-        waiter(message);
-      }
-    }
-  });
-  return (id) => {
-    const known = arrived.get(id);
-    if (known !== undefined) {
-      arrived.delete(id);
-      return Promise.resolve(known);
-    }
-    return new Promise((resolve) => {
-      waiting.set(id, resolve);
-    });
-  };
+/** An MCP client of the app, and what one of its tools answers as text. */
+async function connected(app: Hono, revision: Revision = "earlier") {
+  const client = await clientAt(
+    "http://local.test/local/packs/acme",
+    (request) => app.fetch(request),
+    revision,
+  );
+  const call = async (name: string, args: Record<string, unknown>): Promise<string> =>
+    textOf(await client.callTool({ name, arguments: args }));
+  return { client, call };
 }
-
-const text = (result: { content?: unknown }): string => {
-  const content = result.content as { type: string; text?: string }[] | undefined;
-  return content?.map((block) => block.text ?? "").join("") ?? "";
-};
 
 describe("a directory served from a machine", () => {
   it("serves the tools, the prompt and the skills extension to an MCP client", async () => {
     const { mount } = await pack();
-    const app = appOf(mount);
-    const client = new Client({ name: "skillcdn-test", version: "0.0.0" });
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL("http://local.test/local/packs/acme"), {
-        fetch: async (input, init) => app.fetch(new Request(input, init)),
-      }),
-    );
+    const { client, call } = await connected(appOf(mount));
     const tools = await client.listTools();
     expect(tools.tools.map((tool) => tool.name).sort()).toEqual([
       "browse_repo",
@@ -181,21 +118,17 @@ describe("a directory served from a machine", () => {
       "search_repo",
     ]);
     expect(client.getInstructions()).toContain("Acme skills: The skills of Acme.");
-    const loaded = await client.callTool({
-      name: "load_skill",
-      arguments: { path: "marketing/ads/SKILL.md" },
-    });
-    expect(text(loaded)).toContain("Skill: ads");
-    expect(text(loaded)).toContain("--- applicable rules: SKILLCDN.md ---\nBe brief.");
-    expect(text(loaded)).toContain("--- instructions ---\n# Ads");
-    expect(text(loaded)).not.toContain("Unverified repository content");
-    const found = await client.callTool({ name: "search_repo", arguments: { query: "ad copy" } });
-    expect(text(found)).toContain("1. skill: ads (marketing/ads/SKILL.md)");
-    const read = await client.callTool({
-      name: "read_repo_file",
-      arguments: { path: "docs/guide.md" },
-    });
-    expect(text(read)).toContain("--- content ---\n# Guide");
+    const loaded = await call("load_skill", { path: "marketing/ads/SKILL.md" });
+    expect(loaded).toContain("Skill: ads");
+    expect(loaded).toContain("--- applicable rules: SKILLCDN.md ---\nBe brief.");
+    expect(loaded).toContain("--- instructions ---\n# Ads");
+    expect(loaded).not.toContain("Unverified repository content");
+    expect(await call("search_repo", { query: "ad copy" })).toContain(
+      "1. skill: ads (marketing/ads/SKILL.md)",
+    );
+    expect(await call("read_repo_file", { path: "docs/guide.md" })).toContain(
+      "--- content ---\n# Guide",
+    );
     const skills = await client.request(
       { method: "skills/list", params: {} },
       z.object({
@@ -221,17 +154,8 @@ describe("a directory served from a machine", () => {
       "design/decks/SKILL.md":
         "---\nname: decks\ndescription: Makes a deck from an outline.\nmetadata:\n  version: 2\n  audience: founders\n---\n# Decks\n\nTen slides at most.\n",
     });
-    const app = appOf(mount);
-    const client = new Client(
-      { name: "skillcdn-test", version: "0.0.0" },
-      // The current revision, where the cache fields are required and the client checks them.
-      { versionNegotiation: { mode: { pin: "2026-07-28" } } },
-    );
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL("http://local.test/local/packs/acme"), {
-        fetch: async (input, init) => app.fetch(new Request(input, init)),
-      }),
-    );
+    // The current revision, where the cache fields are required and the client checks them.
+    const { client } = await connected(appOf(mount), "current");
     const skills = new SkillsClient(client);
     expect(skills.supported).toBe(true);
     expect(skills.directoryRead).toBe(true);
@@ -258,15 +182,7 @@ describe("a directory served from a machine", () => {
 
   it("outlines a file in one page and tells a section read only of its own links", async () => {
     const { mount } = await pack();
-    const app = appOf(mount);
-    const client = new Client({ name: "skillcdn-test", version: "0.0.0" });
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL("http://local.test/local/packs/acme"), {
-        fetch: async (input, init) => app.fetch(new Request(input, init)),
-      }),
-    );
-    const call = async (name: string, args: Record<string, unknown>): Promise<string> =>
-      text(await client.callTool({ name, arguments: args }));
+    const { client, call } = await connected(appOf(mount));
     // An outline page holds what the response budget takes, not the twenty entries of a folder page.
     const outline = await call("browse_repo", { path: "docs/outline.md" });
     expect(outline).toContain(`; ${OUTLINE_SECTIONS + 1} headings)`);
@@ -420,15 +336,8 @@ describe("a directory served from a machine", () => {
       2,
       undefined,
     ]);
-    const client = new Client({ name: "skillcdn-test", version: "0.0.0" });
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL("http://local.test/local/packs/acme"), {
-        fetch: async (input, init) => app.fetch(new Request(input, init)),
-      }),
-    );
-    const outline = text(
-      await client.callTool({ name: "browse_repo", arguments: { path: "docs/codes.md" } }),
-    );
+    const { client, call } = await connected(app);
+    const outline = await call("browse_repo", { path: "docs/codes.md" });
     expect(outline).toContain(
       "Tables: 2 with 4 rows; as data: http://local.test/api/v1/rows/local/packs/acme?path=docs%2Fcodes.md",
     );
@@ -438,10 +347,7 @@ describe("a directory served from a machine", () => {
     expect(outline).toMatch(/- ## Codes: A to B \(offset \d+, limit \d+; 2 rows\)/);
     expect(outline).toMatch(/- ## Definition \(offset \d+, limit \d+\)/);
     // A document without either says nothing of it.
-    const plain = text(
-      await client.callTool({ name: "browse_repo", arguments: { path: "docs/guide.md" } }),
-    );
-    expect(plain).not.toContain("as data");
+    expect(await call("browse_repo", { path: "docs/guide.md" })).not.toContain("as data");
     await client.close();
   });
 
@@ -482,14 +388,7 @@ describe("a directory served from a machine", () => {
       ].join("\n"),
     });
     const app = appOf(mount);
-    const client = new Client({ name: "skillcdn-test", version: "0.0.0" });
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL("http://local.test/local/packs/acme"), {
-        fetch: async (input, init) => app.fetch(new Request(input, init)),
-      }),
-    );
-    const call = async (name: string, args: Record<string, unknown>): Promise<string> =>
-      text(await client.callTool({ name, arguments: args }));
+    const { client, call } = await connected(app);
 
     // The links of the page, by the file each names: a file once, with its sections.
     const overview = await call("read_repo_file", { path: "docs/overview.md" });
@@ -583,12 +482,7 @@ describe("a directory served from a machine", () => {
   it("takes a folder as the instructions and a listing name it, with its closing slash (ADR-0148)", async () => {
     const { mount } = await pack();
     const app = appOf(mount);
-    const client = new Client({ name: "skillcdn-test", version: "0.0.0" });
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL("http://local.test/local/packs/acme"), {
-        fetch: async (input, init) => app.fetch(new Request(input, init)),
-      }),
-    );
+    const { client } = await connected(app);
     // What a client is told on connect names a folder with its closing slash: the path a model
     // has in front of it when it asks for the folder.
     expect(client.getInstructions()).toContain("\nmarketing/: 1 skill\n");
@@ -597,27 +491,27 @@ describe("a directory served from a machine", () => {
       arguments: { path: "marketing/" },
     });
     expect(browsed.isError).not.toBe(true);
-    expect(text(browsed)).toContain("marketing/ads/SKILL.md");
-    expect(text(browsed)).toBe(
-      text(await client.callTool({ name: "browse_repo", arguments: { path: "marketing" } })),
+    expect(textOf(browsed)).toContain("marketing/ads/SKILL.md");
+    expect(textOf(browsed)).toBe(
+      textOf(await client.callTool({ name: "browse_repo", arguments: { path: "marketing" } })),
     );
     const found = await client.callTool({
       name: "search_repo",
       arguments: { query: "ad copy", path: "marketing/" },
     });
     expect(found.isError).not.toBe(true);
-    expect(text(found)).toContain("under marketing/ ");
-    expect(text(found)).toContain("1. skill: ads (marketing/ads/SKILL.md)");
+    expect(textOf(found)).toContain("under marketing/ ");
+    expect(textOf(found)).toContain("1. skill: ads (marketing/ads/SKILL.md)");
     // The read of a file says of a folder what it says of one named without the slash.
     const folder = await client.callTool({ name: "read_repo_file", arguments: { path: "docs/" } });
-    expect(text(folder)).toContain('This path is a folder. Call browse_repo with path "docs".');
+    expect(textOf(folder)).toContain('This path is a folder. Call browse_repo with path "docs".');
     // The one slash a folder is written with, and no other.
     const doubled = await client.callTool({
       name: "browse_repo",
       arguments: { path: "marketing//" },
     });
     expect(doubled.isError).toBe(true);
-    expect(text(doubled)).toContain("Use a repository-root path inside the mounted folder.");
+    expect(textOf(doubled)).toContain("Use a repository-root path inside the mounted folder.");
     await client.close();
 
     const listed = restBrowseSchema.parse(
@@ -665,12 +559,17 @@ describe("a directory served from a machine", () => {
     const { mount } = await pack();
     const stdin = new PassThrough();
     const stdout = new PassThrough();
-    const answer = responsesOf(stdout);
+    const lines = createInterface({ input: stdout })[Symbol.asyncIterator]();
     const served = await serveOverStdio(mount, { ...options(), stdin, stdout });
-    const ask = (id: number, method: string, params: unknown): Promise<Record<string, unknown>> => {
-      const waited = answer(id);
+    /** Asks, and reads on to the answer of that id: what else the server says is passed over. */
+    const ask = async (id: number, method: string, params: unknown) => {
       stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
-      return waited;
+      for (;;) {
+        const line = await lines.next();
+        if (line.done === true) throw new Error(`the server closed before it answered ${method}`);
+        const message = JSON.parse(line.value) as { id?: unknown; result?: unknown };
+        if (message.id === id) return message;
+      }
     };
     const initialized = await ask(1, "initialize", {
       protocolVersion: "2025-06-18",
@@ -687,7 +586,7 @@ describe("a directory served from a machine", () => {
       name: "load_skill",
       arguments: { path: "marketing/ads/SKILL.md" },
     });
-    expect(text(loaded.result as { content?: unknown })).toContain("Skill: ads");
+    expect(textOf(loaded.result as { content?: unknown })).toContain("Skill: ads");
     // The client closes its end: the transport closes, and the command may return.
     stdin.end();
     await served.closed;
@@ -698,12 +597,7 @@ describe("a directory served from a machine", () => {
     const loads: string[] = [];
     const reads: string[] = [];
     const clients: string[] = [];
-    const app = new Hono();
-    registerAddressRoutes(app, {
-      reader: options().reader,
-      logger: options().logger,
-      mountAt: async () => mount,
-      mountBody: localMountBody,
+    const app = routesOf(mount, {
       clientAddress: (c) => c.req.header("x-test-peer"),
       hooks: {
         call: (_mount, subject) => calls.push(subject),
@@ -818,27 +712,18 @@ describe("the bytes of a file served from a machine (ADR-0077)", () => {
     // The pack is one machine's, so the mount is private, but the route asks for no credential:
     // the line a private repository of a git host gets would send the reader looking for one.
     expect(refusal.error.message).not.toContain("credential");
-    const client = new Client({ name: "skillcdn-test", version: "0.0.0" });
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL("http://local.test/local/packs/acme"), {
-        fetch: async (input, init) => app.fetch(new Request(input, init)),
-      }),
-    );
+    const { client, call } = await connected(app);
     const read = await client.callTool({
       name: "read_repo_file",
       arguments: { path: "docs/images/a.png" },
     });
     expect(read.isError).toBe(true);
-    expect(text(read)).toContain(
+    expect(textOf(read)).toContain(
       "Fetch it from the source: http://local.test/api/v1/raw/local/packs/acme?path=docs%2Fimages%2Fa.png",
     );
-    expect(text(read)).not.toContain("credential");
+    expect(textOf(read)).not.toContain("credential");
     // The outline of the chapter names its picture with its words.
-    const outlined = await client.callTool({
-      name: "browse_repo",
-      arguments: { path: "docs/ch3.md" },
-    });
-    expect(text(outlined)).toContain(
+    expect(await call("browse_repo", { path: "docs/ch3.md" })).toContain(
       "1 image, read as text where the document describes them:\n- docs/images/a.png: A figure",
     );
     await client.close();
@@ -881,7 +766,7 @@ describe("the listing of a directory served from a machine (REST)", () => {
 
     const listed = async (uri: string) =>
       restListedSchema.parse(
-        await (await app.request(base + "?uri=" + encodeURIComponent(uri))).json(),
+        await (await app.request(`${base}?uri=${encodeURIComponent(uri)}`)).json(),
       );
     const skill = await listed(ads.uri);
     if (skill.status !== "ready" || skill.item.kind !== "skill")
@@ -908,12 +793,12 @@ describe("the listing of a directory served from a machine (REST)", () => {
       "references",
     ]);
     const nothing = await app.request(
-      base + "?uri=" + encodeURIComponent("skill://local/packs/acme/nothing/SKILL.md"),
+      `${base}?uri=${encodeURIComponent("skill://local/packs/acme/nothing/SKILL.md")}`,
     );
     expect(nothing.status).toBe(404);
     expect(await nothing.json()).toMatchObject({ error: { code: "listing.not_found" } });
     // A page and a URI at once is a malformed request.
-    expect((await app.request(base + "?cursor=c&uri=x")).status).toBe(400);
+    expect((await app.request(`${base}?cursor=c&uri=x`)).status).toBe(400);
     // A working tree is one machine's: nothing of it is kept.
     expect((await app.request(base)).headers.get("cache-control")).toBe("no-store");
   });
@@ -1220,13 +1105,7 @@ describe("the address a directory served from a machine answers at", () => {
 
   it("leaves a deployment's address routes readable from a page of any origin", async () => {
     const { mount } = await pack();
-    const app = new Hono();
-    registerAddressRoutes(app, {
-      reader: options().reader,
-      logger: options().logger,
-      mountAt: async () => mount,
-      mountBody: localMountBody,
-    });
+    const app = routesOf(mount);
     for (const headers of [{}, { origin: "https://pages.example" }]) {
       const answer = await app.request(`https://deployment.example${guide}`, { headers });
       expect(answer.status).toBe(200);
@@ -1240,16 +1119,9 @@ describe("the type of an answer of the address routes", () => {
     const { mount } = await pack({
       "docs/codes.md": "# Codes\n\n| Code | Meaning |\n|---|---|\n| A | <b>open</b> |\n",
     });
-    const deployment = new Hono();
-    registerAddressRoutes(deployment, {
-      reader: options().reader,
-      logger: options().logger,
-      mountAt: async () => mount,
-      mountBody: localMountBody,
-    });
     const at = "http://localhost/api/v1";
     const csv = `${at}/rows/local/packs/acme?path=docs%2Fcodes.md&format=csv`;
-    for (const app of [deployment, appOf(mount)]) {
+    for (const app of [routesOf(mount), appOf(mount)]) {
       for (const url of [
         csv,
         `${at}/rows/local/packs/acme?path=docs%2Fcodes.md`,

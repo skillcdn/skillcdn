@@ -1,25 +1,15 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { createMcpHandler } from "@modelcontextprotocol/server";
+import type { Client } from "@modelcontextprotocol/client";
 import {
   fitSkillListing,
-  parseAddress,
   type ReadableIndex,
   restListedSchema,
   restListingSchema,
   SKILL_LISTING_MAX_LENGTH,
 } from "@skillcdn/core";
-import { INDEX_LIMIT_DEFAULTS, readDirectory } from "@skillcdn/indexer";
-import { createMemoryIndex, Reader } from "@skillcdn/reader";
-import { Hono } from "hono";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as z from "zod";
-import { localMountBody } from "./local.js";
-import type { ServedMount } from "./mount.js";
-import { registerAddressRoutes } from "./rest.js";
-import { createMountServer } from "./tools.js";
+import { clientOfMount } from "./testing/client.js";
+import { mountAt, packOf, routesOf, type TestMount } from "./testing/pack.js";
 
 // Which skills `skills/list` names (docs/specs/tools.md, ADR-0196): every skill the extension
 // serves inside the mount while their names and descriptions fit the bound, and none over it,
@@ -29,10 +19,6 @@ import { createMountServer } from "./tools.js";
 const NOW = Date.parse("2026-12-22T00:00:00Z");
 const REF_LEFT_MS = 40_000;
 const COMMIT = "a".repeat(40);
-
-interface TestMount extends ServedMount {
-  readonly index: ReadableIndex;
-}
 
 /** A description of `length` characters that says what and when in its first sentence. */
 const described = (what: string, length: number): string =>
@@ -63,8 +49,7 @@ const fitOf = (folder: string) =>
 
 let index: ReadableIndex;
 beforeAll(async () => {
-  const root = join(await mkdtemp(join(tmpdir(), "skillcdn-serve-")), "pack");
-  const files: Record<string, string> = {
+  ({ index } = await packOf({
     "SKILLCDN.md": "---\nname: Acme skills\ndescription: The skills of Acme.\n---\nBe brief.\n",
     // The folders say what their skills are for: the kinds of work the instructions name.
     "design/SKILLCDN.md":
@@ -77,80 +62,18 @@ beforeAll(async () => {
         `---\nname: ${nameOf(directory)}\ndescription: ${description}\n---\n# ${nameOf(directory)}\n\nDo the work.\n`,
       ]),
     ),
-  };
-  for (const [file, contents] of Object.entries(files)) {
-    const parts = file.split("/");
-    await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
-    await writeFile(join(root, ...parts), contents);
-  }
-  const read = await readDirectory({
-    directory: root,
-    limits: INDEX_LIMIT_DEFAULTS,
-    repository: { owner: "acme", name: "pack" },
-  });
-  index = createMemoryIndex({ index: read.index, blobs: read.blobs });
+  }));
 });
 
 /** The pack mounted at its root, or at one of its folders. */
-function mountOf(folder = ""): TestMount {
-  const address = parseAddress(`/gh/acme/pack${folder === "" ? "" : `/${folder}`}`);
-  if (!address.ok) throw new Error("invalid test address");
-  const url = (path: string): string => `https://git.example/acme/pack/${path}`;
-  return {
-    address: address.value,
+const mountOf = (folder = ""): TestMount =>
+  mountAt(`/gh/acme/pack${folder === "" ? "" : `/${folder}`}`, {
     commit: COMMIT,
-    verified: true,
-    limits: {},
-    repository: "acme/pack",
-    description: undefined,
-    sourceUrl: url,
-    rawUrl: url,
     trustedUntil: new Date(NOW + REF_LEFT_MS),
-    visibility: "public",
-    index,
-  };
-}
-
-const readerOf = () =>
-  new Reader<TestMount>({
-    limits: INDEX_LIMIT_DEFAULTS,
-    index: async (served) => ({ status: "ready", index: served.index }),
+    outcome: { status: "ready", index },
   });
 
-async function clientOf(mount: TestMount): Promise<Client> {
-  const reader = readerOf();
-  const handler = createMcpHandler(async () =>
-    createMountServer(mount, {
-      reader,
-      clock: { now: () => new Date(NOW) },
-      logger: { warn: () => {}, error: () => {} },
-      indexWaitMs: 0,
-      server: { name: "skillcdn", version: "0.0.0-test" },
-    }),
-  );
-  const client = new Client(
-    { name: "skillcdn-test", version: "0.0.0" },
-    // The current revision, whose answers carry the cache fields.
-    { versionNegotiation: { mode: { pin: "2026-07-28" } } },
-  );
-  await client.connect(
-    new StreamableHTTPClientTransport(new URL("http://deployment.test/gh/acme/pack"), {
-      fetch: async (input, init) => handler.fetch(new Request(input, init)),
-    }),
-  );
-  return client;
-}
-
-function restOf(mount: TestMount): Hono {
-  const app = new Hono();
-  registerAddressRoutes(app, {
-    reader: readerOf(),
-    logger: { warn: () => {}, error: () => {} },
-    mountAt: async () => mount,
-    mountBody: localMountBody,
-  });
-  return app;
-}
+const clientOf = (mount: TestMount) => clientOfMount(mount, { now: NOW });
 
 const skillsPage = z.looseObject({
   skills: z.array(
@@ -279,7 +202,7 @@ describe("what skills/list names of a mount (ADR-0196)", () => {
   });
 
   it("keeps naming every served skill over REST, and answers a page of that listing with no entry", async () => {
-    const app = restOf(mountOf());
+    const app = routesOf(mountOf());
     const base = "http://deployment.test/api/v1/listing/gh/acme/pack";
     const first = restListingSchema.parse(await (await app.request(base)).json());
     if (first.status !== "ready") throw new Error("expected a ready index");

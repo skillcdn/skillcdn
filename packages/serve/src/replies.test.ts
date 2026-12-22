@@ -31,6 +31,10 @@ const skill = (patch: Partial<SkillResult> = {}): SkillResult => ({
   ...patch,
 });
 
+/** What load_skill writes of the skill: its first page, or one that continues it. */
+const written = (patch: Partial<SkillResult> = {}, continued = false): string =>
+  skillReply(skill(patch), continued).content[0]?.text ?? "";
+
 describe("MCP context projections", () => {
   it("carries one representation, the text, and no structured copy", () => {
     const result = skillReply(skill());
@@ -45,14 +49,14 @@ describe("MCP context projections", () => {
       { length: 50 },
       (_, index) => `skills/write/reference/topic-${String(index).padStart(2, "0")}.md` as RepoPath,
     );
-    const listed = skillReply(skill({ files })).content[0]?.text ?? "";
+    const listed = written({ files });
     for (const file of files) expect(listed).toContain(`- ${file}\n`);
     expect(listed).not.toContain("for all supporting files");
     const long = Array.from(
       { length: 50 },
       (_, index) => `skills/write/${"deep/".repeat(20)}file-${index}.md` as RepoPath,
     );
-    const cut = skillReply(skill({ files: long })).content[0]?.text ?? "";
+    const cut = written({ files: long });
     expect(cut).toContain("- skills/write/deep/");
     expect(cut).toContain('(browse_repo {"path":"skills/write"} for all supporting files)');
   });
@@ -66,19 +70,17 @@ describe("MCP context projections", () => {
 
   it("keeps missing required context ahead of optional author warnings", () => {
     const warning = "Required file unavailable in this snapshot: skills/write/rules.md.";
-    const result = skillReply(
-      skill({
-        warnings: [
-          "Optional field one ignored.",
-          "Optional field two ignored.",
-          "Optional field three ignored.",
-          warning,
-        ],
-        complete: false,
-      }),
-    );
-    expect(result.content[0]?.text).toContain(warning);
-    expect(result.content[0]?.text).toContain("incomplete");
+    const text = written({
+      warnings: [
+        "Optional field one ignored.",
+        "Optional field two ignored.",
+        "Optional field three ignored.",
+        warning,
+      ],
+      complete: false,
+    });
+    expect(text).toContain(warning);
+    expect(text).toContain("incomplete");
   });
 
   it("names what the first page shortened, and the linked files it did not resolve", () => {
@@ -87,14 +89,11 @@ describe("MCP context projections", () => {
       href: `references/page-${index}.md`,
       status: "available" as const,
     }));
-    const text =
-      skillReply(
-        skill({
-          description: "Long discovery description. ".repeat(80),
-          warnings: ["One.", "Two.", "Three.", "Four.", "Five."],
-          references,
-        }),
-      ).content[0]?.text ?? "";
+    const text = written({
+      description: "Long discovery description. ".repeat(80),
+      warnings: ["One.", "Two.", "Three.", "Four.", "Five."],
+      references,
+    });
     expect(text).toContain(
       "Abbreviated above: the description, the warnings (3 of 5). The instructions below are whole; read_repo_file skills/write/SKILL.md has the source.",
     );
@@ -104,9 +103,10 @@ describe("MCP context projections", () => {
     );
     // A description that is only written on several lines is whole on one, and nothing is
     // said of it; nor of references that are all resolved.
-    const whole =
-      skillReply(skill({ description: "Writes\n  a result.", references: references.slice(0, 5) }))
-        .content[0]?.text ?? "";
+    const whole = written({
+      description: "Writes\n  a result.",
+      references: references.slice(0, 5),
+    });
     expect(whole).toContain("Description: Writes a result.");
     expect(whole).not.toContain("Abbreviated");
     expect(whole).not.toContain("more linked file");
@@ -116,48 +116,48 @@ describe("MCP context projections", () => {
       href: `references/a-long-name-of-a-page-${index}.md`,
       status: "available" as const,
     }));
-    const counted = skillReply(skill({ references: many })).content[0]?.text ?? "";
+    const counted = written({ references: many });
     expect(counted).toMatch(/75 more linked files, not resolved above: .*, and \d+ more\. Each/);
   });
 
   it("does not repeat optional discovery metadata on continuation pages", () => {
-    const result = skillReply(
-      skill({
+    const text = written(
+      {
         description: "Long discovery description. ".repeat(80),
         metadata: { audience: "people" },
         files: ["skills/write/guide.md" as RepoPath],
         references: [{ path: "skills/write/guide.md", href: "guide.md", status: "available" }],
-      }),
+      },
       true,
     );
-    expect(result.content[0]?.text).toContain("Required instructions.");
-    expect(result.content[0]?.text).not.toContain("Long discovery description");
-    expect(result.content[0]?.text).not.toContain("abbreviated");
-    expect(result.content[0]?.text).not.toContain("Supporting files");
+    expect(text).toContain("Required instructions.");
+    expect(text).not.toContain("Long discovery description");
+    expect(text).not.toContain("Abbreviated");
+    expect(text).not.toContain("Supporting files");
   });
 
   it("says the license of a skill on its first page, and no second time on a later one", () => {
     const license = { kind: "permissive", name: "MIT", source: "LICENSE" as RepoPath } as const;
     const sourceUrl = "https://git.example/acme/skills/blob/abc/skills/write/SKILL.md";
-    const served = skill({ license: "MIT", serving: { license, full: true, sourceUrl } });
-    expect(skillReply(served).content[0]?.text).toContain("\nLicense: MIT (LICENSE)\n");
-    const later = skillReply(served, true).content[0]?.text ?? "";
+    const served = { license: "MIT", serving: { license, full: true, sourceUrl } };
+    expect(written(served)).toContain("\nLicense: MIT (LICENSE)\n");
+    const later = written(served, true);
     expect(later).toContain("Skill: write\nSource: ");
     expect(later).toContain("Required instructions.");
     expect(later).not.toContain("License:");
     // A skill that is only described says why whatever was asked: the license is the reason.
-    const described = skillReply(
-      skill({
+    const described = written(
+      {
         body: "",
         serving: {
           license: { kind: "restrictive", name: "FSL-1.1-ALv2", source: "LICENSE" as RepoPath },
           full: false,
           sourceUrl,
         },
-      }),
+      },
       true,
     );
-    expect(described.content[0]?.text).toContain("License: FSL-1.1-ALv2 (LICENSE)");
-    expect(described.content[0]?.text).toContain("Described only:");
+    expect(described).toContain("License: FSL-1.1-ALv2 (LICENSE)");
+    expect(described).toContain("Described only:");
   });
 });
