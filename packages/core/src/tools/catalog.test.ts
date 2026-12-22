@@ -270,7 +270,7 @@ describe("repository instructions", () => {
       },
     });
     expect(text).toContain(
-      "Skills and documents from acme/skills@main (commit 0123456). Company skills: Shared expertise. 128 skills, 0 documents.",
+      "Company skills: Shared expertise. Skills and documents from acme/skills@main (commit 0123456). 128 skills, 0 documents.",
     );
     expect(text).toContain("\nengineering/: Team skills. 128 skills, 2 documents\n");
     expect(text).toContain(
@@ -557,7 +557,7 @@ describe("repository instructions", () => {
       );
     });
 
-    it("keeps 240 characters of the pack's description, as the rows' layout does", () => {
+    it("keeps 240 characters of the pack's description, and begins with it as the rows' layout does", () => {
       const description = `${"Makes what a launch needs. ".repeat(12)}End.`;
       const cut = `${description.slice(0, 239)}…`;
       const said = (catalog: MountCatalog) =>
@@ -566,9 +566,7 @@ describe("repository instructions", () => {
           catalog: { ...catalog, manifest: { ...manifest, description } },
         }).split("\n")[0];
       expect(said(studio)).toBe(`Studio: ${cut} ${FROM} 4 skills, 57 documents. ${WRITTEN}`);
-      expect(said({ ...studio, groups: [pages("docs")] })).toBe(
-        `${FROM} Studio: ${cut} 4 skills, 57 documents. ${WRITTEN}`,
-      );
+      expect(said({ ...studio, groups: [pages("docs")] })).toBe(said(studio));
     });
 
     it("ends a description that does not end a sentence, and begins as the rows' layout does where nothing describes the pack", () => {
@@ -652,7 +650,7 @@ describe("repository instructions", () => {
       });
       expect(fit.kinds).toBe(false);
       expect(fit.text).toContain(
-        `${FROM} Studio: ${manifest.description} 1 skill, 57 documents. ${WRITTEN}\n${START}\nManifest: read_repo_file SKILLCDN.md for the pack's metadata and rules.\nmarketing/: Team skills. 128 skills, 2 documents\n`,
+        `Studio: ${manifest.description} ${FROM} 1 skill, 57 documents. ${WRITTEN}\n${START}\nManifest: read_repo_file SKILLCDN.md for the pack's metadata and rules.\nmarketing/: Team skills. 128 skills, 2 documents\n`,
       );
       expect(fit.text).not.toContain(KINDS);
     });
@@ -834,6 +832,19 @@ describe("repository instructions", () => {
     expect(text).toContain("browse_repo reports diagnostics");
     expect(renderInstructions({ status: "indexing", mount })).toContain("being indexed");
     expect(renderInstructions({ status: "failed", mount })).toContain("could not be indexed");
+  });
+  it("begins with what the pack is before its commit is read too, where its host describes it", () => {
+    const from = "Skills and documents from acme/skills@main (commit 0123456).";
+    const described = renderInstructions({
+      status: "indexing",
+      mount,
+      description: "Ads and decks",
+    });
+    expect(
+      described.startsWith(`acme/skills: Ads and decks. ${from} The commit is being indexed; `),
+    ).toBe(true);
+    const bare = renderInstructions({ status: "failed", mount });
+    expect(bare.startsWith(`${from} The commit could not be indexed; `)).toBe(true);
   });
   it("keeps the search description bounded without enumerating every skill", () => {
     const text = describeFindTool({

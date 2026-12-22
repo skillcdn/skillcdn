@@ -325,7 +325,9 @@ export function fitInstructions(
     description === undefined
       ? undefined
       : `${compactSummary(title ?? mount.repository, 120)}: ${compactSummary(description, 240)}`;
-  const head = `${from}${about === undefined ? "" : ` ${about}`}`;
+  // What the pack is comes first, in every layout and while a commit is indexed: a host that
+  // shows a model only the beginning of the instructions then shows what the pack makes.
+  const head = about === undefined ? from : `${closed(about)} ${from}`;
   if (state.status !== "ready")
     return {
       text: `${head} ${state.status === "indexing" ? "The commit is being indexed" : "The commit could not be indexed"}; retry ${words.browse} shortly. ${howTo(words, false)}`.slice(
@@ -349,7 +351,7 @@ export function fitInstructions(
           .slice(0, 3)
           .map((item) => compactSummary(item.path, 80))
           .join(", ")}); ${words.browse} reports diagnostics.`;
-  const counted = `${newestSentence(mount)} ${plural(catalog.skillCount, "skill")}, ${plural(catalog.documentCount, "document")}.${language}${diagnostics}`;
+  const summary = `${head}${newestSentence(mount)} ${plural(catalog.skillCount, "skill")}, ${plural(catalog.documentCount, "document")}.${language}${diagnostics}`;
   const discoverable = (catalog.groups ?? []).filter(holdsSomething);
   // A pack that names where an agent starts is told of that page in the place of the README,
   // which is written for the people who open the repository (ADR-0119).
@@ -367,9 +369,7 @@ export function fitInstructions(
       (entry) => entry.kind === "directory" && entry.documentCount > 0,
     );
     return fitKindsLayout(found, words, {
-      // What the pack is comes first: a host that shows a model only the beginning of the
-      // instructions then shows what the pack makes.
-      summary: `${about === undefined ? from : `${closed(about)} ${from}`}${counted}`,
+      summary,
       start,
       documents:
         holders.length === 0
@@ -378,7 +378,6 @@ export function fitInstructions(
       how: howToAfterKinds(words, catalog.search?.meaning === true),
     });
   }
-  const summary = `${head}${counted}`;
   const skillRow = (skill: CatalogSkill): OverviewRow => ({
     kind: "skill",
     head: `${skill.directory ? `${skill.directory}/` : ""}SKILL.md`,

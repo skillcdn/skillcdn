@@ -51,7 +51,10 @@ describe("the check role", () => {
     expect(report).not.toContain("README.md: Acme playbooks.");
     expect(report).toContain("Index diagnostics: 0");
     expect(report).toContain("What a client is told on connect (");
-    expect(report).toContain("  Skills and documents from with-manifest");
+    // The first line begins with what the pack is, and then says where it is from.
+    expect(report).toMatch(
+      /\n {2}Acme playbooks: The playbooks every Acme team runs\. [^\n]*\. Skills and documents from with-manifest /,
+    );
     expect(report).toContain("ok: no index diagnostics");
   });
 

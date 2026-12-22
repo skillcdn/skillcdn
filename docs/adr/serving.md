@@ -54,10 +54,11 @@ Spec: [tools.md](../specs/tools.md), "Inputs"; [rest.md](../specs/rest.md), "Con
 ## ADR-0012, ADR-0112: The connection's instructions stay within a fixed bound, and what they list shares the room
 
 The instructions a connection is given introduce the pack within `INSTRUCTIONS_MAX_LENGTH`.
-A mount in which a folder of skills describes itself is told what the pack is, then its kinds of work as the read of them makes them (ADR-0137) and how a job of one goes on; any other mount is told a row for each folder, or for each skill.
+They begin with what the pack is, where something describes it, and then say where it is from.
+A mount in which a folder of skills describes itself is then told its kinds of work as the read of them makes them (ADR-0137) and how a job of one goes on; any other mount is told a row for each folder, or for each skill.
 The lines share the room the rest leaves: where they do not fit whole they say less, each cut to one length for all, and one is left out only when nothing shorter fits, under a line that counts those left out.
 `skillcdn check` shows an author what the bound cost.
-Why: clients hand the instructions to the model as they are, in every conversation, and cut them at a bound of their own; a model needs to know first whether the pack has a skill for a job and the way to it, and a list cut at its end drops folders without a word.
+Why: clients hand the instructions to the model as they are, in every conversation, and cut them at a bound of their own, one at their first 250 characters before its model looks for the tools; a model needs to know first whether the pack has a skill for a job and the way to it, and a list cut at its end drops folders without a word.
 Rejected: a larger bound, since a client cuts there and every conversation pays for it; cutting from the end with a line that says so, since the folder an agent needs is as likely the last as the first; a line that names the addresses of the skills extension, which no model can use.
 Spec: [tools.md](../specs/tools.md), "Connection and prompt".
 

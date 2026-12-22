@@ -345,6 +345,8 @@ The line on `search_repo` says what it matches, so that an agent chooses how to 
 What they say of `load_skill` is what a page of it shows ([results and continuations](#results-and-continuations)): a long skill comes in pages, to be continued as each page says until one says the skill is complete, before it is applied.
 They name no field of a result, since a tool result is text; a reader of the command is told of the parts a skill is printed in and the command each ends with.
 A brief manifest introduction, README summary or git-host description supplies orientation, 240 characters of it at most; an available README is named by path rather than included in full.
+The first line begins with what the pack is, its name and that description, where it has one, and then says where they are from: a host that shows its model only the beginning of the instructions then shows what the pack makes.
+It does so for every mount, and while the mount's commit is being indexed or could not be.
 Where a manifest names the page an agent starts at, `start` ([format](skill-repo.md#the-repository-manifest-skillcdnmd)), and the mount can read that page, the line of the README is `Start here, before a task: read_repo_file <path>.` instead: the README is written for the people who open the repository, and the pack has said what its agents read first ([ADR-0119](../adr/format.md)).
 Instructions stay within 2,000 characters and point to browsing for the rest.
 
@@ -362,7 +364,6 @@ Documents: <folder>/ (<how many>), ...
 <how the four tools are used, in one line>
 ```
 
-The first line begins with what the pack is, its name and description, where it has a description, and then says where they are from: a host that shows its model only the beginning of the instructions then shows what the pack makes.
 The second line is the page to start at, or the README's line where the pack names none.
 The kinds are those of the read below: a line for every folder of the mount that holds skills and describes itself, then a line for every skill no such folder holds, and after them how a job of one of the kinds goes on, with that a job of none needs no search only where every skill is behind a line.
 `Documents:` names the folders of the mount that hold documents, each with how many.
@@ -374,7 +375,7 @@ Then the `Documents:` line is left out, then the last kinds are counted in a lin
 The line on how the tools are used is said whole.
 
 Any other mount is told its folders by rows: one of documents, one of skills that no folder describes, one whose folders say nothing of themselves.
-Its first line begins with where the pack is from and then says what it is, a line names the mount's manifest, and a row follows for each folder that holds something discoverable, or for each skill where the mount has no folders.
+After the first line and the page to start at, a line names the mount's manifest, and a row follows for each folder that holds something discoverable, or for each skill where the mount has no folders.
 The folders share the room that is left for them: a folder's line is its path, its name, its description and what it holds, and where the lines do not fit whole, the descriptions are cut to one length for all of them, then left out, then the names, so that every folder keeps its path and its counts.
 Only where those alone do not fit are folders left out, and a line says how many: `7 more folders are not listed here.`
 
@@ -511,11 +512,14 @@ The prompts were in Korean: four jobs a model can finish from the prompt alone (
 | No job named: the eleven kinds of work by their folders' names, and "load the skill of a job of one of these kinds before you do it" | None is named | In 8 of 8 | The pack called in 4 runs of 4, two to four calls each |
 
 Codex gives its model the first 250 characters of the first line of the instructions before the model looks for the tools (read in its source at 0.171; the runs agree).
-Where the kinds of work are said, that is the pack's name and the beginning of its description.
+That is the pack's name and the beginning of its description, where the pack has one.
 So the jobs a description names in its first 230 characters or so are the jobs such a model turns to the pack for.
 A description that sends it to the pack before every job, or before every job of kinds as wide as engineering, is followed where the pack has nothing as well: a question on code took 129,000 to 168,000 input tokens so, against 73,000 to 76,000.
 A line in the workspace's own `AGENTS.md` that says to look in the pack before making what a person sends or keeps was followed in 7 runs of 7, the description left as the pack had it.
 Claude Code 2.1.354 with Opus, without a person, gives its model the instructions whole: it loaded the skill of the three jobs the pack's own description does not name in 3 runs of 3, and with the description that says to load a skill first it loaded the skill of all four in 4 runs of 4 and called no tool of the pack on the two questions no skill fits.
+Until that day the first line of a mount told by rows began with where the pack is from, which left the first 250 characters some sixty fewer of the description.
+A pack told so, its description naming ten jobs of which the 250 characters then cut the last two off, was run with each order: the skills of those two jobs, a price quote and a skin care routine, loaded in 1 run of 7 with the mount first and in 7 of 7 with the pack first.
+A description that keeps one sentence for the people who read it and then says to load a skill before the nine jobs it names was followed in 8 runs of 8, and called no tool of the pack on the questions no skill fits, 3 runs.
 A few runs say little of this host: the minutes, their job named, loaded no skill in 3 runs of 3 earlier that day and in 5 of 6 two hours later, the command and the server unchanged.
 
 What follows for the server is decided: the document stays whole, the listing in path order, and neither `check` nor the connection instructions name a host's limit or its commands ([ADR-0143](../adr/skills.md)).
