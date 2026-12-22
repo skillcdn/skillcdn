@@ -116,6 +116,8 @@ export interface HarnessOptions {
   readonly version?: string;
   /** The token an app directory proves the hostname with; left out, the path is not there. */
   readonly openaiAppsChallenge?: string;
+  /** Whether the process says that it is stopping; left out, it never is. */
+  readonly isShuttingDown?: () => boolean;
   readonly indexWaitMs?: number;
   /** Commits indexed at once by this process; 0 leaves indexing to another process. */
   readonly indexConcurrency?: number;
@@ -336,7 +338,7 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
         entitlements: options.entitlements ?? allowEverything,
         usage: { record: (event) => usage.push(event) },
         logger,
-        isShuttingDown: () => false,
+        isShuttingDown: options.isShuttingDown ?? (() => false),
         web: options.web,
         stats: options.stats,
         embedding: options.embedding,

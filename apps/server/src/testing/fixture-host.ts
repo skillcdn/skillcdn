@@ -141,8 +141,11 @@ export interface FixtureHost extends GitHost, GitHostDirectory {
   push(): string;
   /** Takes the app off a private repository: its installation reads it no longer. */
   uninstall(repo: string): void;
-  /** Makes every later call of a method fail as an unreachable host does. */
-  fail(method: "getRepository" | "resolveRef" | "getTree" | "readBlob" | "getProfile"): void;
+  /**
+   * Makes every later call of a method fail as an unreachable host does, until the returned
+   * function is called.
+   */
+  fail(method: "getRepository" | "resolveRef" | "getTree" | "readBlob" | "getProfile"): () => void;
 }
 
 /**
@@ -275,6 +278,9 @@ export function createFixtureHost(
     },
     fail(method) {
       failing.add(method);
+      return () => {
+        failing.delete(method);
+      };
     },
     holdTrees() {
       let release: () => void = () => {};

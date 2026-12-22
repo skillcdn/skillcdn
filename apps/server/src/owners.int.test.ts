@@ -183,6 +183,16 @@ describe("the page of an account", () => {
     const beyond = await pageOf(h, 9);
     expect(beyond.repositories).toEqual([]);
     expect(beyond.nextPage).toBeNull();
+
+    // A host that cannot be asked is not an account that is not there, and what it did not
+    // answer is not kept: the next visitor asks again.
+    const away = createHarness(testDatabase);
+    const back = away.host.fail("getProfile");
+    const unknown = await away.request(OWNER);
+    expect(unknown.status).toBe(503);
+    expect(await codeOf(unknown)).toBe("mount.unavailable");
+    back();
+    expect((await away.request(OWNER)).status).toBe(200);
   });
 
   it("stops showing a repository that is no longer public, however the index remembers it", async () => {

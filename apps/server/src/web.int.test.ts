@@ -187,6 +187,14 @@ describe("a server with a web build", () => {
     expect((await inputOf(missing)).data).toEqual({
       mount: { error: { status: 404, code: "mount.repo_not_found", message: expect.any(String) } },
     });
+    // Where the git host cannot say, the page does not say that there is nothing.
+    const back = h.host.fail("getRepository");
+    const unknown = await h.request("/gh/acme/never-asked-for", { headers: BROWSER });
+    back();
+    expect(unknown.status).toBe(503);
+    expect((await inputOf(unknown)).data).toMatchObject({
+      mount: { error: { status: 503, code: "mount.unavailable" } },
+    });
     const bad = await h.request("/gh/acme/skills.git", { headers: BROWSER });
     expect(bad.status).toBe(404);
     expect((await inputOf(bad)).data).toEqual({});

@@ -29,7 +29,15 @@ import { standingClock } from "./testing/clock.js";
 import { createFixtureHost, type FixtureHost, fixtureCommits } from "./testing/fixture-host.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { CURRENT_REVISION, createHarness, type HarnessOptions } from "./testing/harness.js";
-import { addressOf, answerOf, indexed, mountService, readyOf, repoOf } from "./testing/mounts.js";
+import {
+  addressOf,
+  answerOf,
+  indexed,
+  mountOf,
+  mountService,
+  readyOf,
+  repoOf,
+} from "./testing/mounts.js";
 import { initialize, MCP_HEADERS, mcp, rpc, rpcResultOf } from "./testing/requests.js";
 import { call, listedPaths } from "./testing/tool-text.js";
 
@@ -56,6 +64,27 @@ describe("process endpoints", () => {
     expect(ready.status).toBe(200);
     expect(await ready.json()).toEqual({ status: "ready" });
     expect((await request("/nothing-here")).status).toBe(404);
+  });
+
+  it("is alive and not ready while it stops, and over a database the migrations have not reached", async () => {
+    // Every server has the database `postgres`, which nobody migrates.
+    const url = new URL(testDatabase.connectionString);
+    url.pathname = "/postgres";
+    const unmigrated = createDatabase({ connectionString: url.href, maxConnections: 1 });
+    try {
+      for (const [h, status] of [
+        [harness({ isShuttingDown: () => true }), "shutting_down"],
+        [createHarness({ ...testDatabase, database: unmigrated }), "schema_behind"],
+      ] as const) {
+        const ready = await h.request("/readyz");
+        expect(ready.status).toBe(503);
+        expect(ready.headers.get("cache-control")).toBe("no-store");
+        expect(await ready.json()).toMatchObject({ status });
+        expect((await h.request("/healthz")).status).toBe(200);
+      }
+    } finally {
+      await unmigrated.close();
+    }
   });
 });
 
@@ -925,6 +954,46 @@ describe("a git host that limits its answers", () => {
     expect((await request("/api/v1/mounts/gh/acme/document-pack")).status).toBe(200);
     expect(fixture.calls.getRepository).toBe(before + 1);
     expect(refused).toBe(1);
+  });
+});
+
+describe("a git host that cannot be asked", () => {
+  it("is what a name never read is answered with, a private one as one that is nothing, until it can", async () => {
+    // Ahead of everything this file wrote down: what is known is older than it may stand in for.
+    const clock = standingClock(Date.now() + 86_400_000);
+    const host = createFixtureHost("host-away");
+    const h = harness({ host, clock, login: createFixtureLogin() });
+    // Someone reads the private repository: the deployment knows it, and tells nobody else.
+    const cookie = await h.signIn("alice");
+    await mountOf(h, "/gh/acme/secret-skills", { headers: { cookie } });
+    const back = host.fail("getRepository");
+    const over =
+      (route: string, q = "") =>
+      (address: string) =>
+        h.request(`/api/v1/${route}${address}${q}`);
+    for (const ask of [
+      (address: string) => mcp(h, address),
+      over("mounts"),
+      over("listing"),
+      over("browse"),
+      over("find", "?query=release"),
+      over("skills", "?path=skills/release-notes/SKILL.md"),
+      over("files", "?path=README.md"),
+    ]) {
+      const secret = await ask("/gh/acme/secret-skills");
+      const nothing = await ask("/gh/acme/nothing-by-this-name");
+      expect(secret.status, secret.url).toBe(503);
+      expect(nothing.status, nothing.url).toBe(503);
+      const said = await secret.json();
+      expect(said).toMatchObject({ error: { code: "mount.unavailable" } });
+      expect(await nothing.json()).toEqual(said);
+    }
+    expect((await h.request("/api/v1/mounts/gh/acme/licensed")).status).toBe(503);
+
+    // Not to have been answered is not the answer that there is nothing: it is asked again.
+    back();
+    expect((await h.request("/api/v1/mounts/gh/acme/licensed")).status).toBe(200);
+    expect((await h.request("/api/v1/mounts/gh/acme/secret-skills")).status).toBe(404);
   });
 });
 
