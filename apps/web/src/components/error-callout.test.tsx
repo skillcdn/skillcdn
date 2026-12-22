@@ -1,17 +1,12 @@
-import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { markupOf } from "../../testing/page.js";
 import { ApiError } from "../api/client.js";
-import { I18nContext, messagesFor } from "../i18n/index.js";
+import { messagesFor } from "../i18n/index.js";
 import { LANGUAGES, type Language } from "../i18n/languages.js";
 import { ErrorCallout } from "./error-callout.js";
 
-function render(language: Language, error: ApiError): string {
-  return renderToStaticMarkup(
-    <I18nContext value={{ language, t: messagesFor(language) }}>
-      <ErrorCallout error={error} onRetry={() => {}} />
-    </I18nContext>,
-  );
-}
+const render = (language: Language, error: ApiError): string =>
+  markupOf(<ErrorCallout error={error} onRetry={() => {}} />, { language });
 
 describe("what a person is told of a failed request", () => {
   it.each(LANGUAGES)(

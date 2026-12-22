@@ -1,6 +1,6 @@
-import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { I18nContext, messagesFor } from "../i18n/index.js";
+import { markupOf } from "../../testing/page.js";
+import { messagesFor } from "../i18n/index.js";
 import { LANGUAGES, type Language } from "../i18n/languages.js";
 import { useFirstShown } from "./first-shown.js";
 
@@ -18,13 +18,8 @@ function Listed(props: { readonly items: readonly string[]; readonly page: numbe
   );
 }
 
-function render(language: Language, items: readonly string[], page: number): string {
-  return renderToStaticMarkup(
-    <I18nContext value={{ language, t: messagesFor(language) }}>
-      <Listed items={items} page={page} />
-    </I18nContext>,
-  );
-}
+const render = (language: Language, items: readonly string[], page: number): string =>
+  markupOf(<Listed items={items} page={page} />, { language });
 
 const rows = (count: number): readonly string[] =>
   Array.from({ length: count }, (_, index) => `row-${index + 1}`);

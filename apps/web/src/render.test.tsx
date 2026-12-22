@@ -11,9 +11,13 @@ import {
 } from "@skillcdn/core";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { count, request, TEMPLATE } from "../testing/document.js";
+import { listedSkill, READY_INDEX, REPOSITORY_MOUNT, REVIEW_SKILL } from "../testing/packs.js";
 import { App } from "./app.js";
 import { DOCS_SECTIONS } from "./docs/catalog.js";
 import {
+  type AddressPageInput,
+  type AddressPageOutput,
   DOCS_ROUTES,
   DOCS_SOURCES,
   docsSocialCard,
@@ -32,7 +36,6 @@ import {
   renderShell,
   renderSitePage,
   STATIC_PAGES,
-  TEMPLATE_MARKERS,
 } from "./entry-server.js";
 import { messagesFor } from "./i18n/index.js";
 import { LANGUAGE_INFO } from "./i18n/languages.js";
@@ -47,44 +50,17 @@ import {
   localizedPath,
 } from "./site.js";
 
-const TEMPLATE = `<!doctype html>\n${TEMPLATE_MARKERS.htmlLang}<head>${TEMPLATE_MARKERS.head}</head><body>${TEMPLATE_MARKERS.root}</body></html>`;
-
-/** How many times a text is in a page. */
-const count = (html: string, text: string): number => html.split(text).length - 1;
+/** A description that is markup, and closes the element the page's data is written into. */
+const HOSTILE = "Reviews <b>changes</b>.</script><script>alert(1)</script>";
 
 const MOUNT: RestMount = {
-  address: "/gh/acme/skills",
-  repository: {
-    host: "gh",
-    owner: "Acme",
-    name: "skills",
-    defaultBranch: "main",
-    description: "Skills for the whole team.",
-    avatar: "https://avatars.example/acme.png",
-  },
-  ref: null,
-  pinned: false,
-  commit: "a".repeat(40),
-  path: "",
-  verified: false,
-  image: null,
+  ...REPOSITORY_MOUNT,
   index: {
-    status: "ready",
-    truncated: false,
-    manifest: null,
+    ...READY_INDEX,
     skillCount: 1,
     documentCount: 1,
-    skills: [
-      {
-        name: "review",
-        directory: "review",
-        description: "Reviews <b>changes</b>.</script><script>alert(1)</script>",
-        warnings: [],
-        translations: {},
-      },
-    ],
+    skills: [listedSkill("review", HOSTILE)],
     documents: [{ path: "README.md", title: "Skills", summary: null }],
-    diagnostics: [],
   },
 };
 
@@ -98,7 +74,7 @@ const BROWSE: RestBrowse = {
       kind: "skill",
       path: "review/SKILL.md",
       name: "review",
-      description: "Reviews <b>changes</b>.</script><script>alert(1)</script>",
+      description: HOSTILE,
       skillCount: 1,
       documentCount: 0,
       size: null,
@@ -108,25 +84,10 @@ const BROWSE: RestBrowse = {
   ],
 };
 
-const SKILL: RestSkill = {
-  status: "ready",
-  skill: {
-    name: "review",
-    directory: "review",
-    description: "Reviews changes.",
-    license: null,
-    compatibility: null,
-    allowedTools: null,
-    metadata: {},
-    body: "# Review\n\nLook for **regressions**.",
-    files: ["review/SKILL.md"],
-    filesTruncated: false,
-    included: [],
-    warnings: [],
-    rules: null,
-    translations: {},
-  },
-};
+const SKILL = {
+  ...REVIEW_SKILL,
+  skill: { ...REVIEW_SKILL.skill, body: "# Review\n\nLook for **regressions**." },
+} satisfies RestSkill;
 
 /** The page of an account: one repository indexed with a skill, and one the host only lists. */
 const OWNER: RestOwner = {
@@ -246,6 +207,12 @@ const SHOWCASE: RestShowcase = {
     },
   ],
 };
+
+/** The page of the address `/gh/acme/skills`, for a visitor who asks for it in English unless said. */
+const packPage = (
+  asked: Pick<AddressPageInput, "data"> & Partial<AddressPageInput>,
+): AddressPageOutput =>
+  renderAddressPage(TEMPLATE, request({ pathname: "/gh/acme/skills", ...asked }));
 
 // What the build writes into the prerendered files, rendered here without a browser.
 
@@ -381,13 +348,10 @@ describe("prerendered pages", () => {
 
   it("shows the operator's showcase and organizations on the front page instead of the build's own", () => {
     const t = messagesFor("ko");
-    const { html, indexable } = renderLandingPage(TEMPLATE, {
-      language: "ko",
-      origin: "https://skills.example",
-      pathname: "/",
-      search: "?lang=ko",
-      data: { showcase: { ready: SHOWCASE } },
-    });
+    const { html, indexable } = renderLandingPage(
+      TEMPLATE,
+      request({ language: "ko", search: "?lang=ko", data: { showcase: { ready: SHOWCASE } } }),
+    );
     expect(indexable).toBe(true);
     expect(html).toContain('<html lang="ko">');
     expect(html).toContain('data-prerendered="landing" data-lang="ko"');
@@ -414,25 +378,19 @@ describe("prerendered pages", () => {
     expect(html).toContain(`"contentUrl":"https://skills.example${MEDIA_URL("f")}"`);
     expect(html).toContain(`content="https://skills.example${MEDIA_URL("d")}"`);
     // The English page shows the entry's own files, since the cut is Korean.
-    const english = renderLandingPage(TEMPLATE, {
-      language: "en",
-      origin: "https://skills.example",
-      pathname: "/",
-      search: "",
-      data: { showcase: { ready: SHOWCASE } },
-    }).html;
+    const english = renderLandingPage(
+      TEMPLATE,
+      request({ data: { showcase: { ready: SHOWCASE } } }),
+    ).html;
     expect(english).toContain(`src="${MEDIA_URL("a")}"`);
     expect(english).toContain(`poster="${MEDIA_URL("b")}"`);
     expect(english).not.toContain(`src="${MEDIA_URL("f")}"`);
 
     // An empty showcase is the build's own, as the prerendered page has it.
-    const empty = renderLandingPage(TEMPLATE, {
-      language: "en",
-      origin: "https://skills.example",
-      pathname: "/",
-      search: "",
-      data: { showcase: { ready: { items: [], organizations: [] } } },
-    }).html;
+    const empty = renderLandingPage(
+      TEMPLATE,
+      request({ data: { showcase: { ready: { items: [], organizations: [] } } } }),
+    ).html;
     expect(empty).toContain(
       `poster="${localizedPath(DEFAULT_SHOWCASE_MEDIA.entries.ad.poster, "en")}"`,
     );
@@ -442,14 +400,10 @@ describe("prerendered pages", () => {
 
   it("shows the sections the deployment lists, and the search box only where the deployment searches", () => {
     const t = messagesFor("en");
-    const trimmed = renderLandingPage(TEMPLATE, {
-      language: "en",
-      origin: "https://skills.example",
-      pathname: "/",
-      search: "",
-      features: { landingSections: ["packs", "faq"], search: false },
-      data: {},
-    }).html;
+    const trimmed = renderLandingPage(
+      TEMPLATE,
+      request({ features: { landingSections: ["packs", "faq"], search: false }, data: {} }),
+    ).html;
     expect(trimmed).not.toContain('name="q"');
     expect(trimmed).not.toContain('href="/search"');
     // Without the scene the first screen names the AI apps itself; the header still leads to the
@@ -465,42 +419,30 @@ describe("prerendered pages", () => {
     expect(trimmed).toContain(t.landing.faq.title);
     expect(trimmed).toContain(t.landing.title);
     // The console section links the deployment's console only where the deployment names one.
-    const withConsole = renderLandingPage(TEMPLATE, {
-      language: "en",
-      origin: "https://skills.example",
-      pathname: "/",
-      search: "",
-      features: { consoleUrl: "https://console.example" },
-      data: {},
-    }).html;
+    const withConsole = renderLandingPage(
+      TEMPLATE,
+      request({ features: { consoleUrl: "https://console.example" }, data: {} }),
+    ).html;
     expect(withConsole).toContain('href="https://console.example"');
     expect(withConsole).toContain(t.landing.console.pack.console);
-    const withoutConsole = renderLandingPage(TEMPLATE, {
-      language: "en",
-      origin: "https://skills.example",
-      pathname: "/",
-      search: "",
-      data: {},
-    }).html;
+    const withoutConsole = renderLandingPage(TEMPLATE, request({ data: {} })).html;
     expect(withoutConsole).not.toContain('href="https://console.example"');
     // A section the deployment names that is no section is nothing, and the rest stand.
-    const odd = renderLandingPage(TEMPLATE, {
-      language: "en",
-      origin: "https://skills.example",
-      pathname: "/",
-      search: "",
-      features: { landingSections: ["packs", "hero"] },
-      data: {},
-    }).html;
+    const odd = renderLandingPage(
+      TEMPLATE,
+      request({ features: { landingSections: ["packs", "hero"] }, data: {} }),
+    ).html;
     expect(odd).toContain(t.landing.showcase.title);
     // A page of the build rendered with the same: the explorer without the box, in the language asked.
-    const explore = renderSitePage(TEMPLATE, {
-      language: "ko",
-      origin: "https://skills.example",
-      pathname: "/explore",
-      search: "?lang=ko",
-      features: { search: false },
-    });
+    const explore = renderSitePage(
+      TEMPLATE,
+      request({
+        language: "ko",
+        pathname: "/explore",
+        search: "?lang=ko",
+        features: { search: false },
+      }),
+    );
     expect(explore.indexable).toBe(true);
     expect(explore.html).toContain('<html lang="ko">');
     expect(explore.html).toContain('data-prerendered="explore" data-lang="ko"');
@@ -508,13 +450,13 @@ describe("prerendered pages", () => {
     expect(explore.html).not.toContain('name="q"');
     // And the start page: a deployment that shows neither the console nor the agents has the
     // first way alone, without the box where it has no search.
-    const start = renderSitePage(TEMPLATE, {
-      language: "en",
-      origin: "https://skills.example",
-      pathname: "/start",
-      search: "",
-      features: { landingSections: ["packs", "faq"], search: false },
-    });
+    const start = renderSitePage(
+      TEMPLATE,
+      request({
+        pathname: "/start",
+        features: { landingSections: ["packs", "faq"], search: false },
+      }),
+    );
     expect(start.indexable).toBe(true);
     expect(start.html).toContain('data-prerendered="start" data-lang="en"');
     expect(start.html).toContain(t.start.steps.skills.say);
@@ -678,10 +620,8 @@ describe("prerendered pages", () => {
 
 describe("the page of an address", () => {
   it("renders what the address serves, with a head that says so and the data for the browser", () => {
-    const { html, indexable } = renderAddressPage(TEMPLATE, {
+    const { html, indexable } = packPage({
       language: "ko",
-      origin: "https://skills.example",
-      pathname: "/gh/acme/skills",
       search: "?lang=ko",
       data: { mount: { ready: MOUNT }, browse: { ready: BROWSE } },
     });
@@ -723,11 +663,7 @@ describe("the page of an address", () => {
     // for one, and one with a picture shows it over the header (ADR-0031).
     expect(html).toContain('src="https://avatars.example/acme.png"');
     expect(html).not.toContain("pictures.example");
-    const pictured = renderAddressPage(TEMPLATE, {
-      language: "en",
-      origin: "https://skills.example",
-      pathname: "/gh/acme/skills",
-      search: "",
+    const pictured = packPage({
       data: {
         mount: { ready: { ...MOUNT, image: "https://pictures.example/banner.png" } },
         browse: { ready: BROWSE },
@@ -753,13 +689,13 @@ describe("the page of an address", () => {
       },
       verified: true,
     };
-    const { html, indexable } = renderAddressPage(TEMPLATE, {
-      language: "en",
-      origin: "https://skills.example",
-      pathname: "/local/acme/handbook",
-      search: "",
-      data: { mount: { ready: mount }, browse: { ready: BROWSE } },
-    });
+    const { html, indexable } = renderAddressPage(
+      TEMPLATE,
+      request({
+        pathname: "/local/acme/handbook",
+        data: { mount: { ready: mount }, browse: { ready: BROWSE } },
+      }),
+    );
     expect(indexable).toBe(true);
     expect(html).toContain('data-prerendered="mount"');
     expect(html).toContain('<title data-head="">acme/handbook | SkillCDN</title>');
@@ -776,11 +712,7 @@ describe("the page of an address", () => {
   it("says how the repository is searched, and how far its embedding has come", () => {
     const t = messagesFor("en");
     const render = (search: Extract<RestMount["index"], { status: "ready" }>["search"]) =>
-      renderAddressPage(TEMPLATE, {
-        language: "en",
-        origin: "https://skills.example",
-        pathname: "/gh/acme/skills",
-        search: "",
+      packPage({
         data: {
           mount: { ready: { ...MOUNT, index: { ...MOUNT.index, search } } },
           browse: { ready: BROWSE },
@@ -811,10 +743,7 @@ describe("the page of an address", () => {
   });
 
   it("renders a scoped folder from browse data and keeps the connection address", () => {
-    const { html, indexable } = renderAddressPage(TEMPLATE, {
-      language: "en",
-      origin: "https://skills.example",
-      pathname: "/gh/acme/skills",
+    const { html, indexable } = packPage({
       search: "?path=team-a",
       data: {
         mount: { ready: MOUNT },
@@ -853,10 +782,7 @@ describe("the page of an address", () => {
   });
 
   it("renders one skill with its instructions, and says so when the index is not there yet", () => {
-    const skill = renderAddressPage(TEMPLATE, {
-      language: "en",
-      origin: "https://skills.example",
-      pathname: "/gh/acme/skills",
+    const skill = packPage({
       search: "?skill=review%2FSKILL.md",
       data: { mount: { ready: MOUNT }, skill: { ready: SKILL } },
     });
@@ -870,11 +796,7 @@ describe("the page of an address", () => {
     expect(skill.html).not.toContain(messagesFor("en").skill.translationNote);
 
     const t = messagesFor("en");
-    const indexing = renderAddressPage(TEMPLATE, {
-      language: "en",
-      origin: "https://skills.example",
-      pathname: "/gh/acme/skills",
-      search: "",
+    const indexing = packPage({
       data: { mount: { ready: { ...MOUNT, index: { status: "indexing" } } } },
     });
     expect(indexing.indexable).toBe(false);
@@ -886,10 +808,8 @@ describe("the page of an address", () => {
     "shows a skill's own metadata apart from the page's facts, under its own heading, in %s",
     (language) => {
       const t = messagesFor(language);
-      const { html } = renderAddressPage(TEMPLATE, {
+      const { html } = packPage({
         language,
-        origin: "https://skills.example",
-        pathname: "/gh/acme/skills",
         search: "?skill=review%2FSKILL.md",
         data: {
           mount: { ready: MOUNT },
@@ -923,11 +843,8 @@ describe("the page of an address", () => {
 
   it("offers original introductions in each UI language without a repository manifest", () => {
     for (const language of LANGUAGES) {
-      const { html } = renderAddressPage(TEMPLATE, {
+      const { html } = packPage({
         language,
-        origin: "https://skills.example",
-        pathname: "/gh/acme/skills",
-        search: "",
         data: {
           mount: { ready: MOUNT },
           browse: {
@@ -965,10 +882,7 @@ describe("the page of an address", () => {
   });
 
   it("shows indexing for a direct README link until publication is known", () => {
-    const { html } = renderAddressPage(TEMPLATE, {
-      language: "en",
-      origin: "https://skills.example",
-      pathname: "/gh/acme/skills",
+    const { html } = packPage({
       search: "?file=README.md",
       data: {
         mount: { ready: { ...MOUNT, index: { status: "indexing" } } },
@@ -976,13 +890,7 @@ describe("the page of an address", () => {
     });
     expect(html).toContain(messagesFor("en").mount.indexing.title);
     expect(html).not.toContain(messagesFor("en").errors.generic);
-    const ready = renderAddressPage(TEMPLATE, {
-      language: "en",
-      origin: "https://skills.example",
-      pathname: "/gh/acme/skills",
-      search: "?file=README.md",
-      data: { mount: { ready: MOUNT } },
-    });
+    const ready = packPage({ search: "?file=README.md", data: { mount: { ready: MOUNT } } });
     expect(ready.html).not.toContain(messagesFor("en").mount.indexing.title);
     expect(ready.html).not.toContain(messagesFor("en").errors.generic);
     expect(ready.html).toContain('aria-label="Repository folders"');
@@ -993,10 +901,8 @@ describe("the page of an address", () => {
 
   it("labels translated skill summaries while preserving the original name and instructions", () => {
     for (const language of LANGUAGES) {
-      const translated = renderAddressPage(TEMPLATE, {
+      const translated = packPage({
         language,
-        origin: "https://skills.example",
-        pathname: "/gh/acme/skills",
         search: "?skill=review%2FSKILL.md",
         data: {
           mount: { ready: MOUNT },
@@ -1023,10 +929,7 @@ describe("the page of an address", () => {
 
   it("labels a description-only translation in search and keeps original-language search guidance", () => {
     const t = messagesFor("en");
-    const { html } = renderAddressPage(TEMPLATE, {
-      language: "en",
-      origin: "https://skills.example",
-      pathname: "/gh/acme/skills",
+    const { html } = packPage({
       search: "?q=review",
       data: {
         mount: { ready: MOUNT },
@@ -1061,10 +964,7 @@ describe("the page of an address", () => {
 
   it("shows the sections of a document that matched, each opening the file at its heading", () => {
     const t = messagesFor("en");
-    const { html } = renderAddressPage(TEMPLATE, {
-      language: "en",
-      origin: "https://skills.example",
-      pathname: "/gh/acme/skills",
+    const { html } = packPage({
       search: "?q=late+fee",
       data: {
         mount: { ready: MOUNT },
@@ -1108,24 +1008,21 @@ describe("the page of an address", () => {
 
   it("explains an address that is nothing, or not an address, with the status left to the server", () => {
     const t = messagesFor("en");
-    const missing = renderAddressPage(TEMPLATE, {
-      language: "en",
-      origin: "https://skills.example",
-      pathname: "/gh/acme/none",
-      search: "",
-      data: {
-        mount: { error: { status: 404, code: "mount.repo_not_found", message: "Not there." } },
-      },
-    });
+    const missing = renderAddressPage(
+      TEMPLATE,
+      request({
+        pathname: "/gh/acme/none",
+        data: {
+          mount: { error: { status: 404, code: "mount.repo_not_found", message: "Not there." } },
+        },
+      }),
+    );
     expect(missing.indexable).toBe(false);
     expect(missing.html).toContain("Not there.");
-    const bad = renderAddressPage(TEMPLATE, {
-      language: "fr",
-      origin: "https://skills.example",
-      pathname: "/gh/acme/skills.git",
-      search: "",
-      data: {},
-    });
+    const bad = renderAddressPage(
+      TEMPLATE,
+      request({ language: "fr", pathname: "/gh/acme/skills.git", data: {} }),
+    );
     expect(bad.indexable).toBe(false);
     expect(bad.html).toContain('<html lang="en">');
     expect(bad.html).toContain('data-prerendered="bad-address"');
@@ -1135,29 +1032,30 @@ describe("the page of an address", () => {
   it("says that a private pack of the server's own is one, and that its AI app reads it with a token (ADR-0180)", () => {
     for (const language of LANGUAGES) {
       const t = messagesFor(language);
-      const { html, indexable } = renderAddressPage(TEMPLATE, {
-        language,
-        origin: "https://skills.example",
-        pathname: "/local/harbour/handbook",
-        search: "",
-        data: {
-          mount: {
-            ready: {
-              ...MOUNT,
-              address: "/local/harbour/handbook",
-              repository: {
-                ...MOUNT.repository,
-                host: "local",
-                owner: "harbour",
-                name: "handbook",
-                avatar: "",
-                visibility: "private",
+      const { html, indexable } = renderAddressPage(
+        TEMPLATE,
+        request({
+          language,
+          pathname: "/local/harbour/handbook",
+          data: {
+            mount: {
+              ready: {
+                ...MOUNT,
+                address: "/local/harbour/handbook",
+                repository: {
+                  ...MOUNT.repository,
+                  host: "local",
+                  owner: "harbour",
+                  name: "handbook",
+                  avatar: "",
+                  visibility: "private",
+                },
               },
             },
+            browse: { ready: BROWSE },
           },
-          browse: { ready: BROWSE },
-        },
-      });
+        }),
+      );
       expect(indexable).toBe(false);
       expect(html).toContain(`title="${t.privatePack.hint}"`);
       expect(html).not.toContain(t.mount.privateHint);
@@ -1180,23 +1078,24 @@ describe("the page of an address", () => {
     for (const language of LANGUAGES) {
       const t = messagesFor(language);
       const page = (address: string, repository: RestMount["repository"]) =>
-        renderAddressPage(TEMPLATE, {
-          language,
-          origin: "https://skills.example",
-          pathname: address,
-          search: "",
-          data: {
-            mount: {
-              ready: {
-                ...MOUNT,
-                address,
-                repository,
-                index: { ...MOUNT.index, manifest: named },
+        renderAddressPage(
+          TEMPLATE,
+          request({
+            language,
+            pathname: address,
+            data: {
+              mount: {
+                ready: {
+                  ...MOUNT,
+                  address,
+                  repository,
+                  index: { ...MOUNT.index, manifest: named },
+                },
               },
+              browse: { ready: BROWSE },
             },
-            browse: { ready: BROWSE },
-          },
-        }).html;
+          }),
+        ).html;
       const local = page("/local/harbour/handbook", {
         ...MOUNT.repository,
         host: "local",
@@ -1224,11 +1123,8 @@ describe("the page of an address", () => {
     for (const language of LANGUAGES) {
       const t = messagesFor(language);
       const shown = (visibility: "public" | "private") =>
-        renderAddressPage(TEMPLATE, {
+        packPage({
           language,
-          origin: "https://skills.example",
-          pathname: "/gh/acme/skills",
-          search: "",
           data: {
             mount: { ready: { ...MOUNT, repository: { ...MOUNT.repository, visibility } } },
             browse: { ready: BROWSE },
@@ -1268,13 +1164,15 @@ describe("the page of an address", () => {
         ["/connect", "connect"],
         ["/connect/ABCD-EFGH", "connect"],
       ] as const) {
-        const { html, indexable } = renderAddressPage(TEMPLATE, {
-          language,
-          origin: "https://skills.example",
-          pathname,
-          search: pathname === "/oauth/consent" ? "?request=sealed" : "",
-          data: {},
-        });
+        const { html, indexable } = renderAddressPage(
+          TEMPLATE,
+          request({
+            language,
+            pathname,
+            search: pathname === "/oauth/consent" ? "?request=sealed" : "",
+            data: {},
+          }),
+        );
         expect(indexable, pathname).toBe(false);
         expect(html, pathname).toContain(`data-prerendered="${routeName}"`);
         expect(html, pathname).toContain('<meta name="robots" content="noindex,follow"');
@@ -1293,13 +1191,10 @@ describe("the page of an address", () => {
   it("renders no sign-in dialog, whatever the URL asks: the server does not know who is there", () => {
     for (const language of LANGUAGES) {
       const t = messagesFor(language);
-      const { html } = renderAddressPage(TEMPLATE, {
-        language,
-        origin: "https://skills.example",
-        pathname: "/account",
-        search: "?sign_in=denied",
-        data: {},
-      });
+      const { html } = renderAddressPage(
+        TEMPLATE,
+        request({ language, pathname: "/account", search: "?sign_in=denied", data: {} }),
+      );
       expect(html).toContain('data-prerendered="account"');
       // One document for everyone, signed in or not: the dialog and its way out to the git
       // host appear once the browser knows that nobody is.
@@ -1312,13 +1207,7 @@ describe("the page of an address", () => {
 
   it("renders the page of an account with what the host shows everyone, for a crawler to read", () => {
     const render = (language: string, data: Parameters<typeof renderAddressPage>[1]["data"]) =>
-      renderAddressPage(TEMPLATE, {
-        language,
-        origin: "https://skills.example",
-        pathname: "/gh/Acme",
-        search: "",
-        data,
-      });
+      renderAddressPage(TEMPLATE, request({ language, pathname: "/gh/Acme", data }));
     for (const language of LANGUAGES) {
       const t = messagesFor(language);
       const { html, indexable } = render(language, { owner: { ready: OWNER } });
@@ -1363,11 +1252,8 @@ describe("the page of an address", () => {
 
   it("renders a URL without a language in the one the server chose for the request", () => {
     const t = messagesFor("ko");
-    const { html } = renderAddressPage(TEMPLATE, {
+    const { html } = packPage({
       language: "ko",
-      origin: "https://skills.example",
-      pathname: "/gh/acme/skills",
-      search: "",
       data: { mount: { ready: MOUNT }, browse: { ready: BROWSE } },
     });
     expect(html).toContain('<html lang="ko">');
@@ -1402,11 +1288,7 @@ describe("the page of an address", () => {
     expect(html.match(/<head>/g)).toHaveLength(1);
     expect(html.match(/<body>/g)).toHaveLength(1);
 
-    const address = renderAddressPage(TEMPLATE, {
-      language: "en",
-      origin: "https://skills.example",
-      pathname: "/gh/acme/skills",
-      search: "",
+    const address = packPage({
       data: {
         mount: {
           ready: {
@@ -1433,16 +1315,12 @@ describe("a page of the deployment's own", () => {
     revised: "2026-10-01",
     texts: { en: ENGLISH, ko: { title: "이용약관", body: "친절하세요." } },
   };
-  const origin = "https://skills.example";
 
   it("renders the document as Markdown in the visitor's language, with a head that says so", () => {
-    const { html, indexable } = renderLegalPage(TEMPLATE, {
-      language: "en",
-      origin,
-      pathname: "/terms",
-      search: "",
-      data: { legal: { ready: TERMS } },
-    });
+    const { html, indexable } = renderLegalPage(
+      TEMPLATE,
+      request({ pathname: "/terms", data: { legal: { ready: TERMS } } }),
+    );
     expect(indexable).toBe(true);
     expect(html).toContain('data-prerendered="legal" data-lang="en"');
     expect(html).toContain(">Terms of service</h1>");
@@ -1459,43 +1337,47 @@ describe("a page of the deployment's own", () => {
     );
     expect(html).toContain('<script type="application/json" id="skillcdn-data">');
     // The visitor's language when it was written in it, else the default language.
-    const korean = renderLegalPage(TEMPLATE, {
-      language: "ko",
-      origin,
-      pathname: "/terms",
-      search: "?lang=ko",
-      data: { legal: { ready: TERMS } },
-    }).html;
+    const korean = renderLegalPage(
+      TEMPLATE,
+      request({
+        language: "ko",
+        pathname: "/terms",
+        search: "?lang=ko",
+        data: { legal: { ready: TERMS } },
+      }),
+    ).html;
     expect(korean).toContain(">이용약관</h1>");
     expect(korean).toContain("친절하세요.");
     expect(korean).not.toContain("<strong>kind</strong>");
-    const fallback = renderLegalPage(TEMPLATE, {
-      language: "ko",
-      origin,
-      pathname: "/terms",
-      search: "?lang=ko",
-      data: { legal: { ready: { ...TERMS, texts: { en: ENGLISH } } } },
-    }).html;
+    const fallback = renderLegalPage(
+      TEMPLATE,
+      request({
+        language: "ko",
+        pathname: "/terms",
+        search: "?lang=ko",
+        data: { legal: { ready: { ...TERMS, texts: { en: ENGLISH } } } },
+      }),
+    ).html;
     expect(fallback).toContain(">Terms of service</h1>");
     expect(fallback).toContain('<html lang="ko">');
   });
 
   it("is not there when it has not been written", () => {
-    const { html, indexable } = renderLegalPage(TEMPLATE, {
-      language: "en",
-      origin,
-      pathname: "/privacy",
-      search: "",
-      data: {
-        legal: {
-          error: {
-            status: 404,
-            code: "legal.not_found",
-            message: "This page has not been written.",
+    const { html, indexable } = renderLegalPage(
+      TEMPLATE,
+      request({
+        pathname: "/privacy",
+        data: {
+          legal: {
+            error: {
+              status: 404,
+              code: "legal.not_found",
+              message: "This page has not been written.",
+            },
           },
         },
-      },
-    });
+      }),
+    );
     expect(indexable).toBe(false);
     expect(html).toContain(messagesFor("en").notFound.title);
     expect(html).toContain('content="noindex,follow"');
@@ -1610,13 +1492,15 @@ describe("the documentation", () => {
         expect(page.body, path).toContain(`>${address}</a></p>`);
         expect(page.body, path).toContain(`href="${DOCS_PACK_ADDRESS}"`);
         // A deployment with no git host serves no such address, and says nothing of it.
-        const closed = renderSitePage(TEMPLATE, {
-          language,
-          origin: ORIGIN_PLACEHOLDER,
-          pathname: path,
-          search: "",
-          features: { gitHost: false },
-        }).html;
+        const closed = renderSitePage(
+          TEMPLATE,
+          request({
+            language,
+            origin: ORIGIN_PLACEHOLDER,
+            pathname: path,
+            features: { gitHost: false },
+          }),
+        ).html;
         expect(closed, path).toContain("</h1>");
         expect(closed, path).not.toContain(t.docs.pack.lead);
         expect(closed, path).not.toContain(DOCS_PACK_ADDRESS);
@@ -1768,13 +1652,15 @@ describe("the page of a search across the packs", () => {
     ranking: { meaning: true, reranked: false },
   };
   const render = (results: RestSearch, language: "en" | "ko" = "en") =>
-    renderSearchPage(TEMPLATE, {
-      language,
-      origin: "https://skills.example",
-      pathname: "/search/release%20notes",
-      search: language === "ko" ? "?lang=ko" : "",
-      data: { results: { ready: results } },
-    });
+    renderSearchPage(
+      TEMPLATE,
+      request({
+        language,
+        pathname: "/search/release%20notes",
+        search: language === "ko" ? "?lang=ko" : "",
+        data: { results: { ready: results } },
+      }),
+    );
 
   it("renders the results, each in its pack, and is indexable once it has enough to show", () => {
     const t = messagesFor("en");
@@ -1851,13 +1737,13 @@ describe("the page of a search across the packs", () => {
     expect(bare.body).toContain(t.search.bare.title);
     expect(bare.head).toContain(`<title data-head="">${t.meta.search.title}</title>`);
     expect(bare.head).toContain(`rel="canonical" href="${ORIGIN_PLACEHOLDER}/search?lang=ko"`);
-    const busy = renderSearchPage(TEMPLATE, {
-      language: "en",
-      origin: "https://skills.example",
-      pathname: "/search/release%20notes",
-      search: "",
-      data: { results: { error: { status: 503, code: "search.busy", message: "Busy." } } },
-    });
+    const busy = renderSearchPage(
+      TEMPLATE,
+      request({
+        pathname: "/search/release%20notes",
+        data: { results: { error: { status: 503, code: "search.busy", message: "Busy." } } },
+      }),
+    );
     expect(busy.indexable).toBe(false);
     expect(busy.html).toContain(messagesFor("en").errors.codes["search.busy"].title);
   });

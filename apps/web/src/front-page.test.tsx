@@ -1,5 +1,7 @@
 import type { RestFeatured, RestMount, RestPacks, RestSearch } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
+import { count, ORIGIN, request, TEMPLATE } from "../testing/document.js";
+import { REPOSITORY_MOUNT } from "../testing/packs.js";
 import {
   renderAddressPage,
   renderLandingPage,
@@ -7,7 +9,6 @@ import {
   renderSearchPage,
   renderSitePage,
   siteSocialCard,
-  TEMPLATE_MARKERS,
 } from "./entry-server.js";
 import type { FeaturesInput } from "./features.js";
 import { messagesFor } from "./i18n/index.js";
@@ -16,8 +17,6 @@ import { messagesFor } from "./i18n/index.js";
 // where it shows a section of one, else the browse page, in plain words, with the packs of the
 // deployment's own directory; and a deployment without a git host offers nothing that needs one.
 
-const TEMPLATE = `<!doctype html>\n${TEMPLATE_MARKERS.htmlLang}<head>${TEMPLATE_MARKERS.head}</head><body>${TEMPLATE_MARKERS.root}</body></html>`;
-const ORIGIN = "https://skills.example";
 const t = messagesFor("en");
 
 type Card = RestFeatured["items"][number];
@@ -60,23 +59,26 @@ const PACKS: RestPacks = { items: [PEOPLE, SECURITY, DEVICE], nextCursor: null }
 const NO_PACKS: RestPacks = { items: [], nextCursor: null };
 const NOTHING_FEATURED: RestFeatured = { items: [] };
 
+/** A closed deployment: no landing, no git host, and packs of its own that everyone reads. */
+const BARE: FeaturesInput = { landingSections: [], gitHost: false, packs: "public" };
+
 /** The page at a path of a deployment with these features, rendered with these lists. */
 function pageAt(
   pathname: string,
   features: FeaturesInput,
   data: { readonly featured?: RestFeatured; readonly packs?: RestPacks } = {},
 ) {
-  return renderAddressPage(TEMPLATE, {
-    language: "en",
-    origin: ORIGIN,
-    pathname,
-    search: "",
-    features,
-    data: {
-      ...(data.featured === undefined ? {} : { featured: { ready: data.featured } }),
-      ...(data.packs === undefined ? {} : { packs: { ready: data.packs } }),
-    },
-  });
+  return renderAddressPage(
+    TEMPLATE,
+    request({
+      pathname,
+      features,
+      data: {
+        ...(data.featured === undefined ? {} : { featured: { ready: data.featured } }),
+        ...(data.packs === undefined ? {} : { packs: { ready: data.packs } }),
+      },
+    }),
+  );
 }
 
 /** The header of a rendered page: what its bar leads to. */
@@ -84,17 +86,9 @@ function headerOf(html: string): string {
   return /<header[^>]*>.*?<\/header>/s.exec(html)?.[0] ?? "";
 }
 
-const count = (html: string, text: string): number => html.split(text).length - 1;
-
 describe("the front page of a deployment", () => {
   it("is the landing where the deployment shows one, with the pages beside it in the header", () => {
-    const { html } = renderLandingPage(TEMPLATE, {
-      language: "en",
-      origin: ORIGIN,
-      pathname: "/",
-      search: "",
-      data: {},
-    });
+    const { html } = renderLandingPage(TEMPLATE, request({ data: {} }));
     expect(html).toContain('data-prerendered="landing"');
     expect(html).toContain(t.landing.title);
     const header = headerOf(html);
@@ -159,33 +153,19 @@ describe("the front page of a deployment", () => {
       expect(page.html, pathname).toContain(`>${t.browse.title}</h1>`);
     }
     // The server renders its other pages of the build the same way.
-    const site = renderSitePage(TEMPLATE, {
-      language: "en",
-      origin: ORIGIN,
-      pathname: "/",
-      search: "",
-      features: { landingSections: [] },
-    });
+    const site = renderSitePage(TEMPLATE, request({ features: { landingSections: [] } }));
     expect(site.html).toContain('data-prerendered="explore"');
     // And the landing's renderer, asked for a front page there is no landing for.
-    const asked = renderLandingPage(TEMPLATE, {
-      language: "en",
-      origin: ORIGIN,
-      pathname: "/",
-      search: "",
-      features: { landingSections: [] },
-      data: {},
-    });
+    const asked = renderLandingPage(
+      TEMPLATE,
+      request({ features: { landingSections: [] }, data: {} }),
+    );
     expect(asked.html).toContain('data-prerendered="explore"');
     expect(asked.html).not.toContain(t.landing.title);
   });
 
   it("offers nothing that needs a git host where the deployment has none", () => {
-    const { html } = pageAt(
-      "/",
-      { landingSections: [], gitHost: false, packs: "public" },
-      { featured: NOTHING_FEATURED, packs: PACKS },
-    );
+    const { html } = pageAt("/", BARE, { featured: NOTHING_FEATURED, packs: PACKS });
     expect(html).toContain(`>${t.browse.own.title}</h2>`);
     expect(html).not.toContain(t.landing.authors.title);
     expect(html).not.toContain(`placeholder="${t.address.placeholder}"`);
@@ -196,11 +176,7 @@ describe("the front page of a deployment", () => {
   });
 
   it("shows a pack once: with the featured ones where it is featured, else under its owner", () => {
-    const some = pageAt(
-      "/",
-      { landingSections: [], gitHost: false, packs: "public" },
-      { featured: { items: [SECURITY] }, packs: PACKS },
-    ).html;
+    const some = pageAt("/", BARE, { featured: { items: [SECURITY] }, packs: PACKS }).html;
     for (const item of PACKS.items) {
       expect(count(some, `href="${item.address}"`), item.address).toBe(1);
     }
@@ -211,18 +187,10 @@ describe("the front page of a deployment", () => {
 
     // An owner whose every pack is featured has no group, and a directory that is featured
     // whole has no section of its own.
-    const owner = pageAt(
-      "/",
-      { landingSections: [], gitHost: false, packs: "public" },
-      { featured: { items: [DEVICE] }, packs: PACKS },
-    ).html;
+    const owner = pageAt("/", BARE, { featured: { items: [DEVICE] }, packs: PACKS }).html;
     expect(count(owner, 'href="/local/manuals"')).toBe(0);
     expect(count(owner, 'href="/local/handbook"')).toBe(1);
-    const whole = pageAt(
-      "/",
-      { landingSections: [], gitHost: false, packs: "public" },
-      { featured: { items: PACKS.items }, packs: PACKS },
-    ).html;
+    const whole = pageAt("/", BARE, { featured: { items: PACKS.items }, packs: PACKS }).html;
     expect(whole).not.toContain(t.browse.own.titleAfterFeatured);
     expect(whole).not.toContain(`>${t.browse.own.title}</h2>`);
     for (const item of PACKS.items) {
@@ -231,19 +199,14 @@ describe("the front page of a deployment", () => {
   });
 
   it("offers the rest of a long listing, and says why there is nothing to list", () => {
-    const long = pageAt(
-      "/",
-      { landingSections: [], gitHost: false, packs: "public" },
-      { featured: NOTHING_FEATURED, packs: { ...PACKS, nextCursor: "bWFudWFscy9kZXZpY2U" } },
-    ).html;
+    const long = pageAt("/", BARE, {
+      featured: NOTHING_FEATURED,
+      packs: { ...PACKS, nextCursor: "bWFudWFscy9kZXZpY2U" },
+    }).html;
     expect(long).toContain(`>${t.browse.own.more}</button>`);
 
     // No pack in the directory yet: what a pack is, and where the documentation says more.
-    const empty = pageAt(
-      "/",
-      { landingSections: [], gitHost: false, packs: "public" },
-      { featured: NOTHING_FEATURED, packs: NO_PACKS },
-    ).html;
+    const empty = pageAt("/", BARE, { featured: NOTHING_FEATURED, packs: NO_PACKS }).html;
     expect(empty).toContain(t.browse.empty.title);
     expect(empty).toContain('href="/docs/self-hosting#packs-from-a-directory-of-the-deployment"');
     expect(empty).not.toContain(t.browse.token.title);
@@ -258,7 +221,7 @@ describe("the front page of a deployment", () => {
     // Packs read with a token: a browser is shown none, and told how they are read.
     const guarded = pageAt(
       "/",
-      { landingSections: [], gitHost: false, packs: "token" },
+      { ...BARE, packs: "token" },
       { featured: NOTHING_FEATURED, packs: NO_PACKS },
     ).html;
     expect(guarded).toContain(t.browse.token.title);
@@ -268,41 +231,35 @@ describe("the front page of a deployment", () => {
 
   it("marks a private pack to whoever is shown it, and says why the page is empty where a pack may be private (ADR-0180)", () => {
     // A visitor is shown what everyone reads: no pack is marked.
-    const visitor = pageAt(
-      "/",
-      { landingSections: [], gitHost: false, packs: "public" },
-      { featured: NOTHING_FEATURED, packs: { ...PACKS, restricted: true } },
-    ).html;
+    const visitor = pageAt("/", BARE, {
+      featured: NOTHING_FEATURED,
+      packs: { ...PACKS, restricted: true },
+    }).html;
     expect(visitor).toContain(`>${t.browse.own.title}</h2>`);
     expect(visitor).not.toContain(`>${t.privatePack.mark}</span>`);
     expect(visitor).not.toContain(t.browse.token.title);
     // A member a grant covers a private pack for is shown it too, marked.
-    const member = pageAt(
-      "/",
-      { landingSections: [], gitHost: false, packs: "public" },
-      {
-        featured: NOTHING_FEATURED,
-        packs: {
-          items: [PEOPLE, privatePack("handbook", "security"), DEVICE],
-          nextCursor: null,
-          restricted: true,
-        },
+    const member = pageAt("/", BARE, {
+      featured: NOTHING_FEATURED,
+      packs: {
+        items: [PEOPLE, privatePack("handbook", "security"), DEVICE],
+        nextCursor: null,
+        restricted: true,
       },
-    ).html;
+    }).html;
     expect(count(member, `>${t.privatePack.mark}</span>`)).toBe(1);
     expect(member).toContain(`title="${t.privatePack.hint}"`);
     // Nothing to list where a pack may be private: the page says how a private pack is read,
     // whatever the installation's default; where none may be, that the directory is empty.
-    const hidden = pageAt(
-      "/",
-      { landingSections: [], gitHost: false, packs: "public" },
-      { featured: NOTHING_FEATURED, packs: { ...NO_PACKS, restricted: true } },
-    ).html;
+    const hidden = pageAt("/", BARE, {
+      featured: NOTHING_FEATURED,
+      packs: { ...NO_PACKS, restricted: true },
+    }).html;
     expect(hidden).toContain(t.browse.token.title);
     expect(hidden).not.toContain(t.browse.empty.title);
     const open = pageAt(
       "/",
-      { landingSections: [], gitHost: false, packs: "token" },
+      { ...BARE, packs: "token" },
       { featured: NOTHING_FEATURED, packs: { ...NO_PACKS, restricted: false } },
     ).html;
     expect(open).toContain(t.browse.empty.title);
@@ -354,11 +311,7 @@ describe("the front page of a deployment", () => {
 describe("the page of an owner of the deployment's own packs", () => {
   it("lists the owner's packs, and is a page to find where everyone reads them", () => {
     const owned: RestPacks = { items: [PEOPLE, SECURITY], nextCursor: null };
-    const page = pageAt(
-      "/local/handbook",
-      { landingSections: [], gitHost: false, packs: "public" },
-      { packs: owned },
-    );
+    const page = pageAt("/local/handbook", BARE, { packs: owned });
     expect(page.indexable).toBe(true);
     expect(page.html).toContain('data-prerendered="local-owner"');
     expect(page.html).toContain(`>${t.browse.owner.metaTitle("handbook")}</title>`);
@@ -374,7 +327,7 @@ describe("the page of an owner of the deployment's own packs", () => {
     for (const packs of ["token", "public"] as const) {
       const mine = pageAt(
         "/local/handbook",
-        { landingSections: [], gitHost: false, packs },
+        { ...BARE, packs },
         { packs: { items: [PEOPLE, privatePack("handbook", "security")], nextCursor: null } },
       );
       expect(mine.indexable, packs).toBe(false);
@@ -382,21 +335,13 @@ describe("the page of an owner of the deployment's own packs", () => {
       expect(count(mine.html, `>${t.privatePack.mark}</span>`)).toBe(1);
     }
     // Where a private pack is shown to nobody, the packs everyone reads are a page to find.
-    const everyones = pageAt(
-      "/local/handbook",
-      { landingSections: [], gitHost: false, packs: "token" },
-      { packs: owned },
-    );
+    const everyones = pageAt("/local/handbook", { ...BARE, packs: "token" }, { packs: owned });
     expect(everyones.indexable).toBe(true);
     expect(everyones.html).not.toContain(`>${t.privatePack.mark}</span>`);
   });
 
   it("says that nothing is under a name that owns nothing the request may read", () => {
-    const page = pageAt(
-      "/local/nobody",
-      { landingSections: [], gitHost: false, packs: "public" },
-      { packs: NO_PACKS },
-    );
+    const page = pageAt("/local/nobody", BARE, { packs: NO_PACKS });
     expect(page.indexable).toBe(false);
     expect(page.html).toContain(t.browse.owner.notFound.title);
     expect(page.html).not.toContain(">nobody</h1>");
@@ -404,17 +349,11 @@ describe("the page of an owner of the deployment's own packs", () => {
 });
 
 describe("the other pages of a deployment without a landing or a git host", () => {
-  const BARE: FeaturesInput = { landingSections: [], gitHost: false, packs: "public" };
-
   it("searches in plain words, without terms to try or the box that opens a repository", () => {
-    const { html } = renderSearchPage(TEMPLATE, {
-      language: "en",
-      origin: ORIGIN,
-      pathname: "/search",
-      search: "",
-      features: BARE,
-      data: {},
-    });
+    const { html } = renderSearchPage(
+      TEMPLATE,
+      request({ pathname: "/search", features: BARE, data: {} }),
+    );
     expect(html).toContain(`>${t.search.plain.title}</h1>`);
     expect(html).toContain(t.search.plain.lead);
     expect(html).toContain(`placeholder="${t.search.plain.placeholder}"`);
@@ -424,14 +363,16 @@ describe("the other pages of a deployment without a landing or a git host", () =
     // The legend of the kinds speaks of packs, as every page here does, in every language.
     for (const language of ["en", "ko"] as const) {
       const words = messagesFor(language);
-      const legend = renderSearchPage(TEMPLATE, {
-        language,
-        origin: ORIGIN,
-        pathname: "/search",
-        search: language === "ko" ? "?lang=ko" : "",
-        features: BARE,
-        data: {},
-      }).html;
+      const legend = renderSearchPage(
+        TEMPLATE,
+        request({
+          language,
+          pathname: "/search",
+          search: language === "ko" ? "?lang=ko" : "",
+          features: BARE,
+          data: {},
+        }),
+      ).html;
       for (const kind of ["skills", "documents", "repository"] as const) {
         expect(legend).toContain(`<dd>${words.packKindsPlain.legend[kind]}</dd>`);
         expect(legend).not.toContain(`<dd>${words.packKinds.legend[kind]}</dd>`);
@@ -440,13 +381,7 @@ describe("the other pages of a deployment without a landing or a git host", () =
     }
     expect(messagesFor("ko").packKindsPlain.legend.skills).not.toContain("저장소");
     // Beside a landing, with a git host, the page is as it was.
-    const usual = renderSearchPage(TEMPLATE, {
-      language: "en",
-      origin: ORIGIN,
-      pathname: "/search",
-      search: "",
-      data: {},
-    }).html;
+    const usual = renderSearchPage(TEMPLATE, request({ pathname: "/search", data: {} })).html;
     expect(usual).toContain(t.search.bare.title);
     expect(usual).toContain(t.landing.search.chips[0]);
     expect(usual).toContain(t.search.aside.address.title);
@@ -478,14 +413,14 @@ describe("the other pages of a deployment without a landing or a git host", () =
       ranking: { meaning: false, reranked: false },
     };
     const searched = (features: FeaturesInput | undefined) =>
-      renderSearchPage(TEMPLATE, {
-        language: "en",
-        origin: ORIGIN,
-        pathname: "/search/handover",
-        search: "",
-        ...(features === undefined ? {} : { features }),
-        data: { results: { ready: results } },
-      }).html;
+      renderSearchPage(
+        TEMPLATE,
+        request({
+          pathname: "/search/handover",
+          ...(features === undefined ? {} : { features }),
+          data: { results: { ready: results } },
+        }),
+      ).html;
     const html = searched(BARE);
     expect(html).toContain(`>${t.packKindsPlain.repository}</span>`);
     expect(html).toContain(`>${t.search.actions.pack}</a>`);
@@ -509,32 +444,28 @@ describe("the other pages of a deployment without a landing or a git host", () =
   });
 
   it("answers an address of a git host without the field that opens one, and leads to the packs", () => {
-    const { html } = renderAddressPage(TEMPLATE, {
-      language: "en",
-      origin: ORIGIN,
-      pathname: "/gh/acme/skills",
-      search: "",
-      features: BARE,
-      data: {
-        mount: {
-          error: { status: 404, code: "mount.repo_not_found", message: "Not found." },
+    const { html } = renderAddressPage(
+      TEMPLATE,
+      request({
+        pathname: "/gh/acme/skills",
+        features: BARE,
+        data: {
+          mount: {
+            error: { status: 404, code: "mount.repo_not_found", message: "Not found." },
+          },
         },
-      },
-    });
+      }),
+    );
     expect(html).toContain(t.errors.codes["mount.repo_not_found"].title);
     expect(html).toContain(t.mount.lost.plainLead);
     expect(html).toContain(`>${t.mount.lost.packs}`);
     expect(html).not.toContain(`placeholder="${t.address.placeholder}"`);
     expect(html).not.toContain('href="/explore"');
     // What is not an address at all is explained without the field as well.
-    const bad = renderAddressPage(TEMPLATE, {
-      language: "en",
-      origin: ORIGIN,
-      pathname: "/gh/acme",
-      search: "",
-      features: BARE,
-      data: {},
-    }).html;
+    const bad = renderAddressPage(
+      TEMPLATE,
+      request({ pathname: "/gh/acme", features: BARE, data: {} }),
+    ).html;
     expect(bad).not.toContain(`placeholder="${t.address.placeholder}"`);
   });
 
@@ -542,18 +473,20 @@ describe("the other pages of a deployment without a landing or a git host", () =
     for (const features of [BARE, { packs: "public" as const }]) {
       for (const language of ["en", "ko"] as const) {
         const words = messagesFor(language);
-        const { html } = renderAddressPage(TEMPLATE, {
-          language,
-          origin: ORIGIN,
-          pathname: "/local/harbour/nothing",
-          search: language === "ko" ? "?lang=ko" : "",
-          features,
-          data: {
-            mount: {
-              error: { status: 404, code: "mount.repo_not_found", message: "Not found." },
+        const { html } = renderAddressPage(
+          TEMPLATE,
+          request({
+            language,
+            pathname: "/local/harbour/nothing",
+            search: language === "ko" ? "?lang=ko" : "",
+            features,
+            data: {
+              mount: {
+                error: { status: 404, code: "mount.repo_not_found", message: "Not found." },
+              },
             },
-          },
-        });
+          }),
+        );
         expect(html).toContain(words.errors.packNotFound.title);
         expect(html).toContain(words.errors.packNotFound.body);
         expect(html).not.toContain(words.errors.codes["mount.repo_not_found"].title);
@@ -564,34 +497,16 @@ describe("the other pages of a deployment without a landing or a git host", () =
 
   it("lists the clients of the connect guide in one order, with a git host or without", () => {
     const mount: RestMount = {
+      ...REPOSITORY_MOUNT,
       address: PEOPLE.address,
       repository: PEOPLE.repository,
-      ref: null,
-      pinned: false,
-      commit: "b".repeat(40),
-      path: "",
       verified: true,
-      image: null,
-      index: {
-        status: "ready",
-        truncated: false,
-        manifest: null,
-        skillCount: 0,
-        documentCount: 0,
-        skills: [],
-        documents: [],
-        diagnostics: [],
-      },
     };
     const guide = (features: FeaturesInput): string =>
-      renderAddressPage(TEMPLATE, {
-        language: "en",
-        origin: ORIGIN,
-        pathname: PEOPLE.address,
-        search: "",
-        features,
-        data: { mount: { ready: mount } },
-      }).html;
+      renderAddressPage(
+        TEMPLATE,
+        request({ pathname: PEOPLE.address, features, data: { mount: { ready: mount } } }),
+      ).html;
     const order = (html: string): number[] =>
       [t.connect.clients.cursor.label, t.connect.clients.chatgpt.label].map((label) =>
         html.indexOf(`>${label}<`),

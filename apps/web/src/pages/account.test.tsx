@@ -1,26 +1,21 @@
-import type { RestAccountTokens, RestSessions, RestUser } from "@skillcdn/core";
-import { renderToStaticMarkup } from "react-dom/server";
+import type { RestAccountTokens, RestSessions } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
-import { type InitialData, InitialDataContext } from "../api/initial-data.js";
+import { type Around, markupOf } from "../../testing/page.js";
+import { ACCOUNT, GIT_HOST_USER, signedIn } from "../../testing/people.js";
 import { resourceKeys } from "../api/keys.js";
-import { SessionContext } from "../auth/session.js";
 import { countryName, placeText, samePlace } from "../components/client-place.js";
-import { SignInDialogProvider } from "../components/sign-in-dialog.js";
 import { dateText, whenText } from "../components/when.js";
-import { DEFAULT_FEATURES, FeaturesContext, type SiteFeatures } from "../features.js";
-import { I18nContext, messagesFor } from "../i18n/index.js";
+import { messagesFor } from "../i18n/index.js";
 import { LANGUAGES, type Language } from "../i18n/languages.js";
-import { LocationProvider } from "../navigation.js";
 import { type AccountSection, PATHS } from "../router.js";
 import { AccountPage } from "./account.js";
 
-const USER: RestUser = {
-  host: "gh",
-  login: "octo-dev",
-  name: null,
-  avatar: "https://avatars.example/octo-dev.png",
-  role: null,
-};
+/** A section of the account pages, for whoever `around` says is signed in. */
+const accountPage = (section: AccountSection, around: Around): string =>
+  markupOf(<AccountPage origin="https://skills.example" section={section} />, {
+    location: { pathname: `${PATHS.account}/${section}` },
+    ...around,
+  });
 
 const SEOUL = { address: "203.0.113.7", country: "KR", region: "Seoul", city: "Gangnam-gu" };
 const TOKYO = { address: "192.0.2.44", country: "JP", region: "Tokyo", city: "Shibuya" };
@@ -85,30 +80,13 @@ const pastOf = (endedBy: Past["endedBy"], id: string): Past => {
   return { ...facts, id, browser: "Firefox", endedAt: "2026-12-07T03:00:00.000Z", endedBy };
 };
 
-/** The sessions section as it stands once the browser has the list, for the person signed in. */
-function sessionsPage(language: Language, sessions: RestSessions): string {
-  return renderToStaticMarkup(
-    <I18nContext value={{ language, t: messagesFor(language) }}>
-      <LocationProvider initial={{ pathname: "/account/sessions", search: "" }}>
-        <SessionContext
-          value={{
-            session: { status: "user", user: USER },
-            refresh: () => undefined,
-            signOut: async () => undefined,
-          }}
-        >
-          <InitialDataContext
-            value={{ [resourceKeys.mySessions(USER.login)]: { ready: sessions } }}
-          >
-            <SignInDialogProvider>
-              <AccountPage origin="https://skills.example" section="sessions" />
-            </SignInDialogProvider>
-          </InitialDataContext>
-        </SessionContext>
-      </LocationProvider>
-    </I18nContext>,
-  );
-}
+/** The sessions section as it stands once the browser has the list, for a person of the host. */
+const sessionsPage = (language: Language, sessions: RestSessions): string =>
+  accountPage("sessions", {
+    language,
+    session: signedIn(GIT_HOST_USER),
+    data: { [resourceKeys.mySessions(GIT_HOST_USER.login)]: { ready: sessions } },
+  });
 
 /** The rows of the lists of sessions, each as the page rendered it. */
 const rowsOf = (html: string): string[] =>
@@ -235,52 +213,21 @@ describe("the sessions of an account", () => {
   });
 });
 
-/** An account of the installation (ADR-0171): its email is its login, and it has no picture. */
-const ACCOUNT: RestUser = {
-  host: "local",
-  login: "dana@example.test",
-  name: "Dana",
-  avatar: "",
-  role: "member",
-};
-
-/** A section of the account pages as an account of the installation finds it. */
-function localPage(
+/**
+ * A section of the account pages as an account of the installation finds it: a deployment
+ * without a git host, whose packs a token reads unless `features` says otherwise.
+ */
+const localPage = (
   language: Language,
   section: AccountSection,
-  user: RestUser = ACCOUNT,
-  features: SiteFeatures = { ...DEFAULT_FEATURES, gitHost: false, packs: "token" },
-  sessions?: RestSessions,
-  data: InitialData = {},
-): string {
-  return renderToStaticMarkup(
-    <I18nContext value={{ language, t: messagesFor(language) }}>
-      <FeaturesContext value={features}>
-        <LocationProvider initial={{ pathname: `${PATHS.account}/${section}`, search: "" }}>
-          <SessionContext
-            value={{
-              session: { status: "user", user },
-              refresh: () => undefined,
-              signOut: async () => undefined,
-            }}
-          >
-            <InitialDataContext
-              value={
-                sessions === undefined
-                  ? data
-                  : { ...data, [resourceKeys.mySessions(user.login)]: { ready: sessions } }
-              }
-            >
-              <SignInDialogProvider>
-                <AccountPage origin="https://skills.example" section={section} />
-              </SignInDialogProvider>
-            </InitialDataContext>
-          </SessionContext>
-        </LocationProvider>
-      </FeaturesContext>
-    </I18nContext>,
-  );
-}
+  { features, ...around }: Omit<Around, "language"> = {},
+): string =>
+  accountPage(section, {
+    language,
+    session: signedIn(ACCOUNT),
+    features: { gitHost: false, packs: "token", ...features },
+    ...around,
+  });
 
 describe("the account of an installation's own", () => {
   it.each(LANGUAGES)(
@@ -325,15 +272,13 @@ describe("the account of an installation's own", () => {
 
   it("says an administrator reads every pack, and says nothing of reading where everyone reads", () => {
     const l = messagesFor("en").account.overview.local;
-    const admin = localPage("en", "overview", { ...ACCOUNT, name: null, role: "admin" });
+    const admin = localPage("en", "overview", {
+      session: signedIn({ ...ACCOUNT, name: null, role: "admin" }),
+    });
     expect(admin).toContain(l.roles.admin);
     expect(admin).toContain(l.roleBody.admin);
     expect(admin).toContain(`>${l.noName}</dd>`);
-    const everyone = localPage("en", "overview", ACCOUNT, {
-      ...DEFAULT_FEATURES,
-      gitHost: false,
-      packs: "public",
-    });
+    const everyone = localPage("en", "overview", { features: { packs: "public" } });
     expect(everyone).toContain(l.roles.member);
     expect(everyone).not.toContain(l.roleBody.member);
   });
@@ -345,32 +290,26 @@ describe("the account of an installation's own", () => {
       expect(html, section).toContain(t.notFound.title);
       expect(html, section).not.toContain(t.account.sections[section]);
     }
-    const none = { ...DEFAULT_FEATURES, gitHost: false, packs: "none" as const };
-    expect(localPage("en", "tokens", ACCOUNT, none)).toContain(t.notFound.title);
-    expect(localPage("en", "overview", ACCOUNT, none)).not.toContain(
-      `href="${PATHS.account}/tokens"`,
-    );
+    const none = { features: { packs: "none" } } as const;
+    expect(localPage("en", "tokens", none)).toContain(t.notFound.title);
+    expect(localPage("en", "overview", none)).not.toContain(`href="${PATHS.account}/tokens"`);
   });
 
   /** The tokens section of an account of the installation, once the browser has the list. */
   const tokensPage = (
     language: Language,
-    tokens: RestAccountTokens | { readonly status: number },
+    tokens: Partial<RestAccountTokens>,
+    features: Around["features"] = {},
   ): string =>
-    localPage(
-      language,
-      "tokens",
-      ACCOUNT,
-      undefined,
-      undefined,
-      "items" in tokens
-        ? { [resourceKeys.myPackTokens(ACCOUNT.login)]: { ready: tokens } }
-        : {
-            [resourceKeys.myPackTokens(ACCOUNT.login)]: {
-              error: { status: tokens.status, code: "not_found", message: "Nothing here." },
-            },
-          },
-    );
+    localPage(language, "tokens", {
+      features,
+      data: {
+        [resourceKeys.myPackTokens(ACCOUNT.login)]: {
+          ready: { items: [], limit: 50, grants: [], publishing: true, ...tokens },
+        },
+      },
+    });
+  const READ_ATLAS = { address: "/local/atlas", may: "read" } as const;
 
   const TOKEN = {
     id: "b1111111-1111-4111-8111-111111111111",
@@ -387,14 +326,7 @@ describe("the account of an installation's own", () => {
     (language) => {
       const t = messagesFor(language);
       const k = t.account.localTokens;
-      const empty = text(
-        tokensPage(language, {
-          items: [],
-          limit: 50,
-          grants: [{ address: "/local/atlas", may: "read" }],
-          publishing: true,
-        }),
-      );
+      const empty = text(tokensPage(language, { grants: [READ_ATLAS] }));
       expect(empty).toContain(k.section);
       expect(empty).toContain(k.lead);
       expect(empty).toContain("skillcdn login --url https://skills.example local/atlas");
@@ -416,27 +348,10 @@ describe("the account of an installation's own", () => {
       // A deployment whose people do not reach the registry names its own line (ADR-0191),
       // which the message for the agent and the commands by hand both say.
       const own = text(
-        localPage(
+        tokensPage(
           language,
-          "tokens",
-          ACCOUNT,
-          {
-            ...DEFAULT_FEATURES,
-            gitHost: false,
-            packs: "token",
-            cliInstall: "npm install -g //files/tools/skillcdn-cli.tgz",
-          },
-          undefined,
-          {
-            [resourceKeys.myPackTokens(ACCOUNT.login)]: {
-              ready: {
-                items: [],
-                limit: 50,
-                grants: [{ address: "/local/atlas", may: "read" }],
-                publishing: true,
-              },
-            },
-          },
+          { grants: [READ_ATLAS] },
+          { cliInstall: "npm install -g //files/tools/skillcdn-cli.tgz" },
         ),
       );
       expect(own).not.toContain("npm install -g @skillcdn/cli");
@@ -454,9 +369,7 @@ describe("the account of an installation's own", () => {
       };
       const held = tokensPage(language, {
         items: [TOKEN, reader],
-        limit: 50,
         grants: [{ address: "/local/atlas", may: "publish" }],
-        publishing: true,
       });
       expect(text(held)).toContain(
         "skillcdn login --url https://skills.example local/atlas --publish",
@@ -474,13 +387,10 @@ describe("the account of an installation's own", () => {
       // To publish, the command asks for what a grant that publishes covers.
       const mixed = text(
         tokensPage(language, {
-          items: [],
-          limit: 50,
           grants: [
             { address: "/local/atlas/manual", may: "read" },
             { address: "/local/harbour", may: "publish" },
           ],
-          publishing: true,
         }),
       );
       expect(mixed).toContain("skillcdn login --url https://skills.example local/atlas/manual");
@@ -493,13 +403,19 @@ describe("the account of an installation's own", () => {
 
   it.each(LANGUAGES)("says who decides where nothing is granted, in %s", (language) => {
     const k = messagesFor(language).account.localTokens;
-    const html = text(
-      tokensPage(language, { items: [], limit: 50, grants: [], publishing: false }),
-    );
+    const html = text(tokensPage(language, { grants: [], publishing: false }));
     expect(html).toContain(k.noGrants.title);
     expect(html).toContain(k.noGrants.body);
     expect(html).not.toContain(k.form.title);
-    const unavailable = text(tokensPage(language, { status: 404 }));
+    const unavailable = text(
+      localPage(language, "tokens", {
+        data: {
+          [resourceKeys.myPackTokens(ACCOUNT.login)]: {
+            error: { status: 404, code: "not_found", message: "Nothing here." },
+          },
+        },
+      }),
+    );
     expect(unavailable).toContain(k.unavailable.title);
     expect(unavailable).not.toContain(k.form.title);
   });
@@ -508,11 +424,17 @@ describe("the account of an installation's own", () => {
     "says that a session signed in with an email and a password, in %s",
     (language) => {
       const s = messagesFor(language).account.sessions;
-      const html = localPage(language, "sessions", ACCOUNT, undefined, {
-        items: [{ ...DESK, signedInWith: "local" }],
-        past: [],
-        idleDays: 30,
-        historyDays: 90,
+      const html = localPage(language, "sessions", {
+        data: {
+          [resourceKeys.mySessions(ACCOUNT.login)]: {
+            ready: {
+              items: [{ ...DESK, signedInWith: "local" }],
+              past: [],
+              idleDays: 30,
+              historyDays: 90,
+            },
+          },
+        },
       });
       expect(html).toContain(s.signedInWith(said(language, DESK.createdAt), s.hosts.local));
       expect(html).not.toContain("GitHub");

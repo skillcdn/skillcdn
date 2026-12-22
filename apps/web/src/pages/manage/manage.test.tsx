@@ -12,18 +12,18 @@ import type {
   RestPublications,
   RestUser,
 } from "@skillcdn/core";
-import type { ReactNode } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import type { ComponentProps, ReactNode } from "react";
 import { describe, expect, it } from "vitest";
+import { markupOf } from "../../../testing/page.js";
+import { ACCOUNT, GIT_HOST_USER, signedIn, signedOut } from "../../../testing/people.js";
 import { ApiError } from "../../api/client.js";
-import { type InitialData, InitialDataContext } from "../../api/initial-data.js";
+import type { InitialData } from "../../api/initial-data.js";
 import { resourceKeys } from "../../api/keys.js";
-import { type Session, SessionContext } from "../../auth/session.js";
-import { I18nContext, messagesFor } from "../../i18n/index.js";
+import type { Session } from "../../auth/session.js";
+import { messagesFor } from "../../i18n/index.js";
 import { LANGUAGES, type Language } from "../../i18n/languages.js";
 import { manageEn } from "../../i18n/messages/manage-en.js";
 import { manageKo } from "../../i18n/messages/manage-ko.js";
-import { LocationProvider } from "../../navigation.js";
 import { type ManageView, matchRoute } from "../../router.js";
 import { ManageGate } from "../manage-gate.js";
 import { ManagePage } from "./manage.js";
@@ -58,13 +58,7 @@ const ORIGIN = "https://skills.example.test";
 const WORDS = { en: manageEn, ko: manageKo } as const;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-const ADA: RestUser = {
-  host: "local",
-  login: "ada@example.test",
-  name: "Ada",
-  avatar: "",
-  role: "admin",
-};
+const ADA: RestUser = { ...ACCOUNT, login: "ada@example.test", name: "Ada", role: "admin" };
 
 const ADA_ACCOUNT: RestLocalAccount = {
   id: "a1111111-1111-4111-8111-111111111111",
@@ -267,6 +261,7 @@ const pageOf = <T,>(items: readonly T[]) => ({
 /** The key of a list asked with a question, as the pages ask it. */
 const asked = (what: string, question: object) => `${what} ${JSON.stringify(question)}`;
 const ADMINS = asked("accounts", { role: "admin", disabled: false, limit: 2 });
+const keyOf = (what: string) => resourceKeys.manage(ADA.login, what);
 
 const refusal = (status: number, code: string, message: string) => ({
   error: { status, code, message },
@@ -274,29 +269,23 @@ const refusal = (status: number, code: string, message: string) => ({
 
 /** What the server answers each key with: the defaults here, and what a test says instead. */
 function answers(more: InitialData = {}): InitialData {
-  const key = (what: string) => resourceKeys.manage(ADA.login, what);
   return {
-    [key("accounts")]: { ready: pageOf([ADA_ACCOUNT, BEN, CORA]) },
-    [key(ADMINS)]: { ready: pageOf([ADA_ACCOUNT]) },
-    [key("packs")]: { ready: PACKS },
-    [key(asked("packs", { address: "/local/harbour/tides" }))]: {
-      ready: { ...PACKS, items: PACKS.items.slice(0, 1), total: 1 },
-    },
-    [key(asked("packs", { address: "/local/atlas/rivers" }))]: {
-      ready: { ...PACKS, items: PACKS.items.slice(1), total: 1 },
-    },
-    [key("pack-owners")]: { ready: OWNERS },
-    [key("summary")]: { ready: SUMMARY },
-    [key("pack-tokens")]: { ready: TOKENS },
-    [key("publications ")]: { ready: PUBLICATIONS },
-    [key("publications /local/harbour/tides")]: { ready: PUBLICATIONS },
-    [key("audit {}")]: { ready: EVENTS },
-    [key("audit latest")]: { ready: EVENTS },
+    [keyOf("accounts")]: { ready: pageOf([ADA_ACCOUNT, BEN, CORA]) },
+    [keyOf(ADMINS)]: { ready: pageOf([ADA_ACCOUNT]) },
+    [keyOf("packs")]: { ready: PACKS },
+    ...packAnswer(PACKS, "/local/harbour/tides"),
+    ...packAnswer(PACKS, "/local/atlas/rivers"),
+    [keyOf("pack-owners")]: { ready: OWNERS },
+    [keyOf("summary")]: { ready: SUMMARY },
+    [keyOf("pack-tokens")]: { ready: TOKENS },
+    [keyOf("publications ")]: { ready: PUBLICATIONS },
+    [keyOf("publications /local/harbour/tides")]: { ready: PUBLICATIONS },
+    [keyOf("publications /local/atlas/rivers")]: { ready: PUBLICATIONS },
+    [keyOf("audit {}")]: { ready: EVENTS },
+    [keyOf("audit latest")]: { ready: EVENTS },
     ...more,
   };
 }
-
-const keyOf = (what: string) => resourceKeys.manage(ADA.login, what);
 
 /** The answer to a pack's page, which asks the server for its own pack (ADR-0183). */
 const packAnswer = (list: RestDirectoryPacks, address: string) => ({
@@ -305,50 +294,51 @@ const packAnswer = (list: RestDirectoryPacks, address: string) => ({
   },
 });
 
-function page(
-  view: ManageView,
-  options: { readonly language?: Language; readonly data?: InitialData } = {},
-): string {
-  const language = options.language ?? "en";
-  return renderToStaticMarkup(
-    <I18nContext value={{ language, t: messagesFor(language) }}>
-      <LocationProvider initial={{ pathname: "/manage/people", search: "" }}>
-        <InitialDataContext value={options.data ?? answers()}>
-          <ManagePage origin={ORIGIN} view={view} user={ADA} />
-        </InitialDataContext>
-      </LocationProvider>
-    </I18nContext>,
-  );
+/** A page of the area, once the browser has the server's answers: `more` over the ones above. */
+const page = (view: ManageView, more: InitialData = {}, language: Language = "en"): string =>
+  markupOf(<ManagePage origin={ORIGIN} view={view} user={ADA} />, {
+    language,
+    location: { pathname: "/manage/people" },
+    data: answers(more),
+  });
+
+/** The view of a pack's page, as its address gives it. */
+function viewOf(owner: string, name: string): ManageView {
+  const route = matchRoute(`/manage/packs/${owner}/${name}`, "");
+  if (route.name !== "manage") throw new Error("not the page of a pack");
+  return route.view;
 }
 
 /** A part of the area by itself, as the browser draws it inside the area. */
-function inArea(node: ReactNode, language: Language = "en", data = answers()): string {
-  return renderToStaticMarkup(
-    <I18nContext value={{ language, t: messagesFor(language) }}>
-      <LocationProvider initial={{ pathname: "/manage/people", search: "" }}>
-        <InitialDataContext value={data}>
-          <ManageContext value={{ user: ADA, origin: ORIGIN, refuse: () => false }}>
-            {node}
-          </ManageContext>
-        </InitialDataContext>
-      </LocationProvider>
-    </I18nContext>,
+const inArea = (node: ReactNode, more: InitialData = {}, language: Language = "en"): string =>
+  markupOf(
+    <ManageContext value={{ user: ADA, origin: ORIGIN, refuse: () => false }}>
+      {node}
+    </ManageContext>,
+    { language, location: { pathname: "/manage/people" }, data: answers(more) },
   );
-}
 
-function gate(session: Session, language: Language = "en"): string {
-  return renderToStaticMarkup(
-    <I18nContext value={{ language, t: messagesFor(language) }}>
-      <LocationProvider initial={{ pathname: "/manage/people", search: "" }}>
-        <SessionContext
-          value={{ session, refresh: () => undefined, signOut: async () => undefined }}
-        >
-          <ManageGate origin={ORIGIN} view={{ section: "people" }} />
-        </SessionContext>
-      </LocationProvider>
-    </I18nContext>,
-  );
-}
+/** What a person's panel is given: someone else, and not the last administrator, if not said. */
+const panelOf = (
+  person: RestLocalAccount,
+  of: Partial<Pick<ComponentProps<typeof PersonPanel>, "yours" | "isLast">> = {},
+) => (
+  <PersonPanel
+    person={person}
+    yours={false}
+    isLast={false}
+    onChanged={() => undefined}
+    onClose={() => undefined}
+    {...of}
+  />
+);
+
+const gate = (session: Session, language: Language = "en"): string =>
+  markupOf(<ManageGate origin={ORIGIN} view={{ section: "people" }} />, {
+    language,
+    location: { pathname: "/manage/people" },
+    session,
+  });
 
 /** The text of a page, without its tags: what a person reads. */
 const textOf = (html: string): string =>
@@ -359,8 +349,6 @@ const textOf = (html: string): string =>
     .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ");
 
-const noop = () => undefined;
-
 describe("the way into the administrators' pages", () => {
   it.each(LANGUAGES)(
     "is the page of nothing to everyone but an administrator, in %s",
@@ -368,13 +356,10 @@ describe("the way into the administrators' pages", () => {
       const t = messagesFor(language);
       const w = WORDS[language];
       const sessions: Session[] = [
-        { status: "anonymous", signsInWith: "local" },
+        signedOut("local"),
         { status: "disabled" },
-        { status: "user", user: { ...ADA, login: "ben@example.test", role: "member" } },
-        {
-          status: "user",
-          user: { host: "gh", login: "octocat", name: null, avatar: "", role: null },
-        },
+        signedIn({ ...ACCOUNT, role: "member" }),
+        signedIn(GIT_HOST_USER),
       ];
       for (const session of sessions) {
         const html = gate(session, language);
@@ -394,7 +379,7 @@ describe("the way into the administrators' pages", () => {
   });
 
   it("loads the area for an administrator of the installation", () => {
-    const html = gate({ status: "user", user: ADA });
+    const html = gate(signedIn(ADA));
     expect(html).not.toContain(messagesFor("en").notFound.title);
   });
 
@@ -431,7 +416,7 @@ describe("Overview", () => {
     "counts people, tokens and packs, says nothing needs a look, and shows the latest events, in %s",
     (language) => {
       const w = WORDS[language];
-      const html = page({ section: "overview" }, { language });
+      const html = page({ section: "overview" }, {}, language);
       const text = textOf(html);
       expect(text).toContain(w.overview.lead);
       expect(text).toContain(w.overview.people.count(3));
@@ -491,18 +476,16 @@ describe("Overview", () => {
       page(
         { section: "overview" },
         {
-          data: answers({
-            [keyOf("summary")]: {
-              ready: {
-                ...summed,
-                people: { total: 30, admins: 1, disabled: 0, waiting: 25 },
-                attention: {
-                  ...summed.attention,
-                  ending: [{ ...soon, expiresAt: new Date(Date.now() + 2 * DAY_MS).toISOString() }],
-                },
+          [keyOf("summary")]: {
+            ready: {
+              ...summed,
+              people: { total: 30, admins: 1, disabled: 0, waiting: 25 },
+              attention: {
+                ...summed.attention,
+                ending: [{ ...soon, expiresAt: new Date(Date.now() + 2 * DAY_MS).toISOString() }],
               },
             },
-          }),
+          },
         },
       ),
     );
@@ -522,10 +505,8 @@ describe("Overview", () => {
       page(
         { section: "overview" },
         {
-          data: answers({
-            [keyOf("summary")]: { ready: { ...SUMMARY, tokens: null } },
-            [keyOf("audit latest")]: refusal(404, "not_found", "There is nothing at this path."),
-          }),
+          [keyOf("summary")]: { ready: { ...SUMMARY, tokens: null } },
+          [keyOf("audit latest")]: refusal(404, "not_found", "There is nothing at this path."),
         },
       ),
     );
@@ -540,7 +521,7 @@ describe("People", () => {
     "lists the people as rows with their role, state and what they reach, in %s",
     (language) => {
       const w = WORDS[language];
-      const html = page({ section: "people" }, { language });
+      const html = page({ section: "people" }, {}, language);
       const text = textOf(html);
       expect(html).toContain(`<h1`);
       expect(text).toContain(w.title);
@@ -579,7 +560,7 @@ describe("People", () => {
     const text = textOf(
       page(
         { section: "people" },
-        { data: answers({ [keyOf("accounts")]: { ready: pageOf([ADA_ACCOUNT, ...many]) } }) },
+        { [keyOf("accounts")]: { ready: pageOf([ADA_ACCOUNT, ...many]) } },
       ),
     );
     expect(text).toContain(manageEn.people.filters.all);
@@ -604,11 +585,9 @@ describe("People", () => {
     const html = page(
       { section: "people" },
       {
-        data: answers({
-          [keyOf("accounts")]: {
-            ready: { items: [ADA_ACCOUNT, ...many], nextCursor: "cGVyc29uMTg", total: 24 },
-          },
-        }),
+        [keyOf("accounts")]: {
+          ready: { items: [ADA_ACCOUNT, ...many], nextCursor: "cGVyc29uMTg", total: 24 },
+        },
       },
     );
     const text = textOf(html);
@@ -624,9 +603,7 @@ describe("People", () => {
   it("disables in a person's panel what would leave no enabled administrator, and says why beside it", () => {
     // The signed-in administrator is the last one: nothing of theirs leaves the installation
     // without one, and the controls are there, disabled, with the reason beside them.
-    const one = inArea(
-      <PersonPanel person={ADA_ACCOUNT} yours isLast onChanged={noop} onClose={noop} />,
-    );
+    const one = inArea(panelOf(ADA_ACCOUNT, { yours: true, isLast: true }));
     expect(textOf(one)).toContain(manageEn.people.panel.lastAdmin);
     expect(one).toMatch(
       /aria-label="Disable Ada"[^>]*aria-describedby="last-admin-[^"]+"[^>]*disabled/,
@@ -637,18 +614,14 @@ describe("People", () => {
     expect(textOf(one)).toContain(manageEn.people.panel.self);
 
     // Where the other administrator is the last enabled one, theirs is the disabled control.
-    const dev = inArea(
-      <PersonPanel person={DEV} yours={false} isLast={false} onChanged={noop} onClose={noop} />,
-    );
+    const dev = inArea(panelOf(DEV));
     expect(dev).toMatch(/aria-label="Disable Dev"(?![^>]*disabled)/);
     expect(dev).toContain('aria-label="Reset the password of Dev"');
     expect(textOf(dev)).not.toContain(manageEn.people.panel.lastAdmin);
   });
 
   it("gives packs to read or to publish in a person's panel, and changes one from the other", () => {
-    const html = inArea(
-      <PersonPanel person={BEN} yours={false} isLast={false} onChanged={noop} onClose={noop} />,
-    );
+    const html = inArea(panelOf(BEN));
     const text = textOf(html);
     expect(text).toContain(manageEn.people.panel.grants);
     expect(html).toContain(
@@ -661,65 +634,27 @@ describe("People", () => {
     // What the member holds already is not offered again.
     expect(text).toContain(manageEn.reach.pack("harbour", "tides"));
     expect(text).toContain(manageEn.people.panel.access);
-    expect(
-      textOf(
-        inArea(
-          <PersonPanel
-            person={CORA}
-            yours={false}
-            isLast={false}
-            onChanged={noop}
-            onClose={noop}
-          />,
-          "ko",
-        ),
-      ),
-    ).toContain(manageKo.people.enable.action);
+    expect(textOf(inArea(panelOf(CORA), {}, "ko"))).toContain(manageKo.people.enable.action);
   });
 
   it("offers to find a pack to give once the server holds more than a page of them", () => {
-    const panel = (data: ReturnType<typeof answers>) =>
-      inArea(
-        <PersonPanel person={BEN} yours={false} isLast={false} onChanged={noop} onClose={noop} />,
-        "en",
-        data,
-      );
-    expect(panel(answers())).not.toContain(`aria-label="${manageEn.reach.search}"`);
-    const more = answers({
-      [keyOf("packs")]: { ready: { ...PACKS, nextCursor: "aGFyYm91ci90aWRlcw", total: 60 } },
-    });
-    expect(panel(more)).toContain(`aria-label="${manageEn.reach.search}"`);
+    const search = `aria-label="${manageEn.reach.search}"`;
+    expect(inArea(panelOf(BEN))).not.toContain(search);
+    const more = { ...PACKS, nextCursor: "aGFyYm91ci90aWRlcw", total: 60 };
+    expect(inArea(panelOf(BEN), { [keyOf("packs")]: { ready: more } })).toContain(search);
   });
 
   it("says that there is nobody yet, and what the server refused, in its sentence", () => {
-    const empty = textOf(
-      page(
-        { section: "people" },
-        { data: answers({ [keyOf("accounts")]: { ready: pageOf([]) } }) },
-      ),
-    );
-    expect(empty).toContain(manageEn.people.none.title);
+    const people = (accounts: InitialData[string]) =>
+      textOf(page({ section: "people" }, { [keyOf("accounts")]: accounts }));
+    expect(people({ ready: pageOf([]) })).toContain(manageEn.people.none.title);
 
-    const failed = textOf(
-      page(
-        { section: "people" },
-        {
-          data: answers({
-            [keyOf("accounts")]: refusal(500, "internal", "Something broke on the server."),
-          }),
-        },
-      ),
-    );
+    const failed = people(refusal(500, "internal", "Something broke on the server."));
     expect(failed).toContain(manageEn.failed);
     expect(failed).toContain("Something broke on the server.");
 
     // Too many requests is said as every page says it.
-    const limited = textOf(
-      page(
-        { section: "people" },
-        { data: answers({ [keyOf("accounts")]: refusal(429, "request.limited", "Slow down.") }) },
-      ),
-    );
+    const limited = people(refusal(429, "request.limited", "Slow down."));
     expect(limited).toContain(messagesFor("en").errors.codes["request.limited"]?.title ?? "?");
   });
 
@@ -763,7 +698,7 @@ describe("Tokens", () => {
     "lists the tokens as rows with what they may do, their reach, who made them and when they end, in %s",
     (language) => {
       const w = WORDS[language];
-      const html = page({ section: "tokens" }, { language });
+      const html = page({ section: "tokens" }, {}, language);
       const text = textOf(html);
       expect(text).toContain(w.tokens.lead);
       expect(text).toContain(w.tokens.make);
@@ -801,9 +736,7 @@ describe("Tokens", () => {
     const html = page(
       { section: "tokens" },
       {
-        data: answers({
-          [keyOf("pack-tokens")]: { ready: { ...TOKENS, nextCursor: "next", total: 27 } },
-        }),
+        [keyOf("pack-tokens")]: { ready: { ...TOKENS, nextCursor: "next", total: 27 } },
       },
     );
     expect(textOf(html)).toContain(messagesFor("en").common.showMore(27 - TOKENS.items.length));
@@ -811,24 +744,11 @@ describe("Tokens", () => {
   });
 
   it("says that there are none, and that the server makes none where its route is nothing", () => {
-    const empty = textOf(
-      page(
-        { section: "tokens" },
-        { data: answers({ [keyOf("pack-tokens")]: { ready: pageOf([]) } }) },
-      ),
-    );
-    expect(empty).toContain(manageEn.tokens.none.title);
+    const tokens = (answer: InitialData[string]) =>
+      textOf(page({ section: "tokens" }, { [keyOf("pack-tokens")]: answer }));
+    expect(tokens({ ready: pageOf([]) })).toContain(manageEn.tokens.none.title);
 
-    const absent = textOf(
-      page(
-        { section: "tokens" },
-        {
-          data: answers({
-            [keyOf("pack-tokens")]: refusal(404, "not_found", "There is nothing at this path."),
-          }),
-        },
-      ),
-    );
+    const absent = tokens(refusal(404, "not_found", "There is nothing at this path."));
     expect(absent).toContain(manageEn.tokens.unavailable.title);
     expect(absent).not.toContain(manageEn.tokens.make);
   });
@@ -857,7 +777,7 @@ describe("Packs", () => {
     "lists the packs as rows with the commit served, files, publisher and index, in %s",
     (language) => {
       const w = WORDS[language];
-      const html = page({ section: "packs" }, { language });
+      const html = page({ section: "packs" }, {}, language);
       const text = textOf(html);
       expect(text).toContain(w.packs.lead);
       expect(text).toContain("harbour/tides");
@@ -910,7 +830,7 @@ describe("Packs", () => {
     const html = page(
       { section: "packs" },
       {
-        data: answers({ [keyOf("packs")]: { ready: { ...PACKS, nextCursor: "next", total: 45 } } }),
+        [keyOf("packs")]: { ready: { ...PACKS, nextCursor: "next", total: 45 } },
       },
     );
     expect(textOf(html)).toContain(messagesFor("en").common.showMore(45 - PACKS.items.length));
@@ -921,10 +841,8 @@ describe("Packs", () => {
       page(
         { section: "packs" },
         {
-          data: answers({
-            [keyOf("packs")]: { ready: { items: [], nextCursor: null, total: 0 } },
-            [keyOf("publications ")]: refusal(404, "not_found", "There is nothing at this path."),
-          }),
+          [keyOf("packs")]: { ready: pageOf([]) },
+          [keyOf("publications ")]: refusal(404, "not_found", "There is nothing at this path."),
         },
       ),
     );
@@ -933,11 +851,7 @@ describe("Packs", () => {
   });
 
   it("shows one pack with its facts, versions, the way to put one back and, apart, to withdraw it", () => {
-    const pack = matchRoute("/manage/packs/harbour/tides", "");
-    if (pack.name !== "manage") {
-      throw new Error("not the page of a pack");
-    }
-    const html = page(pack.view);
+    const html = page(viewOf("harbour", "tides"));
     const text = textOf(html);
     expect(text).toContain("local/harbour/tides");
     expect(text).toContain(manageEn.packs.pack.back);
@@ -954,26 +868,14 @@ describe("Packs", () => {
     expect(html).toMatch(/<h2 id="manage-section"[^>]*>local\/harbour\/tides<\/h2>/);
 
     // A pack that was copied in, not published, has nothing to put back or withdraw.
-    const rivers = matchRoute("/manage/packs/atlas/rivers", "");
-    if (rivers.name !== "manage") {
-      throw new Error("not the page of a pack");
-    }
-    const copied = textOf(
-      page(rivers.view, {
-        data: answers({ [keyOf("publications /local/atlas/rivers")]: { ready: PUBLICATIONS } }),
-      }),
-    );
+    const copied = textOf(page(viewOf("atlas", "rivers")));
     expect(copied).toContain(manageEn.packs.pack.notPublished);
     expect(copied).not.toContain(manageEn.packs.pack.withdraw.action);
 
-    const none = matchRoute("/manage/packs/harbour/nothing", "");
-    if (none.name !== "manage") {
-      throw new Error("not the page of a pack");
-    }
     const nothing = {
       [keyOf(asked("packs", { address: "/local/harbour/nothing" }))]: { ready: pageOf([]) },
     };
-    expect(textOf(page(none.view, { data: answers(nothing) }))).toContain(
+    expect(textOf(page(viewOf("harbour", "nothing"), nothing))).toContain(
       manageEn.packs.pack.notFound.title,
     );
   });
@@ -982,10 +884,7 @@ describe("Packs", () => {
     "says who reads each pack and where that comes from, and who reads each owner's, in %s",
     (language) => {
       const k = WORDS[language].packs.visibility;
-      const html = page(
-        { section: "packs" },
-        { language, data: answers({ [keyOf("packs")]: { ready: SEEN } }) },
-      );
+      const html = page({ section: "packs" }, { [keyOf("packs")]: { ready: SEEN } }, language);
       const text = textOf(html);
       expect(text).toContain(k.private);
       expect(text).toContain(k.public);
@@ -1006,28 +905,18 @@ describe("Packs", () => {
     expect(textOf(page({ section: "packs" }))).not.toContain(
       manageEn.packs.visibility.owners.title,
     );
-    const pack = matchRoute("/manage/packs/harbour/tides", "");
-    if (pack.name !== "manage") {
-      throw new Error("not the page of a pack");
-    }
-    expect(textOf(page(pack.view))).not.toContain(manageEn.packs.visibility.lead);
+    expect(textOf(page(viewOf("harbour", "tides")))).not.toContain(manageEn.packs.visibility.lead);
   });
 
   it.each(LANGUAGES)(
     "gives a pack's page who reads it, and a choice applied once it is another, in %s",
     (language) => {
       const k = WORDS[language].packs.visibility;
-      const data = answers({
+      const seen = {
         ...packAnswer(SEEN, "/local/harbour/tides"),
         ...packAnswer(SEEN, "/local/atlas/rivers"),
-        [keyOf("publications /local/atlas/rivers")]: { ready: PUBLICATIONS },
-      });
-      const tides = matchRoute("/manage/packs/harbour/tides", "");
-      const rivers = matchRoute("/manage/packs/atlas/rivers", "");
-      if (tides.name !== "manage" || rivers.name !== "manage") {
-        throw new Error("not the page of a pack");
-      }
-      const html = page(tides.view, { language, data });
+      };
+      const html = page(viewOf("harbour", "tides"), seen, language);
       const text = textOf(html);
       expect(text).toContain(k.title);
       expect(text).toContain(k.lead);
@@ -1036,7 +925,7 @@ describe("Packs", () => {
       expect(html).toMatch(/checked="" value="follow"/);
       expect(html).toContain(`<button disabled="" type="submit"`);
       // A pack set apart under an owner with no setting follows the default when it follows.
-      const own = page(rivers.view, { language, data });
+      const own = page(viewOf("atlas", "rivers"), seen, language);
       expect(textOf(own)).toContain(k.from.pack);
       expect(textOf(own)).toContain(k.follow.installation(k.state.public));
       expect(own).toMatch(/checked="" value="public"/);
@@ -1109,7 +998,7 @@ describe("Record", () => {
     "lists the events as sentences under their day, the refused marked, with a way to older ones, in %s",
     (language) => {
       const w = WORDS[language];
-      const html = page({ section: "record" }, { language });
+      const html = page({ section: "record" }, {}, language);
       const text = textOf(html);
       expect(text).toContain(w.record.lead);
       expect(text).toContain(
@@ -1137,31 +1026,13 @@ describe("Record", () => {
   );
 
   it("says that nothing is recorded, what the server refused, and offers no more at the end", () => {
-    const empty = textOf(
-      page(
-        { section: "record" },
-        { data: answers({ [keyOf("audit {}")]: { ready: { items: [], nextCursor: null } } }) },
-      ),
+    const record = (answer: InitialData[string]) =>
+      textOf(page({ section: "record" }, { [keyOf("audit {}")]: answer }));
+    expect(record({ ready: { items: [], nextCursor: null } })).toContain(manageEn.record.none.body);
+    expect(record({ ready: { ...EVENTS, nextCursor: null } })).not.toContain(manageEn.record.more);
+    expect(record(refusal(400, "audit.invalid_query", "from and to are days."))).toContain(
+      "from and to are days.",
     );
-    expect(empty).toContain(manageEn.record.none.body);
-    const last = textOf(
-      page(
-        { section: "record" },
-        { data: answers({ [keyOf("audit {}")]: { ready: { ...EVENTS, nextCursor: null } } }) },
-      ),
-    );
-    expect(last).not.toContain(manageEn.record.more);
-    const failed = textOf(
-      page(
-        { section: "record" },
-        {
-          data: answers({
-            [keyOf("audit {}")]: refusal(400, "audit.invalid_query", "from and to are days."),
-          }),
-        },
-      ),
-    );
-    expect(failed).toContain("from and to are days.");
   });
 
   it("gathers events under the day they happened on, keeping their order", () => {
@@ -1178,16 +1049,12 @@ describe("Record", () => {
   it("offers to find a person or a token once the server holds more than a page of either", () => {
     const find = `>${manageEn.record.filters.find}</label>`;
     expect(page({ section: "record" })).not.toContain(find);
-    const people = answers({
-      [keyOf("accounts")]: {
-        ready: { ...pageOf([ADA_ACCOUNT, BEN]), nextCursor: "next", total: 80 },
-      },
-    });
-    expect(page({ section: "record" }, { data: people })).toContain(find);
-    const tokens = answers({
-      [keyOf("pack-tokens")]: { ready: { ...TOKENS, nextCursor: "next", total: 80 } },
-    });
-    expect(page({ section: "record" }, { data: tokens })).toContain(find);
+    const people = { ...pageOf([ADA_ACCOUNT, BEN]), nextCursor: "next", total: 80 };
+    expect(page({ section: "record" }, { [keyOf("accounts")]: { ready: people } })).toContain(find);
+    const tokens = { ...TOKENS, nextCursor: "next", total: 80 };
+    expect(page({ section: "record" }, { [keyOf("pack-tokens")]: { ready: tokens } })).toContain(
+      find,
+    );
   });
 
   it("names a token by the label the event kept, else by the first characters of its id", () => {

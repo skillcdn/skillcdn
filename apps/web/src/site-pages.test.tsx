@@ -1,9 +1,10 @@
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { site as example } from "../examples/site/site.config.js";
+import { request, TEMPLATE } from "../testing/document.js";
 import { pageOfRoute } from "./analytics.js";
 import { App } from "./app.js";
-import { renderSitePage, SITE_ROUTES, TEMPLATE_MARKERS } from "./entry-server.js";
+import { renderSitePage, SITE_ROUTES } from "./entry-server.js";
 import { matchRoute } from "./router.js";
 import { buildHead } from "./seo/head.js";
 import { SITE_PAGES } from "./site-config.js";
@@ -14,7 +15,6 @@ import { defineSite, sitePageAt, sitePageHref, sitePageLabel } from "./site-page
 // installation writes; the build of the tests has none, as the image's has none.
 
 const PAGES = example.pages ?? [];
-const TEMPLATE = `<!doctype html>\n${TEMPLATE_MARKERS.htmlLang}<head>${TEMPLATE_MARKERS.head}</head><body>${TEMPLATE_MARKERS.root}</body></html>`;
 
 const rendered = (pathname: string, language?: "en" | "ko", site = example): string =>
   renderToString(
@@ -109,12 +109,10 @@ describe("the pages of the product with a page of an installation's own", () => 
   });
 
   it("is answered as nothing by a build that has no such page", () => {
-    const page = renderSitePage(TEMPLATE, {
-      language: "en",
-      origin: "https://packs.example",
-      pathname: "/pages/packs",
-      search: "",
-    });
+    const page = renderSitePage(
+      TEMPLATE,
+      request({ origin: "https://packs.example", pathname: "/pages/packs" }),
+    );
     expect(page.indexable).toBe(false);
     expect(page.html).toContain('data-prerendered="not-found"');
   });

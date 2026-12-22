@@ -1,23 +1,15 @@
-import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { I18nContext, messagesFor } from "../i18n/index.js";
+import { markupOf } from "../../testing/page.js";
+import { messagesFor } from "../i18n/index.js";
 import { LANGUAGES, type Language } from "../i18n/languages.js";
-import { LegalLinksContext } from "../legal-links.js";
 import type { LegalLinks } from "../site.js";
 import { SignIn } from "./sign-in.js";
 
 const TERMS = "https://skills.example/terms";
 const PRIVACY = "https://elsewhere.example/privacy";
 
-function render(language: Language, legal: LegalLinks | undefined): string {
-  return renderToStaticMarkup(
-    <I18nContext value={{ language, t: messagesFor(language) }}>
-      <LegalLinksContext value={legal}>
-        <SignIn returnTo="/gh/acme/skills" />
-      </LegalLinksContext>
-    </I18nContext>,
-  );
-}
+const render = (language: Language, legal: LegalLinks | undefined): string =>
+  markupOf(<SignIn returnTo="/gh/acme/skills" />, { language, legal });
 
 /** The text of a page, as someone reads it. */
 const textOf = (html: string): string => html.replace(/<[^>]+>/g, "");

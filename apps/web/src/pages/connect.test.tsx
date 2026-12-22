@@ -1,6 +1,7 @@
 import type { RestConnectView } from "@skillcdn/core";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { buttonOf } from "../../testing/document.js";
 import { resourceKeys } from "../api/keys.js";
 import { App } from "../app.js";
 import { countryName } from "../components/client-place.js";
@@ -47,15 +48,6 @@ function connectPage(view: RestConnectView, language: Language = "en"): string {
       pages={{ connect: ConnectPage }}
     />,
   );
-}
-
-/** The opening tag of the button that says `label`, as the page was rendered. */
-function buttonOf(html: string, label: string): string | undefined {
-  return html
-    .split("<button")
-    .slice(1)
-    .find((part) => part.slice(0, part.indexOf("</button>")).includes(`>${label}`))
-    ?.split(">")[0];
 }
 
 /** What a person reads on the page: its text without its markup, as the characters they are. */

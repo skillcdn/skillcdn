@@ -1,41 +1,20 @@
-import type { RestUser } from "@skillcdn/core";
-import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { type Session, SessionContext } from "../auth/session.js";
-import { I18nContext, messagesFor } from "../i18n/index.js";
+import { markupOf } from "../../testing/page.js";
+import { GIT_HOST_USER, signedIn, signedOut } from "../../testing/people.js";
+import type { Session } from "../auth/session.js";
+import { messagesFor } from "../i18n/index.js";
 import { LANGUAGES, type Language } from "../i18n/languages.js";
-import { LegalLinksContext } from "../legal-links.js";
-import { LocationProvider } from "../navigation.js";
-import { SignInDialogProvider } from "./sign-in-dialog.js";
-
-const USER: RestUser = {
-  host: "gh",
-  login: "octo-dev",
-  name: null,
-  avatar: "https://avatars.example/octo-dev.png",
-  role: null,
-};
 
 /** A page as the server sent the browser to it, for whoever the session says is there. */
-function render(language: Language, pathname: string, search: string, session: Session): string {
-  return renderToStaticMarkup(
-    <I18nContext value={{ language, t: messagesFor(language) }}>
-      <LocationProvider initial={{ pathname, search }}>
-        <SessionContext
-          value={{ session, refresh: () => undefined, signOut: async () => undefined }}
-        >
-          <LegalLinksContext value={{ termsUrl: "https://skills.example/terms" }}>
-            <SignInDialogProvider>
-              <p>the page</p>
-            </SignInDialogProvider>
-          </LegalLinksContext>
-        </SessionContext>
-      </LocationProvider>
-    </I18nContext>,
-  );
-}
+const render = (language: Language, pathname: string, search: string, session: Session): string =>
+  markupOf(<p>the page</p>, {
+    language,
+    location: { pathname, search },
+    session,
+    legal: { termsUrl: "https://skills.example/terms" },
+  });
 
-const ANONYMOUS: Session = { status: "anonymous", signsInWith: "host" };
+const ANONYMOUS = signedOut("host");
 
 describe("the sign-in dialog", () => {
   it.each(LANGUAGES)(
@@ -107,7 +86,7 @@ describe("the sign-in dialog", () => {
   it("offers nothing before it knows who is there, to someone signed in, or where nobody signs in", () => {
     for (const session of [
       { status: "unknown" },
-      { status: "user", user: USER },
+      signedIn(GIT_HOST_USER),
       { status: "disabled" },
     ] as const) {
       const html = render("en", "/explore", "?sign_in=denied", session);

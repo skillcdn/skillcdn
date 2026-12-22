@@ -1,11 +1,9 @@
-import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { markupOf } from "../../testing/page.js";
+import { signedOut } from "../../testing/people.js";
 import { ApiError } from "../api/client.js";
-import { type Session, SessionContext } from "../auth/session.js";
-import { I18nContext, messagesFor } from "../i18n/index.js";
+import { messagesFor } from "../i18n/index.js";
 import { LANGUAGES, type Language } from "../i18n/languages.js";
-import { LegalLinksContext } from "../legal-links.js";
-import { LocationProvider } from "../navigation.js";
 import {
   LocalSignIn,
   type LocalSignInStep,
@@ -15,35 +13,27 @@ import {
   refusedForOrigin,
   signsInElsewhere,
 } from "./local-sign-in.js";
-import { SignInDialogProvider, withDialogOpen } from "./sign-in-dialog.js";
+import { withDialogOpen } from "./sign-in-dialog.js";
 
 // Signing in where the installation keeps accounts of its own (ADR-0171): a real form a password
 // manager fills, the errors a person needs, and the password chosen after a first sign-in.
 
-const LOCAL: Session = { status: "anonymous", signsInWith: "local" };
 const EMAIL = "dana@example.test";
 // Made of one repeated character, as every made-up credential here is.
 const HANDED_OVER = "h".repeat(24);
 
-function providers(language: Language, session: Session, children: React.ReactNode): string {
-  return renderToStaticMarkup(
-    <I18nContext value={{ language, t: messagesFor(language) }}>
-      <LocationProvider initial={{ pathname: "/explore", search: "?sign_in=open" }}>
-        <SessionContext
-          value={{ session, refresh: () => undefined, signOut: async () => undefined }}
-        >
-          <LegalLinksContext value={{ termsUrl: "https://skills.example/terms" }}>
-            <SignInDialogProvider>{children}</SignInDialogProvider>
-          </LegalLinksContext>
-        </SessionContext>
-      </LocationProvider>
-    </I18nContext>,
-  );
-}
+/** A page the server sent someone signed out to, with the word that has the dialog open. */
+const pageAsking = (word: string, language: Language): string =>
+  markupOf(<p>the page</p>, {
+    location: { pathname: "/explore", search: `?sign_in=${word}` },
+    session: signedOut("local"),
+    legal: { termsUrl: "https://skills.example/terms" },
+    language,
+  });
 
 /** The form alone, at a step, as a person would find it there. */
 const formAt = (language: Language, initial: LocalSignInStep): string =>
-  providers(language, { status: "unknown" }, <LocalSignIn initial={initial} />);
+  markupOf(<LocalSignIn initial={initial} />, { language });
 
 const inputs = (html: string): string[] => html.match(/<input[^>]*>/g) ?? [];
 
@@ -52,7 +42,7 @@ describe("the sign-in dialog of an installation that keeps accounts", () => {
     "asks for an email and a password in a form a password manager fills, in %s",
     (language) => {
       const t = messagesFor(language);
-      const html = providers(language, LOCAL, <p>the page</p>);
+      const html = pageAsking("open", language);
       expect(html).toContain("<p>the page</p>");
       expect(html.match(/<dialog[ >]/g)).toHaveLength(1);
       expect(html).toContain(t.auth.dialog.title);
@@ -84,19 +74,7 @@ describe("the sign-in dialog of an installation that keeps accounts", () => {
   it("says nothing of a git host's failed sign-in, which there is none of", () => {
     const t = messagesFor("en");
     for (const failure of ["expired", "failed"] as const) {
-      const html = renderToStaticMarkup(
-        <I18nContext value={{ language: "en", t }}>
-          <LocationProvider initial={{ pathname: "/explore", search: `?sign_in=${failure}` }}>
-            <SessionContext
-              value={{ session: LOCAL, refresh: () => undefined, signOut: async () => undefined }}
-            >
-              <SignInDialogProvider>
-                <p>the page</p>
-              </SignInDialogProvider>
-            </SessionContext>
-          </LocationProvider>
-        </I18nContext>,
-      );
+      const html = pageAsking(failure, "en");
       expect(html, failure).toContain(t.auth.local.submit);
       expect(html, failure).not.toContain(t.auth.failures[failure].title);
     }
@@ -200,13 +178,12 @@ describe("the sign-in at another address than the installation's own", () => {
     "says where people sign in, and links to this page there, in %s",
     (language) => {
       const t = messagesFor(language);
-      const html = providers(
-        language,
-        { status: "unknown" },
+      const html = markupOf(
         <LocalSignIn
           initial={{ step: "elsewhere" }}
           signInAt={{ origin: PUBLIC, path: "/local/harbour/handbook?sign_in=open" }}
         />,
+        { language },
       );
       expect(html).toContain(t.auth.local.elsewhere.body("127.0.0.1:11360"));
       expect(html).toContain(
@@ -216,7 +193,7 @@ describe("the sign-in at another address than the installation's own", () => {
       expect(inputs(html)).toEqual([]);
       expect(html).not.toContain("<form");
       // Without the origin there is nothing to lead to, and the form is shown.
-      const unknown = providers(language, { status: "unknown" }, <LocalSignIn />);
+      const unknown = markupOf(<LocalSignIn />, { language });
       expect(unknown).toContain('autoComplete="current-password"');
       expect(unknown).not.toContain(t.auth.local.elsewhere.body("127.0.0.1:11360"));
     },

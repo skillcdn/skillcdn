@@ -1,27 +1,14 @@
 import type { RestMount, RestSkill } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
+import { READY_INDEX, REPOSITORY_MOUNT, REVIEW_SKILL } from "../testing/packs.js";
 import { messagesFor } from "./i18n/index.js";
 import { socialCard } from "./social.js";
 
 const MOUNT: RestMount = {
-  address: "/gh/acme/skills",
-  repository: {
-    host: "gh",
-    owner: "Acme",
-    name: "skills",
-    defaultBranch: "main",
-    description: "Skills for the whole team.",
-    avatar: "https://avatars.example/acme.png",
-  },
-  ref: null,
-  pinned: false,
-  commit: "a".repeat(40),
-  path: "",
+  ...REPOSITORY_MOUNT,
   verified: true,
-  image: null,
   index: {
-    status: "ready",
-    truncated: false,
+    ...READY_INDEX,
     manifest: {
       path: "SKILLCDN.md",
       name: "Acme skills",
@@ -31,28 +18,13 @@ const MOUNT: RestMount = {
     },
     skillCount: 6,
     documentCount: 1,
-    skills: [],
-    documents: [],
-    diagnostics: [],
   },
 };
 
 const SKILL: RestSkill = {
-  status: "ready",
+  ...REVIEW_SKILL,
   skill: {
-    name: "review",
-    directory: "review",
-    description: "Reviews a change.",
-    license: null,
-    compatibility: null,
-    allowedTools: null,
-    metadata: {},
-    body: "# Review",
-    files: ["review/SKILL.md"],
-    filesTruncated: false,
-    included: [],
-    warnings: [],
-    rules: null,
+    ...REVIEW_SKILL.skill,
     translations: { ko: { title: "리뷰", description: "변경을 검토합니다." } },
   },
 };

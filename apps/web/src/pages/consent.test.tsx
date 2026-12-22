@@ -1,6 +1,7 @@
 import type { RestAuthorization } from "@skillcdn/core";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { buttonOf } from "../../testing/document.js";
 import { resourceKeys } from "../api/keys.js";
 import { App } from "../app.js";
 import { messagesFor } from "../i18n/index.js";
@@ -38,15 +39,6 @@ function consentPage(
       pages={{ consent: ConsentPage }}
     />,
   );
-}
-
-/** The opening tag of the button that says `label`, as the page was rendered. */
-function buttonOf(html: string, label: string): string | undefined {
-  return html
-    .split("<button")
-    .slice(1)
-    .find((part) => part.slice(0, part.indexOf("</button>")).includes(`>${label}`))
-    ?.split(">")[0];
 }
 
 /** The text of the link the page shows, as a person reads it. */

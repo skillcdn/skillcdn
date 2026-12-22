@@ -1,19 +1,14 @@
-import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { I18nContext, messagesFor } from "../i18n/index.js";
+import { markupOf } from "../../testing/page.js";
+import { messagesFor } from "../i18n/index.js";
 import { LANGUAGES, type Language } from "../i18n/languages.js";
 import { AddServerMessage, packServerOf } from "./add-server-message.js";
 
 const ORIGIN = "http://packs.example.test";
 const TOKEN = `scdn_pack_${"t".repeat(32)}`;
 
-function render(language: Language, address: string): string {
-  return renderToStaticMarkup(
-    <I18nContext value={{ language, t: messagesFor(language) }}>
-      <AddServerMessage origin={ORIGIN} address={address} token={TOKEN} />
-    </I18nContext>,
-  );
-}
+const render = (language: Language, address: string): string =>
+  markupOf(<AddServerMessage origin={ORIGIN} address={address} token={TOKEN} />, { language });
 
 const unescaped = (html: string): string =>
   html.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">");

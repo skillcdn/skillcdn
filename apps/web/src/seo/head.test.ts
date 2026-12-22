@@ -6,73 +6,34 @@ import type {
   RestSkill,
 } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
+import { ORIGIN } from "../../testing/document.js";
+import { listedSkill, READY_INDEX, REPOSITORY_MOUNT, REVIEW_SKILL } from "../../testing/packs.js";
 import { messagesFor } from "../i18n/index.js";
 import { LANGUAGES } from "../i18n/languages.js";
 import { matchRoute } from "../router.js";
 import { DEFAULT_SHOWCASE_MEDIA, localizedPath } from "../site.js";
 import { buildHead, renderHead, SEARCH_INDEX_MIN_RESULTS } from "./head.js";
 
-const ORIGIN = "https://skills.example";
+const INDEX = {
+  ...READY_INDEX,
+  skillCount: 2,
+  documentCount: 1,
+  skills: [listedSkill("review", "Reviews a change."), listedSkill("release", "Writes notes.")],
+  documents: [{ path: "README.md", title: "Skills", summary: null }],
+};
 
+/** A repository whose host says nothing of it. */
 const MOUNT: RestMount = {
-  address: "/gh/acme/skills",
-  repository: {
-    host: "gh",
-    owner: "Acme",
-    name: "skills",
-    defaultBranch: "main",
-    description: null,
-    avatar: "https://avatars.example/acme.png",
-  },
-  ref: null,
-  pinned: false,
-  commit: "a".repeat(40),
-  path: "",
-  verified: false,
-  image: null,
-  index: {
-    status: "ready",
-    truncated: false,
-    manifest: null,
-    skillCount: 2,
-    documentCount: 1,
-    skills: [
-      {
-        name: "review",
-        directory: "review",
-        description: "Reviews a change.",
-        warnings: [],
-        translations: {},
-      },
-      {
-        name: "release",
-        directory: "release",
-        description: "Writes notes.",
-        warnings: [],
-        translations: {},
-      },
-    ],
-    documents: [{ path: "README.md", title: "Skills", summary: null }],
-    diagnostics: [],
-  },
+  ...REPOSITORY_MOUNT,
+  repository: { ...REPOSITORY_MOUNT.repository, description: null },
+  index: INDEX,
 };
 
 const SKILL: RestSkill = {
-  status: "ready",
+  ...REVIEW_SKILL,
   skill: {
-    name: "review",
-    directory: "review",
+    ...REVIEW_SKILL.skill,
     description: "Reviews a change for the things a linter cannot see.",
-    license: null,
-    compatibility: null,
-    allowedTools: null,
-    metadata: {},
-    body: "# Review",
-    files: [],
-    filesTruncated: false,
-    included: [],
-    warnings: [],
-    rules: null,
     translations: {
       ko: { title: "리뷰", description: "린터가 보지 못하는 것을 살펴 변경을 검토합니다." },
     },
@@ -384,13 +345,10 @@ describe("buildHead", () => {
   });
 
   it("names a repository as its manifest does, and describes it in its own words", () => {
-    if (MOUNT.index.status !== "ready") {
-      throw new Error("expected a ready fixture");
-    }
     const mount = {
       ...MOUNT,
       index: {
-        ...MOUNT.index,
+        ...INDEX,
         manifest: {
           path: "SKILLCDN.md",
           name: "Acme playbooks",
