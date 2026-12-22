@@ -1,14 +1,15 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { FetchLike } from "@skillcdn/client";
 import { PUBLISH_OTHERS_NAMED, type RestPublished } from "@skillcdn/core";
 import { listPackedFiles, packFiles, unpackTar, WHAT_MAKES_A_PACK } from "@skillcdn/indexer";
 import { describe, expect, it } from "vitest";
-import { EXIT_CONFIG, EXIT_MISSING, EXIT_UNREADABLE, EXIT_USAGE, runCli } from "./cli.js";
+import { EXIT_CONFIG, EXIT_MISSING, EXIT_UNREADABLE, EXIT_USAGE } from "./cli.js";
 import { createMemoryStore } from "./credentials.js";
 import { changesLines, sizeOf } from "./publish.js";
+import { type Files, newDirectory, repository, skill } from "./testing/pack.js";
+import { json, run as runCommand } from "./testing/run.js";
 
 // The commands that publish to a deployment's directory (ADR-0173), against a deployment as far
 // as the command can tell: a fake fetch that takes an archive as the routes under
@@ -30,23 +31,16 @@ const VERSION_ONE = "20260501T101500123Z-0000000a";
 const VERSION_TWO = "20260502T101500123Z-0000000b";
 const LIMITS = { maxBytes: 8_000_000, maxFileBytes: 1_000_000, maxFiles: 500 };
 
-async function directory(files: Record<string, string>, name = "handbook"): Promise<string> {
-  const parent = await mkdtemp(join(tmpdir(), "skillcdn-publish-"));
-  const root = join(parent, name);
-  await mkdir(root, { recursive: true });
-  for (const [file, contents] of Object.entries(files)) {
-    const parts = file.split("/");
-    await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
-    await writeFile(join(root, ...parts), contents);
-  }
-  return root;
-}
+const directory = (files: Files, name = "handbook"): Promise<string> => repository(files, name);
 
 const PACK: Record<string, string> = {
   "SKILLCDN.md":
     "---\nname: Harbour handbook\ndescription: How the harbour is run.\n---\nBe brief.\n",
-  "tides/SKILL.md":
-    "---\nname: tides\ndescription: Reads the tide tables for a berth.\n---\n# Tides\n\nRead the table.\n",
+  "tides/SKILL.md": skill(
+    "tides",
+    "Reads the tide tables for a berth.",
+    "# Tides\n\nRead the table.\n",
+  ),
   "tides/scripts/table.sh": "echo tides\n",
   "docs/berths.md": "# Berths\n\nThe east quay floods first.\n",
 };
@@ -72,12 +66,6 @@ interface Deployment {
   /** What the archive route answers in place of the tree in place. */
   archive: Uint8Array | undefined;
 }
-
-const json = (body: unknown, status = 200): Response =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
 
 const tree = (id: string, commit: string, files: number, bytes: number) => ({
   id,
@@ -165,7 +153,7 @@ async function bytesOf(chunks: AsyncIterable<Uint8Array>): Promise<Uint8Array> {
 }
 
 async function deployment(): Promise<Deployment> {
-  const scratch = await mkdtemp(join(tmpdir(), "skillcdn-published-"));
+  const scratch = await newDirectory();
   let uploads = 0;
   const state: Deployment = {
     requests: [],
@@ -458,17 +446,9 @@ async function run(
     readonly cwd?: string;
   } = {},
 ) {
-  let out = "";
-  let err = "";
   const sleeps: number[] = [];
-  const code = await runCli(args, {
+  const ran = await runCommand(args, {
     environment: options.environment ?? {},
-    stdout: (text) => {
-      out += text;
-    },
-    stderr: (text) => {
-      err += text;
-    },
     fetch: at.fetch,
     store: options.store,
     cwd: options.cwd,
@@ -478,7 +458,7 @@ async function run(
     readStdin: async () => options.stdin ?? "",
     userAgent: "skillcdn-cli/test",
   });
-  return { code, out, err, sleeps };
+  return { ...ran, sleeps };
 }
 
 const AUTHOR = { SKILLCDN_URL: ORIGIN, SKILLCDN_TOKEN: PUBLISH_TOKEN };
@@ -923,7 +903,7 @@ describe("skillcdn pull and skillcdn versions", () => {
     const at = await deployment();
     const root = await directory(PACK);
     await run(["publish", root, "local/harbour/handbook"], at, { environment: AUTHOR });
-    const target = join(await mkdtemp(join(tmpdir(), "skillcdn-pulled-")), "copy");
+    const target = join(await newDirectory(), "copy");
     const pulled = await run(["pull", "local/harbour/handbook", target], at, {
       environment: AUTHOR,
     });
@@ -963,7 +943,7 @@ describe("skillcdn pull and skillcdn versions", () => {
     // nothing lies beside it.
     const whole = await bytesOf(packFiles((await listPackedFiles(at.place ?? "")).files));
     at.archive = whole.subarray(0, 700);
-    const parent = await mkdtemp(join(tmpdir(), "skillcdn-pulled-"));
+    const parent = await newDirectory();
     const cut = await run(["pull", "local/harbour/handbook", join(parent, "copy")], at, {
       environment: AUTHOR,
     });

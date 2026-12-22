@@ -11,7 +11,7 @@
     "types": ["node"]
   },
   "include": ["src"],
-  "exclude": ["src/**/*.test.ts"],
+  "exclude": ["src/**/*.test.ts", "src/testing/**"],
   "references": [
     { "path": "../client/tsconfig.build.json" },
     { "path": "../core/tsconfig.build.json" },

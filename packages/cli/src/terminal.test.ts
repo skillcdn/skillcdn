@@ -1,8 +1,6 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { runCli } from "./cli.js";
+import { MANIFEST, repository } from "./testing/pack.js";
+import { run } from "./testing/run.js";
 
 // What the command writes reaches a terminal or a pipe. A pack's text is not the command's own,
 // and a terminal takes a control character in it as a command of its own.
@@ -23,32 +21,8 @@ const isControl = (character: string): boolean => {
   return (code <= 0x1f && code !== 0x09 && code !== 0x0a) || (code >= 0x7f && code <= 0x9f);
 };
 
-async function run(args: string[], terminal?: { stdout: boolean; stderr: boolean }) {
-  let out = "";
-  let err = "";
-  const code = await runCli(args, {
-    environment: {},
-    stdout: (text) => {
-      out += text;
-    },
-    stderr: (text) => {
-      err += text;
-    },
-    terminal,
-  });
-  return { code, out, err };
-}
-
-async function packWith(text: string): Promise<string> {
-  const root = join(await mkdtemp(join(tmpdir(), "skillcdn-terminal-")), "acme-skills");
-  await mkdir(join(root, "docs"), { recursive: true });
-  await writeFile(
-    join(root, "SKILLCDN.md"),
-    "---\nname: Acme skills\ndescription: The skills of Acme.\n---\nBe brief.\n",
-  );
-  await writeFile(join(root, "docs", "notes.md"), text);
-  return root;
-}
+const packWith = (text: string): Promise<string> =>
+  repository({ "SKILLCDN.md": MANIFEST, "docs/notes.md": text });
 
 describe("what the command writes to a terminal", () => {
   // A window's title set, a line erased and the cursor sent back over it, a colour by a C1
@@ -58,8 +32,7 @@ describe("what the command writes to a terminal", () => {
   it("shows the control characters of a pack's text as a placeholder at a terminal", async () => {
     const root = await packWith(written);
     const { code, out, err } = await run(["file", root, "docs/notes.md"], {
-      stdout: true,
-      stderr: true,
+      terminal: { stdout: true, stderr: true },
     });
     expect(err).toBe("");
     expect(code).toBe(0);
@@ -77,13 +50,15 @@ describe("what the command writes to a terminal", () => {
     expect(code).toBe(0);
     expect(out).toContain(written.slice("# Notes\n\n".length));
     // A terminal on the other output alone changes nothing here.
-    const other = await run(["file", root, "docs/notes.md"], { stdout: false, stderr: true });
+    const other = await run(["file", root, "docs/notes.md"], {
+      terminal: { stdout: false, stderr: true },
+    });
     expect(other.out).toBe(out);
   });
 
   it("shows what it writes to standard error at a terminal the same way", async () => {
     const typed = `x${ESC}]0;a title${BEL}`;
-    const shown = await run([typed], { stdout: false, stderr: true });
+    const shown = await run([typed], { terminal: { stdout: false, stderr: true } });
     expect(shown.code).toBe(64);
     expect(shown.err).toContain(`x${PLACEHOLDER}]0;a title${PLACEHOLDER}`);
     expect([...shown.err].some(isControl)).toBe(false);

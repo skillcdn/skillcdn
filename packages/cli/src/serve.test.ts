@@ -1,49 +1,21 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { request } from "node:http";
-import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import { type CliIo, EXIT_UNREADABLE, EXIT_USAGE, runCli } from "./cli.js";
+import { MANIFEST, repository, skill, writeFiles } from "./testing/pack.js";
+import { harness, run, servedAt } from "./testing/run.js";
 
 // The command as a server (ADR-0057): a directory served over HTTP and over standard input and
 // output, read again as its files change.
 
-async function repository(files: Record<string, string>): Promise<string> {
-  const root = join(await mkdtemp(join(tmpdir(), "skillcdn-serve-")), "acme");
-  await mkdir(root, { recursive: true });
-  for (const [name, contents] of Object.entries(files)) {
-    const parts = name.split("/");
-    await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
-    await writeFile(join(root, ...parts), contents);
-  }
-  return root;
-}
-
-const skill = (name: string, description: string): string =>
-  `---\nname: ${name}\ndescription: ${description}\n---\n# ${name}\n\nDo it.\n`;
-
 const FILES = {
-  "SKILLCDN.md": "---\nname: Acme skills\ndescription: The skills of Acme.\n---\nBe brief.\n",
+  "SKILLCDN.md": MANIFEST,
   "marketing/ads/SKILL.md": skill("ads", "Writes ad copy."),
   "docs/guide.md": "# Guide\n",
 };
-
-function harness(extra: Partial<CliIo> = {}) {
-  let out = "";
-  let err = "";
-  const io: CliIo = {
-    environment: {},
-    stdout: (text) => {
-      out += text;
-    },
-    stderr: (text) => {
-      err += text;
-    },
-    ...extra,
-  };
-  return { io, out: () => out, err: () => err };
-}
 
 const addressOf = (root: string): string => `/local/${basename(dirname(root))}/${basename(root)}`;
 
@@ -52,74 +24,28 @@ const skillsOf = (mounted: unknown): string[] => {
   return index?.skills?.map((entry) => entry.path) ?? [];
 };
 
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** The responses on a stream, one JSON object per line, by id. */
-function responsesOf(stream: PassThrough): (id: number) => Promise<Record<string, unknown>> {
-  const waiting = new Map<number, (value: Record<string, unknown>) => void>();
-  const arrived = new Map<number, Record<string, unknown>>();
-  let buffered = "";
-  stream.setEncoding("utf8");
-  stream.on("data", (chunk: string) => {
-    buffered += chunk;
-    for (;;) {
-      const newline = buffered.indexOf("\n");
-      if (newline < 0) {
-        break;
-      }
-      const line = buffered.slice(0, newline);
-      buffered = buffered.slice(newline + 1);
-      if (line.trim().length === 0) {
-        continue;
-      }
-      const message = JSON.parse(line) as Record<string, unknown>;
-      if (typeof message.id !== "number") {
-        continue;
-      }
-      const waiter = waiting.get(message.id);
-      if (waiter === undefined) {
-        arrived.set(message.id, message);
-      } else {
-        waiting.delete(message.id);
-        waiter(message);
-      }
-    }
-  });
-  return (id) => {
-    const known = arrived.get(id);
-    if (known !== undefined) {
-      arrived.delete(id);
-      return Promise.resolve(known);
-    }
-    return new Promise((resolve) => {
-      waiting.set(id, resolve);
-    });
-  };
-}
-
 describe("skillcdn serve", () => {
   it("needs a directory", async () => {
-    const h = harness();
-    expect(await runCli(["serve"], h.io)).toBe(EXIT_USAGE);
-    expect(h.err()).toContain("usage: skillcdn serve");
+    const ran = await run(["serve"]);
+    expect(ran.code).toBe(EXIT_USAGE);
+    expect(ran.err).toContain("usage: skillcdn serve");
   });
 
   it("exits with 2 for a directory that cannot be read", async () => {
     const root = await repository({});
-    const h = harness();
-    const code = await runCli(["serve", join(root, "missing"), "--port", "0"], h.io);
+    const { code, err } = await run(["serve", join(root, "missing"), "--port", "0"]);
     expect(code).toBe(EXIT_UNREADABLE);
-    expect(h.err()).toContain("not a directory that can be read");
+    expect(err).toContain("not a directory that can be read");
   });
 
   it("refuses two directories at one address, and a port that is not one", async () => {
     const root = await repository(FILES);
-    const twice = harness();
-    expect(await runCli(["serve", root, root, "--port", "0"], twice.io)).toBe(EXIT_USAGE);
-    expect(twice.err()).toContain(`Two directories would be served at ${addressOf(root)}`);
-    const port = harness();
-    expect(await runCli(["serve", root, "--port", "http"], port.io)).toBe(EXIT_USAGE);
-    expect(port.err()).toContain("--port takes a port number");
+    const twice = await run(["serve", root, root, "--port", "0"]);
+    expect(twice.code).toBe(EXIT_USAGE);
+    expect(twice.err).toContain(`Two directories would be served at ${addressOf(root)}`);
+    const port = await run(["serve", root, "--port", "http"]);
+    expect(port.code).toBe(EXIT_USAGE);
+    expect(port.err).toContain("--port takes a port number");
   });
 
   it("serves the directory over HTTP until stopped, and reads it again as it changes", async () => {
@@ -128,13 +54,12 @@ describe("skillcdn serve", () => {
     const seen = { url: "", mounted: undefined as unknown, again: undefined as unknown, home: "" };
     const h = harness({
       hold: async () => {
-        seen.url = /at (http:\/\/[^\s]+:\d+):/.exec(h.out())?.[1] ?? "";
+        seen.url = servedAt(h.out());
         const mounts = async (): Promise<unknown> =>
           (await fetch(`${seen.url}/api/v1/mounts${address}`)).json();
         seen.mounted = await mounts();
         // A skill saved while the directory is served is served next.
-        await mkdir(join(root, "marketing", "seo"), { recursive: true });
-        await writeFile(join(root, "marketing", "seo", "SKILL.md"), skill("seo", "Ranks pages."));
+        await writeFiles(root, { "marketing/seo/SKILL.md": skill("seo", "Ranks pages.") });
         const deadline = Date.now() + 15_000;
         for (;;) {
           seen.again = await mounts();
@@ -155,27 +80,34 @@ describe("skillcdn serve", () => {
     expect(seen.home).toContain(`${address}  ${basename(dirname(root))}/acme`);
     // Stopped: the port answers no more.
     await expect(fetch(`${seen.url}/`)).rejects.toThrow();
-  }, 30_000);
+  });
 });
 
 describe("skillcdn mcp", () => {
   it("needs one directory", async () => {
-    const h = harness({ streams: { stdin: new PassThrough(), stdout: new PassThrough() } });
-    expect(await runCli(["mcp"], h.io)).toBe(EXIT_USAGE);
-    expect(h.err()).toContain("usage: skillcdn mcp");
+    const ran = await run(["mcp"], {
+      streams: { stdin: new PassThrough(), stdout: new PassThrough() },
+    });
+    expect(ran.code).toBe(EXIT_USAGE);
+    expect(ran.err).toContain("usage: skillcdn mcp");
   });
 
   it("serves the directory to the client at the other end of standard input and output", async () => {
     const root = await repository(FILES);
     const stdin = new PassThrough();
     const stdout = new PassThrough();
-    const answer = responsesOf(stdout);
+    const lines = createInterface({ input: stdout })[Symbol.asyncIterator]();
     const h = harness({ streams: { stdin, stdout } });
     const running = runCli(["mcp", root], h.io);
-    const ask = (id: number, method: string, params: unknown): Promise<Record<string, unknown>> => {
-      const waited = answer(id);
+    /** Asks, and reads on to the answer of that id: what else the server says is passed over. */
+    const ask = async (id: number, method: string, params: unknown) => {
       stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
-      return waited;
+      for (;;) {
+        const line = await lines.next();
+        if (line.done === true) throw new Error(`the server closed before it answered ${method}`);
+        const message = JSON.parse(line.value) as { id?: unknown; result?: unknown };
+        if (message.id === id) return message;
+      }
     };
     const initialized = await ask(1, "initialize", {
       protocolVersion: "2025-06-18",
@@ -205,15 +137,13 @@ describe("skillcdn mcp", () => {
 
 describe("skillcdn serve and the bytes of a file (ADR-0077)", () => {
   it("sends a picture of the directory as an attachment from its own route, which a refused read names", async () => {
-    const root = await repository(FILES);
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
-    await mkdir(join(root, "docs", "images"), { recursive: true });
-    await writeFile(join(root, "docs", "images", "a.png"), png);
+    const root = await repository({ ...FILES, "docs/images/a.png": png });
     const address = addressOf(root);
     const seen = { refused: undefined as unknown, status: 0, type: "", bytes: new Uint8Array() };
     const h = harness({
       hold: async () => {
-        const url = /at (http:\/\/[^\s]+:\d+):/.exec(h.out())?.[1] ?? "";
+        const url = servedAt(h.out());
         seen.refused = await (
           await fetch(`${url}/api/v1/files${address}?path=docs%2Fimages%2Fa.png`)
         ).json();
@@ -224,7 +154,7 @@ describe("skillcdn serve and the bytes of a file (ADR-0077)", () => {
       },
     });
     expect(await runCli(["serve", root, "--port", "0"], h.io)).toBe(0);
-    const url = /at (http:\/\/[^\s]+:\d+):/.exec(h.out())?.[1] ?? "";
+    const url = servedAt(h.out());
     expect(seen.refused).toMatchObject({
       error: {
         code: "file.not_text",
@@ -234,7 +164,7 @@ describe("skillcdn serve and the bytes of a file (ADR-0077)", () => {
     expect(seen.status).toBe(200);
     expect(seen.type).toBe("application/octet-stream");
     expect(seen.bytes).toEqual(png);
-  }, 30_000);
+  });
 });
 
 describe("skillcdn serve and whom it answers", () => {
@@ -255,7 +185,7 @@ describe("skillcdn serve and whom it answers", () => {
     const seen: Record<string, string> = {};
     const h = harness({
       hold: async () => {
-        const url = new URL(/at (http:\/\/[^\s]+:\d+):/.exec(h.out())?.[1] ?? "");
+        const url = new URL(servedAt(h.out()));
         seen.own = await ask(url, guide, {});
         seen.named = await ask(url, guide, { host: `localhost:${url.port}` });
         seen.other = await ask(url, guide, { host: `pages.example:${url.port}` });
@@ -271,7 +201,7 @@ describe("skillcdn serve and whom it answers", () => {
       listing: "403 -",
       page: "403 -",
     });
-  }, 30_000);
+  });
 
   it("answers on the loopback at the names it is given, and not at the machine's own (ADR-0164)", async () => {
     const root = await repository(FILES);
@@ -280,7 +210,7 @@ describe("skillcdn serve and whom it answers", () => {
     const h = harness({
       hostname: "Workbench-7",
       hold: async () => {
-        const url = new URL(/at (http:\/\/[^\s]+:\d+):/.exec(h.out())?.[1] ?? "");
+        const url = new URL(servedAt(h.out()));
         seen.given = await ask(url, guide, { host: `packs.example:${url.port}` });
         seen.cased = await ask(url, guide, { host: "ALIAS.lab.example" });
         seen.other = await ask(url, guide, { host: `pages.example:${url.port}` });
@@ -327,7 +257,7 @@ describe("skillcdn serve and whom it answers", () => {
     // It listens on this machine alone, and says nothing of other machines.
     expect(h.out()).not.toContain("other machines");
     expect(h.out()).not.toContain("workbench-7");
-  }, 30_000);
+  });
 
   it("answers at the machine's own name where it listens beyond the loopback, and says where it is reached (ADR-0164)", async () => {
     const root = await repository(FILES);
@@ -386,15 +316,18 @@ describe("skillcdn serve and whom it answers", () => {
       "\nReached from other machines at an IP address of this one, or by the names workbench-7, workbench-7.local and packs.example, as http://workbench-7:11190. Nothing signs anyone in: whoever reaches the port reads everything served.\n",
     );
     // A machine whose name is not known is reached by its address.
-    const unnamed = harness({ listen });
-    expect(await runCli(["serve", root, "--host", "::", "--port", "11190"], unnamed.io)).toBe(0);
-    expect(unnamed.out()).toContain(
+    const unnamed = await run(["serve", root, "--host", "::", "--port", "11190"], { listen });
+    expect(unnamed.code).toBe(0);
+    expect(unnamed.out).toContain(
       "\nReached from other machines at an IP address of this one. Nothing signs anyone in: whoever reaches the port reads everything served.\n",
     );
     // On the loopback, with nothing else named, the command says what it said.
-    const alone = harness({ listen, hostname: "Workbench-7" });
-    expect(await runCli(["serve", root, "--port", "11190"], alone.io)).toBe(0);
-    expect(alone.out().split("\n")).toHaveLength(4);
+    const alone = await run(["serve", root, "--port", "11190"], {
+      listen,
+      hostname: "Workbench-7",
+    });
+    expect(alone.code).toBe(0);
+    expect(alone.out.split("\n")).toHaveLength(4);
   });
 
   it("says for other machines an address the command on one of them reads (ADR-0176)", async () => {
@@ -456,15 +389,16 @@ describe("skillcdn serve and whom it answers", () => {
       "packs example",
       "[::1]",
     ]) {
-      const h = harness();
-      const code = await runCli(["serve", root, "--port", "0", `--allow-host=${name}`], h.io);
+      const { code, out, err } = await run(["serve", root, "--port", "0", `--allow-host=${name}`]);
       expect({ name, code }).toEqual({ name, code: EXIT_USAGE });
-      expect(h.err()).toContain("--allow-host takes a host name");
-      expect(h.out()).toBe("");
+      expect(err).toContain("--allow-host takes a host name");
+      expect(out).toBe("");
     }
     // Only serve takes it.
-    const other = harness({ streams: { stdin: new PassThrough(), stdout: new PassThrough() } });
-    expect(await runCli(["mcp", root, "--allow-host", "packs.example"], other.io)).toBe(EXIT_USAGE);
-    expect(other.err()).toContain("skillcdn mcp takes no --allow-host.");
+    const other = await run(["mcp", root, "--allow-host", "packs.example"], {
+      streams: { stdin: new PassThrough(), stdout: new PassThrough() },
+    });
+    expect(other.code).toBe(EXIT_USAGE);
+    expect(other.err).toContain("skillcdn mcp takes no --allow-host.");
   });
 });

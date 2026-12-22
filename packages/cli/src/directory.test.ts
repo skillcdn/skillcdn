@@ -1,30 +1,25 @@
-import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { EXIT_UNREADABLE, runCli } from "./cli.js";
+import { EXIT_UNREADABLE } from "./cli.js";
 import { boundDirectoryRefusal, createDirectoryStore, DIRECTORY_FILE } from "./directory.js";
+import { type Files, MANIFEST, newDirectory, skill, writeFiles } from "./testing/pack.js";
+import { run as runCommand } from "./testing/run.js";
 
 // A binding to a directory on this machine (ADR-0163): the file is committed, so whoever wrote
 // the checkout wrote the path in it. What stays in the directory the file is in is read as it
 // is; what leaves it is read only where it is a pack.
 
-const MANIFEST = "---\nname: Acme skills\ndescription: The skills of Acme.\n---\nBe brief.\n";
-const SKILL = "---\nname: ads\ndescription: Writes ad copy for a product page.\n---\n# Ads\n";
+const SKILL = skill("ads", "Writes ad copy for a product page.");
 
 /** A place with a checkout in it, and the files given beside and inside it. */
-async function place(files: Record<string, string>): Promise<{
-  readonly parent: string;
-  readonly checkout: string;
-}> {
-  const parent = await mkdtemp(join(tmpdir(), "skillcdn-binding-"));
+async function place(
+  files: Files,
+): Promise<{ readonly parent: string; readonly checkout: string }> {
+  const parent = await newDirectory();
   const checkout = join(parent, "app");
-  await mkdir(checkout, { recursive: true });
-  for (const [file, contents] of Object.entries(files)) {
-    const parts = file.split("/");
-    await mkdir(join(parent, ...parts.slice(0, -1)), { recursive: true });
-    await writeFile(join(parent, ...parts), contents);
-  }
+  await mkdir(checkout);
+  await writeFiles(parent, files);
   return { parent, checkout };
 }
 
@@ -32,22 +27,8 @@ async function place(files: Record<string, string>): Promise<{
 const bind = (checkout: string, directory: string, pack = "local/packs/acme"): Promise<void> =>
   writeFile(join(checkout, DIRECTORY_FILE), JSON.stringify({ pack, directory }));
 
-async function run(args: string[], cwd: string) {
-  let out = "";
-  let err = "";
-  const code = await runCli(args, {
-    environment: {},
-    stdout: (text) => {
-      out += text;
-    },
-    stderr: (text) => {
-      err += text;
-    },
-    cwd,
-    directory: createDirectoryStore(cwd),
-  });
-  return { code, out, err };
-}
+const run = (args: string[], cwd: string) =>
+  runCommand(args, { cwd, directory: createDirectoryStore(cwd) });
 
 describe("a directory bound in the checkout (ADR-0163)", () => {
   it("reads a directory inside the checkout as it is, with or without a manifest", async () => {

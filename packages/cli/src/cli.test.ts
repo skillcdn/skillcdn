@@ -1,11 +1,12 @@
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { formatAddress, parseAddress } from "@skillcdn/core";
 import { WHAT_MAKES_A_PACK } from "@skillcdn/indexer";
 import { describe, expect, it } from "vitest";
-import { EXIT_CONFIG, EXIT_USAGE, isLaterRelease, runCli } from "./cli.js";
+import { EXIT_CONFIG, EXIT_USAGE, isLaterRelease } from "./cli.js";
 import { documentationAddress, documentationLine } from "./documentation.js";
+import { repository, skill } from "./testing/pack.js";
+import { run } from "./testing/run.js";
 
 // What the help may cost whoever reads it (ADR-0131): the list with what holds for every
 // command, and one command's page. A command or a paragraph added past them makes room first.
@@ -17,34 +18,6 @@ const PACK_TOPIC_MAX_LINES = 60;
 const PACK_TOPIC_MAX_BYTES = 3_500;
 // Its prose is wrapped as the rest of the help is, to be read in a terminal of the usual width.
 const PACK_TOPIC_MAX_COLUMNS = 95;
-
-async function run(args: string[], environment: Record<string, string | undefined> = {}) {
-  let out = "";
-  let err = "";
-  const code = await runCli(args, {
-    environment,
-    stdout: (text) => {
-      out += text;
-    },
-    stderr: (text) => {
-      err += text;
-    },
-  });
-  return { code, out, err };
-}
-
-async function repository(files: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "skillcdn-cli-"));
-  for (const [name, contents] of Object.entries(files)) {
-    const parts = name.split("/");
-    await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
-    await writeFile(join(root, ...parts), contents);
-  }
-  return root;
-}
-
-const skill = (name: string, description: string): string =>
-  `---\nname: ${name}\ndescription: ${description}\n---\n# ${name}\n`;
 
 describe("the skillcdn command", () => {
   it("checks a directory and reports what an agent would get", async () => {
@@ -90,15 +63,16 @@ describe("the skillcdn command", () => {
     });
     const whole = await run(["check", root]);
     expect(whole.out).toContain("Skills: 2");
-    const partial = await run(["check", root], { INDEX_MAX_FILES: "1" });
+    const partial = await run(["check", root], {
+      environment: { INDEX_MAX_FILES: "1" },
+    });
     expect(partial.out).toContain("over the indexing limits, so the index is partial");
   });
 
   it("refuses limits it cannot read, naming the variable and never the value", async () => {
     const root = await repository({});
     const { code, out, err } = await run(["check", root], {
-      INDEX_MAX_FILES: "many",
-      READ_MAX_FILE_BYTES: "1",
+      environment: { INDEX_MAX_FILES: "many", READ_MAX_FILE_BYTES: "1" },
     });
     expect(code).toBe(EXIT_CONFIG);
     expect(out).toBe("");
@@ -251,28 +225,18 @@ describe("the skillcdn command", () => {
   it("says beside the report of check that a later version is published, and asks nothing when told not to", async () => {
     const root = await repository({ "skills/greeting/SKILL.md": skill("greeting", "Says hello.") });
     const asked: string[] = [];
-    const checked = async (
+    const checked = (
       answer: () => Promise<Response>,
       args: string[] = [],
-      environment: Record<string, string | undefined> = {},
-    ) => {
-      let out = "";
-      let err = "";
-      const code = await runCli(["check", root, ...args], {
+      environment: Record<string, string> = {},
+    ) =>
+      run(["check", root, ...args], {
         environment,
-        stdout: (text) => {
-          out += text;
-        },
-        stderr: (text) => {
-          err += text;
-        },
         fetch: (input) => {
           asked.push(input);
           return answer();
         },
       });
-      return { code, out, err };
-    };
     const latest = (version: string) => async () => Response.json({ latest: version });
     const plain = await run(["check", root]);
 

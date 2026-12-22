@@ -1,42 +1,26 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { FetchLike } from "@skillcdn/client";
 import { hubBody, parseAddress, parseRepoPath, restMountSchema } from "@skillcdn/core";
-import { INDEX_LIMIT_DEFAULTS } from "@skillcdn/indexer";
 import { describe, expect, it } from "vitest";
-import {
-  COMMIT_LINE,
-  DEFAULT_ORIGIN,
-  EXIT_MISSING,
-  EXIT_UNREADABLE,
-  EXIT_USAGE,
-  runCli,
-} from "./cli.js";
+import { COMMIT_LINE, DEFAULT_ORIGIN, EXIT_MISSING, EXIT_UNREADABLE, EXIT_USAGE } from "./cli.js";
 import { createMemoryStore, originOf } from "./credentials.js";
 import { createDirectoryStore, createMemoryDirectoryStore } from "./directory.js";
-import { openDirectory } from "./local.js";
-import { type Pack, PackError } from "./pack.js";
+import { PackError } from "./pack.js";
+import { MANIFEST, newDirectory, openPack, repository, skill } from "./testing/pack.js";
+import { json, run as runCommand } from "./testing/run.js";
 
 // A deployment, as far as the command can tell: a fake fetch that answers the REST routes of
 // an address from a pack read on this machine, in the API's own shapes. The command's reads of
 // a deployment are then held against its reads of the directory.
 
-async function repository(files: Record<string, string>, name = "skills"): Promise<string> {
-  const parent = await mkdtemp(join(tmpdir(), "skillcdn-remote-"));
-  const root = join(parent, name);
-  for (const [file, contents] of Object.entries(files)) {
-    const parts = file.split("/");
-    await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
-    await writeFile(join(root, ...parts), contents);
-  }
-  return root;
-}
-
 const PACK: Record<string, string> = {
-  "SKILLCDN.md": "---\nname: Acme skills\ndescription: The skills of Acme.\n---\nBe brief.\n",
-  "marketing/ads/SKILL.md":
-    "---\nname: ads\ndescription: Writes ad copy for a product page.\n---\n# Ads\n\nWrite three variants.\n",
+  "SKILLCDN.md": MANIFEST,
+  "marketing/ads/SKILL.md": skill(
+    "ads",
+    "Writes ad copy for a product page.",
+    "# Ads\n\nWrite three variants.\n",
+  ),
   "docs/guide.md": "# Guide\n\nHow the skills are used.\n",
 };
 
@@ -49,13 +33,7 @@ interface Deployment {
 
 /** A deployment that serves `root` at `/gh/acme/skills`, indexing it for the first `indexing` looks. */
 async function deploymentOf(root: string, indexing = 0): Promise<Deployment> {
-  const opened = await openDirectory({
-    directory: root,
-    as: "local/acme/skills",
-    limits: INDEX_LIMIT_DEFAULTS,
-  });
-  if ("error" in opened) throw new Error(opened.error);
-  const pack: Pack = opened;
+  const pack = await openPack(root, "local/acme/skills");
   const state: Deployment = {
     requests: [],
     indexing,
@@ -67,11 +45,6 @@ async function deploymentOf(root: string, indexing = 0): Promise<Deployment> {
         /^\/api\/v1\/(mounts|browse|find|skills|files|rows|code)\/gh\/acme\/skills$/.exec(
           parsed.pathname,
         );
-      const json = (body: unknown, status = 200) =>
-        new Response(JSON.stringify(body), {
-          status,
-          headers: { "content-type": "application/json" },
-        });
       if (match === null) {
         return json({ error: { code: "mount.repo_not_found", message: "not found" } }, 404);
       }
@@ -172,17 +145,9 @@ async function run(
     readonly addresses?: Record<string, readonly string[]>;
   } = {},
 ) {
-  let out = "";
-  let err = "";
   const resolved: string[] = [];
-  const code = await runCli(args, {
+  const ran = await runCommand(args, {
     environment: options.environment ?? {},
-    stdout: (text) => {
-      out += text;
-    },
-    stderr: (text) => {
-      err += text;
-    },
     fetch: deployment.fetch,
     addresses: async (name) => {
       resolved.push(name);
@@ -200,7 +165,7 @@ async function run(
     now: () => new Date("2026-10-18T00:00:00Z"),
     userAgent: "skillcdn-cli/test",
   });
-  return { code, out, err, resolved };
+  return { ...ran, resolved };
 }
 
 /** The words of a read with the source line left out, which names where the pack is. */
@@ -466,11 +431,6 @@ describe("a pack at a deployment", () => {
   it("connects with a code a person approves, and keeps the token for that repository", async () => {
     const root = await repository(PACK);
     const deployment = await deploymentOf(root);
-    const json = (body: unknown, status = 200) =>
-      new Response(JSON.stringify(body), {
-        status,
-        headers: { "content-type": "application/json" },
-      });
     const item = {
       id: "11111111-1111-4111-8111-111111111111",
       address: "/gh/acme/skills",
@@ -946,7 +906,7 @@ describe("a pack at a deployment", () => {
     // A name of letters outside ASCII is kept as the parser spells it for DNS.
     expect(originOf("https://bücher.example")).toBe("https://xn--bcher-kva.example");
     // A committed file that names such a deployment binds nothing, and the command says so.
-    const parent = await mkdtemp(join(tmpdir(), "skillcdn-bound-"));
+    const parent = await newDirectory();
     await writeFile(
       join(parent, ".skillcdn.json"),
       JSON.stringify({ pack: "gh/acme/skills", url: "https://x(y).z" }),
@@ -1084,7 +1044,7 @@ describe("a deployment reached over plain HTTP (ADR-0176)", () => {
       ),
     ).toBe(true);
     // From the file a checkout commits, which may name such a deployment.
-    const parent = await mkdtemp(join(tmpdir(), "skillcdn-bound-"));
+    const parent = await newDirectory();
     await writeFile(
       join(parent, ".skillcdn.json"),
       JSON.stringify({ pack: "gh/acme/skills", url: "http://packs.internal:11188" }),
@@ -1234,7 +1194,7 @@ describe("a deployment reached over plain HTTP (ADR-0176)", () => {
     expect(deployment.requests).toEqual([]);
     // The list is the person's environment's to say and never a checkout's: a file that tries
     // to say it says nothing, and no option does.
-    const parent = await mkdtemp(join(tmpdir(), "skillcdn-bound-"));
+    const parent = await newDirectory();
     await writeFile(
       join(parent, ".skillcdn.json"),
       JSON.stringify({
@@ -1379,20 +1339,11 @@ describe("a search across the packs of a deployment (ADR-0070)", () => {
         const parsed = new URL(url);
         return parsed.pathname === "/api/v1/search"
           ? answer(parsed.searchParams.get("query") ?? "")
-          : new Response(JSON.stringify({ error: { code: "not_found", message: "not found" } }), {
-              status: 404,
-              headers: { "content-type": "application/json" },
-            });
+          : json({ error: { code: "not_found", message: "not found" } }, 404);
       },
     };
     return state;
   }
-  const json = (body: unknown, status = 200) =>
-    new Response(JSON.stringify(body), {
-      status,
-      headers: { "content-type": "application/json" },
-    });
-
   it("prints what the words find, each under the address the reads take", async () => {
     const deployment = searching(() => json(FOUND));
     const found = await run(["search", "release", "notes", "--limit", "5"], deployment, {

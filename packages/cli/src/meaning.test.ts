@@ -1,9 +1,11 @@
-import { mkdir, mkdtemp, readdir, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { HEAD_SECTION, SECTIONING_VERSION } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
 import { type CliIo, EXIT_CONFIG, EXIT_UNREADABLE, EXIT_USAGE, runCli } from "./cli.js";
+import { newDirectory, repository } from "./testing/pack.js";
+import { harness, json, run, servedAt } from "./testing/run.js";
 import {
   type CachedSections,
   createFileVectorCache,
@@ -18,17 +20,6 @@ import {
 // The search by meaning over a directory (ADR-0064): the command embeds the sections of the
 // directory with the server the environment names, keeps the vectors by the hash of each body,
 // and ranks by words and meaning; a server that does not answer leaves the words to answer.
-
-async function repository(files: Record<string, string>): Promise<string> {
-  const root = join(await mkdtemp(join(tmpdir(), "skillcdn-meaning-")), "acme");
-  await mkdir(root, { recursive: true });
-  for (const [name, contents] of Object.entries(files)) {
-    const parts = name.split("/");
-    await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
-    await writeFile(join(root, ...parts), contents);
-  }
-  return root;
-}
 
 const FILES = {
   "SKILLCDN.md": "---\nname: Acme docs\ndescription: The documents of Acme.\n---\nBe brief.\n",
@@ -81,10 +72,7 @@ function pretendServer(options: { readonly down?: boolean } = {}) {
       (query === undefined ? documents : queries).push(query ?? text);
       return { index, embedding: vectorOf(query ?? text) };
     });
-    return new Response(JSON.stringify({ data, usage: { prompt_tokens: 3 } }), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    });
+    return json({ data, usage: { prompt_tokens: 3 } });
   };
   return { fetch, documents, queries };
 }
@@ -96,43 +84,32 @@ const ENVIRONMENT = {
   EMBEDDINGS_QUERY_INSTRUCTION: INSTRUCTION,
 };
 
-function harness(extra: Partial<CliIo> = {}) {
-  let out = "";
-  let err = "";
-  const io: CliIo = {
-    environment: {},
-    stdout: (text) => {
-      out += text;
-    },
-    stderr: (text) => {
-      err += text;
-    },
-    ...extra,
-  };
-  return { io, out: () => out, err: () => err };
-}
-
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+/** Runs the command where the environment names that server to embed with. */
+const meaningful = (
+  args: string[],
+  server: ReturnType<typeof pretendServer>,
+  io: Partial<CliIo> = {},
+) => run(args, { environment: ENVIRONMENT, fetch: server.fetch, ...io });
 
 describe("skillcdn find, by meaning", () => {
   it("embeds the directory once, keeps the vectors, and ranks by words and meaning", async () => {
     const root = await repository(FILES);
-    const cacheDir = await mkdtemp(join(tmpdir(), "skillcdn-cache-"));
+    const cacheDir = await newDirectory();
     const cache = createFileVectorCache(cacheDir, process.pid);
     const first = pretendServer();
-    const h = harness({ environment: ENVIRONMENT, fetch: first.fetch, vectors: cache });
-    expect(await runCli(["find", root, "overdue", "penalty"], h.io)).toBe(0);
+    const ran = await meaningful(["find", root, "overdue", "penalty"], first, { vectors: cache });
+    expect(ran.code).toBe(0);
     // The words know neither word; the meaning finds the late fee.
-    expect(h.out()).toContain("docs/fees.md");
-    expect(h.out()).toContain("Ranked by words and meaning.");
+    expect(ran.out).toContain("docs/fees.md");
+    expect(ran.out).toContain("Ranked by words and meaning.");
     expect(first.queries).toEqual(["overdue penalty"]);
     expect(first.documents.some((text) => text.includes("A late fee is a fixed amount"))).toBe(
       true,
     );
     // A manifest that keeps its documents to the words keeps their text from the server.
     expect(first.documents.some((text) => text.includes("secret recipe"))).toBe(false);
-    expect(h.err()).toContain(`Embedding 2 documents with ${MODEL}`);
-    expect(h.err()).toContain("Embedded 2 documents");
+    expect(ran.err).toContain(`Embedding 2 documents with ${MODEL}`);
+    expect(ran.err).toContain("Embedded 2 documents");
     // The vectors are kept by the hash of each body, under the model.
     const key: VectorKey = {
       model: MODEL,
@@ -143,51 +120,53 @@ describe("skillcdn find, by meaning", () => {
     expect(kept.filter((name) => /^[0-9a-f]+\.json$/.test(name))).toHaveLength(2);
     // The next run embeds the query alone.
     const second = pretendServer();
-    const again = harness({ environment: ENVIRONMENT, fetch: second.fetch, vectors: cache });
-    expect(await runCli(["find", root, "overdue", "penalty"], again.io)).toBe(0);
-    expect(again.out()).toContain("docs/fees.md");
+    const again = await meaningful(["find", root, "overdue", "penalty"], second, {
+      vectors: cache,
+    });
+    expect(again.code).toBe(0);
+    expect(again.out).toContain("docs/fees.md");
     expect(second.documents).toEqual([]);
     expect(second.queries).toEqual(["overdue penalty"]);
-    expect(again.err()).toBe("");
+    expect(again.err).toBe("");
   });
 
   it("answers by words alone, and says so, when the server does not answer", async () => {
     const root = await repository(FILES);
     const server = pretendServer({ down: true });
-    const h = harness({ environment: ENVIRONMENT, fetch: server.fetch });
-    expect(await runCli(["find", root, "late", "fee"], h.io)).toBe(0);
-    expect(h.out()).toContain("docs/fees.md");
-    expect(h.out()).toContain("Ranked by words alone this time");
-    expect(h.err()).toContain("The search by meaning is off for what is not embedded yet");
+    const ran = await meaningful(["find", root, "late", "fee"], server);
+    expect(ran.code).toBe(0);
+    expect(ran.out).toContain("docs/fees.md");
+    expect(ran.out).toContain("Ranked by words alone this time");
+    expect(ran.err).toContain("The search by meaning is off for what is not embedded yet");
   });
 
   it("calls no server for a read without words", async () => {
     const root = await repository(FILES);
     const server = pretendServer();
-    const h = harness({ environment: ENVIRONMENT, fetch: server.fetch });
-    expect(await runCli(["skills", root], h.io)).toBe(0);
+    const ran = await meaningful(["skills", root], server);
+    expect(ran.code).toBe(0);
     expect(server.documents).toEqual([]);
     expect(server.queries).toEqual([]);
-    expect(h.err()).toBe("");
+    expect(ran.err).toBe("");
   });
 
   it("reads the variables as a deployment does", async () => {
     const root = await repository(FILES);
-    const stray = harness({ environment: { EMBEDDINGS_MODEL: MODEL } });
-    expect(await runCli(["find", root, "fee"], stray.io)).toBe(EXIT_CONFIG);
-    expect(stray.err()).toContain("EMBEDDINGS_MODEL: read only with EMBEDDINGS_URL");
-    const unnamed = harness({
+    const stray = await run(["find", root, "fee"], { environment: { EMBEDDINGS_MODEL: MODEL } });
+    expect(stray.code).toBe(EXIT_CONFIG);
+    expect(stray.err).toContain("EMBEDDINGS_MODEL: read only with EMBEDDINGS_URL");
+    const unnamed = await run(["find", root, "fee"], {
       environment: { EMBEDDINGS_URL: ENVIRONMENT.EMBEDDINGS_URL, EMBEDDINGS_DIMENSIONS: "ten" },
     });
-    expect(await runCli(["find", root, "fee"], unnamed.io)).toBe(EXIT_CONFIG);
-    expect(unnamed.err()).toContain("EMBEDDINGS_MODEL: required with EMBEDDINGS_URL");
-    expect(unnamed.err()).toContain(
-      "EMBEDDINGS_DIMENSIONS: must be an integer between 32 and 4096",
-    );
-    const reranker = harness({ environment: { ...ENVIRONMENT, RERANKER_URL: "ftp://x" } });
-    expect(await runCli(["find", root, "fee"], reranker.io)).toBe(EXIT_CONFIG);
-    expect(reranker.err()).toContain("RERANKER_URL: must be an http or https URL");
-    const scales = harness({
+    expect(unnamed.code).toBe(EXIT_CONFIG);
+    expect(unnamed.err).toContain("EMBEDDINGS_MODEL: required with EMBEDDINGS_URL");
+    expect(unnamed.err).toContain("EMBEDDINGS_DIMENSIONS: must be an integer between 32 and 4096");
+    const reranker = await run(["find", root, "fee"], {
+      environment: { ...ENVIRONMENT, RERANKER_URL: "ftp://x" },
+    });
+    expect(reranker.code).toBe(EXIT_CONFIG);
+    expect(reranker.err).toContain("RERANKER_URL: must be an http or https URL");
+    const scales = await run(["find", root, "fee"], {
       environment: {
         ...ENVIRONMENT,
         EMBEDDINGS_NEAR: "0.4",
@@ -196,29 +175,29 @@ describe("skillcdn find, by meaning", () => {
         RERANKER_IRRELEVANT: "0.01",
       },
     });
-    expect(await runCli(["find", root, "fee"], scales.io)).toBe(EXIT_CONFIG);
-    expect(scales.err()).toContain("EMBEDDINGS_FAR: must not be over EMBEDDINGS_NEAR");
-    expect(scales.err()).toContain("RERANKER_RELEVANT: must be a number between -1000 and 1000");
-    expect(scales.err()).toContain("RERANKER_IRRELEVANT: read only with RERANKER_URL");
-    const stranded = harness({ environment: { EMBEDDINGS_NEAR: "0.6" } });
-    expect(await runCli(["find", root, "fee"], stranded.io)).toBe(EXIT_CONFIG);
-    expect(stranded.err()).toContain("EMBEDDINGS_NEAR: read only with EMBEDDINGS_URL");
+    expect(scales.code).toBe(EXIT_CONFIG);
+    expect(scales.err).toContain("EMBEDDINGS_FAR: must not be over EMBEDDINGS_NEAR");
+    expect(scales.err).toContain("RERANKER_RELEVANT: must be a number between -1000 and 1000");
+    expect(scales.err).toContain("RERANKER_IRRELEVANT: read only with RERANKER_URL");
+    const stranded = await run(["find", root, "fee"], { environment: { EMBEDDINGS_NEAR: "0.6" } });
+    expect(stranded.code).toBe(EXIT_CONFIG);
+    expect(stranded.err).toContain("EMBEDDINGS_NEAR: read only with EMBEDDINGS_URL");
   });
 
   it("says how near a result is once the environment says what the model's numbers mean (ADR-0138)", async () => {
     const root = await repository(FILES);
     // Nothing is judged by a model whose scale nobody said: the results are listed as they were.
-    const unsaid = harness({ environment: ENVIRONMENT, fetch: pretendServer().fetch });
-    expect(await runCli(["find", root, "overdue", "penalty"], unsaid.io)).toBe(0);
-    expect(unsaid.out()).not.toContain("match");
-    const said = harness({
+    const unsaid = await meaningful(["find", root, "overdue", "penalty"], pretendServer());
+    expect(unsaid.code).toBe(0);
+    expect(unsaid.out).not.toContain("match");
+    const said = await run(["find", root, "overdue", "penalty"], {
       environment: { ...ENVIRONMENT, EMBEDDINGS_NEAR: "0.3", EMBEDDINGS_FAR: "0.1" },
       fetch: pretendServer().fetch,
     });
-    expect(await runCli(["find", root, "overdue", "penalty"], said.io)).toBe(0);
+    expect(said.code).toBe(0);
     // The late fee is near in meaning; the guide to ad copy shares no word of the model's.
-    expect(said.out()).toContain("1. document: docs/fees.md - Fees; a close match by meaning");
-    expect(said.out()).toContain(
+    expect(said.out).toContain("1. document: docs/fees.md - Fees; a close match by meaning");
+    expect(said.out).toContain(
       "Loose match, with what counts against it:\n2. document: docs/guide.md - Guide; far in meaning",
     );
   });
@@ -252,7 +231,7 @@ describe("skillcdn serve, by meaning", () => {
       environment: ENVIRONMENT,
       fetch: server.fetch,
       hold: async () => {
-        const url = /at (http:\/\/[^\s]+:\d+):/.exec(h.out())?.[1] ?? "";
+        const url = servedAt(h.out());
         const deadline = Date.now() + 15_000;
         for (;;) {
           const found = (await (
@@ -331,7 +310,7 @@ describe("the vector cache", () => {
   });
 
   it("keeps files under the model's directory by the hash of the body, and nothing for a hash that is not one", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "skillcdn-vectors-"));
+    const directory = await newDirectory();
     const cache = createFileVectorCache(directory, process.pid);
     const sha = "a".repeat(40);
     expect(await cache.read(key, sha)).toBeUndefined();
@@ -354,33 +333,32 @@ describe("the vector cache", () => {
 describe("skillcdn embed", () => {
   it("embeds a directory ahead of the first search, and a search then embeds nothing", async () => {
     const root = await repository(FILES);
-    const cache = createFileVectorCache(
-      await mkdtemp(join(tmpdir(), "skillcdn-cache-")),
-      process.pid,
-    );
+    const cache = createFileVectorCache(await newDirectory(), process.pid);
     const server = pretendServer();
-    const first = harness({ environment: ENVIRONMENT, fetch: server.fetch, vectors: cache });
-    expect(await runCli(["embed", root], first.io)).toBe(0);
-    expect(first.out()).toMatch(
+    const first = await meaningful(["embed", root], server, { vectors: cache });
+    expect(first.code).toBe(0);
+    expect(first.out).toMatch(
       /^Embedded 2 documents \(\d+ sections\) of .*acme with pretend\/words\. The vectors are kept in /,
     );
-    expect(first.err()).toContain(`Embedding 2 documents with ${MODEL}`);
+    expect(first.err).toContain(`Embedding 2 documents with ${MODEL}`);
     expect(server.documents.length).toBeGreaterThan(0);
     expect(server.queries).toEqual([]);
 
     // Again: nothing is left to embed, and the server is not asked.
     const again = pretendServer();
-    const second = harness({ environment: ENVIRONMENT, fetch: again.fetch, vectors: cache });
-    expect(await runCli(["embed", root], second.io)).toBe(0);
-    expect(second.out()).toContain("Nothing to embed: the 2 documents of ");
+    const second = await meaningful(["embed", root], again, { vectors: cache });
+    expect(second.code).toBe(0);
+    expect(second.out).toContain("Nothing to embed: the 2 documents of ");
     expect(again.documents).toEqual([]);
 
     // A search afterwards asks the server for the query alone, and ranks by meaning at once.
     const search = pretendServer();
-    const found = harness({ environment: ENVIRONMENT, fetch: search.fetch, vectors: cache });
-    expect(await runCli(["find", root, "overdue", "penalty"], found.io)).toBe(0);
-    expect(found.out()).toContain("docs/fees.md");
-    expect(found.out()).toContain("Ranked by words and meaning.");
+    const found = await meaningful(["find", root, "overdue", "penalty"], search, {
+      vectors: cache,
+    });
+    expect(found.code).toBe(0);
+    expect(found.out).toContain("docs/fees.md");
+    expect(found.out).toContain("Ranked by words and meaning.");
     expect(search.documents).toEqual([]);
     expect(search.queries).toEqual(["overdue penalty"]);
   });
@@ -391,12 +369,12 @@ describe("skillcdn embed", () => {
         "---\nname: dunning\ndescription: Reminds a customer of an unpaid invoice.\n---\n# Steps\n\nRead the ledger first.\n",
       "docs/guide.md": FILES["docs/guide.md"],
     });
-    const cacheDir = await mkdtemp(join(tmpdir(), "skillcdn-cache-"));
+    const cacheDir = await newDirectory();
     const cache = createFileVectorCache(cacheDir, process.pid);
     const HEAD = "dunning: Reminds a customer of an unpaid invoice.";
     const server = pretendServer();
-    const first = harness({ environment: ENVIRONMENT, fetch: server.fetch, vectors: cache });
-    expect(await runCli(["embed", root], first.io)).toBe(0);
+    const first = await meaningful(["embed", root], server, { vectors: cache });
+    expect(first.code).toBe(0);
     // The head is one text of its own, beside the section under the skill's name.
     expect(server.documents).toContain(HEAD);
     expect(server.documents).toContain("dunning > Steps: Read the ledger first.");
@@ -425,21 +403,23 @@ describe("skillcdn embed", () => {
 
     // The next run embeds the head alone, and keeps it with the sections that were there.
     const again = pretendServer();
-    const second = harness({ environment: ENVIRONMENT, fetch: again.fetch, vectors: cache });
-    expect(await runCli(["embed", root], second.io)).toBe(0);
+    const second = await meaningful(["embed", root], again, { vectors: cache });
+    expect(second.code).toBe(0);
     expect(again.documents).toEqual([HEAD]);
-    expect(second.out()).toMatch(/^Embedded 1 document \(1 section\) of /);
+    expect(second.out).toMatch(/^Embedded 1 document \(1 section\) of /);
     const third = pretendServer();
-    const last = harness({ environment: ENVIRONMENT, fetch: third.fetch, vectors: cache });
-    expect(await runCli(["embed", root], last.io)).toBe(0);
+    const last = await meaningful(["embed", root], third, { vectors: cache });
+    expect(last.code).toBe(0);
     expect(third.documents).toEqual([]);
-    expect(last.out()).toContain("Nothing to embed: the 2 documents of ");
+    expect(last.out).toContain("Nothing to embed: the 2 documents of ");
 
     // What a skill says it does finds it by meaning, whatever its steps say.
     const search = pretendServer();
-    const found = harness({ environment: ENVIRONMENT, fetch: search.fetch, vectors: cache });
-    expect(await runCli(["find", root, "reminds", "customer"], found.io)).toBe(0);
-    expect(found.out()).toContain("dunning");
+    const found = await meaningful(["find", root, "reminds", "customer"], search, {
+      vectors: cache,
+    });
+    expect(found.code).toBe(0);
+    expect(found.out).toContain("dunning");
     expect(search.documents).toEqual([]);
   });
 
@@ -448,7 +428,7 @@ describe("skillcdn embed", () => {
     const server = pretendServer();
     // A clock that moves twenty seconds whenever it is read: once to begin, once per document.
     let time = Date.parse("2026-11-11T00:00:00Z");
-    const h = harness({
+    const ran = await run(["embed", root], {
       environment: ENVIRONMENT,
       fetch: server.fetch,
       now: () => {
@@ -456,28 +436,28 @@ describe("skillcdn embed", () => {
         return new Date(time);
       },
     });
-    expect(await runCli(["embed", root], h.io)).toBe(0);
-    expect(h.err()).toContain("Embedded 1 of 2 documents, about 20 s left.");
+    expect(ran.code).toBe(0);
+    expect(ran.err).toContain("Embedded 1 of 2 documents, about 20 s left.");
   });
 
   it("needs a server to embed with, and one directory", async () => {
     const root = await repository(FILES);
-    const none = harness();
-    expect(await runCli(["embed", root], none.io)).toBe(EXIT_CONFIG);
-    expect(none.err()).toContain("EMBEDDINGS_URL: required to embed");
-    const two = harness({ environment: ENVIRONMENT });
-    expect(await runCli(["embed", root, root], two.io)).toBe(EXIT_USAGE);
-    expect(await runCli(["embed"], two.io)).toBe(EXIT_USAGE);
+    const none = await run(["embed", root]);
+    expect(none.code).toBe(EXIT_CONFIG);
+    expect(none.err).toContain("EMBEDDINGS_URL: required to embed");
+    for (const args of [["embed", root, root], ["embed"]]) {
+      expect((await run(args, { environment: ENVIRONMENT })).code).toBe(EXIT_USAGE);
+    }
   });
 
   it("stops with what it embedded when the server fails, and says to run it again", async () => {
     const root = await repository(FILES);
     const down = pretendServer({ down: true });
-    const h = harness({ environment: ENVIRONMENT, fetch: down.fetch });
-    expect(await runCli(["embed", root], h.io)).toBe(EXIT_UNREADABLE);
-    expect(h.out()).toContain("Stopped: 0 documents of ");
-    expect(h.out()).toContain("run the command again to go on");
-    expect(h.err()).toContain("The search by meaning is off for what is not embedded yet");
+    const ran = await meaningful(["embed", root], down);
+    expect(ran.code).toBe(EXIT_UNREADABLE);
+    expect(ran.out).toContain("Stopped: 0 documents of ");
+    expect(ran.out).toContain("run the command again to go on");
+    expect(ran.err).toContain("The search by meaning is off for what is not embedded yet");
   });
 });
 

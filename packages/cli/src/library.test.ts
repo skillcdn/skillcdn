@@ -1,9 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { INDEX_LIMIT_DEFAULTS } from "@skillcdn/indexer";
 import { describe, expect, it } from "vitest";
-import { runCli } from "./cli.js";
 import * as library from "./index.js";
 import {
   COMMAND_WORDS,
@@ -17,43 +12,54 @@ import {
   wroteLine,
 } from "./index.js";
 import * as line from "./line.js";
-import { openDirectory } from "./local.js";
+import { type Files, MANIFEST, openPack, repository, skill } from "./testing/pack.js";
+import { run } from "./testing/run.js";
 
 // The reads as a library (ADR-0110): what another program with commands of its own prints of a
 // pack, in its own words, the same text the command prints in its words.
 
 async function directoryPack(): Promise<{ root: string; pack: Pack }> {
-  const parent = await mkdtemp(join(tmpdir(), "skillcdn-library-"));
-  const root = join(parent, "acme-skills");
-  const files: Record<string, string> = {
-    "SKILLCDN.md": "---\nname: Acme skills\ndescription: The skills of Acme.\n---\nBe brief.\n",
-    "marketing/ads/SKILL.md":
-      "---\nname: ads\ndescription: Writes ad copy for a product page.\n---\n# Ads\n\nWrite three variants.\n",
+  const root = await repository({
+    "SKILLCDN.md": MANIFEST,
+    "marketing/ads/SKILL.md": skill(
+      "ads",
+      "Writes ad copy for a product page.",
+      "# Ads\n\nWrite three variants.\n",
+    ),
     "docs/codes.md":
       "# Codes\n\n| Code | Meaning |\n|---|---|\n| A1 | Open |\n| B2 | Closed |\n\n```sh\necho codes\n```\n",
-  };
-  for (const [file, text] of Object.entries(files)) {
-    const parts = file.split("/");
-    await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
-    await writeFile(join(root, ...parts), text);
-  }
-  const pack = await openDirectory({ directory: root, limits: INDEX_LIMIT_DEFAULTS });
-  if ("error" in pack) throw new Error("the directory is a pack");
-  return { root, pack };
+  });
+  return { root, pack: await openPack(root) };
 }
 
-async function printed(args: string[]): Promise<string> {
-  let out = "";
-  const code = await runCli(args, {
-    environment: {},
-    stdout: (text) => {
-      out += text;
-    },
-    stderr: () => {},
-  });
+/** What the command prints of a read that succeeds. */
+async function printed(args: readonly string[]): Promise<string> {
+  const { code, out } = await run(args);
   expect(code).toBe(0);
   return out;
 }
+
+const packOf = async (files: Files): Promise<Pack> => openPack(await repository(files));
+
+/**
+ * A skill of seven linked files: more than its first page resolves, so that the rest are named
+ * with what lists the folder they are in.
+ */
+function linkedSkill(folder: string): Files {
+  const names = Array.from({ length: 7 }, (_, at) => `file-${at}`);
+  const links = names.map((name) => `- [${name}](references/${name}.md)\n`).join("");
+  return {
+    [`${folder}/SKILL.md`]: skill("linked", "A skill of linked files.", `# Linked\n\n${links}`),
+    ...Object.fromEntries(names.map((name) => [`${folder}/references/${name}.md`, `# ${name}\n`])),
+  };
+}
+
+/** Fifty-one bytes a paragraph: nine hundred are a little under three pages of 16 KiB. */
+const LONG_SKILL = skill(
+  "long",
+  "A long skill.",
+  `# Long\n\n${"A paragraph of the long skill, read on every run.\n\n".repeat(900)}`,
+);
 
 const CONSOLE_WORDS = {
   browse: "console skills",
@@ -162,24 +168,7 @@ describe("the reads of a pack as a library", () => {
   });
 
   it("names a skill's folder by the line the caller makes for it", async () => {
-    const parent = await mkdtemp(join(tmpdir(), "skillcdn-library-folder-"));
-    const root = join(parent, "acme-skills");
-    // Seven linked files: more than a skill's first page resolves, so the rest are named with
-    // what lists the folder they are in.
-    const linked = Array.from({ length: 7 }, (_, at) => `file-${at}`);
-    const files: Record<string, string> = {
-      "marketing/linked/SKILL.md": `---\nname: linked\ndescription: A skill of linked files.\n---\n# Linked\n\n${linked.map((name) => `- [${name}](references/${name}.md)`).join("\n")}\n`,
-      ...Object.fromEntries(
-        linked.map((name) => [`marketing/linked/references/${name}.md`, `# ${name}\n`]),
-      ),
-    };
-    for (const [file, text] of Object.entries(files)) {
-      const parts = file.split("/");
-      await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
-      await writeFile(join(root, ...parts), text);
-    }
-    const pack = await openDirectory({ directory: root, limits: INDEX_LIMIT_DEFAULTS });
-    if ("error" in pack) throw new Error("the directory is a pack");
+    const pack = await packOf(linkedSkill("marketing/linked"));
     const read = { read: "skill", path: "marketing/linked/SKILL.md" } as const;
     // A program with commands of its own says the line in them: a line to run, where the call of
     // a tool stood, which a reader of a command cannot run.
@@ -197,35 +186,13 @@ describe("the reads of a pack as a library", () => {
   });
 
   it("spells the lines it makes itself, and says what to run where a line has no spelling (ADR-0135)", async () => {
-    const parent = await mkdtemp(join(tmpdir(), "skillcdn-library-spelled-"));
-    const root = join(parent, "acme-skills");
-    const linked = Array.from({ length: 7 }, (_, at) => `file-${at}`);
-    const skill = (name: string, body: string): string =>
-      `---\nname: ${name}\ndescription: A skill.\n---\n# ${name}\n\n${body}`;
-    const files: Record<string, string> = {};
     // A folder a shell takes in double quotes, and one no spelling serves every shell with.
-    for (const folder of ["marketing/it's linked", "marketing/it's $(linked)"]) {
-      files[`${folder}/SKILL.md`] = skill(
-        "linked",
-        `${linked.map((name) => `- [${name}](references/${name}.md)`).join("\n")}\n`,
-      );
-      for (const name of linked) {
-        files[`${folder}/references/${name}.md`] = `# ${name}\n`;
-      }
-    }
-    for (const folder of ["marketing/it's long", "marketing/it's $(long)"]) {
-      files[`${folder}/SKILL.md`] = skill(
-        "long",
-        "A paragraph of the long skill, read on every run.\n\n".repeat(900),
-      );
-    }
-    for (const [file, text] of Object.entries(files)) {
-      const parts = file.split("/");
-      await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
-      await writeFile(join(root, ...parts), text);
-    }
-    const pack = await openDirectory({ directory: root, limits: INDEX_LIMIT_DEFAULTS });
-    if ("error" in pack) throw new Error("the directory is a pack");
+    const pack = await packOf({
+      ...linkedSkill("marketing/it's linked"),
+      ...linkedSkill("marketing/it's $(linked)"),
+      "marketing/it's long/SKILL.md": LONG_SKILL,
+      "marketing/it's $(long)/SKILL.md": LONG_SKILL,
+    });
     const why = "a word of it has no one spelling that bash, zsh and PowerShell all take whole";
 
     const folder = await readPack(pack, { read: "skill", path: "marketing/it's linked/SKILL.md" });
@@ -271,19 +238,10 @@ describe("the reads of a pack as a library", () => {
         `skillcdn file with "docs/it's $x.md", quoted for your shell (no line is printed to run: ${why})`,
       ],
     ] as const) {
-      const parent = await mkdtemp(join(tmpdir(), "skillcdn-library-start-"));
-      const root = join(parent, "acme-skills");
-      const files: Record<string, string> = {
+      const pack = await packOf({
         "SKILLCDN.md": `---\nname: Acme skills\ndescription: The skills of Acme.\nstart: ${JSON.stringify(start)}\n---\nBe brief.\n`,
         [start]: "# Start\n\nRead this first.\n",
-      };
-      for (const [file, text] of Object.entries(files)) {
-        const parts = file.split("/");
-        await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
-        await writeFile(join(root, ...parts), text);
-      }
-      const pack = await openDirectory({ directory: root, limits: INDEX_LIMIT_DEFAULTS });
-      if ("error" in pack) throw new Error("the directory is a pack");
+      });
       // A line ends its sentence with no full stop, which a shell would take for part of it.
       const plain = await readPack(pack, { read: "skills" });
       expect(plain.text).toContain(`\nStart here, before a task: ${line}\n`);
@@ -296,20 +254,10 @@ describe("the reads of a pack as a library", () => {
   });
 
   it("answers on every page of a long skill how many pages are left (ADR-0123)", async () => {
-    const parent = await mkdtemp(join(tmpdir(), "skillcdn-library-pages-"));
-    const root = join(parent, "acme-skills");
-    const files: Record<string, string> = {
-      // Fifty-one bytes a paragraph: nine hundred are a little under three pages of 16 KiB.
-      "marketing/long/SKILL.md": `---\nname: long\ndescription: A long skill.\n---\n# Long\n\n${"A paragraph of the long skill, read on every run.\n\n".repeat(900)}`,
-      "marketing/short/SKILL.md": "---\nname: short\ndescription: A short one.\n---\n# Short\n",
-    };
-    for (const [file, text] of Object.entries(files)) {
-      const parts = file.split("/");
-      await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
-      await writeFile(join(root, ...parts), text);
-    }
-    const pack = await openDirectory({ directory: root, limits: INDEX_LIMIT_DEFAULTS });
-    if ("error" in pack) throw new Error("the directory is a pack");
+    const pack = await packOf({
+      "marketing/long/SKILL.md": LONG_SKILL,
+      "marketing/short/SKILL.md": skill("short", "A short one."),
+    });
     const left: (number | undefined)[] = [];
     let cursor: string | undefined;
     for (let read = 0; read < 10; read += 1) {
@@ -371,19 +319,14 @@ describe("the reads of a pack as a library", () => {
   });
 
   it("lists a long pack in pages only for a caller that says how to read on (ADR-0124)", async () => {
-    const parent = await mkdtemp(join(tmpdir(), "skillcdn-library-listing-"));
-    const root = join(parent, "acme-skills");
     // Descriptions are listed at most some 360 characters each: ninety of them pass one read.
-    for (let at = 0; at < 90; at += 1) {
-      const name = `job-${String(at).padStart(2, "0")}`;
-      await mkdir(join(root, "skills", name), { recursive: true });
-      await writeFile(
-        join(root, "skills", name, "SKILL.md"),
-        `---\nname: ${name}\ndescription: ${"Does one job from its start to its end. ".repeat(20)}\n---\n# Job\n`,
-      );
-    }
-    const pack = await openDirectory({ directory: root, limits: INDEX_LIMIT_DEFAULTS });
-    if ("error" in pack) throw new Error("the directory is a pack");
+    const names = Array.from({ length: 90 }, (_, at) => `job-${String(at).padStart(2, "0")}`);
+    const description = "Does one job from its start to its end. ".repeat(20);
+    const pack = await packOf(
+      Object.fromEntries(
+        names.map((name) => [`skills/${name}/SKILL.md`, skill(name, description)]),
+      ),
+    );
     // No way on from a page: the listing whole, as before.
     const whole = await readPack(pack, { read: "skills" });
     expect(whole.next).toBeUndefined();

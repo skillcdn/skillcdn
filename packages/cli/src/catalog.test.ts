@@ -1,10 +1,12 @@
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { catalogTable, firstSentence, relativeLink, writeCatalogRegions } from "./catalog.js";
-import { EXIT_MISSING, EXIT_UNREADABLE, EXIT_USAGE, runCli } from "./cli.js";
+import { EXIT_MISSING, EXIT_UNREADABLE, EXIT_USAGE } from "./cli.js";
 import { shellLine } from "./line.js";
+import { repository, skill, writeFiles } from "./testing/pack.js";
+import { run } from "./testing/run.js";
 
 const SKILLS = [
   {
@@ -118,35 +120,6 @@ describe("the table of a pack's skills (ADR-0121)", () => {
   });
 });
 
-async function run(args: string[], cwd?: string) {
-  let out = "";
-  let err = "";
-  const code = await runCli(args, {
-    environment: {},
-    cwd,
-    stdout: (text) => {
-      out += text;
-    },
-    stderr: (text) => {
-      err += text;
-    },
-  });
-  return { code, out, err };
-}
-
-async function repository(files: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "skillcdn-catalog-"));
-  for (const [name, contents] of Object.entries(files)) {
-    const parts = name.split("/");
-    await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
-    await writeFile(join(root, ...parts), contents);
-  }
-  return root;
-}
-
-const skill = (name: string, description: string): string =>
-  `---\nname: ${name}\ndescription: ${description}\n---\n# ${name}\n`;
-
 describe("skillcdn catalog", () => {
   const files = {
     "README.md": "# Acme\n\n<!-- skillcdn:catalog -->\n<!-- /skillcdn:catalog -->\n\nMore.\n",
@@ -189,11 +162,10 @@ describe("skillcdn catalog", () => {
     const fresh = await run(["catalog", root, "--check", readme, "--check", area]);
     expect(fresh.code).toBe(0);
     expect(fresh.out).toContain("README.md: up to date (1 region)");
-    await mkdir(join(root, "marketing", "posts"), { recursive: true });
-    await writeFile(join(root, "marketing", "posts", "SKILL.md"), skill("posts", "Writes posts."));
+    await writeFiles(root, { "marketing/posts/SKILL.md": skill("posts", "Writes posts.") });
     expect((await run(["catalog", root, "--check", readme])).code).toBe(EXIT_MISSING);
     // The directory may be the one the command runs in, and the file named from there.
-    expect((await run(["catalog", "--write", "README.md"], root)).code).toBe(0);
+    expect((await run(["catalog", "--write", "README.md"], { cwd: root })).code).toBe(0);
     expect(await readFile(readme, "utf8")).toContain("3 skills.");
   });
 
@@ -202,12 +174,12 @@ describe("skillcdn catalog", () => {
     const beside = join(dirname(root), `${basename(root)}-beside`);
     await mkdir(beside, { recursive: true });
     const pack = `../${basename(root)}`;
-    const stale = await run(["catalog", pack, "--check", `${pack}/README.md`], beside);
+    const stale = await run(["catalog", pack, "--check", `${pack}/README.md`], { cwd: beside });
     expect(stale.code).toBe(EXIT_MISSING);
     const line = `skillcdn catalog ${pack} --write ${pack}/README.md`;
     expect(stale.out).toBe(`${pack}/README.md: out of date (1 of 1 region); ${line} writes it\n`);
     // Typed as printed, from the same folder, it writes the table.
-    const written = await run(line.split(" ").slice(1), beside);
+    const written = await run(line.split(" ").slice(1), { cwd: beside });
     expect(written.code).toBe(0);
     expect(await readFile(join(root, "README.md"), "utf8")).toContain("2 skills.");
   });
@@ -221,7 +193,7 @@ describe("skillcdn catalog", () => {
     });
     const stale = await run(
       ["catalog", "--check", "team's README.md", "--check", "it's $HOME.md"],
-      root,
+      { cwd: root },
     );
     expect(stale.code).toBe(EXIT_MISSING);
     // A single quote in double quotes, which bash, zsh and PowerShell all take.

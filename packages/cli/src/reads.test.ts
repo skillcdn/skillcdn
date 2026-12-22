@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   COMMAND_OUTPUT_MAX_BYTES,
@@ -10,37 +9,13 @@ import {
   restSkillSchema,
 } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
-import { EXIT_MISSING, EXIT_UNREADABLE, EXIT_USAGE, FILE_PAGE_CHARS, runCli } from "./cli.js";
+import { EXIT_MISSING, EXIT_UNREADABLE, EXIT_USAGE, FILE_PAGE_CHARS } from "./cli.js";
 import { shellLine } from "./line.js";
+import { repository } from "./testing/pack.js";
+import { run } from "./testing/run.js";
 
 /** What a host counts of an output: its bytes of UTF-8. The command prints a line end after a read. */
 const bytesOf = (out: string): number => Buffer.byteLength(out.trimEnd(), "utf8");
-
-async function run(args: string[], environment: Record<string, string | undefined> = {}) {
-  let out = "";
-  let err = "";
-  const code = await runCli(args, {
-    environment,
-    stdout: (text) => {
-      out += text;
-    },
-    stderr: (text) => {
-      err += text;
-    },
-  });
-  return { code, out, err };
-}
-
-async function repository(files: Record<string, string>, name = "acme-skills"): Promise<string> {
-  const parent = await mkdtemp(join(tmpdir(), "skillcdn-packs-"));
-  const root = join(parent, name);
-  for (const [file, contents] of Object.entries(files)) {
-    const parts = file.split("/");
-    await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
-    await writeFile(join(root, ...parts), contents);
-  }
-  return root;
-}
 
 const PACK: Record<string, string> = {
   "SKILLCDN.md":
@@ -61,9 +36,7 @@ describe("the reads of a directory", () => {
     const { code, out, err } = await run(["skills", root]);
     expect(err).toBe("");
     expect(code).toBe(0);
-    expect(out).toMatch(
-      /Skills and documents from skillcdn-packs-[^/]+\/acme-skills \(commit 0000000\)/,
-    );
+    expect(out).toMatch(/Skills and documents from skillcdn-cli-[^/]+\/acme \(commit 0000000\)/);
     expect(out).toContain("Acme skills: The skills of Acme.");
     expect(out).toContain(
       "skillcdn browse explores folders and outlines a file by its headings; skillcdn find matches original words",
@@ -176,7 +149,7 @@ describe("the reads of a directory", () => {
     const given = shellLine([root]);
     const lines = out.split("\n");
     expect(lines[0]).toMatch(
-      /^Acme skills: The skills of Acme\. Skills and documents from skillcdn-packs-[^/]+\/acme-skills \(commit 0000000\)\. 2 skills, 1 document\.$/,
+      /^Acme skills: The skills of Acme\. Skills and documents from skillcdn-cli-[^/]+\/acme \(commit 0000000\)\. 2 skills, 1 document\.$/,
     );
     expect(lines.slice(1, 9)).toEqual([
       "It has skills for these kinds of work:",
@@ -244,8 +217,8 @@ describe("the reads of a directory", () => {
     const root = await repository(PACK);
     const named = await run(["skills", root, "--json"]);
     const mount = restMountSchema.parse(JSON.parse(named.out));
-    expect(mount.address).toMatch(/^\/local\/skillcdn-packs-[^/]+\/acme-skills$/);
-    expect(mount.repository).toMatchObject({ host: "local", name: "acme-skills" });
+    expect(mount.address).toMatch(/^\/local\/skillcdn-cli-[^/]+\/acme$/);
+    expect(mount.repository).toMatchObject({ host: "local", name: "acme" });
     expect(mount.verified).toBe(true);
     if (mount.index.status !== "ready") throw new Error("not ready");
     expect(mount.index.skills.map((skill) => skill.path)).toEqual([
@@ -1086,13 +1059,11 @@ describe("the files a pack carries that are not text (ADR-0077)", () => {
       ...PACK,
       "docs/ch3.md":
         "---\nsource: sources/manual.pdf\n---\n# Chapter 3\n\n![A figure](images/a.png)\n",
+      "docs/images/a.png": PNG,
+      "docs/sources/manual.pdf": "%PDF-1.7 not really",
+      // A file whose name does not say what it is: its bytes are read from disk to find out.
+      "docs/sources/table.dat": new Uint8Array([0xff, 0xfe, 0, 1]),
     });
-    await mkdir(join(root, "docs", "images"), { recursive: true });
-    await mkdir(join(root, "docs", "sources"), { recursive: true });
-    await writeFile(join(root, "docs", "images", "a.png"), PNG);
-    await writeFile(join(root, "docs", "sources", "manual.pdf"), "%PDF-1.7 not really");
-    // A file whose name does not say what it is: its bytes are read from disk to find out.
-    await writeFile(join(root, "docs", "sources", "table.dat"), new Uint8Array([0xff, 0xfe, 0, 1]));
     const picture = await run(["file", root, "docs/images/a.png"]);
     expect(picture.code).toBe(EXIT_MISSING);
     expect(picture.err).toContain("The file is not UTF-8 text, which is all this command carries.");
