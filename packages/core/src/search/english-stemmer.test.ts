@@ -201,6 +201,7 @@ const STEMS: readonly (readonly [string, string])[] = [
   ["reilly", "reilli"],
   ["running", "run"],
   ["runners", "runner"],
+  ["ran", "ran"],
   ["easily", "easili"],
   ["fairly", "fair"],
   ["generalization", "general"],

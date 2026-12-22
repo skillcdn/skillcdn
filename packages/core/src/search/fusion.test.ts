@@ -18,10 +18,6 @@ describe("fuseRanks", () => {
 
   it("keeps the order keys were first seen in among equals, unless told how to compare", () => {
     expect(fuseRanks([["x"], ["y"]])).toEqual(["x", "y"]);
-    expect(fuseRanks([["x"], ["y"]], { compare: (a, b) => (a < b ? -1 : a > b ? 1 : 0) })).toEqual([
-      "x",
-      "y",
-    ]);
     expect(fuseRanks([["y"], ["x"]], { compare: (a, b) => (a < b ? -1 : a > b ? 1 : 0) })).toEqual([
       "x",
       "y",
@@ -49,12 +45,6 @@ describe("fuseRanks", () => {
         { boost },
       ),
     ).toEqual(["skill", "doc"]);
-  });
-
-  it("applies a boost to a key's fused score", () => {
-    const boost = (key: string) => (key === "skill" ? 1.5 : 1);
-    expect(fuseRanks([["doc", "skill"]], { boost })).toEqual(["skill", "doc"]);
-    expect(fuseRanks([["doc", "skill"]])).toEqual(["doc", "skill"]);
   });
 
   it("uses the constant of the literature, and takes another", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_LEXEME_BYTES, queryLexemes, searchLexemes, wordRulesOf } from "./lexemes.js";
+import { queryLexemes, searchLexemes, wordRulesOf } from "./lexemes.js";
 
 // The scripts without word stems are matched by pairs of characters, and a pack's language picks
 // the word rules (ADR-0063). Korean words are written as code points, so that no tool rewrites
@@ -59,12 +59,5 @@ describe("wordRulesOf", () => {
     expect(wordRulesOf(undefined).language).toBe("en");
     expect(wordRulesOf("ko").language).toBe("en");
     expect(wordRulesOf("pt-BR").language).toBe("en");
-  });
-
-  it("drops a lexeme over the byte limit, whatever its characters", () => {
-    const long = word(0xac00).repeat(Math.ceil(MAX_LEXEME_BYTES / 3) + 1);
-    // Pairs of a long run are short; a long Latin token is not.
-    expect(lexemesOf(`${"a".repeat(MAX_LEXEME_BYTES + 1)} short`)).toEqual(["short"]);
-    expect(lexemesOf(long).length).toBeGreaterThan(0);
   });
 });

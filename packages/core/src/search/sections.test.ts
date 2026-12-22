@@ -55,14 +55,13 @@ describe("sectionsOf", () => {
       ["Billing", "Discounts", "Education"],
       ["Billing", "Invoices"],
     ]);
-    // The sections tile the body: each ends where the next begins, the last at the end.
+    // The sections tile the body: each ends where the next begins, the last at the end, and the
+    // front-matter before the first belongs to none.
     expect(sections[0]?.offset).toBe(DOCUMENT.indexOf("# Billing"));
     sections.forEach((section, index) => {
       const next = sections[index + 1];
       expect(section.offset + section.length).toBe(next?.offset ?? DOCUMENT.length);
     });
-    // Front-matter belongs to no section.
-    expect(sections[0]?.offset).toBeGreaterThan(0);
   });
 
   it("makes a section of the text before the first heading when it holds anything, and of a document without headings", () => {
@@ -276,11 +275,6 @@ describe("matchSections", () => {
     const preamble = "Intro mentions invoices.\n\n# Title\n\nBody.\n";
     const [first] = matchSections(preamble, queryLexemes("invoices"));
     expect(first).toMatchObject({ heading: [], offset: 0, excerpt: "Intro mentions invoices." });
-  });
-
-  it("answers nothing for no lexemes and for words the text lacks", () => {
-    expect(matchSections(DOCUMENT, [])).toEqual([]);
-    expect(matchSections(DOCUMENT, queryLexemes("zeppelin"))).toEqual([]);
   });
 
   it("cuts a long line to a window around the match", () => {

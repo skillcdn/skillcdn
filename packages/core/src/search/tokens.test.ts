@@ -98,9 +98,6 @@ describe("cutToTokens", () => {
     expect(cutToTokens("Write three variants.", 4096)).toBe("Write three variants.");
     expect(cutToTokens("", 10)).toBe("");
     expect(cutToTokens("abc", 0)).toBe("");
-    const emoji = "🎉".repeat(10);
-    const cut = cutToTokens(emoji, 7);
-    expect(cut).toBe("🎉🎉");
-    expect(cut.length % 2).toBe(0);
+    expect(cutToTokens("🎉".repeat(10), 7)).toBe("🎉🎉");
   });
 });

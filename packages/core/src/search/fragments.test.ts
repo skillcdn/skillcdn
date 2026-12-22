@@ -64,6 +64,7 @@ describe("headingSlug", () => {
 
 describe("sectionOfFragment", () => {
   it("names a section by the number its heading begins with, with the sections under it", () => {
+    // `4.2.6` is not `4.2.6.1`, though the one begins with the other.
     const section = read("4.2.6");
     expect(section?.startsWith("### 4.2.6 Link resumption")).toBe(true);
     // The two clauses under it come with it; the next clause of its own level does not.
@@ -87,7 +88,7 @@ describe("sectionOfFragment", () => {
       "4.2.7-detection-of-carrier-loss",
       // As the renderer of a git host writes it, without the dots.
       "427-detection-of-carrier-loss",
-      "4.2.7%20detection".replace("%20", "-"),
+      "4.2.7-detection",
     ]) {
       expect(read(fragment), fragment).toBeDefined();
     }
@@ -98,8 +99,6 @@ describe("sectionOfFragment", () => {
     for (const fragment of ["4.2.6.", "4.2.60", "4.2.6.1-init", "table-c", "table-c-20", ""]) {
       expect(read(fragment), JSON.stringify(fragment)).toBeUndefined();
     }
-    // `4.2.6` is not `4.2.6.1`, though the one begins with the other.
-    expect(read("4.2.6")?.startsWith("### 4.2.6 ")).toBe(true);
   });
 
   it("names the section an explicit anchor stands in, when no heading has the name", () => {

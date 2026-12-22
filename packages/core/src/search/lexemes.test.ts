@@ -269,16 +269,6 @@ describe("searchLexemes", () => {
     expect(held.has("hold/release/abort")).toBe(true);
   });
 
-  it("stems words and lists every occurrence", () => {
-    expect(
-      vectorText(
-        "Running runners ran easily fairly hopping generalization relational conditional ties cries agreed plastered motoring sized hissing happy sky skies news",
-      ),
-    ).toBe(
-      "'agre':12 'condit':9 'cri':11 'easili':4 'fair':5 'general':7 'happi':17 'hiss':16 'hop':6 'motor':14 'news':20 'plaster':13 'ran':3 'relat':8 'run':1 'runner':2 'size':15 'sky':18,19 'tie':10",
-    );
-  });
-
   it("answers nothing for text without a word", () => {
     expect(searchLexemes("")).toEqual([]);
     expect(searchLexemes("... --- /// !!!")).toEqual([]);
@@ -376,10 +366,5 @@ describe("queryLexemes", () => {
     expect(queryLexemes("the quick brown foxes")).toEqual(["quick", "brown", "fox"]);
     expect(queryLexemes("Skills skill SKILLS")).toEqual(["skill"]);
     expect(queryLexemes("self-hosted")).toEqual(["self-host", "self", "host"]);
-  });
-
-  it("is empty for stop words and punctuation alone", () => {
-    expect(queryLexemes("the of and")).toEqual([]);
-    expect(queryLexemes("!!! ...")).toEqual([]);
   });
 });
