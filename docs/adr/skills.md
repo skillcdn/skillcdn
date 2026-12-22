@@ -47,10 +47,11 @@ Spec: [skill-repo.md](../specs/skill-repo.md), "What the skills extension serves
 
 ## ADR-0196: `skills/list` names a mount's skills only while their names and descriptions fit a bound
 
-`skills/list` names the skills the extension serves inside a mount while their names and descriptions fit `SKILL_LISTING_MAX_LENGTH`, a constant of `core`, and none over it.
-Each stays answered by its URI and through the tools, the REST listing names them all, and a folder that fits is listed when it is mounted by itself.
-Why: a host gives its model a name and a description for every listed skill in every request, within a budget its other skills share.
-Rejected: a folder's index listed in place of its skills, a second route beside the instructions' own, which a model seldom takes; the first skills up to the bound, since a part reads as the whole; a shorter description in the listing than in the document, since a host compares the two; a bound an operator sets, since a pack would behave otherwise at each deployment.
+`skills/list` names a mount's skills while their names and descriptions fit `SKILL_LISTING_MAX_LENGTH`, a constant of `core`, and none over it.
+Each stays answered by its URI and through the tools, the REST listing names them all, and a folder that fits is named when mounted by itself.
+The connection's instructions say the kinds of work and the way to a skill either way (ADR-0112).
+Why: a host gives its model a name and a description for every skill of the list in every request, within a budget its other skills share.
+Rejected: a folder's index in place of its skills, a second route a model seldom takes; the first skills up to the bound, since a part reads as the whole; a shorter description than the document's, which a host compares; a bound an operator sets, since a pack would then differ by deployment.
 Open: whether a pack over the bound names the skills it wants listed.
 Spec: [tools.md](../specs/tools.md), "What a listing names".
 

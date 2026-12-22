@@ -78,6 +78,7 @@ the kinds of work the pack has skills for, a line for every folder that holds sk
 It ends with the lines a job of one of the kinds goes on with, each to type as it stands, with the pack as it was given and where it is read: `skillcdn find <pack> <words> --path <the kind's folder>`, the folder as its line names it, and `skillcdn skill <pack> <its path>`.
 A job of none of them has no skill in the pack, and no search is needed to learn it.
 It is made from the one answer that introduces the pack; `--json` prints the kinds as data, each sentence whole.
+What a client is told on connect, which `skillcdn skills <pack>` prints above its listing, says the same kinds and the same lines where a folder of skills describes itself, in the room its 2,000 characters leave.
 
 `skillcdn search <words...>` is for when no pack is known yet:
 what the words find across every public pack a deployment serves, as the `search_packs` tool at the deployment's root answers ([ADR-0070](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/search-across.md)),

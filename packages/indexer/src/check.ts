@@ -779,12 +779,17 @@ async function report(
   }
   const told = fitInstructions({ status: "ready", catalog });
   const instructions = told.text;
-  // What the bound cost the folders (ADR-0112): an author sees it here before a client does.
+  // What the bound cost the folders, or the kinds of work where those are said in their place
+  // (ADR-0112): an author sees it here before a client does.
   const cost =
     told.listed < told.rows
-      ? `; ${told.rows - told.listed} of ${told.rows} folder lines are left out, for want of room`
+      ? told.kinds
+        ? `; ${told.rows - told.listed} of ${told.rows} kinds are counted and not said, for want of room`
+        : `; ${told.rows - told.listed} of ${told.rows} folder lines are left out, for want of room`
       : told.shortened
-        ? "; the folder lines say less, to fit"
+        ? told.kinds
+          ? "; the lines of the kinds say less, to fit"
+          : "; the folder lines say less, to fit"
         : "";
   write(
     `What a client is told on connect (${instructions.length} of ${INSTRUCTIONS_MAX_LENGTH} characters${cost}):\n` +

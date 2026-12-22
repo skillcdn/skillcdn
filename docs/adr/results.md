@@ -36,7 +36,7 @@ Spec: [tools.md](../specs/tools.md), "Browse and search", "How a result matches"
 
 The kinds of work a pack has skills for are one read, made in `core` from the answer that introduces a mount, with no search: a line for each folder of skills, by the first sentence of its description.
 Where a first sentence ends is one rule in `core` for every script, which a README's table of skills shares.
-The command and the library answer it and `skillcdn check` shows its lines; no MCP tool or REST route does, since the connection's instructions introduce the folders.
+The command and the library answer it and `skillcdn check` shows its lines; no MCP tool or REST route does, since the connection's instructions say the kinds themselves (ADR-0112).
 Why: before searching, an agent needs to know whether a pack has a skill for a kind of work, and a search cannot say, since it answers with the nearest whether or not it fits.
 Rejected: a manifest field for the sentence, one more thing to keep true beside the description.
 Open: a pack nested two deep, whose first level describes nothing, has not been seen.

@@ -159,7 +159,7 @@ Every account has a page at `skillcdn.ai/gh/<owner>` with its public repositorie
 | `search_packs` | at the root of a deployment: search every public pack it serves, to find the one to connect to |
 
 One `use_skill(path)` prompt starts loading a skill.
-The server introduces the pack and its folders when an agent connects; browsing and search provide the rest.
+The server introduces the pack when an agent connects, by the kinds of work it has skills for where its folders say what they are for, and by its folders otherwise; browsing and search provide the rest.
 Names are display metadata, and every content path keeps its actual spelling from the repository root.
 
 An agent whose host implements the [MCP skills extension](docs/specs/tools.md#the-skills-extension) receives the same skills as skills: each with a digest for every file, and its `SKILL.md` served as a plain Agent Skills document with its inherited rules and required files inside it, under `skill://gh/<owner>/<repo>/<path>`.

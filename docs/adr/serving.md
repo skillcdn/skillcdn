@@ -51,13 +51,14 @@ Why: a pack is introduced with its folders written with the slash, and a model r
 Rejected: writing a folder without the slash, which tells a folder from a file in a line of text and which a model adds of its own accord; repairing in the parser of repository paths, which also parses addresses, manifests and stored paths.
 Spec: [tools.md](../specs/tools.md), "Inputs"; [rest.md](../specs/rest.md), "Conventions".
 
-## ADR-0012, ADR-0112: The connection's instructions stay within a fixed bound, and the folders share the room
+## ADR-0012, ADR-0112: The connection's instructions stay within a fixed bound, and what they list shares the room
 
 The instructions a connection is given introduce the pack within `INSTRUCTIONS_MAX_LENGTH`.
-The lines for its folders share the room the rest leaves: where they do not fit whole they say less, descriptions first and then names, each cut to one length for all, and a folder is left out only when the paths and counts alone do not fit, under a line that counts those left out.
-The same holds where the rows are skills, and `skillcdn check` shows an author what the bound cost.
-Why: clients hand the instructions to the model as they are, in every conversation, and cut them at a bound of their own; what an agent needs of a folder to go on is its path, and a list cut at its end drops folders without a word.
-Rejected: a larger bound, since a client cuts there and every conversation pays for it; cutting from the end with a line that says so, since the folder an agent needs is as likely the last as the first.
+A mount in which a folder of skills describes itself is told what the pack is, then its kinds of work as the read of them makes them (ADR-0137) and how a job of one goes on; any other mount is told a row for each folder, or for each skill.
+The lines share the room the rest leaves: where they do not fit whole they say less, each cut to one length for all, and one is left out only when nothing shorter fits, under a line that counts those left out.
+`skillcdn check` shows an author what the bound cost.
+Why: clients hand the instructions to the model as they are, in every conversation, and cut them at a bound of their own; a model needs to know first whether the pack has a skill for a job and the way to it, and a list cut at its end drops folders without a word.
+Rejected: a larger bound, since a client cuts there and every conversation pays for it; cutting from the end with a line that says so, since the folder an agent needs is as likely the last as the first; a line that names the addresses of the skills extension, which no model can use.
 Spec: [tools.md](../specs/tools.md), "Connection and prompt".
 
 ## ADR-0127: Discovery and the lists of tools and prompts say how long a client keeps them, and whose they are

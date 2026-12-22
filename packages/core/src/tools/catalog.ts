@@ -1,6 +1,7 @@
 import type { MountSearch } from "../ports/index-store.js";
 import type { RepoPath } from "../repo-path.js";
 import { searchTool } from "./contracts.js";
+import { fitKinds, kindsOf, type PackKinds } from "./kinds.js";
 import {
   describeMount,
   MCP_TOOL_WORDS,
@@ -56,17 +57,36 @@ export type CatalogState =
 export const INSTRUCTIONS_MAX_LENGTH = 2000;
 export const FIND_DESCRIPTION_MAX_LENGTH = 800;
 /**
+ * How a long skill is read to its end, as a page of it shows (`renderSkillResult`): a page that
+ * is not the last ends with the call that continues it, and the last says the skill is complete.
+ * A text result has no field to follow, so none is named. A reader of a command is told of its
+ * parts and the command each ends with.
+ */
+const longSkill = (words: ToolWords): string =>
+  words.piece === undefined
+    ? "a long skill comes in pages: continue as each page says until one says the skill is complete, before applying it"
+    : `a long skill comes in ${words.piece}s, each ending with the command that prints the next: read every ${words.piece} before applying it`;
+
+/**
  * How the reads work, in one line each. The search's line says what it matches, so that an agent
  * asks in the pack's own words where only words match, and in its own where meaning does too
  * (ADR-0064).
  */
 const howTo = (words: ToolWords, meaning: boolean): string =>
-  `${words.browse} explores folders and outlines a file by its headings; ${words.search} ${meaning ? "matches words and meaning, so ask in your own words; it names the sections that matched" : "matches original words (usually English) and names the sections that matched"}. ${words.load} loads an exact SKILL.md path; ${words.piece === undefined ? "follow nextCursor until complete before applying it" : `a long skill comes in ${words.piece}s, each ending with the command that prints the next: read every ${words.piece} before applying it`}. ${words.read} reads optional references, or one section by its offset and limit. Paths start at the repository root and stay inside the mount.`;
+  `${words.browse} explores folders and outlines a file by its headings; ${words.search} ${meaning ? "matches words and meaning, so ask in your own words; it names the sections that matched" : "matches original words (usually English) and names the sections that matched"}. ${words.load} loads an exact SKILL.md path; ${longSkill(words)}. ${words.read} reads optional references, or one section by its offset and limit. Paths start at the repository root and stay inside the mount.`;
 
-/** Where the same skills are for a host that implements the MCP skills extension (ADR-0024). */
-function extensionLine(mount: MountSummary): string {
-  return `Skills are also served through the MCP skills extension as ${mount.skillUri}/<path>.`;
-}
+/**
+ * The same in fewer words, for a mount that says its kinds of work: how a skill is found and
+ * loaded is said with the kinds, so this line says what else a reader of the reads needs.
+ */
+const howToAfterKinds = (words: ToolWords, meaning: boolean): string =>
+  `${words.search} ${meaning ? "matches words and meaning, so ask in your own words" : "matches original words (usually English)"}, and names the sections that matched. With ${words.load}, ${longSkill(words)}. ${words.browse} lists a folder or outlines a file; ${words.read} reads a file, or one section by its offset and limit. Paths start at the repository root.`;
+
+/** What begins the kinds of work in the instructions, after a first line that says what the pack is. */
+const KINDS_INTRO = "It has skills for these kinds of work:";
+
+/** A description as the sentence it is: one that ends on no mark is given a full stop. */
+const closed = (text: string): string => (/[.!?…。！？]$/u.test(text) ? text : `${text}.`);
 
 /** Explicit author metadata wins; a README and host description make manifests optional. */
 export function catalogDescription(catalog: MountCatalog): string | undefined {
@@ -215,12 +235,73 @@ function fitRows(
 /** The instructions of a connection, and what became of the overview's rows in their room. */
 export interface InstructionsFit {
   readonly text: string;
-  /** The folders and skills the catalog counts a row for. */
+  /**
+   * Whether the text says the kinds of work the mount has skills for, a line a kind, in the place
+   * of a row for each folder: it does where a folder of skills says what it is for (ADR-0112).
+   */
+  readonly kinds: boolean;
+  /** The folders and skills the catalog counts a row for, or the kinds where those are said. */
   readonly rows: number;
   /** How many of them the text names: fewer than `rows` where not even their paths fit. */
   readonly listed: number;
   /** Whether the rows say less than they do with room: a shorter description or name, or none. */
   readonly shortened: boolean;
+}
+
+/**
+ * The instructions of a mount that has folders of skills which say what they are for
+ * (ADR-0112): what the pack is and where it is from, the page to start at, the kinds of work a
+ * line each, how a job of one of them goes on, the folders that hold documents, and how the
+ * reads are used. They are the same whether `skills/list` names the skills or none, so a model
+ * is told the kinds and the way to a skill either way (ADR-0196).
+ *
+ * Where they do not fit, what is cut is cut in this order: the kinds say less, each cut to one
+ * length down to the floor of the read of the kinds; the line of the documents is left out;
+ * the last kinds are counted and not said; the page to start at is left out; and the first line
+ * is cut at its end. How the reads are used is said whole.
+ */
+function fitKindsLayout(
+  found: PackKinds,
+  words: ToolWords,
+  parts: {
+    readonly summary: string;
+    readonly start: string | undefined;
+    readonly documents: string | undefined;
+    readonly how: string;
+  },
+): InstructionsFit {
+  // What the kinds take beside their own lines, at its longest: the line that begins them and
+  // how a job goes on, which says less where a kind is counted and not said.
+  const whole = fitKinds(found, words, Number.MAX_SAFE_INTEGER, KINDS_INTRO);
+  const around = whole.text.length - whole.length;
+  const least = fitKinds(found, words, 0, KINDS_INTRO).text.length;
+  const first = compactSummary(
+    parts.summary,
+    Math.max(0, INSTRUCTIONS_MAX_LENGTH - least - parts.how.length - 2),
+  );
+  const said = (start: string | undefined, documents: string | undefined) => {
+    const beside = [first, start, documents, parts.how].filter((part) => part !== undefined);
+    const room =
+      INSTRUCTIONS_MAX_LENGTH - around - beside.reduce((sum, part) => sum + part.length + 1, 0);
+    const kinds = fitKinds(found, words, Math.max(0, room), KINDS_INTRO);
+    return {
+      kinds,
+      text: [first, start, kinds.text, documents, parts.how]
+        .filter((part) => part !== undefined)
+        .join("\n"),
+    };
+  };
+  const all = said(parts.start, parts.documents);
+  const withStart = all.kinds.left === 0 ? all : said(parts.start, undefined);
+  const { kinds, text } =
+    withStart.text.length <= INSTRUCTIONS_MAX_LENGTH ? withStart : said(undefined, undefined);
+  return {
+    text: text.slice(0, INSTRUCTIONS_MAX_LENGTH),
+    kinds: true,
+    rows: found.kinds.length,
+    listed: found.kinds.length - kinds.left,
+    shortened: kinds.shortened,
+  };
 }
 
 /** A bounded introduction; complete discovery always remains available through the browse read. */
@@ -239,13 +320,19 @@ export function fitInstructions(
     manifest?.name ?? (state.status === "ready" ? state.catalog.overview?.title : undefined);
   const description =
     state.status === "ready" ? catalogDescription(state.catalog) : state.description;
-  const head = `Skills and documents from ${describeMount(mount)}.${description === undefined ? "" : ` ${compactSummary(title ?? mount.repository, 120)}: ${compactSummary(description, 240)}`}`;
+  const from = `Skills and documents from ${describeMount(mount)}.`;
+  const about =
+    description === undefined
+      ? undefined
+      : `${compactSummary(title ?? mount.repository, 120)}: ${compactSummary(description, 240)}`;
+  const head = `${from}${about === undefined ? "" : ` ${about}`}`;
   if (state.status !== "ready")
     return {
       text: `${head} ${state.status === "indexing" ? "The commit is being indexed" : "The commit could not be indexed"}; retry ${words.browse} shortly. ${howTo(words, false)}`.slice(
         0,
         INSTRUCTIONS_MAX_LENGTH,
       ),
+      kinds: false,
       rows: 0,
       listed: 0,
       shortened: false,
@@ -262,7 +349,36 @@ export function fitInstructions(
           .slice(0, 3)
           .map((item) => compactSummary(item.path, 80))
           .join(", ")}); ${words.browse} reports diagnostics.`;
-  const summary = `${head}${newestSentence(mount)} ${plural(catalog.skillCount, "skill")}, ${plural(catalog.documentCount, "document")}.${language}${diagnostics}`;
+  const counted = `${newestSentence(mount)} ${plural(catalog.skillCount, "skill")}, ${plural(catalog.documentCount, "document")}.${language}${diagnostics}`;
+  const discoverable = (catalog.groups ?? []).filter(holdsSomething);
+  // A pack that names where an agent starts is told of that page in the place of the README,
+  // which is written for the people who open the repository (ADR-0119).
+  const start =
+    manifest?.start !== undefined
+      ? `Start here, before a task: ${readOf(words, manifest.start)}${readStop(words)}`
+      : catalog.overview === undefined
+        ? undefined
+        : `Optional overview: ${readOf(words, catalog.overview.path)}${readStop(words)}`;
+  const found = kindsOf(catalog);
+  // A skill that no folder describes is a kind of the read of the kinds too, so what decides
+  // is a folder: a mount of skills alone, or of folders that say nothing, keeps its rows.
+  if (found.kinds.some((kind) => kind.path.endsWith("/"))) {
+    const holders = discoverable.filter(
+      (entry) => entry.kind === "directory" && entry.documentCount > 0,
+    );
+    return fitKindsLayout(found, words, {
+      // What the pack is comes first: a host that shows a model only the beginning of the
+      // instructions then shows what the pack makes.
+      summary: `${about === undefined ? from : `${closed(about)} ${from}`}${counted}`,
+      start,
+      documents:
+        holders.length === 0
+          ? undefined
+          : `Documents: ${holders.map((entry) => `${entry.path}/ (${entry.documentCount})`).join(", ")}.`,
+      how: howToAfterKinds(words, catalog.search?.meaning === true),
+    });
+  }
+  const summary = `${head}${counted}`;
   const skillRow = (skill: CatalogSkill): OverviewRow => ({
     kind: "skill",
     head: `${skill.directory ? `${skill.directory}/` : ""}SKILL.md`,
@@ -285,7 +401,6 @@ export function fitInstructions(
       .filter((count) => count !== undefined)
       .join(", "),
   });
-  const discoverable = (catalog.groups ?? []).filter(holdsSomething);
   const rows =
     catalog.groups === undefined
       ? catalog.skills.map(skillRow)
@@ -294,18 +409,12 @@ export function fitInstructions(
           ...catalog.skills.filter((skill) => skill.directory.length === 0).map(skillRow),
           ...discoverable.map(groupRow),
         ];
-  const ending = `${words.browse} returns the full folder contents with continuation.\n${howTo(words, catalog.search?.meaning === true)}\n${extensionLine(mount)}`;
+  const ending = `${words.browse} returns the full folder contents with continuation.\n${howTo(words, catalog.search?.meaning === true)}`;
   let result = `${compactSummary(summary, INSTRUCTIONS_MAX_LENGTH - ending.length - 1)}\n`;
   // The manifest is not an entry of any folder: a model that is told to read the pack's
   // metadata, its conversion date for one, is told here where it is.
-  // A pack that names where an agent starts is told of that page in the place of the README,
-  // which is written for the people who open the repository (ADR-0119).
   const lines = [
-    manifest?.start !== undefined
-      ? `Start here, before a task: ${readOf(words, manifest.start)}${readStop(words)}`
-      : catalog.overview === undefined
-        ? undefined
-        : `Optional overview: ${readOf(words, catalog.overview.path)}${readStop(words)}`,
+    start,
     manifest?.path === undefined
       ? undefined
       : `Manifest: ${readOf(words, manifest.path)} for the pack's metadata and rules.`,
@@ -327,6 +436,7 @@ export function fitInstructions(
   for (const line of fit.lines) result += `${line}\n`;
   return {
     text: `${result}${ending}`,
+    kinds: false,
     rows: rows.length + beyond,
     listed: fit.listed,
     shortened: fit.shortened,

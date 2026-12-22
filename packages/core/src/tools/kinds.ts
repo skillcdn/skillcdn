@@ -175,12 +175,14 @@ function goingOn(words: ToolWords, covered: boolean): readonly string[] {
  * line a kind within `most` characters, then how a job of one of them goes on, with the reads
  * named as the reader calls them, or by the lines it runs where its words carry them. That a
  * job of none of them needs no search is said only where every skill is behind a line that was
- * said.
+ * said. The instructions of a connection say the same lines after a first line of their own
+ * (`intro`), in the room the rest of them leaves.
  */
 export function fitKinds(
   found: PackKinds,
   words: ToolWords = MCP_TOOL_WORDS,
   most: number = KINDS_MAX_LENGTH,
+  intro?: string,
 ): KindsFit {
   if (found.kinds.length === 0 && found.beyond === 0) {
     return {
@@ -192,7 +194,8 @@ export function fitKinds(
   }
   const { lines, left, shortened } = kindLines(found.kinds, words, most);
   const text = [
-    `The pack has skills for these kinds of work (${plural(found.skillCount, "skill")}); read once, the kinds hold for the conversation:`,
+    intro ??
+      `The pack has skills for these kinds of work (${plural(found.skillCount, "skill")}); read once, the kinds hold for the conversation:`,
     ...lines,
     ...(found.beyond === 0
       ? []

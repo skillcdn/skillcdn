@@ -68,7 +68,8 @@ Write there what an agent needs before it picks a skill, how a task maps to one 
 A client whose model otherwise looks through the server's resources first, and reads a long skill there in one piece that its host cuts, was seen to read this page and then the skill in pages ([what was measured](../specs/tools.md#results-and-continuations)).
 
 A larger pack puts one folder per area of work, each with a `SKILLCDN.md` that says who its skills are for and adds the area's rules; connect the root for everything, or an area's folder for that area alone.
-Begin an area's description with the jobs its skills do today, in the words they are asked for with, as one sentence that ends with a full stop: an agent that reads the pack's kinds of work (`skillcdn skills --kinds`) is given that sentence as the area's line and decides by it whether a job has a skill there, and `skillcdn check` prints the lines as they come out.
+Begin an area's description with the jobs its skills do today, in the words they are asked for with, as one sentence that ends with a full stop.
+An agent is given that sentence as the area's line when it connects, and where it reads the pack's kinds of work (`skillcdn skills --kinds`), and decides by it whether a job has a skill there; `skillcdn check` prints the lines as they come out.
 `language` tells the agent what language to search in and names the stemmer the words are read with.
 English is the one stemmer so far, so English words are matched by their stems and the words of another language as written; Korean, Japanese and Chinese text is matched by pairs of characters, whatever the pack says.
 A folder written in another language gets a manifest of its own ([the words that match](../specs/tools.md#the-words-that-match)).

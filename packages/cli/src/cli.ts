@@ -1575,32 +1575,33 @@ async function readCommand(
   } => {
     const [argument, ...more] = positionals;
     switch (command) {
-      case "skills":
+      case "skills": {
         if (positionals.length > 0) {
           throw new Misuse("skills takes the pack and nothing else.");
         }
+        // How a job of a kind goes on is the search of the kind's folder as the line to
+        // type, with the flag that keeps it there, and the load: in the pack as it was
+        // given, since the commands alone name none and say no flag. The line names no
+        // --limit: a page of a search is as long as a search prints it (ADR-0136). The read
+        // of the kinds says it, and what a client is told on connect, above the listing.
+        const searchKind = lineAround(
+          "find",
+          ["<words>", "--path", "<the kind's folder>"],
+          "the pack, the words and the kind's folder after --path, each",
+        );
         if (values.kinds === true) {
           if (values.cursor !== undefined) {
             throw new Misuse("--kinds is one read: it takes no --cursor.");
           }
-          // How a job of a kind goes on is the search of the kind's folder as the line to
-          // type, with the flag that keeps it there, and the load: in the pack as it was
-          // given, since the commands alone name none and say no flag. The line names no
-          // --limit: a page of a search is as long as a search prints it (ADR-0136).
-          return {
-            read: { read: "kinds" },
-            searchKind: lineAround(
-              "find",
-              ["<words>", "--path", "<the kind's folder>"],
-              "the pack, the words and the kind's folder after --path, each",
-            ),
-            loadFound,
-          };
+          return { read: { read: "kinds" }, searchKind, loadFound };
         }
         return {
           read: { read: "skills", cursor: values.cursor },
           nextPart: (cursor) => readOn(["skillcdn", "skills", ...named, ...origin], cursor),
+          searchKind,
+          loadFound,
         };
+      }
       case "browse":
         if (more.length > 0) {
           throw new Misuse("browse takes the pack and at most one folder.");

@@ -253,8 +253,14 @@ describe("checking a working tree", () => {
     expect(report).toContain("Documents outside the skills: 0");
     expect(report).toContain("Optional overview files: 2");
     const connection = report.split("What a client is told on connect")[1];
-    expect(connection).toContain("Writing library: Find the right writing skill.");
-    expect(connection).toContain("team/: Editors. Team writing workflows. 1 skill\n");
+    // What the pack is comes first, and a folder of skills that describes itself is a kind of
+    // work, said by its first sentence.
+    expect(connection).toContain(
+      "\n  Writing library: Find the right writing skill. Skills and documents from ",
+    );
+    expect(connection).toContain(
+      "\n  It has skills for these kinds of work:\n  team/: Team writing workflows\n",
+    );
     expect(connection).toContain("Optional overview: read_repo_file README.md");
     expect(connection).not.toContain("Detailed setup stays optional");
     expect(connection).not.toContain("team/README.md:");
@@ -264,8 +270,8 @@ describe("checking a working tree", () => {
     );
   });
 
-  it("names the skills as a deployment serves the pack of its directory at that place", async () => {
-    // A pack directory is served as <root>/<owner>/<name>: its parent's name and its own.
+  it("names no address of the skills extension in what a client is told on connect", async () => {
+    // A host that implements the extension has the addresses from it, and no model can use one.
     const root = join(await mkdtemp(join(tmpdir(), "skillcdn-check-uri-")), "harbour", "handbook");
     await mkdir(join(root, "tides"), { recursive: true });
     await writeFile(
@@ -275,22 +281,22 @@ describe("checking a working tree", () => {
     const { code, report } = await check(root);
     expect(code).toBe(0);
     const connection = report.split("What a client is told on connect")[1];
-    expect(connection).toContain(
-      "Skills are also served through the MCP skills extension as skill://local/harbour/handbook/<path>.",
-    );
-    expect(report).not.toContain("skill://gh/");
+    expect(connection).toContain("Skills and documents from handbook (commit 0000000).");
+    expect(connection).toContain("\n  tides/SKILL.md: tides. Reads the tides. 1 skill\n");
+    expect(connection).not.toContain("skills extension");
+    expect(report).not.toContain("skill://");
   });
 
   it("says what the bound of the instructions cost the folders (ADR-0112)", async () => {
     const root = await mkdtemp(join(tmpdir(), "skillcdn-check-room-"));
     const description = "Releases, incidents and the reviews after them, for whoever is on call. ";
-    for (let index = 0; index < 14; index += 1) {
-      const area = join(root, `area-${String(index).padStart(2, "0")}`);
-      await mkdir(join(area, "act"), { recursive: true });
-      await writeFile(join(area, "README.md"), `# Area ${index}\n\n${description.repeat(2)}\n`);
+    // Skills that no folder describes are rows, and a row says less where they do not fit whole.
+    for (let index = 0; index < 20; index += 1) {
+      const name = `act-${String(index).padStart(2, "0")}`;
+      await mkdir(join(root, name), { recursive: true });
       await writeFile(
-        join(area, "act", "SKILL.md"),
-        `---\nname: act-${index}\ndescription: Acts for area ${index}.\n---\nAct.\n`,
+        join(root, name, "SKILL.md"),
+        `---\nname: ${name}\ndescription: ${description.repeat(2)}\n---\nAct.\n`,
       );
     }
     const { code, report } = await check(root);
@@ -299,9 +305,44 @@ describe("checking a working tree", () => {
       /What a client is told on connect \(\d+ of 2000 characters; the folder lines say less, to fit\):/,
     );
     const connection = report.split("What a client is told on connect")[1];
-    expect(connection).toContain("area-13/: Area 13. Releases, incidents");
+    expect(connection).toContain("act-19/SKILL.md: act-19. Releases, incidents");
     expect(connection).not.toContain("not listed here");
   });
+
+  it("says what the bound of the instructions cost the kinds of work, where those are said", async () => {
+    const description = "Releases, incidents and the reviews after them, for whoever is on call. ";
+    const told = async (areas: number): Promise<string> => {
+      const root = await mkdtemp(join(tmpdir(), "skillcdn-check-kinds-"));
+      for (let index = 0; index < areas; index += 1) {
+        const area = join(root, `area-${String(index).padStart(2, "0")}`);
+        await mkdir(join(area, "act"), { recursive: true });
+        await writeFile(join(area, "README.md"), `# Area ${index}\n\n${description.repeat(2)}\n`);
+        await writeFile(
+          join(area, "act", "SKILL.md"),
+          `---\nname: act-${index}\ndescription: Acts for area ${index}.\n---\nAct.\n`,
+        );
+      }
+      const { code, report } = await check(root);
+      expect(code).toBe(0);
+      return report;
+    };
+    // Every folder keeps its line while the lines fit by saying less, each cut to one length.
+    const less = await told(20);
+    expect(less).toMatch(
+      /What a client is told on connect \(\d+ of 2000 characters; the lines of the kinds say less, to fit\):/,
+    );
+    const connection = less.split("What a client is told on connect")[1];
+    expect(connection).toContain("\n  area-19/: Releases, incidents and the reviews");
+    expect(connection).not.toContain("more kinds");
+    // Past that the last kinds are counted, and the report says how many.
+    const counted = await told(28);
+    const cost = /; (\d+) of 28 kinds are counted and not said, for want of room\):/.exec(counted);
+    expect(cost).not.toBeNull();
+    expect(counted.split("What a client is told on connect")[1]).toContain(
+      `\n  and ${cost?.[1]} more kinds: browse_repo lists every folder\n`,
+    );
+    // Two packs of some fifty files each are read: more than the default time under a full check.
+  }, 30_000);
 
   it("shows folder metadata on connect and distinguishes published support from linked references", async () => {
     const root = await mkdtemp(join(tmpdir(), "skillcdn-check-tree-"));
@@ -328,8 +369,8 @@ describe("checking a working tree", () => {
     expect(report).toContain("Documents outside the skills: 1\n- docs/guide.md");
     expect(report).toContain("Linked reference files: 1");
     const connection = report.split("What a client is told on connect")[1];
-    expect(connection).toContain("team/: Editors. Team workflows. 2 skills\n");
-    expect(connection).toContain("docs/: 1 document\n");
+    expect(connection).toContain("\n  team/: Team workflows\n");
+    expect(connection).toContain("\n  Documents: docs/ (1).\n");
     expect(connection).not.toContain("shared.md");
     expect(connection).not.toContain("team/review/SKILL.md");
   });

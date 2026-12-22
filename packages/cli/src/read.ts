@@ -600,6 +600,19 @@ export async function readPack(
   // The mount is asked for by the reads that print from it: where the pack is and at which
   // commit, for the text an agent is given. The API's JSON and the data reads need none of it.
   const summarized = async (): Promise<MountSummary> => mountSummaryOf(await pack.mount());
+  // How a job of a kind of work goes on is said by lines to run where the caller makes the one
+  // that searches a kind's folder, and the load is then a line beside it, the caller's or the
+  // one that names no pack, as after a search. The read of the kinds says it, and so does what
+  // a client is told on connect, of a pack whose folders of skills say what they are for.
+  const searchKind = options.searchKind ?? words.searchKind;
+  const ofKinds: ToolWords =
+    searchKind === undefined
+      ? words
+      : {
+          ...words,
+          searchKind,
+          loadFound: options.loadFound ?? words.loadFound ?? `${words.load} <its path>`,
+        };
   switch (read.read) {
     case "skills": {
       const mount = await pack.mount();
@@ -613,7 +626,7 @@ export async function readPack(
       // client is told of a cursor.
       const above = continued
         ? "Continued from the page before. This page lists:\n"
-        : `${renderInstructions(catalogStateOf(mount), { ...words, piece: words.piece ?? "part" })}\n\n`;
+        : `${renderInstructions(catalogStateOf(mount), { ...ofKinds, piece: words.piece ?? "part" })}\n\n`;
       // A listing longer than one read prints is printed in pages where the caller says how to
       // read on (`nextPart`), and each page ends with that command. A caller that gives none has
       // no way on from a page, so it is given the listing whole, as before: what a page would
@@ -651,19 +664,7 @@ export async function readPack(
         throw notReady(state.status);
       }
       const found = kindsOf(state.catalog);
-      // How a job of a kind goes on is said by lines to run where the caller makes the one that
-      // searches a kind's folder, and the load is then a line beside it, the caller's or the
-      // one that names no pack, as after a search.
-      const searchKind = options.searchKind ?? words.searchKind;
-      const said: ToolWords =
-        searchKind === undefined
-          ? words
-          : {
-              ...words,
-              searchKind,
-              loadFound: options.loadFound ?? words.loadFound ?? `${words.load} <its path>`,
-            };
-      return { text: json ? asJson(found) : renderKinds(found, said) };
+      return { text: json ? asJson(found) : renderKinds(found, ofKinds) };
     }
     case "browse": {
       const limit = readNumber(read.limit, "limit", BROWSE_MAX_LIMIT);

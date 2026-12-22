@@ -161,6 +161,40 @@ describe("the reads of a directory", () => {
     );
   });
 
+  it("tells an agent the kinds of work above the listing, by the lines to run, where a folder of skills says what it is for", async () => {
+    const root = await repository({
+      ...PACK,
+      "marketing/SKILLCDN.md":
+        "---\nname: Marketing\ndescription: Ad copy and launch plans for a product page. Use when a campaign starts.\n---\n",
+    });
+    const { code, out, err } = await run(["skills", root]);
+    expect(err).toBe("");
+    expect(code).toBe(0);
+    // What a client is told on connect, in the words of the command: what the pack is first,
+    // then its kinds, and how a job of one goes on by the search and the load as lines to
+    // type, in the pack as it was given, as the read of the kinds says it.
+    const given = shellLine([root]);
+    const lines = out.split("\n");
+    expect(lines[0]).toMatch(
+      /^Acme skills: The skills of Acme\. Skills and documents from skillcdn-packs-[^/]+\/acme-skills \(commit 0000000\)\. 2 skills, 1 document\.$/,
+    );
+    expect(lines.slice(1, 9)).toEqual([
+      "It has skills for these kinds of work:",
+      "marketing/: Ad copy and launch plans for a product page",
+      "engineering/release-notes/SKILL.md: Writes release notes from merged pull requests",
+      `A job of one of these kinds begins with its skill. Find it by two or three nouns of the job, kept to the kind's folder: skillcdn find ${given} <words> --path <the kind's folder>`,
+      `Load it by the path of its SKILL.md: skillcdn skill ${given} <its path>`,
+      "A job of none of these kinds needs no search.",
+      "Documents: docs/ (1).",
+      "skillcdn find matches original words (usually English), and names the sections that matched. With skillcdn skill, a long skill comes in parts, each ending with the command that prints the next: read every part before applying it. skillcdn browse lists a folder or outlines a file; skillcdn file reads a file, or one section by its offset and limit. Paths start at the repository root.",
+    ]);
+    expect(out).not.toContain("skill://");
+    // The listing under it names every skill, as before.
+    expect(out).toContain("2 skills and 1 document in");
+    expect(out).toContain("skill: ads (marketing/ads/SKILL.md)");
+    expect(out).toContain("skill: release-notes (engineering/release-notes/SKILL.md)");
+  });
+
   it("tells an agent where the pack says to start, when its manifest names a page (ADR-0119)", async () => {
     const root = await repository({
       ...PACK,

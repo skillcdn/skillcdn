@@ -45,7 +45,8 @@ Explicit manifest descriptions take precedence, followed by the local README sum
 Overview-only files are neither independent search results nor extra documents in counts.
 Their eligible local Markdown links remain readable references.
 See [README introductions](skill-repo.md#readme-introductions).
-A folder that has a `SKILLCDN.md` of its own is answered with its `manifestPath`, and the connection instructions name the mount's manifest, since the manifest is no entry of any folder and its front-matter is where a pack keeps its metadata; a folder entry says how many pictures it holds (`imageCount`), beside its skills and documents, so that a folder of figures is known from a folder of pages.
+A folder that has a `SKILLCDN.md` of its own is answered with its `manifestPath`, and the connection instructions name the mount's manifest where they say its folders by rows ([connection](#connection-and-prompt)), since the manifest is no entry of any folder and its front-matter is where a pack keeps its metadata;
+a folder entry says how many pictures it holds (`imageCount`), beside its skills and documents, so that a folder of figures is known from a folder of pages.
 
 A skill entry's `path` names its `SKILL.md`; its `browsePath` names the containing directory for supporting files and nested skills.
 Opening a parent skill does not hide nested skills.
@@ -309,11 +310,11 @@ A skill is read whole through `load_skill` by a client whose bound a page is und
 `skillcdn check` says which skills are served as a document of more than a tool result holds ([format](skill-repo.md#what-the-skills-extension-serves)).
 
 What the instructions say of the extension does not decide that read (Codex 0.171, run 2026-11-24 with a task that names a skill of four pages by its path, against a pack that names no page to start at).
-Its model listed the server's resources before anything else and read the skill's document in one piece in three runs of three as the last line of the instructions stands, in two of three with the line left out,
+Its model listed the server's resources before anything else and read the skill's document in one piece in three runs of three where a last line of the instructions named the prefix under which the extension serves the skills, in two of three without that line,
 in three of six where the line said to read a skill with `load_skill` and whom the `skill://` addresses are for, in four of six where it said never to read a skill as a resource, and in two of three with that said on the second line.
 Against the same pack with a page to start at named in its manifest, it read the document as a resource in one run of three, and in none of three against the pack as it is now, which names one: it read that page, and then the pages of the skill.
 It read the pages to the end in every run.
-So the line is as it was, and a pack that names where an agent starts is the one thing seen to keep such a client to the pages ([connection](#connection-and-prompt)).
+So the instructions say nothing of the extension, and a pack that names where an agent starts is the one thing seen to keep such a client to the pages ([connection](#connection-and-prompt)).
 
 Whether a client's model reads every page was run with a task that names a skill of four pages or of seven (2026-11-22, Claude Code 2.1.330 and Codex 0.171, each without a person).
 Codex with its default model and Claude Code with its largest read every page, whatever a page said of the rest.
@@ -338,13 +339,46 @@ The REST API takes the same tokens at the routes that read an address, with the 
 
 ## Connection and prompt
 
-Connection instructions introduce the pack and the mounted scope, give counts and a bounded overview of the folders that hold something discoverable, explain `browse_repo`, `search_repo`, `load_skill` and `read_repo_file`, and name the prefix under which the skills extension serves the same skills.
+Connection instructions introduce the pack and the mounted scope, give counts, say what the mount holds within a bound, and explain `browse_repo`, `search_repo`, `load_skill` and `read_repo_file`.
+They name no address of the skills extension: no model can use one, and a host that implements the extension has the addresses from it.
 The line on `search_repo` says what it matches, so that an agent chooses how to ask: original words, or words and meaning where the pack is embedded ([words and meaning](#words-and-meaning)), in which case it is told to ask in its own words.
-A brief manifest introduction, README summary or git-host description supplies orientation; an available README is named by path rather than included in full.
+What they say of `load_skill` is what a page of it shows ([results and continuations](#results-and-continuations)): a long skill comes in pages, to be continued as each page says until one says the skill is complete, before it is applied.
+They name no field of a result, since a tool result is text; a reader of the command is told of the parts a skill is printed in and the command each ends with.
+A brief manifest introduction, README summary or git-host description supplies orientation, 240 characters of it at most; an available README is named by path rather than included in full.
 Where a manifest names the page an agent starts at, `start` ([format](skill-repo.md#the-repository-manifest-skillcdnmd)), and the mount can read that page, the line of the README is `Start here, before a task: read_repo_file <path>.` instead: the README is written for the people who open the repository, and the pack has said what its agents read first ([ADR-0119](../adr/format.md)).
 Instructions stay within 2,000 characters and point to browsing for the rest.
-The folders share the room that is left for them ([ADR-0112](../adr/serving.md)): a folder's line is its path, its name, its description and what it holds, and where the lines do not fit whole, the descriptions are cut to one length for all of them, then left out, then the names, so that every folder keeps its path and its counts.
-Only where those alone do not fit are folders left out, and a line says how many: `7 more folders are not listed here.` They report indexing or manifest diagnostics instead of implying an incomplete catalog is complete.
+
+What the mount holds is said in one of two ways ([ADR-0112](../adr/serving.md)).
+A mount in which a folder of skills describes itself is told its kinds of work, and the way from a job to its skill:
+
+```text
+<name>: <description> Skills and documents from <repository>@<ref> (commit <hash>). <N> skills, <M> documents. Written in <language>; ...
+Start here, before a task: read_repo_file <start>.
+It has skills for these kinds of work:
+<folder>/: <the first sentence of the folder's description>
+...
+A job of one of these kinds begins with its skill: search_repo finds it by two or three nouns of the job, kept to the kind's folder, and load_skill loads it by the path of its SKILL.md. A job of none of them needs no search.
+Documents: <folder>/ (<how many>), ...
+<how the four tools are used, in one line>
+```
+
+The first line begins with what the pack is, its name and description, where it has a description, and then says where they are from: a host that shows its model only the beginning of the instructions then shows what the pack makes.
+The second line is the page to start at, or the README's line where the pack names none.
+The kinds are those of the read below: a line for every folder of the mount that holds skills and describes itself, then a line for every skill no such folder holds, and after them how a job of one of the kinds goes on, with that a job of none needs no search only where every skill is behind a line.
+`Documents:` names the folders of the mount that hold documents, each with how many.
+The manifest is not named in this layout: its rules are inside the document a skill is loaded as.
+These instructions are the same whether `skills/list` names the mount's skills or none ([what a listing names](#what-a-listing-names)), so a model is told the kinds and the way to a skill either way.
+Where they do not fit, what is cut is cut in this order.
+The kinds say less first, each cut to one length for all of them, down to forty characters.
+Then the `Documents:` line is left out, then the last kinds are counted in a line and not said, `and 7 more kinds: browse_repo lists every folder`, then the line of the page to start at is left out, and last the first line is cut at its end.
+The line on how the tools are used is said whole.
+
+Any other mount is told its folders by rows: one of documents, one of skills that no folder describes, one whose folders say nothing of themselves.
+Its first line begins with where the pack is from and then says what it is, a line names the mount's manifest, and a row follows for each folder that holds something discoverable, or for each skill where the mount has no folders.
+The folders share the room that is left for them: a folder's line is its path, its name, its description and what it holds, and where the lines do not fit whole, the descriptions are cut to one length for all of them, then left out, then the names, so that every folder keeps its path and its counts.
+Only where those alone do not fit are folders left out, and a line says how many: `7 more folders are not listed here.`
+
+Either way the first line reports indexing or manifest diagnostics instead of implying an incomplete catalog is complete.
 A missing optional manifest is not itself a warning.
 
 A reader with a shell and no connection asks the same of a pack in one read, `skillcdn skills <pack> --kinds` ([ADR-0137](../adr/results.md)): the kinds of work the mount has skills for, made from the answer that introduces it ([REST](rest.md)) and from nothing else.
@@ -353,7 +387,7 @@ The first sentence ends at a mark followed by a space and a capital, a digit, a 
 The lines stay within 1,500 characters: where they do not fit whole, every line is cut to one length, and where they do not fit at forty characters each, a last line counts the kinds it leaves out.
 Skills the answer counts and does not name are counted in a line too, and only where every skill is behind a line that was said does the read end by saying that a job of none of the kinds needs no search.
 Before that it says how a job of one of the kinds goes on, by the lines to type: the search kept to the kind's folder, `skillcdn find <pack> <words> --path <the kind's folder>`, and the load, `skillcdn skill <pack> <its path>`, each with the pack as it was given and where it is read; `--path` takes the folder as its line names it, with its closing slash.
-No tool answers this over MCP, where the instructions above introduce the folders; `kindsOf` and `renderKinds` of `@skillcdn/core` make it from the mount's answer for any other client:
+No tool answers this over MCP, where the instructions above say the kinds themselves, in the room their bound leaves; `kindsOf` and `renderKinds` of `@skillcdn/core` make it from the mount's answer for any other client:
 one that calls the tools is named `search_repo` and `load_skill` in one sentence, since the schema of `search_repo` says that its `path` keeps a search to a folder, and one that runs lines of its own gives the line that searches a kind's folder (`searchKind` of `ToolWords`).
 
 The server info carries the manifest's name and description when available, otherwise the address with a README or host description, and links to the address page.
@@ -430,6 +464,7 @@ The rule is all or nothing, since the first skills of a list would read as the w
 The bound is the server's own and no setting: a pack lists the same skills at every deployment and from the command (`SKILL_LISTING_MAX_LENGTH` and `fitSkillListing` of `@skillcdn/core`).
 A listed skill is answered by its URI whether `skills/list` names it or not, by `skills/get`, `resources/read` and `resources/directory/read`, and the tools find and load it as they do in any mount.
 The same skills are data over REST, every one of them, since that listing is for a program that installs skills ([REST](rest.md#get-apiv1listingaddresscursor-and-uri)).
+What a model is told on connect does not depend on it: the instructions say the kinds of work a pack has skills for and the way from a job to its skill, whether its skills are named or not ([connection](#connection-and-prompt)).
 
 The mount is what decides: the address of a folder mounts that folder alone ([address](address.md)), so a folder whose skills fit the bound is named whole when it is connected by itself.
 An author keeps a pack within it by descriptions that say what a skill does and when to use it in their first sentence and stay short ([format](skill-repo.md#what-the-skills-extension-serves)).

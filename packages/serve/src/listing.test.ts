@@ -66,6 +66,11 @@ beforeAll(async () => {
   const root = join(await mkdtemp(join(tmpdir(), "skillcdn-serve-")), "pack");
   const files: Record<string, string> = {
     "SKILLCDN.md": "---\nname: Acme skills\ndescription: The skills of Acme.\n---\nBe brief.\n",
+    // The folders say what their skills are for: the kinds of work the instructions name.
+    "design/SKILLCDN.md":
+      "---\nname: Design\ndescription: The looks of a page. Use when a page is drawn.\n---\n",
+    "marketing/SKILLCDN.md":
+      "---\nname: Marketing\ndescription: Ad copy and launch plans. Use when a campaign starts.\n---\n",
     ...Object.fromEntries(
       Object.entries(SKILLS).map(([directory, description]) => [
         `${directory}/SKILL.md`,
@@ -226,7 +231,11 @@ describe("what skills/list names of a mount (ADR-0196)", () => {
       { method: "resources/directory/read", params: { uri: "skill://gh/acme/pack/marketing" } },
       z.looseObject({ resources: z.array(z.looseObject({ name: z.string() })) }),
     );
-    expect(directory.resources.map((resource) => resource.name)).toEqual(["ads", "launch"]);
+    expect(directory.resources.map((resource) => resource.name)).toEqual([
+      "ads",
+      "launch",
+      "SKILLCDN.md",
+    ]);
     // A URI that names no skill the extension serves is nothing, as it was.
     await expect(
       client.request(
@@ -234,6 +243,20 @@ describe("what skills/list names of a mount (ADR-0196)", () => {
         z.looseObject({}),
       ),
     ).rejects.toThrow("design/look-99");
+    await client.close();
+  });
+
+  it("tells a model the kinds of work and the way to a skill, where skills/list names none", async () => {
+    const client = await clientOf(mountOf());
+    const instructions = client.getInstructions() ?? "";
+    expect(instructions).toMatch(
+      /^Acme skills: The skills of Acme\. Skills and documents from acme\/pack \(commit aaaaaaa\)\. 24 skills, 0 documents\.\n/,
+    );
+    expect(instructions).toContain(
+      "\nIt has skills for these kinds of work:\ndesign/: The looks of a page\nmarketing/: Ad copy and launch plans\nA job of one of these kinds begins with its skill: search_repo finds it by two or three nouns of the job, kept to the kind's folder, and load_skill loads it by the path of its SKILL.md. A job of none of them needs no search.\n",
+    );
+    // No model can use an address of the extension, and a host that implements it has them from it.
+    expect(instructions).not.toContain("skill://");
     await client.close();
   });
 

@@ -255,7 +255,7 @@ describe("the MCP skills extension", () => {
     }
   });
 
-  it("names a root skill's files after the skill, and says so in the instructions", async () => {
+  it("names a root skill's files after the skill, and no address of them in the instructions", async () => {
     const host = createFixtureHost("ext-root");
     const h = createHarness(database, { host, indexWaitMs: 100 });
     const address = `/gh/acme/single-skill@${fixtureCommits("ext-root").main}`;
@@ -263,9 +263,8 @@ describe("the MCP skills extension", () => {
     const client = await h.connect(address);
     try {
       const prefix = "skill://gh/acme/single-skill";
-      expect(client.getInstructions()).toContain(
-        `Skills are also served through the MCP skills extension as ${prefix}/<path>.`,
-      );
+      // A host that implements the extension has the addresses from it, and no model can use one.
+      expect(client.getInstructions()).not.toContain("skill://");
       const listed = listSchema.parse(
         await client.request({ method: "skills/list", params: {} }, listSchema),
       );
