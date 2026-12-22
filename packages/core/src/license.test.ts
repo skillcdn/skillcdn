@@ -5,6 +5,8 @@ import {
   classifyLicenseText,
   describeLicense,
   isLicenseFileName,
+  type LicensedEntry,
+  licenseOfPath,
   localFileUrl,
   MAX_LICENSE_TEXT_LENGTH,
   NO_LICENSE,
@@ -140,6 +142,8 @@ describe("classifyLicenseText", () => {
       name: undefined,
     });
     expect(classifyLicenseText("")).toEqual({ kind: "restrictive", name: undefined });
+    // A number some license has is not that license.
+    expect(classifyLicenseText("Acme Source Terms, Version 2.0").kind).toBe("restrictive");
     const late = `${"x ".repeat(MAX_LICENSE_TEXT_LENGTH)}${MIT}`;
     expect(classifyLicenseText(late).kind).toBe("restrictive");
     expect(classifyLicenseText(`${MIT}\n${"y".repeat(MAX_LICENSE_TEXT_LENGTH)}`).name).toBe("MIT");
@@ -267,6 +271,53 @@ describe("resolveLicense", () => {
         rootFile,
       }),
     ).toBe(rootFile);
+  });
+});
+
+describe("licenseOfPath", () => {
+  const repository = classifyLicenseFile(path("LICENSE"), MIT);
+  const manifest = (at: string, license?: string): LicensedEntry => ({
+    path: at,
+    kind: "manifest",
+    license,
+  });
+  const closed = { kind: "restrictive", name: "Proprietary", source: "docs/SKILLCDN.md" };
+
+  it("holds a document to the nearest manifest above it that declares a license", () => {
+    const entries = [
+      manifest("SKILLCDN.md", "MIT"),
+      manifest("docs/SKILLCDN.md", "Proprietary"),
+      manifest("docs/open/SKILLCDN.md", "CC-BY-4.0"),
+      manifest("docs/plain/SKILLCDN.md"),
+      manifest("docs/pointing/SKILLCDN.md", "See LICENSE"),
+    ];
+    for (const list of [entries, [...entries].reverse()]) {
+      expect(licenseOfPath(list, path("docs/price.md"), repository)).toEqual(closed);
+      expect(licenseOfPath(list, path("docs/open/a/b.md"), repository)).toMatchObject({
+        name: "CC-BY-4.0",
+      });
+      // A manifest that declares none, or points at a file, leaves the word to the one above it.
+      expect(licenseOfPath(list, path("docs/plain/a.md"), repository)).toEqual(closed);
+      expect(licenseOfPath(list, path("docs/pointing/a.md"), repository)).toEqual(closed);
+      // A folder whose name begins the same is another folder.
+      expect(licenseOfPath(list, path("docs-public/a.md"), repository)).toBe(repository);
+    }
+  });
+
+  it("leaves everything else to the repository's own license", () => {
+    // What the root manifest says is already in the repository's, which its license file precedes.
+    expect(
+      licenseOfPath([manifest("SKILLCDN.md", "Proprietary")], path("docs/a.md"), repository),
+    ).toBe(repository);
+    // The license of a skill is the skill's, and no word on the documents beside it.
+    expect(
+      licenseOfPath(
+        [{ path: "docs/SKILL.md", kind: "skill", license: "Proprietary" }],
+        path("docs/a.md"),
+        repository,
+      ),
+    ).toBe(repository);
+    expect(licenseOfPath([], path("docs/a.md"), NO_LICENSE)).toBe(NO_LICENSE);
   });
 });
 
