@@ -641,7 +641,7 @@ Requests through a published port of a container arrive from one address, so on 
 
 | Request | What it does |
 |---|---|
-| `GET /admin/v1/repositories[?kind=verified|featured|blocked]` | The lists, in the order entries were added. |
+| `GET /admin/v1/repositories[?kind=verified\|featured\|blocked]` | The lists, in the order entries were added. |
 | `PUT /admin/v1/repositories/<kind>/gh/<owner>/<repo>[@<ref>][/path]` | Adds an entry and answers with the address it was stored under. A `verified` or `blocked` entry names a repository, without a ref or a path; a `featured` one is any address. Adding what is already there changes nothing. |
 | `DELETE /admin/v1/repositories/<kind>/gh/<owner>/<repo>[@<ref>][/path]` | Removes an entry; `404` when there was none. |
 | `POST /admin/v1/purge/gh/<owner>/<repo>` | Removes what was indexed for the repository: its snapshots, their index entries, its cached refs, and the file bodies nothing references any more. Answers with the counts, or `404` when the repository was never indexed. The next request for the repository indexes it again, unless it is blocked as well. |
