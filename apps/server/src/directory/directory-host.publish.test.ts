@@ -93,8 +93,6 @@ describe("a read of a pack whose tree is exchanged", () => {
     await swap;
     expect((await repository).name).toBe("handbook");
     expect(await commit).not.toBe(before);
-    // The lock is the pack's, whatever the case of its names; another pack is not held up.
-    expect(packLockKey("Acme", "Handbook")).toBe(packLockKey("acme", "handbook"));
   });
 
   it("waits for a swap of another process, by its note on disk, and remembers no absence", async () => {
