@@ -63,6 +63,22 @@ export async function packToken(
 export const grant = (h: Harness, id: string, address: string, may?: string): Promise<Response> =>
   operator(h, "POST", `/accounts/${id}/grants`, { address, may });
 
+/** The operator takes a grant of an account away, by the address it is for. */
+export async function ungrant(
+  h: Harness,
+  { id, email }: Pick<SignedIn, "id" | "email">,
+  address: string,
+): Promise<void> {
+  const { items } = await operatorReads<{
+    items: { grants: { id: string; address: string }[] }[];
+  }>(h, `/accounts?query=${encodeURIComponent(email)}`);
+  const held = items[0]?.grants.find((one) => one.address === address);
+  const taken = await operator(h, "DELETE", `/accounts/${id}/grants/${held?.id}`);
+  if (taken.status !== 200) {
+    throw new Error(`the grant of ${address} was answered ${taken.status}: ${await taken.text()}`);
+  }
+}
+
 let made = 0;
 /** An email nobody has yet: the tests of a file share a database. */
 export const fresh = (name: string): string => `${name}-${++made}@example.test`;

@@ -34,6 +34,7 @@ import {
   packToken,
   recorded,
   type SignedIn,
+  ungrant,
 } from "./testing/accounts.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 import { packFiles, tarOf, writePack } from "./testing/local-packs.js";
@@ -113,18 +114,6 @@ async function grant(
   const response = await giveGrant(h, id, address, may);
   const body = (await response.json()) as { item?: { grants: Grant[] } };
   return { status: response.status, grants: body.item?.grants ?? [] };
-}
-
-/** The operator takes a grant of an account away, by the address it is for. */
-async function ungrant(h: Harness, { id, email }: SignedIn, address: string): Promise<void> {
-  const found = await operatorReads<{ items: { grants: Grant[] }[] }>(
-    h,
-    `/accounts?query=${encodeURIComponent(email)}`,
-  );
-  const held = found.items[0]?.grants.find((one) => one.address === address);
-  expect(held, address).toBeDefined();
-  const taken = await operator(h, "DELETE", `/accounts/${id}/grants/${held?.id}`);
-  expect(taken.status).toBe(200);
 }
 
 /** What the account page sends: with the session, from the installation's own origin unless said. */
