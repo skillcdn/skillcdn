@@ -1,36 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { type FetchLike, InferenceError } from "./inference.js";
+import type { FetchLike } from "./inference.js";
 import { createRerankApi, type RerankApiOptions } from "./rerank-api.js";
-
-const URL_ = "http://inference.test/v1/rerank";
-
-interface Seen {
-  readonly headers: Record<string, string>;
-  readonly body: Record<string, unknown>;
-}
-
-function serving(reply: (seen: Seen) => Response) {
-  const seen: Seen[] = [];
-  const fetchLike: FetchLike = async (_url, init) => {
-    const call: Seen = {
-      headers: init.headers as Record<string, string>,
-      body: JSON.parse(init.body as string) as Record<string, unknown>,
-    };
-    seen.push(call);
-    return reply(call);
-  };
-  return { fetchLike, seen };
-}
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
+import { codeOf, json, serving } from "./testing/replies.js";
 
 const api = (fetchLike: FetchLike, extra: Partial<RerankApiOptions> = {}) =>
   createRerankApi({
-    url: URL_,
+    url: "http://inference.test/v1/rerank",
     model: "test-reranker",
     key: undefined,
     userAgent: "skillcdn-test",
@@ -38,18 +13,6 @@ const api = (fetchLike: FetchLike, extra: Partial<RerankApiOptions> = {}) =>
     timeoutMs: 1000,
     ...extra,
   });
-
-const codeOf = async (work: Promise<unknown>): Promise<string> => {
-  try {
-    await work;
-  } catch (error) {
-    if (error instanceof InferenceError) {
-      return error.code;
-    }
-    throw error;
-  }
-  throw new Error("expected the call to fail");
-};
 
 describe("the reranking API adapter", () => {
   it("scores the candidates in their order from a reply of results with relevance scores", async () => {

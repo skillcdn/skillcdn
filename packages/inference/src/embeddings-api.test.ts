@@ -1,36 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { createEmbeddingsApi, type EmbeddingsApiOptions } from "./embeddings-api.js";
-import { type FetchLike, InferenceError } from "./inference.js";
+import type { FetchLike } from "./inference.js";
+import { codeOf, json, serving } from "./testing/replies.js";
 
 const URL_ = "http://inference.test/v1/embeddings";
 const DIMENSIONS = 8;
-
-interface Seen {
-  readonly url: string;
-  readonly headers: Record<string, string>;
-  readonly body: Record<string, unknown>;
-}
-
-/** A server that answers every call with `reply`, remembering what it was asked. */
-function serving(reply: (seen: Seen, nth: number) => Response) {
-  const seen: Seen[] = [];
-  const fetchLike: FetchLike = async (url, init) => {
-    const call: Seen = {
-      url,
-      headers: init.headers as Record<string, string>,
-      body: JSON.parse(init.body as string) as Record<string, unknown>,
-    };
-    seen.push(call);
-    return reply(call, seen.length);
-  };
-  return { fetchLike, seen };
-}
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
 
 const vector = (seed: number, dimensions = DIMENSIONS) =>
   Array.from({ length: dimensions }, (_, at) => Math.round(Math.sin(seed + at) * 1000) / 1000);
@@ -57,18 +31,6 @@ const api = (fetchLike: FetchLike, extra: Partial<EmbeddingsApiOptions> = {}) =>
     queryTimeoutMs: 500,
     ...extra,
   });
-
-const codeOf = async (work: Promise<unknown>): Promise<string> => {
-  try {
-    await work;
-  } catch (error) {
-    if (error instanceof InferenceError) {
-      return error.code;
-    }
-    throw error;
-  }
-  throw new Error("expected the call to fail");
-};
 
 describe("the embeddings API adapter", () => {
   it("embeds documents as they are, and puts the vectors in the texts' order", async () => {
@@ -119,7 +81,7 @@ describe("the embeddings API adapter", () => {
   });
 
   it("takes the tokens as the server counts them, and none when it does not say", async () => {
-    const { fetchLike } = serving((_seen, nth) =>
+    const { fetchLike } = serving((nth) =>
       nth === 1 ? embeddings([0], { total_tokens: 7 }) : embeddings([0]),
     );
     const embedder = api(fetchLike);
@@ -198,7 +160,7 @@ describe("the embeddings API adapter", () => {
       json({ data: [{ index: 5, embedding: vector(0) }] }),
       json({ error: "nothing" }),
     ];
-    const { fetchLike } = serving((_seen, nth) => replies[nth - 1] ?? json({}));
+    const { fetchLike } = serving((nth) => replies[nth - 1] ?? json({}));
     const embedder = api(fetchLike);
     const sizes = embedder.embed(["a"], "document");
     await expect(sizes).rejects.toThrow("7 dimensions where 8 are configured");
@@ -215,7 +177,7 @@ describe("the embeddings API adapter", () => {
       json([1, 2, 3]),
       json("a plain string"),
     ];
-    const { fetchLike } = serving((_seen, nth) => replies[nth - 1] ?? json({}));
+    const { fetchLike } = serving((nth) => replies[nth - 1] ?? json({}));
     const embedder = api(fetchLike);
     await expect(embedder.embed(["a"], "document")).rejects.toThrow(
       "something other than embeddings: an object with keys error, detail",
@@ -240,7 +202,7 @@ describe("the embeddings API adapter", () => {
     const held = new Promise<Response>((resolve) => {
       release = () => resolve(embeddings([0]));
     });
-    const { fetchLike } = serving((_seen, nth) => {
+    const { fetchLike } = serving((nth) => {
       if (nth === 1) {
         throw held;
       }

@@ -9,6 +9,7 @@ import {
   isTransientInferenceError,
   postJson,
 } from "./inference.js";
+import { codeOf, json } from "./testing/replies.js";
 
 interface Deferred<T> {
   readonly promise: Promise<T>;
@@ -26,18 +27,6 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 
-const codeOf = async (work: Promise<unknown>): Promise<string> => {
-  try {
-    await work;
-  } catch (error) {
-    if (error instanceof InferenceError) {
-      return error.code;
-    }
-    throw error;
-  }
-  throw new Error("expected the call to fail");
-};
-
 const call = (fetchLike: FetchLike, key?: string) => ({
   url: "http://inference.test/v1/embeddings",
   key,
@@ -46,12 +35,6 @@ const call = (fetchLike: FetchLike, key?: string) => ({
   timeoutMs: 1000,
   maxReplyBytes: 1024,
 });
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
 
 describe("the gate", () => {
   it("lets as many calls run at once as it has slots, and the next one in when a slot frees", async () => {

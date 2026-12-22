@@ -1,7 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { InferenceError, postJson } from "./inference.js";
+import { postJson } from "./inference.js";
+import { failureOf } from "./testing/replies.js";
 import { inferenceFetch } from "./transport.js";
 
 // The transport over a server of this process, on the loopback interface: nothing leaves the
@@ -36,18 +37,6 @@ const call = (url: string, timeoutMs = 2000) => ({
   timeoutMs,
   maxReplyBytes: 1024,
 });
-
-const failureOf = async (work: Promise<unknown>): Promise<InferenceError> => {
-  try {
-    await work;
-  } catch (error) {
-    if (error instanceof InferenceError) {
-      return error;
-    }
-    throw error;
-  }
-  throw new Error("expected the call to fail");
-};
 
 describe("the transport of a call", () => {
   it("sends the method, the headers and the body, and answers what the server said", async () => {
