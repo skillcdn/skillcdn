@@ -90,6 +90,7 @@ Paths start at the pack's root, as `marketing/ads/SKILL.md`, and never leave it.
 Nothing in a directory is executed; a directory is addressed as `local/<its parent>/<its name>`, or as `--as local/<owner>/<name>` says, and is verified, since the person chose it, so its content is served in full under its license with no provenance notice ([addresses](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/address.md#served-from-a-machine)).
 What a read prints goes through a pipe byte for byte, for the agent or the script that reads it;
 at a terminal, a control character in it, which the terminal would take as a command of its own, is shown as U+FFFD, the replacement character, on standard output and standard error alike, but a tab, a line end and a carriage return that ends a line ([ADR-0150](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/cli.md)).
+A line a read prints to be run is spelled for bash, zsh and PowerShell, so that it runs as printed in any of the three; the command prompt of Windows (`cmd.exe`), which reads no single quotes, is not served ([ADR-0135](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/cli.md)).
 
 `find` answers with the nearest the pack has whether or not one fits, so it says how its results match ([how a result matches](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/tools.md#how-a-result-matches)):
 a close match says so after its name and by what, the loose ones follow on a line each with what counts against them, and where every result is loose the first sentence is `No close match for "…"`, which is the moment to go on without a skill or to ask in other words.
@@ -108,6 +109,7 @@ The command says why, for a name with one address it resolved to, and what to do
 A name that does not resolve is a deployment that cannot be reached, exit `2`, as over `https://`.
 `use` writes the origin as it is spelled and `status` prints it, without asking a resolver: the file is read on other machines, where the name may resolve to something else.
 The rule keeps a token from crossing the internet because an origin was written with the wrong scheme; it is no guard against whoever answers for a name.
+It is for a deployment alone: the embeddings server and the reranker of a directory's search are asked as `EMBEDDINGS_URL` and `RERANKER_URL` name them, `http://` on any host included, as a deployment asks them.
 
 A private network that numbers itself with addresses of the internet is read by naming its hosts in the environment variable `SKILLCDN_PLAIN_HTTP`: host names and IP addresses between commas, as `SKILLCDN_PLAIN_HTTP=packs.example,203.0.113.9`, with no scheme, no port and no wildcard, in any case.
 A host it lists is read over plain HTTP whatever it resolves to, on any port.
@@ -164,7 +166,9 @@ For other machines, `--host` says where the server listens, as `--host 0.0.0.0` 
 at an IP address of the machine, and by the machine's own name, `http://<machine>:<port>`, as the system says it, its first label, and that label under `.local`, in any case ([ADR-0164](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/cli.md)).
 A server on the loopback alone, `localhost` or a loopback address, does not answer at the machine's name.
 `--allow-host <name>`, given once for each, names what else the server is reached by, the name a proxy in front of it presents or an alias in DNS: a host name of letters, digits, hyphens and dots, with no scheme and no port, never a wildcard.
+A name with letters outside ASCII is given as DNS spells it (`xn--...`), which is how a browser asks for it; the machine's own name is compared in that spelling as well.
 A page of the server's own origin is answered under whichever of these names it was asked at.
+The port of the host a request is addressed to is not compared, so a forwarded port or a proxy that changes the port is answered; a page's request is answered only where its origin, port included, is the one the request was addressed to.
 When it starts, the command says where it is reached beyond `localhost`, and, where it listens for other machines, that nothing signs anyone in.
 The command on one of those machines, or on this one, reads what is served at that address, `skillcdn skills local/<owner>/<name> --url http://<machine>:<port>`, where the name resolves to an address of a private network among those it has ([a deployment without TLS](#a-deployment-without-tls)).
 
@@ -201,6 +205,7 @@ Add it to the repository (`npm install --save-dev @skillcdn/cli`) and run it fro
 ```
 
 A directory that holds no pack, no `SKILLCDN.md` at its root, no skill and no document, fails the check with `1`, as `skillcdn publish` and a deployment refuse it; the report says so, then what makes a pack.
+So does a directory whose root manifest excludes `.`: it serves nothing, and so holds no pack.
 Every file it does not serve is named under a reason, as far as twelve paths go: Markdown or JSON outside the directories documents are read from, which it names for the directory; files of other kinds outside them; what `exclude` in a manifest names; what a manifest that could not be read closes; what is hidden under a name that begins with a dot.
 It names besides the files that are served and never searched, being neither Markdown nor JSON, and those over the read limit.
 `skillcdn help pack` says what a pack is made of, for whoever writes one with no other page at hand ([ADR-0174](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/format.md)).
@@ -215,6 +220,7 @@ When the npm registry has a later release, `check` says so in a line on standard
 
 The people who open a pack at its git host read a README, and the list of skills there is a copy kept by hand.
 `skillcdn catalog [directory]` makes it from the pack ([ADR-0121](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/cli.md)): a Markdown table of the skills a search would list, in path order, each name linked to its `SKILL.md` with the first sentence of its description, then how many there are.
+A first sentence longer than 200 characters is cut there and ends with an ellipsis, so what a row should say belongs in the first sentence of the description.
 Printed, for the whole pack or for `--folder <path>`; or written into a file with `--write <file>`, between two comments the file holds:
 
 ```markdown
@@ -252,6 +258,7 @@ Exit codes: `0` published or unchanged; `1` the directory has diagnostics or hol
 `--url` is the address the admin API answers at, always given, and the one address every verb asks: with the compose bundle `http://127.0.0.1:11187` on the host itself (the port of `SKILLCDN_ADMIN_PORT`), since the bundle gives the admin API a port of its own and publishes it to the host alone; for a deployment without `ADMIN_PORT`, the server's own address.
 The operator's token goes there and nowhere else: it is `SKILLCDN_ADMIN_TOKEN`, or read from standard input with `--token-stdin`, never an argument and never kept.
 `--json` prints the API's answer.
+`tokens` and `packs` take `--limit` and `--cursor`, and a page that is not the last ends with how many there are in all and the line that lists the next ([ADR-0183](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/installation.md)).
 
 | Verb | What it does |
 |---|---|
@@ -272,7 +279,9 @@ The operator's token goes there and nowhere else: it is `SKILLCDN_ADMIN_TOKEN`, 
 `1`: for `check`, index diagnostics were found, or the directory holds no pack; for a read, the pack does not have what was asked for, or refuses it (no such skill, file or folder; a token the deployment does not take).
 `2` the pack cannot be read: the directory, a directory a binding names outside its checkout that is no pack, or the deployment, which could not be reached or has not indexed the commit in time.
 `64` a usage error, `78` a variable that cannot be read, `70` a failure.
+An option a command does not take, one that another command takes included, a word where a command takes none and an option without its value are usage errors: the command says what was wrong and how it is written, and reads nothing.
 A push or a job can be gated on them.
+`skillcdn --version` prints the version alone on standard output, and where the documentation of that version is on standard error; a build that is no release names the pack without a ref ([ADR-0190](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/docs-site.md)).
 
 `.git`, `node_modules` and symbolic links are left out of a directory.
 A working directory is read rather than a commit, so untracked or ignored files can make what is printed differ from what is pushed.
@@ -287,8 +296,11 @@ A program with commands of its own that reads packs at a deployment prints them 
 The entry point imports nothing of the file system and nothing that indexes or serves: the pack is read through [`@skillcdn/client`](https://www.npmjs.com/package/@skillcdn/client).
 
 What such a program brings is its pack, the names of its commands (`words`), the command line that reads on from a cursor (`nextPart`), the one that lists a folder (`browseFolder`) and the one that reads a file (`readFile`); what a read says, how long it may be and where it ends are this package's.
+`nextPart` only builds the line: `readPack` calls it more than once for one read, and for parts it tries and does not print, so a cursor it is handed is not one that was shown.
 It prints the text as it is and adds nothing to it: a read is made to fit what a host shows of one output with the text it says, and a sentence added after it may pass that bound, or say again or otherwise what the read already says ([ADR-0124](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/results.md)).
+A page of a folder, of an outline or of a search holds fewer entries than `limit` asks for where that many would not print within `COMMAND_OUTPUT_MAX_BYTES`; the cursor it answers continues from the first entry it left out.
 Where it acts on a read, as a program, it reads `next`, never the text.
+`next.pagesLeft` is absent, and a part says that the skill continues without a count, when the pack does not count pages (a deployment older than 0.6.1).
 At a terminal it writes the text through `shownAtTerminal`, as the command does, so that a control character a pack holds is shown and not taken by the terminal as a command; through a pipe it writes the text as it is ([ADR-0150](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/cli.md)).
 
 ```ts

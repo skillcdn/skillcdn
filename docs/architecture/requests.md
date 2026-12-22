@@ -16,6 +16,7 @@ A sub-path mount clips the served set; it does not redefine identity or recomput
 The root of the deployment is an MCP server with one tool, `search_packs`, and `GET /api/v1/search` answers the same as data ([ADR-0070](../adr/search-across.md)):
 the words of a query, weighed by their rarity across every public pack with an index, matched over all their entries at once through the one full-text index, fused, where the deployment searches by meaning, with the sections nearest in meaning among the parts of their documents nearest in meaning,
 a part being a few consecutive sections with the mean of their vectors ([ADR-0092](../adr/search-across.md)), every statement under a timeout of its own; a result names the pack it is in, and the agent connects there.
+The timeout (`HUB_SEARCH_TIMEOUT_MS`) is one statement's, not the search's: the count of the words, their match and the comparison by meaning run one after another, each under it, so a search may wait about three times the limit on the database before it answers, with `503 search.timeout` or otherwise ([ADR-0091](../adr/search-across.md)).
 The packs searched are read once in a while, not per search, and a repository keeps out of it with its root manifest.
 Nothing is counted for a pack found this way until it is connected to.
 
@@ -42,6 +43,7 @@ The server reads the build's manifest and knows nothing else about the UI.
 
 The front page is the landing, or the browse page where the deployment shows no landing (`LANDING_SECTIONS=none`, and every deployment without a git host): `/` is then rendered on the spot with the featured list and the first page of the packs of the deployment's own directory that the request may read, and `/start` and `/explore` lead there.
 `/local/<owner>` is the page of an owner of such packs, `404` where the request may read none of them ([ADR-0168](../adr/installation.md)).
+The page of a search across the packs is `/search/<term>`, the term as one path segment written one way, trimmed and with its whitespace collapsed; `/search?q=<text>` and any other spelling of a term are answered with a redirect to that page, and `/search` alone is the page of the box ([ADR-0075](../adr/web.md)).
 The server writes what the pages depend on into the head of every page, the sections of the landing, whether there is a git host and how the directory's packs are read, and the pages render from that alone.
 
 **Private repo.**

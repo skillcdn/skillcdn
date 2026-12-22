@@ -75,6 +75,7 @@ One export needs more than its row:
   every skill with its digest, the license, and the diagnostics for the author, a dead local link, a picture without words, a picture or an original that is not there and a skill's reference to a file that is not text among them (ADR-0076).
   The bodies the store lacks are fetched in one archive before the rounds only when the archive is not much larger than what is needed, so that a pack full of originals is read file by file (ADR-0077).
   Partial under the limits, never failing because of them.
+  It gives the process back every `TEXT_PER_TURN` characters of text it reads, at the next turn of the event loop unless `pause` is passed, and checks its `signal` after each pause, so that a server that indexes in the process that answers its requests goes on answering them ([ADR-0106](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/indexing.md)).
 
 The types of an index (`IndexEntry`, `SnapshotIndex`, `SkillFrontMatter`, `SnapshotDiagnostic`, `StoredTranslation`) are defined in [`@skillcdn/core`](https://www.npmjs.com/package/@skillcdn/core), which the database package shares with this one.
 

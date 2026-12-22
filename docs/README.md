@@ -25,6 +25,12 @@ The rules for *when* to update them are in [`agreement/docs.md`](agreement/docs.
 | [`../TRADEMARKS.md`](../TRADEMARKS.md), [`../THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md) | What the name and the marks may be used for, and the fonts, icons and other assets of others that ship in the image, each with its license. | Living. A bundled asset is listed in the notices in the change that adds it. |
 | `packages/<name>/CHANGELOG.md`, `apps/web/CHANGELOG.md` | What each release of a published package changed, from the changesets, for whoever installs it. | Written by the release workflow, never by hand. |
 
+**`SKILLCDN.md`.**
+The manifest also names the directory of every published package as a document root, for its README and its changelog, and leaves out everything else there by name: a new file of another kind in such a directory is served until `exclude` names it ([ADR-0190](adr/docs-site.md)).
+
+**`nav.json`.**
+A second-level heading of a file it marks `split` is part of an address: renaming it moves its section's page, and the build fails on the repository's own links that named it, so such a heading is written short and not reworded without a reason ([ADR-0188](adr/docs-site.md)).
+
 ## Principles
 
 - **Write for a reader with no context.**

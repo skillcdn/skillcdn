@@ -81,8 +81,10 @@ It shares the index, canonical paths and reading rules of the [tools](tools.md).
 Resolving an address starts indexing.
 REST never waits: endpoints needing the index answer `200` with `status: "indexing"`, or `status: "failed"` and `errorCode`, instead of their usual `status: "ready"` result.
 Failed indexing retries after backoff, except a failure no retry mends (`indexer.tree_truncated`), which stays failed for that commit until a new commit or a deployment with newer reading rules ([ADR-0158](../adr/indexing.md)).
+A failure that may pass with time is tried again when the commit is next asked for after its backoff: thirty seconds after the first failure, twice as long after each failure that follows, an hour at most, and never sooner than the git host named.
 
 A request that names itself a crawler in its `User-Agent`, as the pages read one, and presents neither a token nor a session, starts nothing ([ADR-0144](../adr/indexing.md)).
+A `User-Agent` names a crawler when a product name in it ends in `bot`, when it holds one of the words crawlers use (`crawl`, `spider`, `slurp`, `scrap`, `preview`), or when it is one of the link previews known to use neither; a browser, a request that names nothing, a tool that names itself otherwise and a fetch a person asked an assistant for are a person's ([ADR-0074](../adr/indexing.md)).
 It is answered from what the deployment holds, the index of the commit or of the one before, with a search ranked by words alone, and its read keeps no index.
 Where the deployment holds nothing to answer from, a name it has not read, a repository that is not public or a commit without an index, the answer is `403` with `mount.not_read`, and the git host is not asked about a name never read.
 A program that is no crawler names itself otherwise, or presents a token.
@@ -302,6 +304,7 @@ The tables and the fenced code blocks of a document, or of every document under 
 `rows` answers `status: "ready"` with the `commit`, the `path`, the `tables` in reading order, each with the `path` of its file, the `heading` path of the section it stands in (empty before the first heading), its `columns` as the header row names them and its `rows`, each as many cells as there are columns, as written, with an escaped pipe as the pipe it stands for;
 `rowCount`, the rows of the page together; and `nextCursor`.
 A table that stands in several sections and files under the same header is several entries with the same `columns`, one after another.
+A table that stands inside a fenced code block or an HTML block, in the front-matter, or indented as code is not read as a table.
 A page is whole files: it ends with the file in which it reaches `limit` rows (1 to 5,000, default 1,000), a million characters of cells, or 200 files read.
 With `format=csv` the page is one CSV (`text/csv`, RFC 4180): a header of `path`, `heading` and every column name of the page in the order they first appear, then a line per row; the cursor of the next page, when there is one, is in the `x-next-cursor` header.
 
@@ -534,6 +537,7 @@ The paths keep the shape of the ones above, under the admin API's prefix, and an
 | `DELETE /admin/v1/packs/local/<owner>/<name>` | Withdraws the pack: its tree leaves the directory for where the operator finds it, the address is nothing from the next request on, and what was indexed of it is removed, as the operator's purge removes it. The versions kept before stay, and one of them can be put back. The answer is `address`, `outcome: "withdrawn"`, the `commit` it was served as or `null`, the `version` its tree is kept under, `files` and `bytes`. `404 publish.not_found` where there is no such pack. |
 
 A name that is no pack's is `400 publish.invalid_address` there as here, and one operation on a pack at a time holds across both: `409 publish.in_progress`.
+A pack that is withdrawn leaves at once the answers of the search across packs that the process which withdrew it keeps; another process and a cache in front may still give an answer that names it until the time the deployment keeps an answer is up (`SEARCH_CACHE_SECONDS`, [ADR-0161](../adr/search-across.md)).
 
 ## People
 
@@ -640,6 +644,7 @@ for an account of the installation a changed password ends its other sessions as
 A session, living or past, has its `id`, `createdAt`, `lastSeenAt` (written hourly at most), what the browser said it is (`device`: `desktop`, `phone` or `tablet`; `browser` and `browserVersion`, the family and its major version; `platform` and `platformVersion`;
 `model`), `signedInWith` (the key of the git host, or `local` for an email and a password) and two places, `signedInFrom` and `lastSeenFrom`, each with `address`, `country` (`DE`, or `US-CA` with a subdivision), `region` and `city`.
 Every one of those facts is `null` when it is not known: a browser that did not state it, a deployment with nothing in front that names places, a session from before they were kept.
+A Chrome that runs without a window is listed as Chrome, with its major version, and another browser built on it under its own name; nothing in a session says how its browser is run.
 A token, its hash and a user agent as it was sent are on no list.
 
 Ending comes from the deployment's own pages (`403` with `auth.forbidden_origin` otherwise).

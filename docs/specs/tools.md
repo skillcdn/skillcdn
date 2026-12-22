@@ -90,6 +90,7 @@ such a document keeps the place its words give it, which counts for both lists w
 A query that names a thing instead of describing it is ranked by its words ([ADR-0079](../adr/search.md)):
 a token is an identifier when it holds a digit, or an upper-case letter after its first character, or says what kind of thing is named (`table`, `figure`, `section`, `clause`, `annex`, `appendix`, `chapter`), and a query of at most four tokens that are all identifiers, `4.2.6`, `TABLE C-2` or `ResumeGuardTimes`, is answered by the words alone, since meaning places a number near every other number;
 neither model is asked, and the line reads `Ranked by words alone: a query of numbers and names is matched as written.` Whatever else a query says, a document one of whose headings names the identifiers the query begins with, token for token, stands first among the results, in the words' order, and a reranker orders what follows.
+A query of identifiers alone for which the words find nothing is embedded and answered by meaning, as any other query is.
 A deployment with no embedding model ranks by words alone and says nothing of meaning; so does the `skillcdn` command over a directory, unless it is given an embeddings server, when it embeds the directory the same way and ranks by words and meaning ([the command](../../packages/cli/README.md#searching-by-meaning)).
 The vectors are made from the sections of a commit after it is indexed, within what the deployment embeds: its scope (public repositories, or every one), the bounds its operator sets, and the documents whose manifest does not keep them to the words ([the repository manifest](skill-repo.md#the-repository-manifest-skillcdnmd));
 a commit indexed a moment ago, or a repository first searched a moment ago, may be found by its words alone for a while.
@@ -221,8 +222,11 @@ A page may end inside a rule or file, and ends where a reader can stop ([ADR-012
 
 A table longer than the reach of 1 is cut after a row, and the page that goes on with it says the table's first two lines again above its first text, under a line that says so.
 A fenced code block longer than that reach is cut after a line.
+For where a page may end, a code block is one opened by a fence of three or more backticks or tildes, a table is a line that holds a bar above a row of dashes that holds a bar, and a heading is a line that starts with one to six number signs.
+An indented code block and a heading underlined with dashes or equals signs are read as ordinary lines, so a page may end inside or right after one.
 The result marks the fragment, returns `complete: false` and supplies `nextCursor`.
 Continue `load_skill` with the same path and cursor until the context is complete before using the skill.
+The pages of a skill, joined in order, are its context exactly: each page begins where the one before it ended, and nothing is said twice except a table's head, which a page marks as repeated and which is not part of the text.
 A page of a skill read in more than one says how many pages follow it:
 at its head, `Skill context is incomplete. 3 more pages follow this one. Continue load_skill with path ... and cursor ... before using it.`, and once more as its last lines, with the same call and that the skill is not to be used or answered from yet, since the end of a page is what a reader has just read when it decides what to do next.
 The last page ends `Skill context is complete: this was its last page.` A reader told how much is left reads on where one told only that there is more stops ([ADR-0123](../adr/results.md)).
@@ -370,6 +374,7 @@ Skills do not each add a prompt to the client's command menu.
 The endpoint answers both protocol eras that clients speak ([ADR-0006](../adr/serving.md)): the earlier revisions, which open with a handshake, and the current one, in which every request stands on its own.
 What a mount offers does not change within a connection, so it declares no list changes and no resource subscriptions, and the server never sends a notification of its own.
 A `subscriptions/listen` request of the current revision is acknowledged with nothing honored and ended at once: no stream is held open for it.
+The session operations of the earlier revisions are not offered: at the MCP endpoint a `GET` that asks for an event stream and a `DELETE` are answered `405`, since there is no session to open a stream on or to end.
 
 `server/discover`, `tools/list` and `prompts/list` carry the cache fields of the current revision too ([ADR-0127](../adr/serving.md)); the revisions before it have none, and their answers are as they were.
 The tools and the prompt are the same at every address and change only with the release that serves them, so a deployment lets a client keep the two lists an hour: after an upgrade the lists of the release before are used no longer than that.
@@ -443,6 +448,7 @@ the search across every public pack the deployment serves, by words and, where t
 it finds the pack and the document or skill that speaks of a thing, and a passage deep in a long document is the search inside its pack's to find.
 Its result lists every item under the address of its pack, a skill by its name and the start of its description or a document with the sections that matched, as a search inside a mount says what choosing needs, and judges how each matches the query by the rule and the bounds of a search inside a mount,
 a skill's words against the language its pack's root manifest names and those of its translations ([ADR-0141](../adr/results.md)): a close match says so after its name, the loose ones follow the others under their addresses with what counts against them, and the first sentence says `No close match for "…" across 7 packs.` where every result is loose.
+A document's words are judged by its best section, and only where its pack's license lets the deployment serve the document's text: otherwise the result names no sections and the words say nothing of how it matches.
 It says how it was ranked, `Ranked by meaning alone this time: the words did not answer in time, so a result only they would find is missing. Ask again for the full answer.` where the words ran out of their time and the meaning answered ([ADR-0091](../adr/search-across.md)), and tells the model to connect to a pack by its address for the four tools;
 its instructions say how many packs are served and how a pack is used from there.
 The packs searched are the public repositories with an index, at the commit each is served from, that the operator has not blocked and whose root manifest does not keep them out (`search: { hub: false }`); nothing private, and nothing listed: a pack appears because something in it matched.
@@ -469,7 +475,9 @@ The source a result names for a file is the page of the address at the file, and
   `browse_repo`, `search_repo`, `load_skill` and the extension's methods wait within a configurable budget, then return an indexing result if it is not ready.
   Indexing continues; failures retry after backoff, except one no retry mends, which waits for a new commit or newer reading rules ([ADR-0158](../adr/indexing.md)).
 - While the newest commit of a moving ref is being indexed, or could not be, the mount is answered from the last indexed commit of the same ref, and from the same commit's index under the previous reading rules while it is being rebuilt ([ADR-0068](../adr/indexing.md)); an address pinned to a commit waits for that commit alone.
+  Nothing limits how long the commit before is served: what the newest commit removed stays served until that commit is indexed, so an author who must take something down mends what makes the newest commit fail.
   Every result names the commit it was read from, and its `Source` line carries one clause more, the newest commit and why it is not served: `newest <commit> indexing`, `newest <commit> failed (<code>)`, or `being reindexed` for the same commit.
+  Where the rebuild of a commit under newer reading rules failed, the commit goes on being served from its index under the rules before, and the clause is `reindexing failed (<code>)`.
   The connection instructions say the same in one sentence, and no result says more: a workflow that must stay on one commit pins it.
 - `read_repo_file` does not wait.
   Until declarations, exclusions and references are indexed, it returns indexing instead of attempting a speculative read.

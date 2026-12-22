@@ -98,6 +98,7 @@ Whether a person can see a repository is asked of the git host with that person'
 - When the host cannot be asked and no answer is fresh, the request fails with `503 mount.unavailable` or `mount.rate_limited`.
   An answer written by a process whose clock runs ahead is not believed longer for that.
   Once the host says a credential is rate limited, the process asks nothing more with that credential until the time the host named, and answers as rate limited meanwhile (ADR-0156).
+  The pause is kept per credential, the deployment's own at a host or the app's installation on one account, and per process, and lasts one minute where the host named no time and an hour at most.
 - What is public is another matter and an older rule: that a repository is public is believed for `REPO_TTL_SECONDS`, and somewhat longer while the git host cannot be asked, so that an outage of the host does not take public repositories down; neither is longer for having been written by a process whose clock runs ahead, which holds for where a ref points as well.
   Making a repository private therefore takes effect here within that time, and within the permission time for its own people, or at once where the host's events are received.
 - Who administers a repository is the host's to say as well: a person's request to have a repository indexed now ([REST](rest.md#get-apiv1meindexaddress-and-post-apiv1meindexaddress)) is taken only after the host, asked as them, says they administer it, and that answer is kept for nobody.
@@ -309,6 +310,7 @@ A person gives it a **repository token** instead ([ADR-0040](../adr/access.md)):
 - **What it reads.**
   Every address of that one repository, at any ref and path, over MCP and over the REST API ([REST](rest.md#authorization)).
   It reads as its maker: each request is resolved and checked with the git host as that person's own would be, so the token opens nothing they cannot open at that moment, and the staleness bound and the host's events apply to it as to everything else.
+  So a job that a team shares is given a token made by an account that stays, such as the team's own machine account at the git host, signed in here like anyone.
   The pages do not take it: a browser is a person's, and signs in.
 - **Where it is good.**
   At addresses that name the repository as the token was made for it, while that name still means the same repository to the host.
@@ -481,6 +483,7 @@ An account is an administrator or a member ([ADR-0172](../adr/installation.md)).
 Neither role says anything about a git host.
 
 - **A grant says what a member reads**: every pack of the directory (`/local`), the packs of one owner (`/local/<owner>`) or one pack (`/local/<owner>/<name>`), and what it allows there: `read`, or `publish`, which reads too.
+  It names packs by what the directory calls them, not by a pack being there: a pack that is renamed is no longer covered, and a pack later made under a granted name is.
   An account holds one grant a scope: giving one of the same packs with the other ability changes it.
   Whoever manages the accounts gives and takes grants; an account holds a hundred at most.
   An administrator reads every pack, whatever its grants.

@@ -384,6 +384,7 @@ A proxy in front has to pass the `authorization` header through.
 
 Where no git host can be reached, or none is wanted, `GIT_HOSTS=none` makes the directory all the deployment serves ([ADR-0168](../docs/adr/installation.md)).
 The server then constructs no connection to a git host: an address of a repository (`/gh/...`) is answered at once as a name that is nothing, over MCP, the REST API and the pages, nothing is featured by default, and no request leaves for a host, whatever is asked.
+What the deployment indexed from a git host before stays in the database, reachable by nothing, until the retention removes it or a purge does ([the admin API](#the-admin-api)); the retention leaves the commit a ref of a pack points at, whatever its age.
 These settings decide the rest together:
 
 | Setting | Without a git host | What the web UI shows |
@@ -438,6 +439,7 @@ the server checks it, its paths, its sizes and the pack's diagnostics as `skillc
 The address resolves to the new commit from the next request on, without the wait described above, and the commit before answers until the new one is indexed.
 A pack published for the first time is on the browse page and in `GET /api/v1/packs` from then on, for whoever reads it, and a pack withdrawn leaves both at once.
 The directory may still be written by other means: a pack copied in is served as before, and can be published over.
+The tree copied in is then kept as a version like any other, and can be put back.
 
 - **Who publishes.**
   A token made as above with `"may":"publish"`, which begins `scdn_pub_`, within its reach: `"address":"/local/acme/handbook"` for one pack, `"address":"/local/acme"` for every pack of an owner, those not there yet included, `"address":"/local"` for the whole directory.
@@ -555,6 +557,7 @@ What it runs, first to last in the order the queue takes them ([ADR-0072](../doc
 - **A repository indexed on request.**
   An address is resolved as everyone sees the name, indexed if it is not, and its sections are then embedded ahead of everything else, whatever the repository.
   `POST /admin/v1/embeddings/index/<address>` asks for it ([the admin API](#the-admin-api)), which also reads how the queues stand; so does a person who administers the repository at the git host, from its page, for a repository that is not public as well ([REST](../docs/specs/rest.md#get-apiv1meindexaddress-and-post-apiv1meindexaddress)).
+  A commit that failed as `indexer.tree_truncated` is not read again for it, nor when `INDEX_MAX_TREE_ENTRIES` is raised: the request asks for the same snapshot, which stays failed until a new commit or a release with newer reading rules ([ADR-0158](../docs/adr/indexing.md)).
 - **A pack, ahead of the requests for it** ([ADR-0085](../docs/adr/indexing.md)), unless `INDEX_AHEAD` is `none`.
   Every minute a pass queues the repositories with a ref that is due, one job each, and the job asks the git host where the refs somebody asked for point, the ten asked of it last, and indexes a commit that has no index.
   A ref is due when the git host announced a push, for every pack whose owner installed the app ([signing in](#signing-in-and-private-repositories)); when the host was not asked about it for `INDEX_AHEAD_MINUTES`, for the packs of `PACKS_DIR` and the listed repositories, and under `packs` for every pack;
@@ -583,6 +586,7 @@ What it runs, first to last in the order the queue takes them ([ADR-0072](../doc
   A repository that is none of these is embedded only when a search by meaning reaches it, behind everything else, or on request; until then it is searched by words, and the search across packs finds it by words alone.
   The worker asks the scope, the `Entitlements` port and the rank again before it embeds, stops at the bounds they name, leaves out the documents a manifest keeps to the words, and embeds the Markdown documents and skills of the commit body by body,
   in slices of five minutes, or of 256 sections where the server is faster, each slice a job of its own that goes back to the queue at its priority, so that a large pack takes turns with the others of its rank and a restart loses at most the body it was at.
+  An embedding that a bound stopped stays under way for as long as the bound holds: a search of that commit goes on saying how many of its documents are embedded so far, and a document left without vectors keeps the place its words give it ([ADR-0126](../docs/adr/search.md)).
   The queue hears from a running slice every half minute, so a slice whose worker died is tried again within a couple of minutes; an attempt counts as failed only past four hours, far beyond the largest body on two cores, and a slice whose attempt is failed stops before its next call to the embeddings server.
   A body embedded once serves every commit, ref and fork that holds the same bytes.
   The embedder's calls stay within `EMBEDDINGS_BATCH_*`; a call that fails is tried again with a delay that doubles, and what was written stays.
@@ -832,6 +836,14 @@ curl -X PUT -H "Authorization: Bearer $ADMIN_TOKEN" -H "content-type: applicatio
 }
 ```
 
+A `body` is rendered as repository Markdown is, never as HTML ([ADR-0029](../docs/adr/web.md)): raw HTML stays text, and a link leads to `http(s)` or `mailto` or, written as a relative path, to that path of the deployment (`privacy` is `/privacy`).
+A picture with an `https` URL is shown, and one named by a relative path, which has no repository behind it, stands as its text.
+
+**Vectors brought in.**
+A vector brought in through `POST /admin/v1/embeddings/import` must be the embedding of the text the deployment itself would embed for that section, as `embeddedTextsOf` of `@skillcdn/core` writes it ([ADR-0064](../docs/adr/search.md)).
+That is the entry's title, a skill's name where it has none, left out where the first heading says the same, and the section's heading path, joined by ` > `, then `: ` and the section's text without its heading line; the head of a skill is its name and description as `name: description`.
+The route cannot check this, and a vector made of other text is searched as if it were the section's.
+
 ### The audit record
 
 Every request to the admin API that changes something leaves one event in the database, whether the operator sent it or an administrator at the part given to one, and so does every request the API refused for its token ([ADR-0170](../docs/adr/installation.md)).
@@ -879,6 +891,7 @@ curl -H "Authorization: Bearer $ADMIN_TOKEN" "http://127.0.0.1:11187/admin/v1/au
 An event is kept `AUDIT_RETENTION_DAYS`, a year unless set, and `0` keeps every one.
 The record is the operator's view of what went through the deployment's doors: it holds the client addresses of those requests for as long as it is kept, and whoever can write to the database can change it.
 An event the database did not take is in the log at `error`, whole.
+An event is written once the request has its answer and outside the transaction of the change, so a change whose process ended before the write has no event; the log has the line of its request.
 
 ## Signing in and private repositories
 
@@ -1060,15 +1073,20 @@ Before opening one up:
 - The access log (`ACCESS_LOG`) holds client addresses, each beside the path that was asked for, which for an agent's call is the address of a pack; the page of a search across the packs is written without the term that was searched for.
   Give it a retention that your privacy policy states, or turn it off.
   The usage statistics hold none: set `USAGE_HASH_SECRET` so that distinct clients count once across replicas, and keep it with your other secrets (ADR-0027).
+  Changing it costs at most the count of distinct clients of the day it is changed on, when a client seen before and after the change counts twice: the days before are counts already, and no secret, a leaked one included, matches anything of them.
 - Say in your privacy policy what an agent's call sends you and what you keep of it: the person whose agent connects sees neither.
   A call carries the address of the pack, the name of the tool and its input (a query, the name of a skill, the path of a file), the client's address and what the client app calls itself, with a token where the pack asks for one.
   The server asks the app for nothing else, so it never holds the conversation, the person's account with the app or anything of their device, beyond what the app wrote into a query.
   Of a call, the access log keeps the address of the pack with the client's address and user agent, and the usage statistics count the tool, the app and, for a public repository, the skill or the file that was read.
   The query of a call is stored nowhere: it is answered, and stays for a while in the memory of the process among other recent ones, tied to no client (the answer to a search across the packs for `SEARCH_CACHE_SECONDS`, the vector of a query for ten minutes where the search by meaning is on).
   [What is kept of a call](../docs/architecture/data.md) says each of these in full, with what an error log holds and where what is asked travels in a URL.
+- The pages show the pictures a repository's Markdown and manifest name, and the picture of its owner ([ADR-0030](../docs/adr/web.md)): the visitor's browser loads each from the git host or from the `https` URL written, without a referrer, so that host learns the visitor's address and user agent and not which page was read.
+  Say so in your privacy policy.
 - Put TLS, caching and rate limiting in front of the image ([below](#behind-a-reverse-proxy)): the server itself bounds only what makes it work for a request from nobody (`RATE_LIMITS`), each process for itself, and leaves every other request to what is in front.
+  Those limits bound how fast a request from nobody adds to what the deployment keeps, not how much is kept: a row stays for every repository of the git host that anyone ever had the deployment find, and nothing removes it.
   Put a token without scopes in `GITHUB_TOKEN` so that the anonymous rate limit of the git host is not what your visitors get.
   The page of an account lists from the git host on behalf of whoever opens it, search engines included, which is one more reason for the token.
+  The search across packs asks the host as well: before it shows a result of a repository the host was not asked about for a day, it asks whether the repository is still public, at most once a pack a day and only for packs that appear in results, and while the host does not answer, as when its limit is spent, such results are left out ([REST](../docs/specs/rest.md#get-apiv1searchquerylimit)).
 - Leave `INDEX_AHEAD` at `listed`, and list the repositories that are to be fresh before anyone asks: under `packs` the deployment would go on asking the git host about every pack anyone ever asked it for ([the worker](#the-worker)).
 - Crawlers and link previews that say what they are in their User-Agent index nothing: they are shown what is indexed already, and a repository nobody has opened is not even asked of the git host for them ([ADR-0074](../docs/adr/indexing.md));
   the REST API answers them the same way, for a crawler that runs the pages' script, and refuses what it holds no index of with `403 mount.not_read` ([ADR-0144](../docs/adr/indexing.md)).
@@ -1105,6 +1123,7 @@ Two more things are the operator's:
 ## The analytics property
 
 With `GOOGLE_ANALYTICS_ID` set, the pages send their own page views and the events of one funnel, naming only what is public ([ADR-0050](../docs/adr/web.md); the events and their parameters are listed in the [web UI's README](../apps/web/README.md#analytics)), and a visitor is asked first only where their region asks ([ADR-0051](../docs/adr/web.md)).
+Nothing an agent does is sent to the analytics service: what agents do is counted in the database alone, and only a page opened in a browser sends anything.
 The property has to be set up to match, once:
 
 1. **Enhanced measurement.**
@@ -1121,6 +1140,7 @@ The property has to be set up to match, once:
    Advertising would be a consent of its own, with new words in the banner.
 5. **Data retention and the privacy policy.**
    Choose the retention your privacy policy states, and say in it what is sent: page views as public addresses or stand-ins, the events, and nothing a visitor typed; that visitors in the regions that ask are asked first; that elsewhere analytics run until turned off in the footer's cookie settings; and that a browser signaling Global Privacy Control is left alone.
+   A browser's Do Not Track signal is not read: Global Privacy Control is the one signal by which a browser keeps analytics off.
 6. **Check it.**
    In the property's DebugView, from a browser with the debugging extension: the `page_location` of a `page_view` is the address of a public repository or `/gh/-/-`, never a private name, and an event sent on that page, `sign_in_open` say, carries the same;
    `/oauth/consent` arrives without its query and `/connect/<code>` as `/connect`; a search arrives as the address with `view` set to `search` and no term; the connection guide's install and copy actions send `connect_start`; and a visitor placed outside the regions that ask sees no banner and sends from the first page.
@@ -1210,6 +1230,7 @@ What the server needs to know about that front:
   A `/gh/...` path answers differently with and without a session, which the response says with its own cache headers rather than with `Vary`; a cache must revalidate, as the page asks.
 - **Pages.**
   With a web UI, set `PUBLIC_URL`.
+  The server then answers `/robots.txt` itself: it allows every path but `/api/` and names `/sitemap.xml` at the public origin.
   A page URL with the `lang` query parameter, and every file, has exactly one representation and may be cached by URL, query string included.
   A page URL without the parameter is answered in the language the request's `Accept-Language` asks for, else the default, and says `vary: accept-language` ([ADR-0021](../docs/adr/web.md)): a cache that ignores `Vary` must not cache it.
   HTML asks to be revalidated; files under `/assets/` never change.
@@ -1218,7 +1239,9 @@ What the server needs to know about that front:
   The page says `vary: accept`, and `accept-language` as well without the parameter, and asks to be revalidated; MCP responses say `no-store`.
   A cache that honors both may cache the path; one that ignores `Vary` must not.
   A page of the documentation (`/docs/...`) depends on the request the same way: a request whose `Accept` prefers `text/markdown` is answered with the page's Markdown, which `/docs/<page>.md` serves as well, and everything else with the page ([ADR-0189](../docs/adr/docs-site.md)).
+  A request prefers Markdown when its `Accept` names `text/markdown` with a weight no lower than the one it gives `text/html` or `application/xhtml+xml`; a wildcard counts for neither, so a request that does not name Markdown gets the page.
   Both say `vary: accept`, and each has a validator of its own; a cache that ignores `Vary` must not keep these paths, or an agent that asks for Markdown is handed a page and a browser Markdown.
+  A page of the documentation names its Markdown in a `Link` header (`rel="alternate"; type="text/markdown"`), and the answer at `/docs/<page>.md` names the page in one (`rel="canonical"`); a front passes both through.
 - **Probes.**
   `GET /healthz` and `GET /readyz` are not written to the access log, and are answered under any host name.
 
@@ -1242,6 +1265,8 @@ cosign verify-attestation --type slsaprovenance1 \
 
 Both find the digest the tag means and verify the attestation of that digest: gh as written accepts any workflow of this repository as the signer, and `--cert-identity` with the address of the cosign line narrows it to `release.yml` on `main`, which is what the cosign line asks for.
 The attestation names the workflow, the ref and the run that built the image.
+Where the image of a release was built by a later run of the workflow, because the image job of the release's own run failed, its attestation names that later run and the commit that was pushed then.
+The commit the image was built from is the revision the image carries as a label (`org.opencontainers.image.revision`), which is also the source its build's provenance names.
 For a machine with neither tool, `https://api.github.com/repos/skillcdn/skillcdn/attestations/sha256:<digest>` gives the attestation of a digest to anyone.
 
 `install.sh --verify` and `bundle.sh --verify` run this check on the digest they pulled, before anything is written or started, and stop with nothing installed when it fails: with `gh` where it is installed and signed in, asking for `release.yml` on `main`, otherwise with `cosign`.
@@ -1265,6 +1290,7 @@ A deployment that follows `main` between releases, or keeps its images in a regi
    `main` is kept releasable, so any green commit is a candidate.
 2. Build `deploy/Dockerfile` from the repository root for the platforms you run (`docker buildx build --platform linux/arm64 -f deploy/Dockerfile .`).
    The build needs no secrets and no arguments.
+   The `api` role draws social previews with a canvas library that is installed as a prebuilt binary for the platform, with no install script: an image built for a platform the library publishes no binary for cannot run the `api` role ([ADR-0032](../docs/adr/web.md)).
    The server of the image says what it was built from ([`SERVER_VERSION`](#environment-contract)): the version of the packages in the tree with the commit, as `1.2.3+abc1234` ([ADR-0134](../docs/adr/deploy.md)).
    The build reads the commit from the head of the checkout it is given, `.git/HEAD` and the branch it names, which with `packed-refs` are all of `.git` that `.dockerignore` lets through.
    From a build context without them, such as an archive or a worktree, the server says `1.2.3+source`, and the commit says nothing of changes that were not committed.

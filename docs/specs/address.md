@@ -81,6 +81,7 @@ A fully qualified ref (`refs/tags/v1`, `heads/main`) is a valid ref name, read a
   A commit hash is served only for a commit in the history of the default branch.
   A git host answers for more under a repository's name, such as the commits of its forks and the heads of pull requests made to it, and an address serves none of that: it is not found, like a ref that does not exist ([ADR-0039](../adr/format.md)).
   A commit elsewhere in the repository is addressed by the name of its branch or tag.
+  A pinned commit is confirmed as the repository's own once and is not asked about again: after the history of the default branch is rewritten, an address pinned to a dropped commit is still served by a deployment that confirmed it before, and is not found at a deployment that never did.
 - **Pinned** addresses (full commit hash) always serve the same content and may be cached indefinitely.
 - **Moving** addresses resolve to a commit at request time.
   Resolution is cached briefly; a push ends it earlier where the deployment receives the git host's events ([permissions](permissions.md#events-of-the-git-host)).

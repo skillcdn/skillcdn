@@ -226,6 +226,7 @@ docs/         architecture, specs, guides, ADRs, roadmap
 
 On npm, under the `@skillcdn` scope, released together at one version, each with its own changelog ([ADR-0046](docs/adr/packages.md), [ADR-0058](docs/adr/packages.md)).
 Install them at one version and move them together: a patch changes nothing that exists, a minor may, and says so first in its changelog.
+Version 1.0.0 comes when the specifications (addresses, the SkillCDN Format, the tools and the REST API) are declared stable; from then on major, minor and patch mean what semantic versioning says.
 
 | Package | Version | What it is |
 |---|---|---|

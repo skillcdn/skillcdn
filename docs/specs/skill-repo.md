@@ -110,6 +110,8 @@ These hold for every pack, whether or not it follows the rest of the format.
 - An optional field that cannot be used is ignored with a warning.
   Unknown fields are ignored silently, so the format can grow.
 - Two skills may share a `name`; the exact repository-root `SKILL.md` path identifies a skill.
+- The `SKILL.md` in the repository keeps the `skillcdn` key, which a reader of the Agent Skills layout that refuses front-matter keys it does not know rejects; the document a deployment serves has no such key ([ADR-0025](../adr/skills.md)).
+  A skill that has to pass such a reader as the file it is in the repository declares none, and gives up its includes and translations.
 
 ### Writing the values
 
@@ -260,6 +262,7 @@ What makes one workable for an agent at thousands of pages:
 - **What an agent learns stays in the pack**: notes committed to the repository through the agent's own access to git, as documents in a document set of their own, so that the next run finds them.
 - **A document made from the pack's documents says so, and points** ([ADR-0083](../adr/format.md)).
   A note of what a run learned, a glossary, a list of open questions: such a document carries `derived` in its front-matter, a mapping with `kind`, `from` (the documents or folders it was made from, written as a link destination is), `by` and `at`, each optional.
+  `derived` may also be a word alone, which is the kind: `derived: note`.
   What it quotes it quotes exactly, in a block quote whose last line links to the section quoted, with `…` for words left out:
 
   ```markdown
@@ -269,6 +272,7 @@ What makes one workable for an agent at thousands of pages:
   ```
 
   The index holds every quotation against the section its link names, word for word once links are folded to their words and markup and blanks are folded away, and reports one that is not there (`quote_not_in_source`), a block quote with no such link (`quote_without_link`) and a `from` that names nothing (`derived_from_missing`); a source changed after the note was written is found the same way.
+  A quotation whose link carries no fragment is held against the whole file, three dots stand for words left out as `…` does, and a quotation from a file that is not served is not checked.
   A search result marks such a document, and an agent quotes the section, never the document made from it.
   The format asks for no such document: this is what the ones a pack holds owe the text they rest on.
 
@@ -283,6 +287,7 @@ README summaries provide orientation without loading the introduction; the git-h
 Valid skills are discovered at any depth, documents in root `docs` are independently discoverable, and local Markdown references can add readable files.
 The folder tree needs no inferred aliases.
 A repository adds manifests only where metadata, common rules, other document roots or exclusions are useful.
+A deployment counts a public repository that holds neither a `SKILLCDN.md` nor a `SKILL.md`, and that its operator does not list, as no pack: it is indexed, embedded and kept only as it is asked for ([the worker](../../deploy/README.md#the-worker)), and a `SKILLCDN.md` makes it a pack.
 
 ### README introductions
 
@@ -361,6 +366,7 @@ A manifest itself is readable but not an independent search result.
 
 Rules are different: `load_skill` and the skills extension return every ancestor manifest's body in root-to-nearest order, labeled by canonical source path, before the skill body.
 Only `language` and `image` automatically inherit among metadata fields, with a nearer declaration overriding them; a `start` page is told to a mount below its manifest only where it lies inside that mount, and a nearer manifest's comes first.
+A `start` that names a `SKILL.md` or a `SKILLCDN.md`, or a document over the indexing limits, is `start_missing` as well: the page is a plain Markdown document that the index serves.
 Names, descriptions, translations, licenses and metadata remain attached to the manifest that declares them.
 
 A failed manifest retains its boundary and is reported.
@@ -437,6 +443,7 @@ The URI carries no ref, and names the file at whatever commit its reader's conne
 The index keeps such a link with the file that holds it, at most 50 a file, and looks into no other repository: nothing of the other pack is fetched, included or digested, and its rules travel with its own skills.
 A read of the file or the skill lists what it links to in other packs, with how each is read there ([loading a skill](tools.md#loading-a-skill)).
 A destination under the scheme that is no skill URI, one with a ref or without a path, is reported (`pack_link_invalid`).
+A git host's page makes no link of a destination under the `skill://` scheme: a person who reads the file there sees the words of the link alone, so an author who writes for them too puts the address of the page beside it.
 A link to a picture is not such a reference, whatever its destination.
 
 The served set and reference graph are computed once per repository and commit.
@@ -482,6 +489,7 @@ A repository that says nothing has **no license**.
 - A restrictive skill is **described only**: `browse_repo` and `search_repo` list it and say so, `load_skill` returns its name, description, license and a link to its source and nothing else, `read_repo_file` refuses the files of its directory, and the skills extension does not list it.
   A verified repository is served in full on its default branch: the owner, once owners can verify, or the operator lifts the restriction by vouching for it ([tools](tools.md#indexing-and-trust)).
   A private repository is served in full on every ref ([ADR-0062](../adr/format.md)), since the people it is served to have it at the host already.
+  Which of the two holds is settled when a request is served, from the repository's visibility and the operator's list as they are then, not when the commit was indexed: a repository that is made public is held to its licenses without being indexed again, and one that is made private is served in full.
 - Files outside the skills under a restrictive license are listed and refused the same way.
 - A skill without a license is served in full with its provenance notice, and a repository without one is never featured.
 
@@ -526,6 +534,7 @@ The commit is named by the listing and by every result.
 The `skillcdn check` command (`@skillcdn/cli` on npm) reads a directory as the indexer reads a commit, with the same code, the same parsers and the same limits, and prints what an agent would get, headed by the command's version and the version of the reading rules it applied:
 the manifest, the repository's license, every skill with its files, warnings, its license, whether the skills extension lists it and whether the document it serves is more than a tool result holds ([ADR-0125](../adr/skills.md)), in how many pages its context is read and where a page ends inside a table,
 a code block or a line ([ADR-0123](../adr/results.md)), the documents outside the skills with how many sections each has and a note for one without a heading or a title, linked references, what is not served and why, index diagnostics, and the instructions a client is told on connect.
+Beside the length of those instructions it says when the lines of the folders say less in order to fit, or how many of them are left out for want of room, so that an author can shorten the pack's description or the folders' own and choose what is cut ([ADR-0112](../adr/serving.md)).
 It lists the files of other packs the directory links to, and with `--references` asks a deployment (`--url`, else `SKILLCDN_URL`, else the hosted service) whether each is there, as a read of the file would: a file its pack does not have fails the check, and one that could not be asked about is said to be not known.
 It needs no database and no git host, executes nothing from the directory, and exits with `1` when index diagnostics are present or the directory holds no pack, no `SKILLCDN.md` at its root, no skill and no document, which a deployment refuses to publish as well ([ADR-0174](../adr/format.md)), so it can gate a push.
 The server image has the same code as its `check` role.

@@ -80,6 +80,9 @@ The separate Vite development UI uses **11189**, the next port up, and may choos
 
 To change what a heading below names, edit what stands under it.
 
+**What machines read.**
+The page of a term whose answer came without its words (`ranking.words: false`) says `noindex` however many results it has; one answered by words alone, its meaning not having answered this time, is offered to search engines as any other ([ADR-0096](../../docs/adr/search-across.md)).
+
 Styles are CSS modules: a class is local to its component, so renaming or restyling one cannot break another.
 Breakpoints are `40rem`, `52rem` and `60rem`, and `64rem` and `80rem` on the documentation pages, for their second and third columns.
 
