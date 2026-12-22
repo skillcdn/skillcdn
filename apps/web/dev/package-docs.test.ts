@@ -229,6 +229,23 @@ describe("scripts/package-documentation.mjs", () => {
     );
     expect(existsSync(join(root ?? "", "docs"))).toBe(false);
   }, 60_000);
+
+  // The root of a checkout has a package.json and a README.md too, and its docs/ is not a copy.
+  it("refuses a directory whose docs/ is the documentation itself, and takes nothing out", () => {
+    const directory = repository({
+      "package.json": JSON.stringify({ name: "example", version: "1.2.3" }),
+      "README.md": "Carries `docs/format.md`.\n",
+      [NAV_FILE]: JSON.stringify({ sections: [] }),
+      "docs/specs/format.md": "# The format\n",
+    });
+    for (const action of ["remove", "copy"]) {
+      const ran = run(directory, action);
+      expect(ran.stderr, action).toContain("holds the documentation itself");
+      expect(ran.status, action).toBe(64);
+      expect(existsSync(join(directory, "docs", "specs", "format.md")), action).toBe(true);
+      expect(existsSync(join(directory, NAV_FILE)), action).toBe(true);
+    }
+  }, 60_000);
 });
 
 /** A page's Markdown without its code, where a link is an example and leads nowhere. */

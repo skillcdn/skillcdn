@@ -7,7 +7,9 @@
 //
 // What is carried is what the README says is: every `docs/<page>.md` it names in a code span,
 // where <page> is a slug of docs/nav.json. So the README can never name a file the package does
-// not have. The pages are made by the module that makes them for the site (dev/docs.ts), which
+// not have. Either action takes out the docs/ that is there first, so the script refuses the one
+// directory whose docs/ is no copy: the root of the repository, where the documentation is
+// written. The pages are made by the module that makes them for the site (dev/docs.ts), which
 // is TypeScript and is loaded here as the build loads it, through Vite; it reads
 // @skillcdn/core as it is built, so the packages are built before one is packed.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -35,6 +37,14 @@ if (process.argv.length !== 3 || (action !== "copy" && action !== "remove")) {
 const directory = process.cwd();
 if (!existsSync(join(directory, "package.json")) || !existsSync(join(directory, "README.md"))) {
   fail(`${directory} is no package: it has no package.json or no README.md`, 64);
+}
+// The root of a checkout has both files too, and its docs/ is what the pages are made from, not
+// a copy to take out: docs/nav.json is the list of the documentation, which no package carries.
+if (existsSync(join(directory, DOCS, "nav.json"))) {
+  fail(
+    `${directory} holds the documentation itself (${DOCS}/nav.json): run this in a package's directory`,
+    64,
+  );
 }
 
 /** The modules that make the pages, loaded as the build loads them. */
