@@ -66,7 +66,7 @@ interface Deployment {
   /** Whether the index of the new commit failed, so that the commit before goes on answering. */
   failing: boolean;
   /** What the archive route answers in place of the tree in place. */
-  archive: Uint8Array | undefined;
+  archive: Uint8Array | ReadableStream<Uint8Array> | undefined;
 }
 
 const tree = (id: string, commit: string, files: number, bytes: number) => ({
@@ -983,6 +983,20 @@ describe("skillcdn pull and skillcdn versions", () => {
     expect(cut.code).toBe(EXIT_UNREADABLE);
     expect(cut.err).toContain("is not unpacked:");
     expect(cut.err).toContain("(archive_truncated)");
+    expect(readdirSync(parent)).toEqual([]);
+
+    // One that stops arriving is told from one that is damaged: asking again may do.
+    at.archive = new ReadableStream({
+      start: (stream) => stream.enqueue(whole.subarray(0, 700)),
+      pull: (stream) => stream.error(new Error("the connection was closed")),
+    });
+    const stopped = await run(["pull", "local/harbour/handbook", join(parent, "copy")], at, {
+      environment: AUTHOR,
+    });
+    expect(stopped.code).toBe(EXIT_UNREADABLE);
+    expect(stopped.err).toBe(
+      `The archive of /local/harbour/handbook stopped arriving from ${ORIGIN}. Nothing was written; run the command again.\n`,
+    );
     expect(readdirSync(parent)).toEqual([]);
 
     // More than the command takes of an archive is refused the same way.
