@@ -1,13 +1,11 @@
 import type { Client } from "@modelcontextprotocol/client";
 import {
-  allowEverything,
   GitHostError,
   INDEXING_NOTICE,
   INSTRUCTIONS_MAX_LENGTH,
   type IndexEntry,
   NO_LICENSE,
   PROVENANCE_NOTICE,
-  parseAddress,
   restFindSchema,
   restListedSchema,
   restListingSchema,
@@ -19,20 +17,21 @@ import {
   createDatabase,
   ensureSnapshot,
   findCachedRef,
-  findRepoByAlias,
   saveCachedRef,
   writeSnapshotIndex,
 } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { gitBlobHash, INDEX_VERSION } from "@skillcdn/indexer";
 import { SURFACE_TTL_MS } from "@skillcdn/serve";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as z from "zod";
-import { MountService } from "./mounts/mount-service.js";
+import { standingClock } from "./testing/clock.js";
 import { createFixtureHost, type FixtureHost, fixtureCommits } from "./testing/fixture-host.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { CURRENT_REVISION, createHarness, type HarnessOptions } from "./testing/harness.js";
-import { listedPaths } from "./testing/tool-text.js";
+import { addressOf, answerOf, indexed, mountService, readyOf, repoOf } from "./testing/mounts.js";
+import { initialize, MCP_HEADERS, mcp, rpc, rpcResultOf } from "./testing/requests.js";
+import { call, listedPaths } from "./testing/tool-text.js";
 
 let testDatabase: TestDatabase;
 
@@ -46,34 +45,8 @@ afterAll(async () => {
 
 const harness = (options: HarnessOptions = {}) => createHarness(testDatabase, options);
 
-async function call(client: Client, name: string, args: Record<string, unknown> = {}) {
-  const result = await client.callTool({ name, arguments: args });
-  const content = result.content as { type: string; text?: string }[];
-  // One representation, the text (ADR-0034).
-  expect(result.structuredContent).toBeUndefined();
-  return {
-    text: content.map((block) => block.text ?? "").join("\n"),
-    isError: result.isError === true,
-  };
-}
-
-/** The mount once its index is ready, as the REST API answers it. */
-async function indexed(
-  h: ReturnType<typeof harness>,
-  address: string,
-  init?: RequestInit,
-): Promise<void> {
-  await expect
-    .poll(
-      async () => {
-        const response = await h.request(`/api/v1/mounts${address}`, init);
-        const body = (await response.json()) as { index?: { status?: string } };
-        return body.index?.status;
-      },
-      { timeout: 15_000, interval: 50 },
-    )
-    .toBe("ready");
-}
+/** The tools of an address, in the order a client is given them. */
+const TOOLS = ["browse_repo", "search_repo", "load_skill", "read_repo_file"];
 
 describe("process endpoints", () => {
   it("reports liveness and readiness", async () => {
@@ -117,16 +90,14 @@ describe("the proof of the hostname an app directory asks for", () => {
 });
 
 describe("behind a reverse proxy", () => {
-  /** What the Node adapter hands to the app: the socket the request arrived on. */
-  const from = (remoteAddress: string) => ({ incoming: { socket: { remoteAddress } } });
   const accessLine = (logs: Record<string, unknown>[], path: string) =>
     logs.find((line) => line.msg === "request" && line.path === path);
 
   it("believes forwarding headers and request ids only from a trusted proxy", async () => {
-    const { app, logs } = harness({ trustedProxies: ["10.0.0.0/8"] });
+    const { request, logs } = harness({ trustedProxies: ["10.0.0.0/8"] });
     const headers = { "x-forwarded-for": "198.51.100.7", "x-request-id": "edge-1234" };
 
-    const trusted = await app.request("/via-proxy", { headers }, from("10.1.2.3"));
+    const trusted = await request("/via-proxy", { headers }, { peer: "10.1.2.3" });
     expect(trusted.headers.get("x-request-id")).toBe("edge-1234");
     expect(accessLine(logs, "/via-proxy")).toMatchObject({
       requestId: "edge-1234",
@@ -135,7 +106,7 @@ describe("behind a reverse proxy", () => {
       status: 404,
     });
 
-    const direct = await app.request("/direct", { headers }, from("203.0.113.9"));
+    const direct = await request("/direct", { headers }, { peer: "203.0.113.9" });
     const generated = direct.headers.get("x-request-id");
     expect(generated).toMatch(/^[0-9a-f-]{36}$/);
     expect(accessLine(logs, "/direct")).toMatchObject({
@@ -145,45 +116,41 @@ describe("behind a reverse proxy", () => {
   });
 
   it("reads the client address from the configured header", async () => {
-    const { app, logs } = harness({ trustedProxies: ["127.0.0.1"], clientIpHeader: "x-real-ip" });
-    await app.request("/real-ip", { headers: { "x-real-ip": "198.51.100.8" } }, from("127.0.0.1"));
+    const { request, logs } = harness({
+      trustedProxies: ["127.0.0.1"],
+      clientIpHeader: "x-real-ip",
+    });
+    await request("/real-ip", { headers: { "x-real-ip": "198.51.100.8" } }, { peer: "127.0.0.1" });
     expect(accessLine(logs, "/real-ip")).toMatchObject({ clientAddress: "198.51.100.8" });
   });
 
   it("logs the path without its query, and leaves probes out of the log", async () => {
-    const { app, logs } = harness();
-    await app.request("/somewhere?token=not-for-the-log", {}, from("203.0.113.9"));
-    await app.request("/healthz", {}, from("203.0.113.9"));
-    await app.request("/readyz", {}, from("203.0.113.9"));
+    const { request, logs } = harness();
+    await request("/somewhere?token=not-for-the-log", {}, { peer: "203.0.113.9" });
+    await request("/healthz", {}, { peer: "203.0.113.9" });
+    await request("/readyz", {}, { peer: "203.0.113.9" });
     expect(JSON.stringify(logs)).not.toContain("not-for-the-log");
     expect(accessLine(logs, "/somewhere")).toBeDefined();
     expect(logs.filter((line) => line.msg === "request")).toHaveLength(1);
   });
 
   it("logs the page of a search without the term that was searched for", async () => {
-    const { app, logs } = harness();
-    await app.request("/search/quarterly%20figures", {}, from("203.0.113.9"));
-    await app.request("/search/quarterly figures/more", {}, from("203.0.113.9"));
+    const { request, logs } = harness();
+    await request("/search/quarterly%20figures", {}, { peer: "203.0.113.9" });
+    await request("/search/quarterly figures/more", {}, { peer: "203.0.113.9" });
     expect(JSON.stringify(logs)).not.toContain("quarterly");
     expect(logs.filter((line) => line.msg === "request" && line.path === "/search/")).toHaveLength(
       2,
     );
     // The page of the box has no term, and is logged as it was asked for.
-    await app.request("/search", {}, from("203.0.113.9"));
+    await request("/search", {}, { peer: "203.0.113.9" });
     expect(accessLine(logs, "/search")).toBeDefined();
   });
 
   it("gives MCP responses a request id too", async () => {
     // A commit of its own: the first test to index the default one counts the host's calls.
-    const { request } = harness({ host: createFixtureHost("request-id") });
-    const response = await request(`/gh/acme/multi-skill@${fixtureCommits("request-id").main}`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
-    });
+    const h = harness({ host: createFixtureHost("request-id") });
+    const response = await mcp(h, `/gh/acme/multi-skill@${fixtureCommits("request-id").main}`);
     expect(response.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
   });
 });
@@ -194,12 +161,7 @@ describe("a multi-skill repository", () => {
     const client = await connect("/gh/acme/multi-skill");
 
     const tools = await client.listTools();
-    expect(tools.tools.map((tool) => tool.name)).toEqual([
-      "browse_repo",
-      "search_repo",
-      "load_skill",
-      "read_repo_file",
-    ]);
+    expect(tools.tools.map((tool) => tool.name)).toEqual(TOOLS);
     // Each says that it reads and that it destroys nothing, outright (docs/specs/tools.md).
     expect(
       tools.tools.every(
@@ -277,7 +239,7 @@ describe("a multi-skill repository", () => {
 
   it("pages long files and explains what it cannot read", async () => {
     const host = createFixtureHost("paging");
-    host.addFile("docs/long.md", new TextEncoder().encode(`# Long\n\n${"0123456789".repeat(200)}`));
+    host.addFile("docs/long.md", `# Long\n\n${"0123456789".repeat(200)}`);
     host.addFile("docs/huge.md", new Uint8Array(5000).fill(0x61));
     host.addFile("assets/logo.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 0xff]));
     const client = await harness({ host }).connect(
@@ -453,10 +415,9 @@ describe("a multi-skill repository", () => {
 
   it("does not publish hidden entries without declarations", async () => {
     const host = createFixtureHost("hidden");
-    const encode = (text: string) => new TextEncoder().encode(text);
-    host.addFile(".editorconfig", encode("root = true\n"));
-    host.addFile(".github/workflows/ci.yml", encode("on: push\n"));
-    host.addFile("docs/.draft.md", encode("# Draft\n\nNot for agents.\n"));
+    host.addFile(".editorconfig", "root = true\n");
+    host.addFile(".github/workflows/ci.yml", "on: push\n");
+    host.addFile("docs/.draft.md", "# Draft\n\nNot for agents.\n");
     const client = await harness({ host }).connect(
       `/gh/acme/multi-skill@${fixtureCommits("hidden").main}`,
     );
@@ -612,6 +573,7 @@ describe("a repository with a manifest", () => {
     const client = await connectIndexed(h, "/gh/acme/with-manifest");
     expect(client.getInstructions()).toContain("Skills and documents from Acme/with-manifest");
     expect(client.getInstructions()).toContain("The playbooks every Acme team runs.");
+    expect(client.getInstructions()).toContain("1 skill, 1 document. Written in en");
     expect(client.getInstructions()).toContain("load_skill loads an exact SKILL.md path");
     expect(client.getServerVersion()).toMatchObject({ title: "Acme playbooks" });
 
@@ -667,27 +629,6 @@ describe("a repository with a manifest", () => {
     await client.close();
   });
 
-  it("says which language the repository is written in", async () => {
-    const client = await connectIndexed(harness(), "/gh/acme/with-manifest");
-    expect(client.getInstructions()).toContain("1 skill, 1 document. Written in en");
-    const find = (await client.listTools()).tools.find((tool) => tool.name === "browse_repo");
-    expect(find?.description).toContain("List a folder's children");
-    await client.close();
-  });
-
-  it("finds a skill by its translation for a query in another language than the pack's (ADR-0146)", async () => {
-    const client = await connectIndexed(harness(), "/gh/acme/with-manifest");
-    // Korean, of a pack written in English: no word of the index holds it, the skill's Korean
-    // title and description do.
-    const found = await call(client, "search_repo", { query: "환영 메시지" });
-    expect(found.text).toContain("skills/greeting/SKILL.md");
-    // A query no translation says finds nothing, as before.
-    expect((await call(client, "search_repo", { query: "급여 정산" })).text).toContain(
-      "No results for",
-    );
-    await client.close();
-  });
-
   it("governs a sub-path mount from above it", async () => {
     const client = await connectIndexed(harness(), "/gh/acme/with-manifest@main/skills");
     expect(client.getInstructions()).toContain("Acme playbooks");
@@ -700,10 +641,7 @@ describe("a repository with a manifest", () => {
 
   it("withholds descendants when the manifest policy cannot be read", async () => {
     const host = createFixtureHost("broken-manifest");
-    host.addFile(
-      "SKILLCDN.md",
-      new TextEncoder().encode("---\nname: Broken\n---\n# No description\n"),
-    );
+    host.addFile("SKILLCDN.md", "---\nname: Broken\n---\n# No description\n");
     const client = await connectIndexed(
       harness({ host }),
       `/gh/acme/multi-skill@${fixtureCommits("broken-manifest").main}`,
@@ -730,46 +668,30 @@ describe("a repository with a manifest", () => {
 
   it("keeps its files out of reach while the commit is still being indexed", async () => {
     const host = createFixtureHost("manifest-indexing");
-    host.addFile("skills/broken/SKILL.md", new TextEncoder().encode("Invalid declaration."));
-    host.addFile("skills/broken/notes.md", new TextEncoder().encode("Undeclared supporting file."));
-    host.addFile(
-      "skills/greeting/references/wait.md",
-      new TextEncoder().encode("Declared support."),
-    );
-    const indexingStarted = Promise.withResolvers<void>();
-    const resumeIndexing = Promise.withResolvers<void>();
-    const getTree = host.getTree;
-    let heldIndexer = false;
-    host.getTree = async (...args) => {
-      // File reads must return indexing without asking for unvalidated source content.
-      if (!heldIndexer) {
-        heldIndexer = true;
-        indexingStarted.resolve();
-        await resumeIndexing.promise;
-      }
-      return getTree(...args);
-    };
+    host.addFile("skills/broken/SKILL.md", "Invalid declaration.");
+    host.addFile("skills/broken/notes.md", "Undeclared supporting file.");
+    host.addFile("skills/greeting/references/wait.md", "Declared support.");
+    const release = host.holdTrees();
     const { connect, snapshots } = harness({ host });
     const client = await connect(
       `/gh/acme/with-manifest@${fixtureCommits("manifest-indexing").main}`,
     );
     try {
-      await indexingStarted.promise;
-      const [root, guide, skill] = await Promise.all([
-        call(client, "read_repo_file", { path: "." }),
-        call(client, "read_repo_file", { path: "docs/guide.md" }),
-        call(client, "read_repo_file", { path: "skills/greeting/SKILL.md" }),
-      ]);
-      for (const result of [root, guide, skill]) {
-        expect(result.isError).toBe(false);
-        expect(result.text).toBe(INDEXING_NOTICE);
+      await vi.waitFor(() => expect(host.calls.getTree).toBe(1));
+      for (const path of [
+        ".",
+        "docs/guide.md",
+        "skills/greeting/SKILL.md",
+        "skills/broken/notes.md",
+        "skills/greeting/references/wait.md",
+      ]) {
+        const reading = await call(client, "read_repo_file", { path });
+        expect(reading, path).toEqual({ text: INDEXING_NOTICE, isError: false });
       }
-      for (const path of ["skills/broken/notes.md", "skills/greeting/references/wait.md"]) {
-        const result = await call(client, "read_repo_file", { path });
-        expect(result.text, path).toBe(INDEXING_NOTICE);
-      }
+      // A read that asked the host for its file would have asked for the tree it is held in.
+      expect(host.calls).toMatchObject({ getTree: 1, readBlob: 0 });
 
-      resumeIndexing.resolve();
+      release();
       await snapshots.idle();
       expect((await call(client, "read_repo_file", { path: "docs/guide.md" })).isError).toBe(false);
       expect(
@@ -780,7 +702,7 @@ describe("a repository with a manifest", () => {
           .isError,
       ).toBe(false);
     } finally {
-      resumeIndexing.resolve();
+      release();
       await snapshots.idle();
       await client.close();
     }
@@ -852,8 +774,7 @@ describe("addresses that cannot be served", () => {
   });
 
   it("shares that a name does not exist with every process, for as long as it is believed", async () => {
-    let now = Date.now();
-    const clock = { now: () => new Date(now) };
+    const clock = standingClock();
     const ask = async (process: ReturnType<typeof harness>) => {
       const response = await process.request("/gh/acme/nowhere-for-anyone", {
         method: "POST",
@@ -866,10 +787,10 @@ describe("addresses that cannot be served", () => {
     // Another process has a memory of its own, and finds the note the first one left.
     expect(await ask(harness({ clock }))).toBe(0);
     // A note is believed as long as the first process believes its own, and no longer.
-    now += 61_000;
+    clock.advance(61_000);
     expect(await ask(harness({ clock }))).toBe(1);
     // A note from a clock that runs ahead is not believed at all.
-    now -= 3_600_000;
+    clock.advance(-3_600_000);
     expect(await ask(harness({ clock }))).toBe(1);
   });
 
@@ -922,14 +843,7 @@ describe("addresses that cannot be served", () => {
     // What an older release remembered about a commit was only that it exists, under the bare
     // hash. That is not looked at: the host is asked, and what it confirms is kept under a key
     // of its own.
-    const repo = await findRepoByAlias(testDatabase.database, {
-      host: "gh",
-      owner: "acme",
-      repo: "licensed",
-    });
-    if (repo === undefined) {
-      throw new Error("the repository was not saved");
-    }
+    const repo = await repoOf(testDatabase.database, "licensed");
     const scope = { accountId: repo.accountId, repoId: repo.id };
     const remembered = "e".repeat(40);
     await saveCachedRef(testDatabase.database, scope, remembered, remembered, new Date());
@@ -971,8 +885,7 @@ describe("addresses that cannot be served", () => {
 
 describe("a git host that limits its answers", () => {
   it("is asked nothing more with that credential until the time it named, while what is known stands in", async () => {
-    let now = Date.now();
-    const clock = { now: () => new Date(now) };
+    const clock = standingClock();
     const fixture = createFixtureHost("rate-limited");
     let limited = false;
     let refused = 0;
@@ -996,7 +909,7 @@ describe("a git host that limits its answers", () => {
 
     // The facts are past their time, and the host limits its answers: it says so once, and
     // what was known of the repository stands in for as long as it may.
-    now += 61_000;
+    clock.advance(61_000);
     limited = true;
     expect((await request("/api/v1/mounts/gh/acme/document-pack")).status).toBe(200);
     // A name nothing is known of is not asked about either until the time is up: it waits.
@@ -1006,7 +919,7 @@ describe("a git host that limits its answers", () => {
     expect(refused).toBe(1);
 
     // Once the time the host named is up, it is asked again.
-    now += 121_000;
+    clock.advance(121_000);
     limited = false;
     const before = fixture.calls.getRepository;
     expect((await request("/api/v1/mounts/gh/acme/document-pack")).status).toBe(200);
@@ -1018,7 +931,7 @@ describe("a git host that limits its answers", () => {
 describe("while a commit is being indexed", () => {
   it("reports indexing for discovery and reads until publication policy is ready", async () => {
     const host = createFixtureHost("indexing");
-    host.addFile("docs/only-here.md", new TextEncoder().encode("# Only here\n\nFresh content.\n"));
+    host.addFile("docs/only-here.md", "# Only here\n\nFresh content.\n");
     const release = host.holdTrees();
     const { connect, snapshots } = harness({ host, indexWaitMs: 200 });
     const client = await connect(`/gh/acme/hostile@${fixtureCommits("indexing").release}`);
@@ -1047,20 +960,9 @@ describe("while a commit is being indexed", () => {
     // stats.int.test.ts on CI). Started the same way here, with nothing awaited in between.
     const host = createFixtureHost("idle");
     const { snapshots } = harness({ host });
-    const parsed = parseAddress(`/gh/acme/single-skill@${fixtureCommits("idle").main}`);
-    if (!parsed.ok) throw new Error("invalid fixture address");
-    const mounts = new MountService({
-      database: testDatabase.database,
-      gitHost: host,
-      clock: { now: () => new Date() },
-      entitlements: allowEverything,
-      repoTtlMs: 60_000,
-      refTtlMs: 60_000,
-      staleGraceMs: 60_000,
-      isVerified: async () => true,
-      imageOf: async () => undefined,
-    });
-    const mount = await mounts.resolve(parsed.value);
+    const mount = await mountService(testDatabase.database, host).resolve(
+      addressOf(`/gh/acme/single-skill@${fixtureCommits("idle").main}`),
+    );
     void snapshots.warm(mount);
     await snapshots.idle();
     expect((await snapshots.ready(mount, 0)).status).toBe("ready");
@@ -1124,12 +1026,7 @@ describe("an index rebuilt under newer reading rules", () => {
 
     // A process with newer rules sends the snapshot back and rebuilds it under the same id.
     const { database } = testDatabase;
-    const found = await findRepoByAlias(database, {
-      host: "gh",
-      owner: "acme",
-      repo: "single-skill",
-    });
-    if (found === undefined) throw new Error("the repository was not saved");
+    const found = await repoOf(database, "single-skill");
     const now = new Date();
     const snapshot = await ensureSnapshot(
       database,
@@ -1190,7 +1087,7 @@ describe("indexing through the archive transport", () => {
 
 Only the archive test has this text: zeppelin ${index}.
 `;
-      host.addFile(`docs/notes/note-${index}.md`, new TextEncoder().encode(note));
+      host.addFile(`docs/notes/note-${index}.md`, note);
     }
     const { connect } = harness({ host });
     // Pinned: the default branch of this repository is already cached at another test's commit.
@@ -1221,8 +1118,8 @@ Only the archive test has this text: zeppelin ${index}.
 
 describe("a client running in a browser, on another origin", () => {
   it("gets its preflight answered and may talk to the endpoint without credentials", async () => {
-    const { request } = harness();
-    const preflight = await request("/gh/acme/single-skill", {
+    const h = harness();
+    const preflight = await h.request("/gh/acme/single-skill", {
       method: "OPTIONS",
       headers: {
         origin: "https://app.example",
@@ -1240,15 +1137,7 @@ describe("a client running in a browser, on another origin", () => {
     }
     expect(preflight.headers.get("access-control-max-age")).toBe("86400");
 
-    const listed = await request("/gh/acme/single-skill", {
-      method: "POST",
-      headers: {
-        origin: "https://app.example",
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
-    });
+    const listed = await initialize(h, "/gh/acme/single-skill", { origin: "https://app.example" });
     expect(listed.status).toBe(200);
     expect(listed.headers.get("access-control-allow-origin")).toBe("*");
     expect(listed.headers.get("access-control-allow-credentials")).toBeNull();
@@ -1260,14 +1149,7 @@ describe("clients from the previous protocol era", () => {
   it("refuses a JSON-RPC batch, which no revision it speaks needs", async () => {
     const { request } = harness();
     const post = (body: string) =>
-      request("/gh/acme/single-skill", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-        },
-        body,
-      });
+      request("/gh/acme/single-skill", { method: "POST", headers: MCP_HEADERS, body });
     const ping = { jsonrpc: "2.0", id: 1, method: "ping" };
     for (const body of [JSON.stringify([ping, { ...ping, id: 2 }]), " \n[]"]) {
       const response = await post(body);
@@ -1279,40 +1161,14 @@ describe("clients from the previous protocol era", () => {
 
   it("says the release it was built as, at an address and at the root (ADR-0133)", async () => {
     const serverInfoAt = async (h: ReturnType<typeof harness>, path: string) => {
-      const response = await h.request(path, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: {
-            protocolVersion: "2025-06-18",
-            capabilities: {},
-            clientInfo: { name: "legacy-client", version: "1.0.0" },
-          },
-        }),
-      });
-      expect(response.status).toBe(200);
-      const body = await response.text();
-      const payload = response.headers.get("content-type")?.includes("text/event-stream")
-        ? (/^data: (.*)$/m.exec(body)?.[1] ?? "")
-        : body;
-      const { result } = JSON.parse(payload) as {
-        result: { serverInfo: { name: string; version: string } };
-      };
-      return { name: result.serverInfo.name, version: result.serverInfo.version };
+      const { serverInfo } = await rpcResultOf(await initialize(h, path));
+      return serverInfo as { name: string; version: string };
     };
 
     const released = harness({ version: "1.2.3" });
-    expect(await serverInfoAt(released, "/gh/acme/single-skill")).toEqual({
-      name: "skillcdn",
-      version: "1.2.3",
-    });
-    expect(await serverInfoAt(released, "/")).toEqual({ name: "skillcdn", version: "1.2.3" });
+    const named = { name: "skillcdn", version: "1.2.3" };
+    expect(await serverInfoAt(released, "/gh/acme/single-skill")).toMatchObject(named);
+    expect(await serverInfoAt(released, "/")).toMatchObject(named);
 
     // A build that was told no release says so, rather than a release it is not.
     const fromSource = harness();
@@ -1321,56 +1177,32 @@ describe("clients from the previous protocol era", () => {
   });
 
   it("serves stateless JSON-RPC without a session", async () => {
-    const { request } = harness();
-    const post = async (message: unknown) => {
-      const response = await request("/gh/acme/single-skill", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-        },
-        body: JSON.stringify(message),
-      });
+    const h = harness();
+    const answered = async (sent: Promise<Response>) => {
+      const response = await sent;
       expect(response.status).toBe(200);
       expect(response.headers.get("cache-control")).toBe("no-store");
-      // Clients of that era accept either framing; the stateless fallback answers as an event stream.
-      const body = await response.text();
-      const payload = response.headers.get("content-type")?.includes("text/event-stream")
-        ? (/^data: (.*)$/m.exec(body)?.[1] ?? "")
-        : body;
-      return JSON.parse(payload) as { result: Record<string, unknown> };
+      return rpcResultOf(response);
     };
 
-    const initialized = await post({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-06-18",
-        capabilities: {},
-        clientInfo: { name: "legacy-client", version: "1.0.0" },
-      },
-    });
-    expect(initialized.result.serverInfo).toMatchObject({ name: "skillcdn" });
-    expect(initialized.result.instructions).toContain("Acme/single-skill");
+    const initialized = await answered(initialize(h, "/gh/acme/single-skill"));
+    expect(initialized.serverInfo).toMatchObject({ name: "skillcdn" });
+    expect(initialized.instructions).toContain("Acme/single-skill");
 
-    const listed = await post({ jsonrpc: "2.0", id: 2, method: "tools/list" });
-    expect((listed.result.tools as { name: string }[]).map((tool) => tool.name)).toEqual([
-      "browse_repo",
-      "search_repo",
-      "load_skill",
-      "read_repo_file",
-    ]);
+    const listed = await answered(mcp(h, "/gh/acme/single-skill"));
+    expect((listed.tools as { name: string }[]).map((tool) => tool.name)).toEqual(TOOLS);
 
-    const called = await post({
-      jsonrpc: "2.0",
-      id: 3,
-      method: "tools/call",
-      params: { name: "load_skill", arguments: { path: "SKILL.md" } },
-    });
-    expect(JSON.stringify(called.result.content)).toContain("Skill: commit-messages");
+    const called = await answered(
+      rpc(h, "/gh/acme/single-skill", {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "load_skill", arguments: { path: "SKILL.md" } },
+      }),
+    );
+    expect(JSON.stringify(called.content)).toContain("Skill: commit-messages");
 
-    const getRequest = await request("/gh/acme/single-skill", {
+    const getRequest = await h.request("/gh/acme/single-skill", {
       headers: { accept: "text/event-stream" },
     });
     expect(getRequest.status).toBe(405);
@@ -1398,12 +1230,7 @@ describe("clients of the current protocol revision", () => {
       });
 
       const { tools } = await client.listTools();
-      expect(tools.map((tool) => tool.name)).toEqual([
-        "browse_repo",
-        "search_repo",
-        "load_skill",
-        "read_repo_file",
-      ]);
+      expect(tools.map((tool) => tool.name)).toEqual(TOOLS);
       const loaded = await call(client, "load_skill", { path: "SKILL.md" });
       expect(loaded.isError).toBe(false);
       expect(loaded.text).toContain("Skill: commit-messages");
@@ -1585,17 +1412,12 @@ describe("content policy (ADR-0026)", () => {
     // repository is public and nobody vouched for it, served whole where it is private, since
     // the people it is served to have it at the host already.
     const host = createFixtureHost("private-licenses");
-    const encoder = new TextEncoder();
     host.addFile(
       "skills/declared/SKILL.md",
-      encoder.encode(
-        "---\nname: declared\ndescription: Declares a non-commercial license.\nlicense: CC-BY-NC-4.0\n---\n# Declared\n\nRead [the note](references/note.md).\n",
-      ),
+
+      "---\nname: declared\ndescription: Declares a non-commercial license.\nlicense: CC-BY-NC-4.0\n---\n# Declared\n\nRead [the note](references/note.md).\n",
     );
-    host.addFile(
-      "skills/declared/references/note.md",
-      encoder.encode("# Note\n\nThe three taps.\n"),
-    );
+    host.addFile("skills/declared/references/note.md", "# Note\n\nThe three taps.\n");
     const h = harness({ host, login: createFixtureLogin() });
     const cookie = await h.signIn("alice");
     // Pinned to this host's commit: the tests of this file share the repositories, and a ref
@@ -1604,13 +1426,8 @@ describe("content policy (ADR-0026)", () => {
     const secret = `/gh/acme/secret-skills@${commit}`;
     const open = `/gh/acme/multi-skill@${commit}`;
     const skillOf = async (address: string, init?: RequestInit) => {
-      const response = await h.request(
-        `/api/v1/skills${address}?path=skills/declared/SKILL.md`,
-        init,
-      );
-      const answer = restSkillSchema.parse(await response.json());
-      if (answer.status !== "ready") throw new Error("expected a ready index");
-      return answer.skill;
+      const path = `/api/v1/skills${address}?path=skills/declared/SKILL.md`;
+      return readyOf(await answerOf(h, restSkillSchema, path, init)).skill;
     };
 
     await indexed(h, secret, { headers: { cookie } });
@@ -1624,12 +1441,11 @@ describe("content policy (ADR-0026)", () => {
       headers: { cookie },
     });
     expect(note.status).toBe(200);
-    const found = restFindSchema.parse(
-      await (
-        await h.request(`/api/v1/find${secret}?query=declared`, { headers: { cookie } })
-      ).json(),
+    const found = readyOf(
+      await answerOf(h, restFindSchema, `/api/v1/find${secret}?query=declared`, {
+        headers: { cookie },
+      }),
     );
-    if (found.status !== "ready") throw new Error("expected a ready index");
     const declared = found.items.find((item) => item.kind === "skill" && item.name === "declared");
     expect(declared).toBeDefined();
     expect(declared).not.toHaveProperty("describedOnly");
@@ -1647,9 +1463,7 @@ describe("content policy (ADR-0026)", () => {
 
 describe("the files that are not text (ADR-0077)", () => {
   const OID = "4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393";
-  const pointer = new TextEncoder().encode(
-    `version https://git-lfs.github.com/spec/v1\noid sha256:${OID}\nsize 7340032\n`,
-  );
+  const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${OID}\nsize 7340032\n`;
   it("keeps no bytes of a file that is not text, and fetches it from the host once", async () => {
     const host = createFixtureHost("not-text");
     // A name that says nothing of what the file is: the bytes decide. Outside every skill, so
@@ -1780,24 +1594,19 @@ describe("the listing of a repository over REST (docs/specs/rest.md)", () => {
     const host = createFixtureHost("listing");
     const commit = fixtureCommits("listing").main;
     const h = harness({ host });
-    const pinned = "/gh/acme/licensed@" + commit;
+    const pinned = `/gh/acme/licensed@${commit}`;
+    const uriOf = (name: string) => `skill://gh/acme/licensed/skills/${name}/SKILL.md`;
+    const listed = (name: string) =>
+      `/api/v1/listing${pinned}?uri=${encodeURIComponent(uriOf(name))}`;
     await indexed(h, pinned);
-    const page = await h.request("/api/v1/listing" + pinned);
+    const page = await h.request(`/api/v1/listing${pinned}`);
     expect(page.headers.get("cache-control")).toBe("public, max-age=86400");
-    const listing = restListingSchema.parse(await page.json());
-    if (listing.status !== "ready") throw new Error("expected a ready index");
+    const listing = readyOf(restListingSchema.parse(await page.json()));
     expect(listing.commit).toBe(commit);
     // The open skill is listed; the ones their licenses keep at the source are not.
-    expect(listing.skills.map((skill) => skill.uri)).toEqual([
-      "skill://gh/acme/licensed/skills/open/SKILL.md",
-    ]);
+    expect(listing.skills.map((skill) => skill.uri)).toEqual([uriOf("open")]);
     expect(listing.total).toBe(1);
-    const reserved = await h.request(
-      "/api/v1/listing" +
-        pinned +
-        "?uri=" +
-        encodeURIComponent("skill://gh/acme/licensed/skills/reserved/SKILL.md"),
-    );
+    const reserved = await h.request(listed("reserved"));
     expect(reserved.status).toBe(404);
     expect(reserved.headers.get("cache-control")).toBe("no-store");
 
@@ -1823,23 +1632,11 @@ describe("the listing of a repository over REST (docs/specs/rest.md)", () => {
     );
 
     // The open skill by its URI: the assembled document, with the digest the listing declared.
-    const open = restListedSchema.parse(
-      await (
-        await h.request(
-          "/api/v1/listing" +
-            pinned +
-            "?uri=" +
-            encodeURIComponent("skill://gh/acme/licensed/skills/open/SKILL.md"),
-        )
-      ).json(),
-    );
-    if (open.status !== "ready" || open.item.kind !== "skill")
-      throw new Error("expected the skill");
+    const open = readyOf(await answerOf(h, restListedSchema, listed("open")));
+    if (open.item.kind !== "skill") throw new Error("expected the skill");
     expect(open.item.document).toContain("# Open");
     expect(open.item.digest).toBe(
-      listing.skills[0]?.resources.find(
-        (resource) => resource.uri === "skill://gh/acme/licensed/skills/open/SKILL.md",
-      )?.digest,
+      listing.skills[0]?.resources.find((resource) => resource.uri === uriOf("open"))?.digest,
     );
   });
 });

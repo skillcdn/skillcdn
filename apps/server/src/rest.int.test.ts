@@ -1,19 +1,25 @@
 import {
   formatAddress,
   REFERENCE_REPOSITORY_ADDRESS,
-  restBrowseSchema,
   restErrorSchema,
   restFeaturedSchema,
   restFileSchema,
-  restFindSchema,
   restMountSchema,
   restShowcaseSchema,
-  restSkillSchema,
 } from "@skillcdn/core";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createFixtureHost, fixtureCommits } from "./testing/fixture-host.js";
-import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
+import { createHarness, type HarnessOptions } from "./testing/harness.js";
+import {
+  answerOf,
+  browseIn,
+  findIn,
+  indexed,
+  mountOf,
+  readyOf,
+  skillIn,
+} from "./testing/mounts.js";
 
 let testDatabase: TestDatabase;
 
@@ -27,30 +33,19 @@ afterAll(async () => {
 
 const harness = (options: HarnessOptions = {}) => createHarness(testDatabase, options);
 
-/** Asks once so that indexing starts, waits until it is done, and leaves the index ready. */
-/**
- * Asks for the address until its index is there. Waiting for the service to go idle is not
- * enough on a slow machine: the request that starts indexing can answer before the job is on
- * the books, and then there is nothing to wait for yet.
- */
-async function indexed(h: Harness, address: string): Promise<void> {
-  const deadline = Date.now() + 20_000;
-  let status = "unknown";
-  while (Date.now() < deadline) {
-    const response = await h.request(`/api/v1/mounts${address}`);
-    expect(response.status).toBe(200);
-    status = restMountSchema.parse(await response.json()).index.status;
-    if (status === "ready") {
-      return;
-    }
-    await h.snapshots.idle();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  const events = h.logs
-    .filter((line) => String(line.msg).includes("index"))
-    .map((line) => JSON.stringify(line));
-  throw new Error(`${address} is still ${status} after 20 s:\n${events.join("\n")}`);
-}
+/** What the manifest of `with-manifest` says of the repository. */
+const PLAYBOOKS = {
+  name: "Acme playbooks",
+  description:
+    "The playbooks every Acme team runs. Use them for greetings, and for anything else the skills here cover.",
+  translations: {
+    ko: {
+      name: "Acme 플레이북",
+      description:
+        "Acme의 모든 팀이 쓰는 플레이북입니다. 인사말을 비롯해 이곳의 스킬이 다루는 일에 쓰세요.",
+    },
+  },
+};
 
 async function errorOf(response: Response) {
   return restErrorSchema.parse(await response.json()).error;
@@ -69,8 +64,7 @@ describe("GET /api/v1/mounts/<address>", () => {
     expect(restMountSchema.parse(await early.json()).index).toEqual({ status: "indexing" });
 
     release();
-    await indexed(h, address);
-    const mount = restMountSchema.parse(await (await h.request(`/api/v1/mounts${address}`)).json());
+    const mount = await indexed(h, address);
     expect(mount).toMatchObject({
       address,
       repository: {
@@ -89,39 +83,26 @@ describe("GET /api/v1/mounts/<address>", () => {
       verified: false,
       image: null,
     });
-    if (mount.index.status !== "ready") {
-      throw new Error("expected a ready index");
-    }
-    expect(mount.index.skills.map((skill) => [skill.name, skill.directory])).toEqual([
-      ["incident-review", "skills/incident-review"],
-      ["release-notes", "skills/release-notes"],
+    const index = readyOf(mount.index);
+    expect(index.skills.map((skill) => [skill.name, skill.directory, skill.path])).toEqual([
+      ["incident-review", "skills/incident-review", "skills/incident-review/SKILL.md"],
+      ["release-notes", "skills/release-notes", "skills/release-notes/SKILL.md"],
     ]);
-    expect(mount.index.skills.map((skill) => skill.path)).toEqual([
-      "skills/incident-review/SKILL.md",
-      "skills/release-notes/SKILL.md",
-    ]);
-    expect(mount.index.skillCount).toBe(2);
-    expect(mount.index.documents.map((document) => document.path)).toContain(
-      "docs/getting-started.md",
-    );
-    expect(mount.index.documentCount).toBe(mount.index.documents.length);
-    expect(mount.index.truncated).toBe(false);
+    expect(index.skillCount).toBe(2);
+    expect(index.documents.map((document) => document.path)).toContain("docs/getting-started.md");
+    expect(index.documentCount).toBe(index.documents.length);
+    expect(index.truncated).toBe(false);
   });
 
   it("shows the picture the manifest declares, and the operator's in its place", async () => {
     const host = createFixtureHost("rest-picture");
-    const text = (value: string) => new TextEncoder().encode(value);
-    host.addFile(
-      "SKILLCDN.md",
-      text("---\ndescription: Pictured.\nimage: assets/banner.svg\n---\n"),
-    );
-    host.addFile("assets/banner.svg", text("<svg xmlns='http://www.w3.org/2000/svg'/>"));
+    host.addFile("SKILLCDN.md", "---\ndescription: Pictured.\nimage: assets/banner.svg\n---\n");
+    host.addFile("assets/banner.svg", "<svg xmlns='http://www.w3.org/2000/svg'/>");
     const h = harness({ host });
     const commit = fixtureCommits("rest-picture").main;
-    await indexed(h, "/gh/acme/single-skill");
-    const read = async (address = "/gh/acme/single-skill") =>
-      restMountSchema.parse(await (await h.request(`/api/v1/mounts${address}`)).json());
-    const declared = await read();
+    const [pack, below] = ["/gh/acme/single-skill", "/gh/acme/single-skill@main/references"];
+    const imageAt = async (address: string) => (await mountOf(h, address)).image;
+    const declared = await indexed(h, pack);
     // The owner's picture comes from the host by the account's id; the repository's is the file
     // the manifest names, at the commit the page shows.
     expect(declared.repository.avatar).toBe("https://avatars.githubusercontent.com/u/42?s=160&v=4");
@@ -129,51 +110,26 @@ describe("GET /api/v1/mounts/<address>", () => {
       `https://raw.githubusercontent.com/Acme/single-skill/${commit}/assets/banner.svg`,
     );
     // A mount below the manifest inherits its picture, as it inherits the language.
-    expect((await read("/gh/acme/single-skill@main/references")).image).toBe(declared.image);
+    expect(await imageAt(below)).toBe(declared.image);
 
     // The operator's picture stands in front of the repository's, for the address it names
     // and for every address of that repository.
-    await h.images.put("/gh/acme/single-skill", { url: "https://example.com/banner.png" });
-    expect((await read()).image).toBe("https://example.com/banner.png");
-    expect((await read("/gh/acme/single-skill@main/references")).image).toBe(
-      "https://example.com/banner.png",
-    );
-    await h.images.put("/gh/acme/single-skill@main/references", {
-      url: "https://example.com/references.png",
-    });
-    expect((await read("/gh/acme/single-skill@main/references")).image).toBe(
-      "https://example.com/references.png",
-    );
-    await h.images.remove("/gh/acme/single-skill");
-    await h.images.remove("/gh/acme/single-skill@main/references");
-    expect((await read()).image).toBe(declared.image);
+    await h.images.put(pack, { url: "https://example.com/banner.png" });
+    expect(await imageAt(pack)).toBe("https://example.com/banner.png");
+    expect(await imageAt(below)).toBe("https://example.com/banner.png");
+    await h.images.put(below, { url: "https://example.com/references.png" });
+    expect(await imageAt(below)).toBe("https://example.com/references.png");
+    await h.images.remove(pack);
+    await h.images.remove(below);
+    expect(await imageAt(pack)).toBe(declared.image);
   });
 
   it("relays the manifest of a repository, and its rules with every skill", async () => {
     const h = harness();
-    await indexed(h, "/gh/acme/with-manifest");
-    const mount = restMountSchema.parse(
-      await (await h.request("/api/v1/mounts/gh/acme/with-manifest")).json(),
-    );
-    if (mount.index.status !== "ready") {
-      throw new Error("expected a ready index");
-    }
-    expect(mount.index.manifest).toEqual({
-      path: "SKILLCDN.md",
-      name: "Acme playbooks",
-      description:
-        "The playbooks every Acme team runs. Use them for greetings, and for anything else the skills here cover.",
-      language: "en",
-      translations: {
-        ko: {
-          name: "Acme 플레이북",
-          description:
-            "Acme의 모든 팀이 쓰는 플레이북입니다. 인사말을 비롯해 이곳의 스킬이 다루는 일에 쓰세요.",
-        },
-      },
-    });
-    expect(mount.index.documents.map((document) => document.path)).toEqual(["docs/guide.md"]);
-    expect(mount.index.skills[0]?.translations).toEqual({
+    const index = readyOf((await indexed(h, "/gh/acme/with-manifest")).index);
+    expect(index.manifest).toEqual({ path: "SKILLCDN.md", language: "en", ...PLAYBOOKS });
+    expect(index.documents.map((document) => document.path)).toEqual(["docs/guide.md"]);
+    expect(index.skills[0]?.translations).toEqual({
       ko: {
         title: "인사말",
         description:
@@ -181,92 +137,50 @@ describe("GET /api/v1/mounts/<address>", () => {
       },
     });
 
-    const skill = restSkillSchema.parse(
-      await (
-        await h.request("/api/v1/skills/gh/acme/with-manifest?path=skills/greeting/SKILL.md")
-      ).json(),
-    );
-    if (skill.status !== "ready") {
-      throw new Error("expected a ready skill");
-    }
-    expect(skill.skill.rules).toEqual({
+    const path = "skills/greeting/SKILL.md";
+    const skill = await skillIn(h, "/gh/acme/with-manifest", path);
+    expect(skill.rules).toEqual({
       path: "SKILLCDN.md",
       body: "# Rules for every skill in this repository\n\n- Ask when a choice changes the result; ask once, batched, only for what is missing.\n- Anything that costs the user money is estimated first and started only after they agree.",
       truncated: false,
     });
     // The files the skill declares as needed on every run are named; their text is for the tools.
-    expect(skill.skill.included).toEqual(["skills/greeting/references/tone.md"]);
-    expect(skill.skill.translations.ko?.title).toBe("인사말");
+    expect(skill.included).toEqual(["skills/greeting/references/tone.md"]);
+    expect(skill.translations.ko?.title).toBe("인사말");
 
-    const above = restSkillSchema.parse(
-      await (
-        await h.request(
-          "/api/v1/skills/gh/acme/with-manifest@main/skills?path=skills/greeting/SKILL.md",
-        )
-      ).json(),
-    );
-    expect(above.status === "ready" ? above.skill.ruleChain?.map((rule) => rule.path) : []).toEqual(
-      ["SKILLCDN.md"],
-    );
+    const below = await skillIn(h, "/gh/acme/with-manifest@main/skills", path);
+    expect(below.ruleChain?.map((rule) => rule.path)).toEqual(["SKILLCDN.md"]);
   });
 
   it("answers for the default branch and for a sub-path, with paths from the repository root", async () => {
     const h = harness();
     await indexed(h, "/gh/acme/multi-skill");
-    const whole = restMountSchema.parse(
-      await (await h.request("/api/v1/mounts/gh/Acme/Multi-Skill")).json(),
-    );
+    const whole = await mountOf(h, "/gh/Acme/Multi-Skill");
     expect(whole).toMatchObject({ address: "/gh/acme/multi-skill", ref: null, pinned: false });
 
-    const sub = restMountSchema.parse(
-      await (
-        await h.request("/api/v1/mounts/gh/acme/multi-skill@main/skills/release-notes")
-      ).json(),
-    );
+    const sub = await mountOf(h, "/gh/acme/multi-skill@main/skills/release-notes");
     expect(sub).toMatchObject({ ref: "main", path: "skills/release-notes" });
-    if (sub.index.status !== "ready") {
-      throw new Error("expected a ready index");
-    }
-    expect(sub.index.skills.map((skill) => skill.directory)).toEqual(["skills/release-notes"]);
+    const index = readyOf(sub.index);
+    expect(index.skills.map((skill) => skill.directory)).toEqual(["skills/release-notes"]);
     // The mount is one skill, so its files are the skill's, not documents of the mount.
-    expect(sub.index.documents).toEqual([]);
-    expect(sub.index.documentCount).toBe(0);
+    expect(index.documents).toEqual([]);
+    expect(index.documentCount).toBe(0);
   });
 
   it("tells the author which manifests were skipped, and why", async () => {
     const h = harness();
-    await indexed(h, "/gh/acme/hostile");
-    const mount = restMountSchema.parse(
-      await (await h.request("/api/v1/mounts/gh/acme/hostile")).json(),
-    );
-    if (mount.index.status !== "ready") {
-      throw new Error("expected a ready index");
-    }
-    expect(mount.index.skills.map((skill) => skill.name)).toContain("valid-neighbor");
-    const skipped = mount.index.diagnostics.map((diagnostic) => diagnostic.path);
+    const address = "/gh/acme/hostile";
+    const { skills, diagnostics } = readyOf((await indexed(h, address)).index);
+    expect(skills.map((skill) => skill.name)).toContain("valid-neighbor");
+    const skipped = diagnostics.map((diagnostic) => diagnostic.path);
     expect(skipped).toContain("skills/missing-description/SKILL.md");
     expect(skipped).toContain("skills/alias-bomb/SKILL.md");
-    const browse = restBrowseSchema.parse(
-      await (await h.request("/api/v1/browse/gh/acme/hostile?path=skills")).json(),
-    );
-    const search = restFindSchema.parse(
-      await (await h.request("/api/v1/find/gh/acme/hostile?query=neighbor")).json(),
-    );
-    expect(browse.status === "ready" ? browse.diagnostics : undefined).toEqual(
-      mount.index.diagnostics,
-    );
-    expect(search.status === "ready" ? search.diagnostics : undefined).toEqual(
-      mount.index.diagnostics,
-    );
+    expect((await browseIn(h, address, { path: "skills" })).diagnostics).toEqual(diagnostics);
+    expect((await findIn(h, address, { query: "neighbor" })).diagnostics).toEqual(diagnostics);
 
     // Inside a mounted directory: only what is in it, with repository-root paths.
-    const inside = restMountSchema.parse(
-      await (await h.request("/api/v1/mounts/gh/acme/hostile/skills/alias-bomb")).json(),
-    );
-    if (inside.index.status !== "ready") {
-      throw new Error("expected a ready index");
-    }
-    expect(inside.index.diagnostics.map((diagnostic) => diagnostic.path)).toEqual([
+    const inside = readyOf((await mountOf(h, `${address}/skills/alias-bomb`)).index);
+    expect(inside.diagnostics.map((diagnostic) => diagnostic.path)).toEqual([
       "skills/alias-bomb/SKILL.md",
     ]);
   });
@@ -297,11 +211,10 @@ describe("GET /api/v1/mounts/<address>", () => {
 describe("GET /api/v1/find/<address>", () => {
   it("lists without a query and searches with one", async () => {
     const h = harness();
-    await indexed(h, "/gh/acme/multi-skill");
+    const address = "/gh/acme/multi-skill";
+    await indexed(h, address);
 
-    const listing = restFindSchema.parse(
-      await (await h.request("/api/v1/find/gh/acme/multi-skill?limit=2")).json(),
-    );
+    const listing = await findIn(h, address, { limit: "2" });
     // The limit applies to the final result units; continuation reaches the document too.
     expect(listing).toEqual({
       status: "ready",
@@ -324,41 +237,18 @@ describe("GET /api/v1/find/<address>", () => {
       ],
       totals: { skills: 2, documents: 1 },
     });
-    if (
-      listing.status !== "ready" ||
-      listing.nextCursor === null ||
-      listing.nextCursor === undefined
-    )
-      throw new Error("expected another page");
-    const next = restFindSchema.parse(
-      await (
-        await h.request(
-          `/api/v1/find/gh/acme/multi-skill?limit=2&cursor=${encodeURIComponent(listing.nextCursor)}`,
-        )
-      ).json(),
-    );
+    const next = await findIn(h, address, { limit: "2", cursor: listing.nextCursor ?? "" });
     expect(next).toMatchObject({
-      status: "ready",
       nextCursor: null,
       items: [{ kind: "document", path: "docs/getting-started.md", skillDirectory: null }],
     });
 
-    const search = restFindSchema.parse(
-      await (await h.request("/api/v1/find/gh/acme/multi-skill?query=blameless%20review")).json(),
-    );
-    if (search.status !== "ready") {
-      throw new Error("expected a ready index");
-    }
+    const search = await findIn(h, address, { query: "blameless review" });
     expect(search.query).toBe("blameless review");
     expect(search.items[0]).toMatchObject({ kind: "skill", name: "incident-review" });
 
     // A skill's file that matches is folded under the skill, as the tool folds it.
-    const folded = restFindSchema.parse(
-      await (await h.request("/api/v1/find/gh/acme/multi-skill?query=style%20guide")).json(),
-    );
-    if (folded.status !== "ready") {
-      throw new Error("expected a ready index");
-    }
+    const folded = await findIn(h, address, { query: "style guide" });
     expect(folded.items[0]).toEqual(
       expect.objectContaining({
         kind: "skill",
@@ -386,28 +276,23 @@ describe("GET /api/v1/skills/<address>", () => {
     const h = harness();
     await indexed(h, "/gh/acme/multi-skill");
     for (const mountPath of ["", "/skills/release-notes"]) {
-      const answer = restSkillSchema.parse(
-        await (
-          await h.request(
-            `/api/v1/skills/gh/acme/multi-skill${mountPath}?path=skills/release-notes/SKILL.md`,
-          )
-        ).json(),
+      const skill = await skillIn(
+        h,
+        `/gh/acme/multi-skill${mountPath}`,
+        "skills/release-notes/SKILL.md",
       );
-      if (answer.status !== "ready") {
-        throw new Error("expected a ready index");
-      }
-      expect(answer.skill).toMatchObject({
+      expect(skill).toMatchObject({
         path: "skills/release-notes/SKILL.md",
         complete: true,
         name: "release-notes",
         directory: "skills/release-notes",
         filesTruncated: false,
       });
-      expect(answer.skill.body).toContain("# ");
-      expect(answer.skill.body).not.toContain("description:");
-      expect(answer.skill.files).toContain("skills/release-notes/references/style.md");
-      expect(answer.skill.included).toEqual([]);
-      expect(answer.skill.translations).toEqual({});
+      expect(skill.body).toContain("# ");
+      expect(skill.body).not.toContain("description:");
+      expect(skill.files).toContain("skills/release-notes/references/style.md");
+      expect(skill.included).toEqual([]);
+      expect(skill.translations).toEqual({});
     }
   });
 
@@ -426,15 +311,8 @@ describe("GET /api/v1/skills/<address>", () => {
 
   it("says how a skill is served, and withholds what a restrictive license keeps at the source", async () => {
     const h = harness();
-    await indexed(h, "/gh/acme/licensed");
-    const skillAt = async (path: string) => {
-      const answer = restSkillSchema.parse(
-        await (await h.request(`/api/v1/skills/gh/acme/licensed?path=${path}`)).json(),
-      );
-      if (answer.status !== "ready") throw new Error("expected a ready index");
-      return answer.skill;
-    };
-    const open = await skillAt("skills/open/SKILL.md");
+    const mount = await indexed(h, "/gh/acme/licensed");
+    const open = await skillIn(h, "/gh/acme/licensed", "skills/open/SKILL.md");
     expect(open.serving).toEqual({
       license: { kind: "permissive", name: "MIT", source: "LICENSE" },
       full: true,
@@ -443,7 +321,7 @@ describe("GET /api/v1/skills/<address>", () => {
       ),
     });
     expect(open.body).toContain("# Open");
-    const reserved = await skillAt("skills/reserved/SKILL.md");
+    const reserved = await skillIn(h, "/gh/acme/licensed", "skills/reserved/SKILL.md");
     expect(reserved).toMatchObject({
       body: "",
       files: [],
@@ -468,16 +346,10 @@ describe("GET /api/v1/skills/<address>", () => {
     expect(error.message).not.toContain("three taps");
     expect((await h.request("/api/v1/files/gh/acme/licensed?path=docs/guide.md")).status).toBe(200);
 
-    const mount = restMountSchema.parse(
-      await (await h.request("/api/v1/mounts/gh/acme/licensed")).json(),
-    );
     expect(mount.index).toMatchObject({
       license: { kind: "permissive", name: "MIT", source: "LICENSE" },
     });
-    const find = restFindSchema.parse(
-      await (await h.request("/api/v1/find/gh/acme/licensed")).json(),
-    );
-    if (find.status !== "ready") throw new Error("expected a ready index");
+    const find = await findIn(h, "/gh/acme/licensed");
     const items = Object.fromEntries(
       find.items.flatMap((item) => (item.kind === "skill" ? [[item.name, item]] : [])),
     );
@@ -495,31 +367,22 @@ describe("GET /api/v1/files/<address>", () => {
     const host = createFixtureHost("rest-linked-directory");
     host.addFile(
       "skills/linked/SKILL.md",
-      new TextEncoder().encode(
-        "---\nname: linked\ndescription: Read a linked guide.\n---\n[Guide](/shared/guide.md)",
-      ),
+
+      "---\nname: linked\ndescription: Read a linked guide.\n---\n[Guide](/shared/guide.md)",
     );
-    host.addFile("shared/guide.md", new TextEncoder().encode("# Linked guide\n"));
+    host.addFile("shared/guide.md", "# Linked guide\n");
     const h = harness({ host });
     const address = `/gh/acme/multi-skill@${fixtureCommits("rest-linked-directory").main}`;
     await indexed(h, address);
     expect((await h.request(`/api/v1/files${address}?path=shared/guide.md`)).status).toBe(200);
-    const directory = await h.request(`/api/v1/files${address}?path=shared`);
-    expect(directory.status).toBe(400);
-    expect(await errorOf(directory)).toEqual({
-      code: "request.invalid",
-      message: "Use browse for directories.",
-    });
-    const root = restBrowseSchema.parse(await (await h.request(`/api/v1/browse${address}`)).json());
-    expect(root.status === "ready" ? root.entries.map((entry) => entry.path) : []).not.toContain(
-      "shared",
-    );
+    const root = await browseIn(h, address);
+    expect(root.entries.map((entry) => entry.path)).not.toContain("shared");
   });
 
   it("pages a text file and explains what it cannot read", async () => {
     const host = createFixtureHost("rest-files");
     const release = host.holdTrees();
-    host.addFile("docs/long.md", new TextEncoder().encode(`# Long\n\n${"0123456789".repeat(200)}`));
+    host.addFile("docs/long.md", `# Long\n\n${"0123456789".repeat(200)}`);
     host.addFile("docs/huge.md", new Uint8Array(5000).fill(0x61));
     host.addFile("assets/logo.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 0xff]));
     const h = harness({ host });
@@ -535,9 +398,7 @@ describe("GET /api/v1/files/<address>", () => {
       release();
     }
     await indexed(h, address);
-    const first = restFileSchema.parse(
-      await (await h.request(fileUrl("path=docs/long.md&limit=1000"))).json(),
-    );
+    const first = await answerOf(h, restFileSchema, fileUrl("path=docs/long.md&limit=1000"));
     expect(first).toMatchObject({
       kind: "file",
       path: "docs/long.md",
@@ -545,29 +406,19 @@ describe("GET /api/v1/files/<address>", () => {
       nextOffset: 1000,
       totalLength: 2008,
     });
-    if (first.kind !== "file") {
-      throw new Error("expected a file");
-    }
-    expect(first.content).toHaveLength(1000);
-    const second = restFileSchema.parse(
-      await (await h.request(fileUrl("path=docs/long.md&offset=1000"))).json(),
-    );
+    expect(first.kind === "file" ? first.content : "").toHaveLength(1000);
+    const second = await answerOf(h, restFileSchema, fileUrl("path=docs/long.md&offset=1000"));
     expect(second).toMatchObject({ offset: 1000, nextOffset: null });
 
     for (const path of ["docs", "."]) {
-      const directory = await h.request(fileUrl(`path=${path}`));
-      expect(directory.status).toBe(400);
-      expect(await errorOf(directory)).toEqual({
+      const refused = await h.request(fileUrl(`path=${path}`));
+      expect(refused.status, path).toBe(400);
+      expect(await errorOf(refused)).toEqual({
         code: "request.invalid",
         message: "Use browse for directories.",
       });
     }
-    await indexed(h, address);
-    const directory = restBrowseSchema.parse(
-      await (await h.request(`/api/v1/browse${address}?path=docs`)).json(),
-    );
-    expect(directory).toMatchObject({
-      status: "ready",
+    expect(await browseIn(h, address, { path: "docs" })).toMatchObject({
       path: "docs",
       nextCursor: null,
       entries: [
@@ -644,20 +495,9 @@ describe("GET /api/v1/featured", () => {
     const h = harness();
     await h.lists.add("featured", "/gh/acme/with-manifest");
     await indexed(h, "/gh/acme/with-manifest");
-    const body = restFeaturedSchema.parse(await (await h.request("/api/v1/featured")).json());
+    const body = await answerOf(h, restFeaturedSchema, "/api/v1/featured");
     const item = body.items.find((candidate) => candidate.address === "/gh/acme/with-manifest");
-    expect(item?.manifest).toEqual({
-      name: "Acme playbooks",
-      description:
-        "The playbooks every Acme team runs. Use them for greetings, and for anything else the skills here cover.",
-      translations: {
-        ko: {
-          name: "Acme 플레이북",
-          description:
-            "Acme의 모든 팀이 쓰는 플레이북입니다. 인사말을 비롯해 이곳의 스킬이 다루는 일에 쓰세요.",
-        },
-      },
-    });
+    expect(item?.manifest).toEqual(PLAYBOOKS);
   });
 
   it("features the reference repository when the operator features nothing", async () => {
@@ -691,7 +531,7 @@ describe("GET /api/v1/showcase", () => {
         en: { title: "A spring ad", body: "One picture in, an ad out.", action: "Make one" },
       },
     });
-    const body = restShowcaseSchema.parse(await (await h.request("/api/v1/showcase")).json());
+    const body = await answerOf(h, restShowcaseSchema, "/api/v1/showcase");
     expect(body).toEqual({
       organizations: [],
       items: [

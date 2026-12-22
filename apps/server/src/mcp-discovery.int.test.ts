@@ -1,9 +1,8 @@
 import type { Client } from "@modelcontextprotocol/client";
-import { INDEXING_NOTICE, restErrorSchema, restMountSchema } from "@skillcdn/core";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createFixtureHost, fixtureCommits } from "./testing/fixture-host.js";
-import { createHarness, type Harness } from "./testing/harness.js";
+import type { Files } from "./testing/local-packs.js";
+import { indexed, mountOf, repositoryWith } from "./testing/mounts.js";
 import {
   continuationOf,
   filePageOf,
@@ -32,45 +31,19 @@ const skill = (
   description = "Practical guidance.",
 ): string => `---\nname: ${name}\ndescription: ${description}\n${fields}---\n${body}`;
 
-function repository(variant: string, files: Record<string, string>) {
-  const fixture = createFixtureHost(variant);
-  const host = {
-    ...fixture,
-    async getTree(...args: Parameters<typeof fixture.getTree>) {
-      const tree = await fixture.getTree(...args);
-      // Added files replace fixture paths, just as one git tree has one entry per path.
-      return {
-        ...tree,
-        entries: [...new Map(tree.entries.map((entry) => [entry.path, entry])).values()],
-      };
+/** A deployment that serves these files, and a client of it once they are indexed. */
+async function served(variant: string, files: Files) {
+  const { h, address } = repositoryWith(database, variant, files, {
+    indexWaitMs: 100,
+    entitlements: {
+      check: async () => ({
+        allowed: true,
+        limits: { maxIndexedFiles: 500, maxReadableFileBytes: 262_144 },
+      }),
     },
-  };
-  for (const [path, text] of Object.entries(files))
-    host.addFile(path, new TextEncoder().encode(text));
-  return {
-    host,
-    h: createHarness(database, {
-      host,
-      indexWaitMs: 100,
-      entitlements: {
-        check: async () => ({
-          allowed: true,
-          limits: { maxIndexedFiles: 500, maxReadableFileBytes: 262_144 },
-        }),
-      },
-    }),
-    address: `/gh/acme/multi-skill@${fixtureCommits(variant).main}`,
-  };
-}
-
-async function ready(h: Harness, address: string): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const body = restMountSchema.parse(await (await h.request(`/api/v1/mounts${address}`)).json());
-    if (body.index.status === "ready") return;
-    await h.snapshots.idle();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  throw new Error("fixture index did not become ready");
+  });
+  await indexed(h, address);
+  return { h, address, client: await h.connect(address) };
 }
 
 async function call(client: Client, name: string, args: Record<string, unknown>) {
@@ -90,7 +63,7 @@ function text(result: Awaited<ReturnType<typeof call>>): string {
 describe("MCP discovery with bounded optional context", () => {
   it("offers original README introductions only for already discoverable folders", async () => {
     const rootReadme = "# Original overview\n\nOverviewquartz helps choose a skill.\n";
-    const { h, address } = repository("mcp-readme-discovery", {
+    const { client } = await served("mcp-readme-discovery", {
       "README.md": rootReadme,
       "README.ko.md": "# Translationonlyquartz\n",
       "department/README.md": "# Department introduction\n\nChoose a writing task.\n",
@@ -98,8 +71,6 @@ describe("MCP discovery with bounded optional context", () => {
       "source/README.md": "# Source internals\n",
       ".hidden/README.md": "# Hidden internals\n",
     });
-    await ready(h, address);
-    const client = await h.connect(address);
     try {
       const root = text(await call(client, "browse_repo", {}));
       expect(root).toContain("Original overview");
@@ -134,15 +105,13 @@ describe("MCP discovery with bounded optional context", () => {
   });
 
   it("keeps the files of hidden copies out of search along with the copies", async () => {
-    const { h, address } = repository("mcp-hidden-copy-files", {
+    const { client } = await served("mcp-hidden-copy-files", {
       "plugin/skills/write/SKILL.md": skill("Write it."),
       "plugin/skills/write/reference/notes.md": "# Notes\n\nSharedquartz guidance.\n",
       ".claude/skills/write/SKILL.md": skill("Write it, for one harness."),
       ".claude/skills/write/reference/notes.md":
         "# Notes\n\nSharedquartz guidance. Hiddenonlyquartz too.\n",
     });
-    await ready(h, address);
-    const client = await h.connect(address);
     try {
       const shared = text(await call(client, "search_repo", { query: "sharedquartz" }));
       expect(listedPaths(shared)).toEqual(["plugin/skills/write/SKILL.md"]);
@@ -170,7 +139,7 @@ describe("MCP discovery with bounded optional context", () => {
   it("enforces local fixture exclusions on discovery, links, includes and nested mounts", async () => {
     const excluded = "internal/.fixtures";
     const skillPath = `${excluded}/sample/SKILL.md`;
-    const { h, address } = repository("mcp-fixture-exclusion", {
+    const { h, address, client } = await served("mcp-fixture-exclusion", {
       [`${excluded}/SKILLCDN.md`]: manifest(
         "Hidden collection rules.",
         "name: Hiddenquartz\nexclude: [.]\n",
@@ -187,8 +156,6 @@ describe("MCP discovery with bounded optional context", () => {
       "public/write/SKILLCDN.md": manifest("", "exclude: [private.md]\n"),
       "public/write/private.md": "Hiddenquartz required file must stay private.",
     });
-    await ready(h, address);
-    const client = await h.connect(address);
     const nested = await h.connect(`${address}/${excluded}`);
     try {
       const root = text(await call(client, "browse_repo", {}));
@@ -199,9 +166,7 @@ describe("MCP discovery with bounded optional context", () => {
       expect(listedPaths(hidden)).toEqual([]);
       expect(hidden).not.toContain("Index diagnostics");
       expect(hidden).not.toContain("Hiddenquartz");
-      const mount = restMountSchema.parse(
-        await (await h.request(`/api/v1/mounts${address}/${excluded}`)).json(),
-      );
+      const mount = await mountOf(h, `${address}/${excluded}`);
       expect(JSON.stringify(mount)).not.toContain("Hiddenquartz");
       for (const target of [client, nested]) {
         expect((await call(target, "load_skill", { path: skillPath })).isError).toBe(true);
@@ -230,40 +195,6 @@ describe("MCP discovery with bounded optional context", () => {
     }
   });
 
-  it("waits for publication decisions before cold file reads, then serves the same path", async () => {
-    const { h, host, address } = repository("mcp-cold-publication", {
-      "docs/fresh.md": "# Fresh overview\n\nFresh readable instructions.\n",
-    });
-    const release = host.holdTrees();
-    const client = await h.connect(address);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const early = await Promise.race([
-        call(client, "read_repo_file", { path: "docs/fresh.md" }),
-        new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(
-            () => reject(new Error("cold read waited on an unvalidated tree")),
-            3_000,
-          );
-        }),
-      ]);
-      expect(text(early)).toBe(INDEXING_NOTICE);
-      const response = await h.request(`/api/v1/files${address}?path=docs/fresh.md`);
-      expect(response.status).toBe(503);
-      expect(restErrorSchema.parse(await response.json()).error.code).toBe("index.indexing");
-      release();
-      await ready(h, address);
-      expect(
-        filePageOf(text(await call(client, "read_repo_file", { path: "docs/fresh.md" }))).content,
-      ).toContain("Fresh readable instructions.");
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-      release();
-      await h.snapshots.idle();
-      await client.close();
-    }
-  });
-
   it("pages large Unicode browse and search results without missing or repeated skills", async () => {
     const emoji = String.fromCodePoint(0x1f642);
     const files: Record<string, string> = {};
@@ -279,9 +210,7 @@ describe("MCP discovery with bounded optional context", () => {
         `Copper ${emoji.repeat(440)} guidance.`,
       );
     }
-    const { h, address } = repository("mcp-byte-list-pages", files);
-    await ready(h, address);
-    const client = await h.connect(address);
+    const { client } = await served("mcp-byte-list-pages", files);
     try {
       for (const operation of ["browse_repo", "search_repo"] as const) {
         const paths: string[] = [];
@@ -326,7 +255,7 @@ describe("MCP discovery with bounded optional context", () => {
     const body = `[One](optional.md) [Same](/team/write/optional.md)\n${escaped.repeat(2_200)}Body end.`;
     const required = `Required begins.\n${escaped.repeat(2_500)}Required ends.`;
     const path = "team/write/SKILL.md";
-    const { h, address } = repository("mcp-byte-skill-pages", {
+    const { client } = await served("mcp-byte-skill-pages", {
       "SKILLCDN.md": manifest(rules),
       [path]: skill(
         body,
@@ -336,8 +265,6 @@ describe("MCP discovery with bounded optional context", () => {
       "team/write/required.md": required,
       "team/write/optional.md": "# Optional details\n",
     });
-    await ready(h, address);
-    const client = await h.connect(address);
     try {
       let cursor: string | undefined;
       let allRules = "";
@@ -345,6 +272,7 @@ describe("MCP discovery with bounded optional context", () => {
       let allRequired = "";
       let pages = 0;
       const seen = new Set<string>();
+      const left: number[] = [];
       do {
         const result = await call(client, "load_skill", {
           path,
@@ -374,15 +302,21 @@ describe("MCP discovery with bounded optional context", () => {
           expect(references).toEqual([]);
         }
         cursor = continuationOf(page);
-        expect(page.includes("Skill context is incomplete.")).toBe(cursor !== undefined);
+        const follow = /^Skill context is incomplete\. (\d+) more pages? follows? this one\./m.exec(
+          page,
+        )?.[1];
+        expect(follow !== undefined).toBe(cursor !== undefined);
         if (cursor !== undefined) {
           expect(seen.has(cursor)).toBe(false);
           seen.add(cursor);
+          left.push(Number(follow));
         }
         pages += 1;
         expect(pages).toBeLessThan(80);
       } while (cursor !== undefined);
       expect(pages).toBeGreaterThan(2);
+      // The pages that follow are counted down to the last (ADR-0123).
+      expect(left).toEqual(Array.from({ length: pages - 1 }, (_, at) => pages - 1 - at));
       expect(allRules).toBe(rules);
       expect(allBody).toBe(body);
       expect(allRequired).toBe(required);
@@ -394,12 +328,10 @@ describe("MCP discovery with bounded optional context", () => {
   it("reconstructs escaped Unicode file content across adaptive read_repo_file offsets", async () => {
     const emoji = String.fromCodePoint(0x1f642);
     const content = `[First](reference.md) [Same](/docs/reference.md)\n${`${emoji}\t"quoted"\\value\n`.repeat(5_000)}End.`;
-    const { h, address } = repository("mcp-byte-file-pages", {
+    const { client } = await served("mcp-byte-file-pages", {
       "docs/long.md": content,
       "docs/reference.md": "# Reference\n",
     });
-    await ready(h, address);
-    const client = await h.connect(address);
     try {
       let reconstructed = "";
       let offset = 0;

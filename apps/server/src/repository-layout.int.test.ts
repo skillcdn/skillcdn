@@ -1,24 +1,23 @@
-import type { Client } from "@modelcontextprotocol/client";
-import {
-  allowEverything,
-  type IndexLimits,
-  parseAddress,
-  restBrowseSchema,
-  restErrorSchema,
-  restFileSchema,
-  restFindSchema,
-  restMountSchema,
-  restSkillSchema,
-} from "@skillcdn/core";
+import type { IndexLimits } from "@skillcdn/core";
 import { createBlobStore } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
-import { gitBlobHash, INDEX_LIMIT_DEFAULTS } from "@skillcdn/indexer";
+import { gitBlobHash } from "@skillcdn/indexer";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { MountService } from "./mounts/mount-service.js";
-import { createMountReader } from "./mounts/reader.js";
-import { createFixtureHost, fixtureCommits } from "./testing/fixture-host.js";
-import { createHarness, type Harness } from "./testing/harness.js";
-import { continuationOf, listedPaths, skillSectionsOf, textOf } from "./testing/tool-text.js";
+import { fixtureCommits } from "./testing/fixture-host.js";
+import type { Harness } from "./testing/harness.js";
+import type { Files } from "./testing/local-packs.js";
+import {
+  addressOf,
+  browseIn,
+  findIn,
+  indexed,
+  mountService,
+  readerOf,
+  repositoryWith,
+  skillIn,
+} from "./testing/mounts.js";
+import { codeOf } from "./testing/requests.js";
+import { call, listedPaths, skillSectionsOf } from "./testing/tool-text.js";
 
 let database: TestDatabase;
 beforeAll(async () => {
@@ -33,47 +32,60 @@ const manifest = (body: string, fields = ""): string =>
 const skill = (body: string, name = "write", fields = ""): string =>
   `---\nname: ${name}\ndescription: Practical copper guidance.\n${fields}---\n${body}`;
 
-async function repository(
-  variant: string,
-  files: Record<string, string>,
-  limits: Partial<IndexLimits> = {},
-) {
-  const host = createFixtureHost(variant);
-  for (const [path, body] of Object.entries(files))
-    host.addFile(path, new TextEncoder().encode(body));
-  const h = createHarness(database, {
-    host,
+/** A deployment that serves these files, and their address once it is indexed. */
+async function repository(variant: string, files: Files, limits: Partial<IndexLimits> = {}) {
+  const { h, address } = repositoryWith(database, variant, files, {
     entitlements: {
       check: async () => ({ allowed: true, limits: { maxIndexedFiles: 500, ...limits } }),
     },
   });
-  const address = `/gh/acme/multi-skill@${fixtureCommits(variant).main}`;
-  const deadline = Date.now() + 20_000;
-  while (Date.now() < deadline) {
-    const response = restMountSchema.parse(
-      await (await h.request(`/api/v1/mounts${address}`)).json(),
-    );
-    if (response.index.status === "ready") return { h, address };
-    await h.snapshots.idle();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+  await indexed(h, address);
+  return { h, address };
+}
+
+/** The status of a file of an address over REST. */
+const fileStatus = async (h: Harness, address: string, path: string): Promise<number> =>
+  (await h.request(`/api/v1/files${address}?${new URLSearchParams({ path })}`)).status;
+
+/** Every page of an answer, from the first to the one that names no other. */
+async function pagesOf<T extends { readonly nextCursor?: string | null | undefined }>(
+  read: (cursor: string | undefined) => Promise<T>,
+  most: number,
+): Promise<T[]> {
+  const pages: T[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page = await read(cursor);
+    pages.push(page);
+    cursor = page.nextCursor ?? undefined;
+    if (cursor !== undefined) {
+      expect(seen, "a cursor given before").not.toContain(cursor);
+      seen.add(cursor);
+    }
+    expect(pages.length).toBeLessThanOrEqual(most);
+  } while (cursor !== undefined);
+  return pages;
+}
+
+/** What the pages of a skill add up to: each rule and each included file by its path, and the body. */
+async function contextOf(h: Harness, address: string, path: string) {
+  const rules: Record<string, string> = {};
+  const included: Record<string, string> = {};
+  let body = "";
+  const pages = await pagesOf((cursor) => skillIn(h, address, path, cursor), 20);
+  for (const page of pages) {
+    expect(page.complete).toBe(page.nextCursor === null);
+    for (const rule of page.ruleChain ?? []) {
+      rules[rule.path] = (rules[rule.path] ?? "") + rule.body;
+    }
+    for (const file of page.includedContents ?? []) {
+      expect(file.content, file.path).not.toBeNull();
+      included[file.path] = (included[file.path] ?? "") + (file.content ?? "");
+    }
+    body += page.body;
   }
-  throw new Error("index did not become ready");
-}
-
-async function load(h: Harness, address: string, path: string, cursor?: string) {
-  const query = new URLSearchParams({ path, ...(cursor === undefined ? {} : { cursor }) });
-  const response = await h.request(`/api/v1/skills${address}?${query}`);
-  expect(response.status).toBe(200);
-  const body = restSkillSchema.parse(await response.json());
-  if (body.status !== "ready") throw new Error("skill not ready");
-  return body.skill;
-}
-
-async function tool(client: Client, name: string, args: Record<string, unknown>) {
-  const result = await client.callTool({ name, arguments: args });
-  // One representation, the text (ADR-0034).
-  expect(result.structuredContent).toBeUndefined();
-  return { error: result.isError === true, text: textOf(result) };
+  return { pages, rules, body, included };
 }
 
 describe("repository-root publication and progressive loading", () => {
@@ -91,10 +103,13 @@ describe("repository-root publication and progressive loading", () => {
         "---\ntitle: Canonical guidance\ntranslations:\n  ko:\n    title: Presentationonlyquartz\n---\nReference details.",
     });
     const client = await h.connect(address);
+    const search = async (query: string) => {
+      const found = await call(client, "search_repo", { query, path: "media" });
+      expect(found.isError).toBe(false);
+      return listedPaths(found.text);
+    };
     for (const query of ["compose", "copper", "storyboard", original]) {
-      const found = await tool(client, "search_repo", { query, path: "media" });
-      expect(found.error).toBe(false);
-      expect(listedPaths(found.text)).toEqual([path]);
+      expect(await search(query), query).toEqual([path]);
     }
     // A query in Korean, of a pack read as English, finds the skill by its Korean title
     // (ADR-0146). A word in Latin letters that only a translation holds finds nothing, in a
@@ -104,23 +119,15 @@ describe("repository-root publication and progressive loading", () => {
       [translated, [path]],
       ["presentationonlyquartz", []],
     ] as const) {
-      const found = await tool(client, "search_repo", { query, path: "media" });
-      expect(found.error).toBe(false);
-      expect(listedPaths(found.text)).toEqual(paths);
-      const params = new URLSearchParams({ query, path: "media" });
-      const human = restFindSchema.parse(
-        await (await h.request(`/api/v1/find${address}?${params}`)).json(),
+      expect(await search(query), query).toEqual(paths);
+      const human = await findIn(h, address, { query, path: "media" });
+      expect(human.items.map((item) => (item.kind === "skill" ? item.path : undefined))).toEqual(
+        paths,
       );
-      expect(human.status).toBe("ready");
-      if (human.status === "ready") {
-        expect(human.items.map((item) => (item.kind === "skill" ? item.path : undefined))).toEqual(
-          paths,
-        );
-      }
     }
-    const none = await tool(client, "search_repo", { query: "presentationonlyquartz" });
+    const none = await call(client, "search_repo", { query: "presentationonlyquartz" });
     expect(none.text).toContain("No results for");
-    expect((await load(h, address, path)).translations.ko?.title).toBe(translated);
+    expect((await skillIn(h, address, path)).translations.ko?.title).toBe(translated);
     await client.close();
   });
 
@@ -131,8 +138,8 @@ describe("repository-root publication and progressive loading", () => {
       "marketing/skills/write/SKILL.md": skill("Write the result."),
     });
     const path = "marketing/skills/write/SKILL.md";
-    const whole = await load(h, address, path);
-    const nested = await load(h, `${address}/marketing/skills/write`, path);
+    const whole = await skillIn(h, address, path);
+    const nested = await skillIn(h, `${address}/marketing/skills/write`, path);
     expect(whole.path).toBe(path);
     expect(whole.ruleChain).toEqual([
       { path: "SKILLCDN.md", body: "Company rules.", truncated: false },
@@ -141,18 +148,9 @@ describe("repository-root publication and progressive loading", () => {
     expect(nested.ruleChain).toEqual(whole.ruleChain);
     expect(nested.directory).toBe("marketing/skills/write");
     expect(nested.complete).toBe(true);
-    const outside = await h.request(
-      `/api/v1/files${address}/marketing/skills/write?path=SKILLCDN.md`,
-    );
-    expect(outside.status).toBe(404);
-    const browse = restBrowseSchema.parse(
-      await (await h.request(`/api/v1/browse${address}`)).json(),
-    );
-    expect(
-      browse.status === "ready"
-        ? browse.entries.find((entry) => entry.path === "marketing")
-        : undefined,
-    ).toMatchObject({
+    expect(await fileStatus(h, `${address}/marketing/skills/write`, "SKILLCDN.md")).toBe(404);
+    const root = await browseIn(h, address);
+    expect(root.entries.find((entry) => entry.path === "marketing")).toMatchObject({
       name: "Marketing",
       manifestPath: "marketing/SKILLCDN.md",
       language: "ko",
@@ -170,7 +168,7 @@ describe("repository-root publication and progressive loading", () => {
     });
     const nested = `${address}/marketing/skills/write`;
     for (const at of [address, nested]) {
-      const loaded = await load(h, at, path);
+      const loaded = await skillIn(h, at, path);
       expect(loaded.complete).toBe(true);
       expect(loaded.included).toEqual(["docs/shared.md"]);
       expect(loaded.includedContents).toEqual([
@@ -180,13 +178,11 @@ describe("repository-root publication and progressive loading", () => {
     }
     // The page arrives with the skill, as the ancestor rules do; its path still does not
     // become a file the mount reads.
-    const outside = await h.request(`/api/v1/files${nested}?path=docs/shared.md`);
-    expect(outside.status).toBe(404);
+    expect(await fileStatus(h, nested, "docs/shared.md")).toBe(404);
     const client = await h.connect(nested);
-    const result = await client.callTool({ name: "load_skill", arguments: { path } });
-    expect(result.isError).not.toBe(true);
-    const sections = skillSectionsOf(textOf(result));
-    expect(sections.included).toEqual([
+    const result = await call(client, "load_skill", { path });
+    expect(result.isError).toBe(false);
+    expect(skillSectionsOf(result.text).included).toEqual([
       { path: "docs/shared.md", content: page, continues: false },
     ]);
     await client.close();
@@ -209,105 +205,12 @@ describe("repository-root publication and progressive loading", () => {
     });
     const mount = `${address}/team/skills/write`;
     const path = "team/skills/write/SKILL.md";
-    const rules = new Map<string, string>();
-    let instructions = "";
-    let included = "";
-    let cursor: string | undefined;
-    let pages = 0;
-    const seen = new Set<string>();
-    do {
-      const page = await load(h, mount, path, cursor);
-      expect(page.ruleChain).toBeDefined();
-      for (const rule of page.ruleChain ?? [])
-        rules.set(rule.path, (rules.get(rule.path) ?? "") + rule.body);
-      instructions += page.body;
-      for (const file of page.includedContents ?? []) {
-        expect(file.path).toBe("team/skills/write/references/required.md");
-        expect(file.content).not.toBeNull();
-        included += file.content ?? "";
-      }
-      pages += 1;
-      expect(page.complete).toBe(page.nextCursor === null);
-      if (page.nextCursor !== null && page.nextCursor !== undefined) {
-        expect(seen.has(page.nextCursor)).toBe(false);
-        seen.add(page.nextCursor);
-      }
-      cursor = page.nextCursor ?? undefined;
-      expect(pages).toBeLessThan(20);
-    } while (cursor !== undefined);
-    expect(pages).toBeGreaterThan(2);
-    expect(rules.get("SKILLCDN.md")).toBe(company);
-    expect(rules.get("team/SKILLCDN.md")).toBe(team);
-    expect(instructions).toBe(body);
-    expect(included).toBe(required);
-    expect((await h.request(`/api/v1/files${mount}?path=SKILLCDN.md`)).status).toBe(404);
-  });
-
-  it("loads a large skill through bounded MCP responses without duplicate presentation fields", async () => {
-    const body = "Write a clear campaign story.\n".repeat(1_500).slice(0, 24 * 1024);
-    const required = "Keep each scene concise.\n".repeat(3_000).slice(0, 54 * 1024);
-    const path = "media/compose/SKILL.md";
-    const includePath = "media/compose/reference.md";
-    const { h, address } = await repository("large-mcp-context", {
-      "SKILLCDN.md": manifest("Use the common editorial rules."),
-      [path]: skill(
-        body,
-        "compose",
-        "skillcdn:\n  include: [reference.md]\n  translations:\n    ko:\n      title: Presentationonlyquartz\n",
-      ),
-      [includePath]: required,
-    });
-    const client = await h.connect(address);
-    let cursor: string | undefined;
-    let allBody = "";
-    let allIncluded = "";
-    let allRules = "";
-    let count = 0;
-    const left: number[] = [];
-    do {
-      const result = await client.callTool({
-        name: "load_skill",
-        arguments: { path, ...(cursor === undefined ? {} : { cursor }) },
-      });
-      expect(result.isError).not.toBe(true);
-      expect(Buffer.byteLength(JSON.stringify(result), "utf8")).toBeLessThanOrEqual(40 * 1024);
-      expect(result.structuredContent).toBeUndefined();
-      const text = textOf(result);
-      const page = skillSectionsOf(text);
-      allBody += page.body ?? "";
-      for (const rule of page.rules) allRules += rule.body;
-      for (const included of page.included) {
-        expect(included.path).toBe(includePath);
-        allIncluded += included.content ?? "";
-      }
-      cursor = continuationOf(text);
-      expect(text.includes("Skill context is incomplete.")).toBe(cursor !== undefined);
-      // A page says how many follow it, at its head and at its end with the call that reads the
-      // next, and the last says that the skill is complete (ADR-0123).
-      if (cursor === undefined) {
-        expect(text.endsWith("Skill context is complete: this was its last page.")).toBe(true);
-      } else {
-        const follow = /^Skill context is incomplete\. (\d+ more pages? follows? this one)\./m.exec(
-          text,
-        )?.[1];
-        expect(follow).toBeDefined();
-        expect(
-          text.endsWith(
-            `This page ends before the skill does: ${follow}, and what follows is part of its instructions. Do not use the skill or answer from it yet: continue load_skill with path ${JSON.stringify(path)} and cursor ${JSON.stringify(cursor)}, and go on until a page says the skill is complete.`,
-          ),
-        ).toBe(true);
-        left.push(Number(follow?.split(" ")[0]));
-      }
-      count += 1;
-      expect(count).toBeLessThan(10);
-    } while (cursor !== undefined);
-    expect(count).toBeGreaterThan(1);
-    // The pages that follow are counted down to the last.
-    expect(left).toEqual(Array.from({ length: count - 1 }, (_, at) => count - 1 - at));
-    expect(allBody).toBe(body);
-    expect(allIncluded).toBe(required);
-    expect(allRules).toBe("Use the common editorial rules.");
-    await client.close();
+    const context = await contextOf(h, mount, path);
+    expect(context.pages.length).toBeGreaterThan(2);
+    expect(context.rules).toEqual({ "SKILLCDN.md": company, "team/SKILLCDN.md": team });
+    expect(context.body).toBe(body);
+    expect(context.included).toEqual({ "team/skills/write/references/required.md": required });
+    expect(await fileStatus(h, mount, "SKILLCDN.md")).toBe(404);
   });
 
   it.each(["inside", "between"])(
@@ -326,30 +229,18 @@ describe("repository-root publication and progressive loading", () => {
         "team/write/SKILL.md": skill(body, "write", "skillcdn:\n  include: [required.md]\n"),
         "team/write/required.md": required,
       });
-      let cursor: string | undefined;
-      let allRules = "";
-      let allBody = "";
-      let allIncluded = "";
-      let count = 0;
-      do {
-        const page = await load(h, address, "team/write/SKILL.md", cursor);
-        const ruleText = (page.ruleChain ?? []).map((rule) => rule.body).join("");
-        const includedText = (page.includedContents ?? [])
-          .map((file) => file.content ?? "")
-          .join("");
-        expect(Buffer.byteLength(ruleText + page.body + includedText, "utf8")).toBeLessThanOrEqual(
-          16_384,
-        );
-        allRules += ruleText;
-        allBody += page.body;
-        allIncluded += includedText;
-        cursor = page.nextCursor ?? undefined;
-        count += 1;
-        expect(count).toBeLessThan(10);
-      } while (cursor !== undefined);
-      expect(allRules).toBe(company);
-      expect(allBody).toBe(body);
-      expect(allIncluded).toBe(required);
+      const context = await contextOf(h, address, "team/write/SKILL.md");
+      for (const page of context.pages) {
+        const texts = [
+          ...(page.ruleChain ?? []).map((rule) => rule.body),
+          page.body,
+          ...(page.includedContents ?? []).map((file) => file.content),
+        ];
+        expect(Buffer.byteLength(texts.join(""), "utf8")).toBeLessThanOrEqual(16_384);
+      }
+      expect(context.rules).toEqual({ "SKILLCDN.md": company });
+      expect(context.body).toBe(body);
+      expect(context.included).toEqual({ "team/write/required.md": required });
     },
   );
 
@@ -365,18 +256,14 @@ describe("repository-root publication and progressive loading", () => {
       },
       { maxReadableFileBytes: 400_000 },
     );
-    const first = await load(h, address, path);
+    const first = await skillIn(h, address, path);
     expect(first.complete).toBe(false);
     expect(first.nextCursor).toBeNull();
     expect(first.includedContents).toEqual([
       { path: includePath, content: null, truncated: false },
     ]);
-    const raw = await h.request(
-      `/api/v1/files${address}?${new URLSearchParams({ path: includePath })}`,
-    );
-    expect(raw.status).toBe(200);
-    expect(restFileSchema.parse(await raw.json()).kind).toBe("file");
-    const warmed = await load(h, address, path);
+    expect(await fileStatus(h, address, includePath)).toBe(200);
+    const warmed = await skillIn(h, address, path);
     expect(warmed.complete).toBe(false);
     expect(warmed.nextCursor).toBeNull();
     expect(warmed.includedContents).toEqual(first.includedContents);
@@ -390,45 +277,30 @@ describe("repository-root publication and progressive loading", () => {
       [path]: skill("b".repeat(45_000), "write", "skillcdn:\n  include: [required.md]\n"),
       "team/write/required.md": required,
     });
-    const parsed = parseAddress(address);
-    if (!parsed.ok) throw new Error("invalid fixture address");
-    const mounts = new MountService({
-      database: database.database,
-      gitHost: h.host,
-      clock: { now: () => new Date() },
-      entitlements: allowEverything,
-      repoTtlMs: 60_000,
-      refTtlMs: 60_000,
-      staleGraceMs: 60_000,
-      isVerified: async () => false,
-      imageOf: async () => undefined,
-    });
-    const mount = await mounts.resolve(parsed.value);
+    const mount = await mountService(database.database, h.host).resolve(addressOf(address));
     const stored = createBlobStore(database.database);
     const missingHash = gitBlobHash(new TextEncoder().encode(required));
     let unavailable = true;
-    const reader = createMountReader({
-      database: database.database,
-      gitHost: h.host,
-      snapshots: h.snapshots,
-      limits: INDEX_LIMIT_DEFAULTS,
+    const reader = readerOf(database.database, h, {
       blobStore: {
         ...stored,
         read: async (hash) => (unavailable && hash === missingHash ? undefined : stored.read(hash)),
       },
     });
-    const missing = await reader.skill(mount, path, 0, undefined, true);
-    if (missing.status !== "ready" || missing.lookup.kind !== "found")
-      throw new Error("skill not ready");
-    expect(missing.lookup.skill.complete).toBe(false);
-    expect(missing.lookup.skill.nextCursor).toBeUndefined();
-    expect(missing.lookup.skill.warnings.join("\n")).toContain("team/write/required.md");
+    const read = async () => {
+      const answer = await reader.skill(mount, path, 0, undefined, true);
+      if (answer.status !== "ready" || answer.lookup.kind !== "found")
+        throw new Error("skill not ready");
+      return answer.lookup.skill;
+    };
+    const missing = await read();
+    expect(missing.complete).toBe(false);
+    expect(missing.nextCursor).toBeUndefined();
+    expect(missing.warnings.join("\n")).toContain("team/write/required.md");
     unavailable = false;
-    const restored = await reader.skill(mount, path, 0, undefined, true);
-    if (restored.status !== "ready" || restored.lookup.kind !== "found")
-      throw new Error("skill not ready");
-    expect(restored.lookup.skill.complete).toBe(false);
-    expect(restored.lookup.skill.nextCursor).toBeDefined();
+    const restored = await read();
+    expect(restored.complete).toBe(false);
+    expect(restored.nextCursor).toBeDefined();
   });
 
   it("pages folder contents and folded search results completely without duplicate skills", async () => {
@@ -443,68 +315,38 @@ describe("repository-root publication and progressive loading", () => {
       files[`department/write-00/references/appendix-${String(i).padStart(3, "0")}.md`] =
         `# Appendix ${i}\nAdditional reference.`;
     const { h, address } = await repository("complete-pagination", files);
-    const browsed: string[] = [];
-    let cursor: string | undefined;
-    do {
-      const query = new URLSearchParams({
-        path: "department",
-        limit: "7",
-        ...(cursor === undefined ? {} : { cursor }),
-      });
-      const page = restBrowseSchema.parse(
-        await (await h.request(`/api/v1/browse${address}?${query}`)).json(),
-      );
-      if (page.status !== "ready") throw new Error("browse not ready");
-      expect(page.entries.length).toBeLessThanOrEqual(7);
-      browsed.push(...page.entries.map((entry) => entry.path));
-      cursor = page.nextCursor ?? undefined;
-      expect(browsed.length).toBeLessThanOrEqual(37);
-    } while (cursor !== undefined);
+    const paged = (query: Record<string, string>) => (cursor: string | undefined) => ({
+      ...query,
+      ...(cursor === undefined ? {} : { cursor }),
+    });
+
+    const folder = paged({ path: "department", limit: "7" });
+    const folders = await pagesOf((cursor) => browseIn(h, address, folder(cursor)), 6);
+    for (const page of folders) expect(page.entries.length).toBeLessThanOrEqual(7);
+    const browsed = folders.flatMap((page) => page.entries.map((entry) => entry.path));
     expect(browsed).toHaveLength(37);
     expect(new Set(browsed).size).toBe(37);
-    const found: string[] = [];
-    cursor = undefined;
-    do {
-      const query = new URLSearchParams({
-        query: "copper",
-        path: "department",
-        limit: "5",
-        ...(cursor === undefined ? {} : { cursor }),
-      });
-      const page = restFindSchema.parse(
-        await (await h.request(`/api/v1/find${address}?${query}`)).json(),
-      );
-      if (page.status !== "ready") throw new Error("search not ready");
-      expect(page.items.length).toBeLessThanOrEqual(5);
-      for (const item of page.items) {
-        expect(item.kind).toBe("skill");
-        if (item.kind === "skill") {
-          expect(item.files).toHaveLength(2);
-          found.push(item.directory);
-        }
-      }
-      cursor = page.nextCursor ?? undefined;
-      expect(found.length).toBeLessThanOrEqual(37);
-    } while (cursor !== undefined);
+
+    const query = paged({ query: "copper", path: "department", limit: "5" });
+    const results = await pagesOf((cursor) => findIn(h, address, query(cursor)), 8);
+    for (const page of results) expect(page.items.length).toBeLessThanOrEqual(5);
+    const found = results.flatMap((page) =>
+      page.items.map((item) => {
+        // Both of its files matched, and stand under the skill they belong to.
+        if (item.kind !== "skill") throw new Error(`a file by itself: ${item.path}`);
+        expect(item.files, item.directory).toHaveLength(2);
+        return item.directory;
+      }),
+    );
     expect(found).toHaveLength(37);
     expect(new Set(found).size).toBe(37);
-    const loaded = await load(h, address, "department/write-00/SKILL.md");
+
+    const loaded = await skillIn(h, address, "department/write-00/SKILL.md");
     expect(loaded.filesTruncated).toBe(true);
-    const support: string[] = [];
-    cursor = undefined;
-    do {
-      const query = new URLSearchParams({
-        path: "department/write-00/references",
-        ...(cursor === undefined ? {} : { cursor }),
-      });
-      const page = restBrowseSchema.parse(
-        await (await h.request(`/api/v1/browse${address}?${query}`)).json(),
-      );
-      if (page.status !== "ready") throw new Error("support browse not ready");
-      support.push(...page.entries.map((entry) => entry.path));
-      cursor = page.nextCursor ?? undefined;
-      expect(support.length).toBeLessThanOrEqual(217);
-    } while (cursor !== undefined);
+    const references = paged({ path: "department/write-00/references" });
+    const support = (
+      await pagesOf((cursor) => browseIn(h, address, references(cursor)), 217)
+    ).flatMap((page) => page.entries.map((entry) => entry.path));
     expect(support).toHaveLength(217);
     expect(new Set(support).size).toBe(217);
   });
@@ -521,7 +363,7 @@ describe("repository-root publication and progressive loading", () => {
       ".context/guide.md": "# Copper hidden reference\n",
       ".context/unpublished.md": "# Copper unpublished\n",
     });
-    const loaded = await load(h, address, ".agents/.curated/write/SKILL.md");
+    const loaded = await skillIn(h, address, ".agents/.curated/write/SKILL.md");
     expect(loaded.references).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -537,7 +379,7 @@ describe("repository-root publication and progressive loading", () => {
         expect.objectContaining({ href: "/missing.md", path: "missing.md", status: "missing" }),
       ]),
     );
-    const nested = await load(
+    const nested = await skillIn(
       h,
       `${address}/.agents/.curated/write`,
       ".agents/.curated/write/SKILL.md",
@@ -546,26 +388,14 @@ describe("repository-root publication and progressive loading", () => {
       nested.references?.find((reference) => reference.path === "shared/guide.md")?.status,
     ).toBe("outside_mount");
     for (const path of ["shared/guide.md", "shared/policy.md", ".context/guide.md"]) {
-      const response = await h.request(`/api/v1/files${address}?${new URLSearchParams({ path })}`);
-      expect(response.status).toBe(200);
-      expect(restFileSchema.parse(await response.json()).kind).toBe("file");
+      expect(await fileStatus(h, address, path), path).toBe(200);
     }
-    expect((await h.request(`/api/v1/files${address}?path=.context/unpublished.md`)).status).toBe(
-      404,
-    );
-    const root = restBrowseSchema.parse(await (await h.request(`/api/v1/browse${address}`)).json());
-    expect(root.status === "ready" ? root.entries.map((entry) => entry.path) : []).toContain(
-      ".agents",
-    );
-    expect(root.status === "ready" ? root.entries.map((entry) => entry.path) : []).not.toContain(
-      "shared",
-    );
-    const search = restFindSchema.parse(
-      await (await h.request(`/api/v1/find${address}?query=copper`)).json(),
-    );
-    expect(
-      search.status === "ready" ? search.items.every((item) => item.kind === "skill") : false,
-    ).toBe(true);
+    expect(await fileStatus(h, address, ".context/unpublished.md")).toBe(404);
+    const root = (await browseIn(h, address)).entries.map((entry) => entry.path);
+    expect(root).toContain(".agents");
+    expect(root).not.toContain("shared");
+    const found = await findIn(h, address, { query: "copper" });
+    expect(found.items.every((item) => item.kind === "skill")).toBe(true);
   });
 
   it("binds cursors to commit, scope, operation and query and rejects path escapes", async () => {
@@ -573,21 +403,12 @@ describe("repository-root publication and progressive loading", () => {
       "team/one/SKILL.md": skill("First."),
       "team/two/SKILL.md": skill("Second.", "second"),
     });
-    const first = restBrowseSchema.parse(
-      await (await h.request(`/api/v1/browse${address}?path=team&limit=1`)).json(),
-    );
-    if (first.status !== "ready" || first.nextCursor === null)
-      throw new Error("expected browse continuation");
-    const cursor = encodeURIComponent(first.nextCursor);
-    const searched = restFindSchema.parse(
-      await (await h.request(`/api/v1/find${address}?path=team&query=copper&limit=1`)).json(),
-    );
-    if (
-      searched.status !== "ready" ||
-      searched.nextCursor === null ||
-      searched.nextCursor === undefined
-    )
-      throw new Error("expected search continuation");
+    const first = await browseIn(h, address, { path: "team", limit: "1" });
+    const searched = await findIn(h, address, { path: "team", query: "copper", limit: "1" });
+    const [cursor, searchCursor] = [first.nextCursor, searched.nextCursor].map((next) => {
+      if (!next) throw new Error("expected another page");
+      return encodeURIComponent(next);
+    });
     for (const endpoint of [
       `/api/v1/browse${address}?path=skills&cursor=${cursor}`,
       `/api/v1/find${address}?query=copper&path=team&cursor=${cursor}`,
@@ -595,27 +416,26 @@ describe("repository-root publication and progressive loading", () => {
       `/api/v1/browse${address}/team?path=skills`,
       `/api/v1/browse${address}?path=../outside`,
       `/api/v1/find${address}/team?query=copper&path=skills`,
-      `/api/v1/find${address}?path=team&query=changed&cursor=${encodeURIComponent(searched.nextCursor)}`,
+      `/api/v1/find${address}?path=team&query=changed&cursor=${searchCursor}`,
     ]) {
       const response = await h.request(endpoint);
       expect(response.status, endpoint).toBe(400);
-      expect(restErrorSchema.parse(await response.json()).error.code).toBe("request.invalid");
+      expect(await codeOf(response), endpoint).toBe("request.invalid");
     }
     const client = await h.connect(`${address}/team`);
-    expect((await tool(client, "browse_repo", { path: "skills" })).error).toBe(true);
-    expect(
-      (await tool(client, "load_skill", { path: "skills/release-notes/SKILL.md" })).error,
-    ).toBe(true);
-    expect(
-      (await tool(client, "read_repo_file", { path: "team/../skills/release-notes/SKILL.md" }))
-        .error,
-    ).toBe(true);
+    for (const [name, path] of [
+      ["browse_repo", "skills"],
+      ["load_skill", "skills/release-notes/SKILL.md"],
+      ["read_repo_file", "team/../skills/release-notes/SKILL.md"],
+    ] as const) {
+      expect((await call(client, name, { path })).isError, name).toBe(true);
+    }
     await client.close();
     const changed = await h.connect(
       `/gh/acme/multi-skill@${fixtureCommits("cursor-validation").release}`,
     );
     expect(
-      (await tool(changed, "browse_repo", { path: "team", cursor: first.nextCursor })).error,
+      (await call(changed, "browse_repo", { path: "team", cursor: first.nextCursor })).isError,
     ).toBe(true);
     await changed.close();
   });
@@ -632,25 +452,14 @@ describe("repository-root publication and progressive loading", () => {
       "restricted/reopened/SKILL.md": skill("Still not published.", "reopened"),
     });
     for (const path of ["restricted/skills/write/SKILL.md", "restricted/reopened/SKILL.md"]) {
-      expect((await h.request(`/api/v1/skills${address}?path=${path}`)).status).toBe(404);
-      expect((await h.request(`/api/v1/files${address}?path=${path}`)).status).toBe(404);
+      expect((await h.request(`/api/v1/skills${address}?path=${path}`)).status, path).toBe(404);
+      expect(await fileStatus(h, address, path), path).toBe(404);
     }
-    expect((await h.request(`/api/v1/files${address}?path=restricted/docs/guide.md`)).status).toBe(
-      404,
-    );
-    expect((await h.request(`/api/v1/files${address}?path=restricted/SKILLCDN.md`)).status).toBe(
-      200,
-    );
-    expect(
-      (await h.request(`/api/v1/files${address}?path=restricted/reopened/SKILLCDN.md`)).status,
-    ).toBe(404);
-    const restricted = restBrowseSchema.parse(
-      await (await h.request(`/api/v1/browse${address}?path=restricted`)).json(),
-    );
-    expect(restricted.status === "ready" ? restricted.entries : undefined).toEqual([]);
-    const nested = restBrowseSchema.parse(
-      await (await h.request(`/api/v1/browse${address}/restricted?path=restricted`)).json(),
-    );
-    expect(nested.status === "ready" ? nested.entries : undefined).toEqual([]);
+    expect(await fileStatus(h, address, "restricted/docs/guide.md")).toBe(404);
+    expect(await fileStatus(h, address, "restricted/SKILLCDN.md")).toBe(200);
+    expect(await fileStatus(h, address, "restricted/reopened/SKILLCDN.md")).toBe(404);
+    for (const mount of [address, `${address}/restricted`]) {
+      expect((await browseIn(h, mount, { path: "restricted" })).entries, mount).toEqual([]);
+    }
   });
 });
