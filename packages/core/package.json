@@ -2,7 +2,7 @@
   "name": "@skillcdn/core",
   "version": "0.7.1",
   "description": "The contracts of SkillCDN: the address scheme, the SkillCDN Format, tool and REST schemas, the types of an index, and the ports.",
-  "license": "FSL-1.1-ALv2",
+  "license": "Apache-2.0",
   "homepage": "https://skillcdn.ai/docs/format",
   "repository": {
     "type": "git",
@@ -39,6 +39,7 @@
     "dist",
     "!dist/**/*.tsbuildinfo",
     "docs",
+    "NOTICE",
     "CHANGELOG.md"
   ],
   "publishConfig": {

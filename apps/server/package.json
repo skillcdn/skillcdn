@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "The single deployable. One build, several process roles: api, worker, migrate.",
-  "license": "FSL-1.1-ALv2",
+  "license": "Apache-2.0",
   "type": "module",
   "files": [
     "dist",

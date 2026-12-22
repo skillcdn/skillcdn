@@ -2,7 +2,7 @@
   "name": "@skillcdn/serve",
   "version": "0.7.1",
   "description": "The edges of SkillCDN as a library: the MCP tools and the skills extension, and the REST routes of an address, over a reader; served over stdio or HTTP from any index.",
-  "license": "FSL-1.1-ALv2",
+  "license": "Apache-2.0",
   "homepage": "https://skillcdn.ai/docs/tools",
   "repository": {
     "type": "git",
@@ -31,6 +31,7 @@
     "dist",
     "!dist/**/*.tsbuildinfo",
     "docs",
+    "NOTICE",
     "CHANGELOG.md"
   ],
   "publishConfig": {

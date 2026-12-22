@@ -37,10 +37,11 @@ tmp/
 # Logs
 *.log
 
-# The license copied next to a package while it is packed (scripts/pack-license.mjs). The brand
-# package carries a license of its own, and what is copied next to it is the trademark policy.
-packages/*/LICENSE.md
-!packages/brand/LICENSE.md
+# The license and the notice copied next to a package while it is packed
+# (scripts/pack-license.mjs). The brand package carries a license of its own, LICENSE.md, and
+# what is copied next to it is the trademark policy.
+packages/*/LICENSE
+packages/*/NOTICE
 packages/brand/TRADEMARKS.md
 # The pages of the documentation a package carries while it is packed
 # (apps/web/scripts/package-documentation.mjs).
@@ -48,7 +49,8 @@ packages/*/docs/
 # The examples of the READMEs while they are compiled (scripts/check-readme-examples.mjs).
 packages/cli/.readme-examples/
 # What the web package carries while it is packed (apps/web/scripts/pack-files.mjs).
-apps/web/LICENSE.md
+apps/web/LICENSE
+apps/web/NOTICE
 apps/web/TRADEMARKS.md
 apps/web/THIRD-PARTY-NOTICES.md
 apps/web/documentation/

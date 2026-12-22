@@ -1,7 +1,7 @@
 // What the published package carries beside its own files (ADR-0101), copied in while it is
 // packed and taken out again after, so that each has one source in the repository: the
-// repository's license, its trademark policy and its third-party notices, at the root of the
-// package; and the documentation the pages are made from (ADR-0049), docs/nav.json and every
+// repository's license and notice, its trademark policy and its third-party notices, at the root
+// of the package; and the documentation the pages are made from (ADR-0049), docs/nav.json and every
 // file it publishes, with the license of a directory such a file is in, under documentation/ at
 // their paths from the repository root. The declarations of what a configuration is written
 // with, in types/, are made by `tsc` before this runs, and taken out with the rest.
@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 const WEB = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = resolve(WEB, "..", "..");
 const NAV_FILE = "docs/nav.json";
-const ROOT_FILES = ["LICENSE.md", "TRADEMARKS.md", "THIRD-PARTY-NOTICES.md"];
+const ROOT_FILES = ["LICENSE", "NOTICE", "TRADEMARKS.md", "THIRD-PARTY-NOTICES.md"];
 const DOCUMENTATION = join(WEB, "documentation");
 const TYPES = join(WEB, "types");
 

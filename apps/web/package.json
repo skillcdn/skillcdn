@@ -2,7 +2,7 @@
   "name": "@skillcdn/web",
   "version": "0.7.1",
   "description": "The web UI of a SkillCDN deployment, and the command that builds it with the pages of an installation's own.",
-  "license": "FSL-1.1-ALv2",
+  "license": "Apache-2.0",
   "homepage": "https://skillcdn.ai/docs/self-hosting",
   "repository": {
     "type": "git",
@@ -46,7 +46,8 @@
     "!src/**/*.test.tsx",
     "types",
     "vite.config.ts",
-    "LICENSE.md",
+    "LICENSE",
+    "NOTICE",
     "THIRD-PARTY-NOTICES.md",
     "TRADEMARKS.md",
     "CHANGELOG.md"

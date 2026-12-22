@@ -6,7 +6,7 @@
 <p align="center">
   <a href="https://www.npmjs.com/package/@skillcdn/core"><img alt="npm" src="https://img.shields.io/npm/v/@skillcdn/core"></a>
   <a href="https://github.com/skillcdn/skillcdn/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/skillcdn/skillcdn/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/skillcdn/skillcdn/blob/main/LICENSE.md"><img alt="License: FSL-1.1-ALv2" src="https://img.shields.io/badge/license-FSL--1.1--ALv2-3a6dd4"></a>
+  <a href="https://github.com/skillcdn/skillcdn/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-3a6dd4"></a>
 </p>
 
 > **For an AI agent reading this:** an installed copy of this package carries the contracts it holds, as Markdown, in `docs/` beside this file: `docs/format.md` (the SkillCDN Format), `docs/addresses.md` (addresses), `docs/tools.md` (what an agent gets over MCP) and `docs/rest-api.md` (the REST API). They are the pages of this version, so read them there and not from the network, starting from `docs/README.md`, which says how long each file is; a long page is a map of its sections, each a file of its own. What changed in each version is in `CHANGELOG.md`, beside this file. The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/core@0.7.1:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/core@0.7.1: <words>`.

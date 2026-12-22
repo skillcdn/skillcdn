@@ -1,6 +1,6 @@
 # SkillCDN Trademark Policy
 
-The source code in this repository is licensed under [FSL-1.1-ALv2](LICENSE.md). That license covers the code. It does **not** grant any right to our names or logos; this policy explains what is and is not allowed.
+The source code in this repository is licensed under the [Apache License 2.0](LICENSE). That license covers the code. It does **not** grant any right to our names or logos; this policy explains what is and is not allowed.
 
 "SkillCDN", the SkillCDN logos, and the `skillcdn.ai` and `skillcdn` names used for our hosted service, packages and organization accounts (the "Marks") are trademarks of KDX Labs Corp., whether registered or not.
 
@@ -25,8 +25,8 @@ Distributing SkillCDN exactly as we publish it (same code, same artifacts) may k
 
 ## Notes
 
-- The license's Competing Use restriction and this policy are independent. Complying with one does not satisfy the other.
-- When a version of the code converts to the Apache License 2.0 under the license's future grant, this policy still applies. Apache 2.0 does not license trademarks either.
+- The license and this policy are independent. Complying with one does not satisfy the other: the Apache License 2.0 licenses no trademark (its section 6).
+- This policy applies to every version of the code, the ones released under the earlier license (FSL-1.1-ALv2) included, which may be used under the Apache License 2.0 as well ([the README of the repository](https://github.com/skillcdn/skillcdn#license)).
 - We may update this policy. The version in the default branch of this repository is the current one.
 
 Questions and permission requests: open an issue in this repository.

@@ -10,7 +10,7 @@
     <a href="https://github.com/skillcdn/skillcdn/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/skillcdn/skillcdn/actions/workflows/ci.yml/badge.svg?branch=main"></a>
     <a href="https://github.com/skillcdn/skillcdn/actions/workflows/release.yml"><img alt="Release" src="https://github.com/skillcdn/skillcdn/actions/workflows/release.yml/badge.svg?branch=main"></a>
     <a href="https://www.npmjs.com/package/@skillcdn/cli"><img alt="@skillcdn/cli on npm" src="https://img.shields.io/npm/v/@skillcdn/cli?label=%40skillcdn%2Fcli"></a>
-    <a href="LICENSE.md"><img alt="License: FSL-1.1-ALv2" src="https://img.shields.io/badge/license-FSL--1.1--ALv2-3a6dd4"></a>
+    <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-3a6dd4"></a>
   </p>
   <p>
     <a href="https://skillcdn.ai">skillcdn.ai</a> · <a href="https://skillcdn.ai/docs">Documentation</a> · <a href="docs/specs/">Specifications</a> · <a href="docs/architecture.md">Architecture</a> · <a href="docs/roadmap.md">Roadmap</a> · <a href="CONTRIBUTING.md">Contributing</a>
@@ -193,13 +193,11 @@ Setup details and the contribution process are in [CONTRIBUTING.md](CONTRIBUTING
 
 ## License
 
-SkillCDN is **source-available** under the [Functional Source License, Version 1.1, ALv2 Future License](LICENSE.md) (`FSL-1.1-ALv2`).
+SkillCDN is **open source** under the [Apache License, Version 2.0](LICENSE) (`Apache-2.0`): this repository, the packages published from it and the image of a release ([ADR-0193](docs/adr/0193-the-code-is-under-the-apache-license-2-0-and-what-was-released-before-may-be-used-under-it-too.md)); [NOTICE](NOTICE) names the work and whose it is. The one exception is `@skillcdn/brand`, the pictures of the brand, which are under the trademark policy alone.
 
-- Use it, modify it, self-host it and build on it, commercially or not.
-- The one thing reserved is offering this software, or something substantially similar built from it, to others as a competing commercial product or service.
-- Every release becomes Apache 2.0 two years after it is published.
+**Earlier versions.** Versions 0.7.1 and earlier were released under the Functional Source License (`FSL-1.1-ALv2`), which grants each version under Apache 2.0 two years after its release. KDX Labs Corp., the licensor, makes that grant effective now: every one of those versions, as packages, as images and as the source they were built from, may be used under the Apache License, Version 2.0 as well. An installation does not have to upgrade to have these terms.
 
-This summary is not the license; [LICENSE.md](LICENSE.md) is. The specifications in [docs/specs/](docs/specs/) are licensed under the [Apache License 2.0](docs/specs/LICENSE), so that anyone may implement the format and the tools. "SkillCDN" and its logos are trademarks of KDX Labs Corp. and are not licensed with the code; see [TRADEMARKS.md](TRADEMARKS.md), which also allows everyone the format's file name and front-matter key. The hosted service at `skillcdn.ai` is operated by KDX Labs. Fonts bundled with the web UI have licenses of their own; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+"SkillCDN" and its logos are trademarks of KDX Labs Corp. and are not licensed with the code; see [TRADEMARKS.md](TRADEMARKS.md), which also allows everyone the format's file name and front-matter key. The specifications in [docs/specs/](docs/specs/) carry the same license in their own directory ([docs/specs/LICENSE](docs/specs/LICENSE)). The hosted service at `skillcdn.ai` is operated by KDX Labs. Fonts bundled with the web UI have licenses of their own; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ---
 

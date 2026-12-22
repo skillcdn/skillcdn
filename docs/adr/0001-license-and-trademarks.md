@@ -1,6 +1,6 @@
 # ADR-0001: FSL-1.1-ALv2 license with a separate trademark policy
 
-- Status: Accepted; ADR-0025 applies the directory-license clause of point 1 to `docs/specs`
+- Status: Accepted; the license of point 1, and what the consequences say of it, are superseded by [ADR-0193](0193-the-code-is-under-the-apache-license-2-0-and-what-was-released-before-may-be-used-under-it-too.md): the code is under the Apache License 2.0; ADR-0025 applies the directory-license clause of point 1 to `docs/specs`
 - Date: 2026-09-21
 
 ## Context

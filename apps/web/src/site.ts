@@ -28,7 +28,7 @@ export const BUILDERS_URL = "https://github.com/skillcdn-builders";
 
 export const LINKS = {
   repository: REPOSITORY_URL,
-  license: `${REPOSITORY_URL}/blob/main/LICENSE.md`,
+  license: `${REPOSITORY_URL}/blob/main/LICENSE`,
   builders: BUILDERS_URL,
 } as const;
 

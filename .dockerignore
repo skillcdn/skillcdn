@@ -33,8 +33,8 @@ deploy/models
 docs
 **/*.md
 # What the image carries of the repository itself: its overview and its notices (deploy/Dockerfile).
+# LICENSE and NOTICE are no Markdown, so nothing above takes them out.
 !README.md
-!LICENSE.md
 !THIRD-PARTY-NOTICES.md
 !TRADEMARKS.md
 # The documentation the web UI renders into its pages at build time: docs/nav.json and every file

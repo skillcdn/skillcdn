@@ -131,7 +131,7 @@ out=${out:-skillcdn-bundle}
 
 # What the maker adds is checked before anything is fetched or written.
 own="compose.yaml compose.packs.yaml compose.publish.yaml compose.no-git-host.yaml compose.meaning.yaml compose.rerank.yaml compose.gpu.yaml"
-taken="$own install.sh get-models.sh README.md .env.example LICENSE.md THIRD-PARTY-NOTICES.md TRADEMARKS.md VERSION SHA256SUMS images models packs"
+taken="$own install.sh get-models.sh README.md .env.example LICENSE NOTICE THIRD-PARTY-NOTICES.md TRADEMARKS.md VERSION SHA256SUMS images models packs"
 for dir in ${packs[@]+"${packs[@]}"}; do
   [ -d "$dir" ] || fail "--packs names no directory: $dir"
   [ -z "$(find "$dir" -name .git -prune -o -name .env -print | head -n 1)" ] ||
@@ -203,7 +203,7 @@ for file in compose.yaml compose.packs.yaml compose.publish.yaml compose.no-git-
   cp "$here/$file" "$out/$file"
 done
 cp "$here/../.env.example" "$out/.env.example"
-cp "$here/../LICENSE.md" "$here/../THIRD-PARTY-NOTICES.md" "$here/../TRADEMARKS.md" "$out/"
+cp "$here/../LICENSE" "$here/../NOTICE" "$here/../THIRD-PARTY-NOTICES.md" "$here/../TRADEMARKS.md" "$out/"
 chmod +x "$out/install.sh" "$out/get-models.sh"
 
 # What the maker adds: the packs without their histories, the overlays beside the bundle's

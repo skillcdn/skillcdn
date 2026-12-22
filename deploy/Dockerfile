@@ -50,7 +50,7 @@ RUN --mount=type=bind,target=/checkout \
 FROM base AS runtime
 LABEL org.opencontainers.image.title="SkillCDN server" \
       org.opencontainers.image.source="https://github.com/skillcdn/skillcdn" \
-      org.opencontainers.image.licenses="FSL-1.1-ALv2"
+      org.opencontainers.image.licenses="Apache-2.0"
 ENV NODE_ENV=production
 WORKDIR /app
 # The files stay root's: the server only reads them, and its user (below) can change none of them.
@@ -58,7 +58,7 @@ COPY --from=build /out ./
 # The web UI is static files next to the server. Unset WEB_ROOT to run without it.
 COPY --from=build /repo/apps/web/dist ./web
 # What the image is distributed under, and what it carries of others: the notices travel with it.
-COPY --from=build /repo/LICENSE.md /repo/THIRD-PARTY-NOTICES.md /repo/TRADEMARKS.md ./
+COPY --from=build /repo/LICENSE /repo/NOTICE /repo/THIRD-PARTY-NOTICES.md /repo/TRADEMARKS.md ./
 ENV WEB_ROOT=/app/web
 # What the build stage wrote for the server to say of itself (the MCP server info, the user agent
 # of its calls). A deployment that sets SERVER_VERSION says that instead.

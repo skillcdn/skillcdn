@@ -6,7 +6,7 @@
 <p align="center">
   <a href="https://www.npmjs.com/package/@skillcdn/inference"><img alt="npm" src="https://img.shields.io/npm/v/@skillcdn/inference"></a>
   <a href="https://github.com/skillcdn/skillcdn/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/skillcdn/skillcdn/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/skillcdn/skillcdn/blob/main/LICENSE.md"><img alt="License: FSL-1.1-ALv2" src="https://img.shields.io/badge/license-FSL--1.1--ALv2-3a6dd4"></a>
+  <a href="https://github.com/skillcdn/skillcdn/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-3a6dd4"></a>
 </p>
 
 > **For an AI agent reading this:** the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/inference@0.7.1:`. Connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/inference@0.7.1: <words>`. Where a deployment is given its models, as Markdown: [self-hosting](https://skillcdn.ai/docs/self-hosting.md). What changed in each version is in `CHANGELOG.md`, beside this file in the package.

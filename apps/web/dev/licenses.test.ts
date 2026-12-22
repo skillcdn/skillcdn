@@ -59,7 +59,7 @@ describe("the packages of a bundle", () => {
       "node_modules/@skillcdn/core/package.json": manifest({
         name: "@skillcdn/core",
         version: "0.5.0",
-        license: "FSL-1.1-ALv2",
+        license: "Apache-2.0",
       }),
       "node_modules/@skillcdn/core/dist/index.js": "",
       "src/app.tsx": "",

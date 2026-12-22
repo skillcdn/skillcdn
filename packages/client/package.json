@@ -2,7 +2,7 @@
   "name": "@skillcdn/client",
   "version": "0.7.1",
   "description": "The REST API of a SkillCDN deployment as typed functions: what a program reads a pack with, in Node.js and in a browser.",
-  "license": "FSL-1.1-ALv2",
+  "license": "Apache-2.0",
   "homepage": "https://skillcdn.ai/docs/rest-api",
   "repository": {
     "type": "git",
@@ -32,6 +32,7 @@
     "dist",
     "!dist/**/*.tsbuildinfo",
     "docs",
+    "NOTICE",
     "CHANGELOG.md"
   ],
   "publishConfig": {

@@ -2,7 +2,7 @@
   "name": "@skillcdn/reader",
   "version": "0.7.1",
   "description": "The reads of SkillCDN: what the MCP tools, the REST API and the skillcdn command answer from an index, wherever the index is kept.",
-  "license": "FSL-1.1-ALv2",
+  "license": "Apache-2.0",
   "homepage": "https://skillcdn.ai/docs/tools",
   "repository": {
     "type": "git",
@@ -31,6 +31,7 @@
     "dist",
     "!dist/**/*.tsbuildinfo",
     "docs",
+    "NOTICE",
     "CHANGELOG.md"
   ],
   "publishConfig": {

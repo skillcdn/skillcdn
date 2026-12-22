@@ -53,9 +53,9 @@ Found a security problem? Do not open an issue. Follow [`SECURITY.md`](SECURITY.
 
 ## License of contributions
 
-SkillCDN is licensed under [FSL-1.1-ALv2](LICENSE.md); names and logos are covered by [`TRADEMARKS.md`](TRADEMARKS.md).
+SkillCDN is licensed under the [Apache License 2.0](LICENSE); names and logos are covered by [`TRADEMARKS.md`](TRADEMARKS.md).
 
-KDX Labs licenses the project as a whole, including under commercial terms and, two years after each release, under Apache 2.0. To keep that possible, contributions are accepted under these terms:
+KDX Labs licenses the project as a whole: under Apache 2.0, and under other terms where it chooses to, as it did when the license changed ([README](README.md#license)). To keep that possible, contributions are accepted under these terms:
 
 - You keep the copyright in your contribution.
 - You grant KDX Labs Corp. a perpetual, worldwide, non-exclusive, royalty-free, irrevocable license to use, reproduce, modify, distribute and sublicense your contribution, and to license it to others under any terms, together with a patent license covering your contribution as submitted.
