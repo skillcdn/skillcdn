@@ -256,7 +256,7 @@ What makes one workable for an agent at thousands of pages:
 - **A map is a list of the documents**, one line per document in the order they are read, each line the document's title linked to its file with what it holds; for a set cut from one original, the chapters in the order of the original.
 - **Conversion is the agent's, outside the server, and keeps what the original says.**
   Documents become a pack by a skill of the reference pack: converted to Markdown with the tools the agent has, laid out as above, committed with their originals to a repository the person owns.
-  SkillCDN never receives a file: it indexes what the git host, or the directory, holds.
+  SkillCDN is given no file to convert: it indexes what the git host, or the directory, holds, and a pack published to the directory arrives finished.
   Nothing is left out of the text for being personal or secret: who reads the pack is decided by the visibility of its repository (required point 7).
   What looks secret or personal is pointed out to the person at conversion, with the visibility of the repository, and the person decides whether to keep it, to leave it out of the text, which leaves it in the original, or to make the repository private.
 - **What an agent learns stays in the pack**: notes committed to the repository through the agent's own access to git, as documents in a document set of their own, so that the next run finds them.

@@ -93,7 +93,7 @@
   the metadata document an OAuth client identifies itself with ([ADR-0036](../adr/access.md)), and the discovery document and key set of an issuer of identity assertions, fetched when a person adds the issuer to their auto-connect grant, once nothing else refuses it and at most once a minute, and for the assertions of an issuer a grant trusts, never for any other;
   only a trusted issuer's keys are kept ([ADR-0153](../adr/access.md)).
 - **Provenance.**
-  Repos whose owner has verified them, or that the operator lists as ones it vouches for until owners can ([ADR-0019](../adr/serving.md)), are *verified* on their default branch; responses from every other mount carry a provenance notice that warns about what the content says beyond the user's task.
+  Repos whose owner has verified them, or that the operator lists as ones it vouches for until owners can ([ADR-0019](../adr/serving.md)), are *verified* on their default branch; responses from every other public repository carry a provenance notice that warns about what the content says beyond the user's task.
   The operator's lists live in the database behind a token-protected admin API, and a repository on its blocked list answers like one that does not exist ([ADR-0026](../adr/format.md)).
 - **Content policy.**
   The license a skill carries decides whether its content is served or only described with a link to the source ([ADR-0026](../adr/format.md)).
@@ -105,12 +105,12 @@
   a pack token made to publish, told from one that reads by its first characters before the database is asked, within a reach of one pack, one owner or the directory, and, when an account made it, only while a grant of that account still publishes there.
   A request without that right gets one and the same `401` whether or not the pack exists, the operator's token with it: that token is taken at the admin API and nowhere else, so it is never sent to the address visitors reach, and an operator who publishes makes a token for it.
   Every request to those routes, the reads with the publishes, is counted for its client address before its credential is looked at and refused past the count whatever it presents, so a token is tried no faster than the bucket `publish` takes.
-  Putting a kept version back and withdrawing a pack are operations of the admin API, behind the operator's door, and events of the audit record.
+  Putting a kept version back and withdrawing a pack are operations of the admin API, behind the operator's door or an administrator's session, and events of the audit record.
   An upload is untrusted input like a repository: regular files and directories only, a link or a device refuses the whole archive, paths are held inside the pack, sizes are counted on the unpacked bytes as they arrive, modes and owners are ignored, nothing is executed, and the tree is checked whole in a staging directory before a single rename makes it the pack.
   Each publish answers and records which rule files, skills and scripts it changed, so that a person can look before agents act on them.
 - **Operator content.**
   What the front page leads with and what the explorer features are the operator's, written through the admin API and kept in the database with the uploads they use; a fresh deployment shows the reference repository on both until the operator lists something ([ADR-0028](../adr/web.md)).
-  Media on the pages comes from the build or from those uploads, which are served by the hash of their bytes, and never from repository content.
+  The showcase's media comes from the build or from those uploads, which are served by the hash of their bytes, and never from repository content; a repository's own pictures are loaded by the visitor's browser from where they are ([ADR-0030](../adr/web.md), [ADR-0031](../adr/web.md)).
   The terms of service and the privacy policy can be written the same way and are then served at `/terms` and `/privacy`, which every page links to before any configured URL ([ADR-0029](../adr/web.md)); their Markdown goes through the renderer repository content goes through.
 - **Supply chain.**
   Lockfile with integrity hashes, a minimum release age for new dependency versions, an allow-list for install scripts, actions pinned by commit, secret scanning, and a provenance attestation on every published npm package ([ADR-0046](../adr/packages.md)) and on the image of each release, which the same workflow builds ([ADR-0087](../adr/deploy.md)).

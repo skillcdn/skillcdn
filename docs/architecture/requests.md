@@ -35,7 +35,7 @@ Reading a pack back and its archive are routes under the same path.
 Putting a kept version back and withdrawing a pack are the operator's, at the admin API, and an administrator's under `/api/v1/manage`, through the same service and under the same lock; the record names who.
 
 **A browser.**
-When the deployment serves the web UI, a `GET` that accepts HTML is answered with a page:
+When the deployment serves the web UI, a `GET` or a `HEAD` whose `Accept` names neither `application/json` nor `text/event-stream` is answered with a page:
 a prerendered one for the static routes, in the language the `lang` parameter names, else the one the request's `Accept-Language` asks for ([ADR-0009](../adr/web.md), [ADR-0021](../adr/web.md)), and for an address a page rendered on the spot by the build's render module with what the address serves, the same answers the REST API gives ([ADR-0011](../adr/web.md), [specs/rest.md](../specs/rest.md)).
 Serving the page of an address to a person resolves it and starts indexing, like the API; to a crawler or a link preview, known by its User-Agent, it is drawn from what is indexed already and starts nothing, and a repository the deployment has not read is not asked of the git host ([ADR-0074](../adr/indexing.md));
 the REST API answers a request that names itself a crawler the same way, since a crawler that runs the page's script asks it too ([ADR-0144](../adr/indexing.md)).

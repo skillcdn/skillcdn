@@ -83,9 +83,9 @@ import { gitBlobHash, sha256Hex } from "./git-hash.js";
  * 11: the search vector is built here, with the word rules of the pack's language (ADR-0063).
  * 12: a hyphenated code with a digit part, or across scripts, is a word of the vector beside its
  *     parts (ADR-0069).
- * 13: the headings of a document weigh with the words of its path, above its body; a dead local
- *     link, a picture without words, a picture or an original that is not there, and a skill's
- *     reference to a file that is not text are diagnostics (ADR-0076).
+ * 13: the headings of a document weigh with the words of its path, above its body (ADR-0069); a
+ *     dead local link, a picture without words, a picture or an original that is not there, and a
+ *     skill's reference to a file that is not text are diagnostics (ADR-0076).
  * 14: a token joined by slashes or dots is a word of the vector beside the words it joins
  *     (ADR-0078).
  * 15: a link's fragment names a section of the file it points to, kept with the reference as

@@ -260,7 +260,7 @@ A page may contain only part of one rule or file and identifies the fragment; it
 Continue until complete before treating the skill as loaded.
 Missing required content leaves `complete: false` with a diagnostic; `nextCursor` is absent when pagination cannot repair the failure.
 Ancestor rules above the mount, and shared pages a skill includes from outside it ([format](skill-repo.md#shared-pages)), are delivered through these pages; their paths do not become general file-read permissions.
-Translations are for the page's visitor, not alternate skill identifiers or search aliases.
+Translations are for the page's visitor and for a query in another language ([tools](tools.md#a-query-in-another-language)), not alternate skill identifiers.
 
 ### `GET /api/v1/files/<address>?path=&offset=&limit=`
 

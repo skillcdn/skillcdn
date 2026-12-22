@@ -40,4 +40,4 @@ The server has no version of its own: the image of a release is named by the ver
 Because old and new versions overlap during a rollout:
 
 - migrations follow expand, then contract, across separate releases;
-- public contracts (address scheme, tool names and schemas, skill URIs, REST) change additively unless an ADR defines a breaking transition; [ADR-0022](../adr/serving.md) records the pre-alpha path and tool replacement, and [ADR-0024](../adr/skills.md) the last one.
+- public contracts (address scheme, tool names and schemas, skill URIs, REST) change additively unless an ADR defines a breaking transition; [ADR-0022](../adr/serving.md) records the pre-alpha path and tool replacement, [ADR-0024](../adr/skills.md) that of the surface, and [ADR-0034](../adr/serving.md) the last one, the structured copy of a tool result.

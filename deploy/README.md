@@ -221,7 +221,7 @@ Both are updated in the same change as the config module.
 | `ALLOWED_HOSTS` | `api` | no | no | The host names the deployment answers under beside `localhost`, an IP address and the host of `PUBLIC_URL` ([ADR-0177](../docs/adr/installation.md)): names separated by commas, without a scheme or a port, such as `packs.example,shelf`, compared without case; a wildcard, or anything else, stops the server at start. Where `GIT_HOSTS` is `none`, a request addressed to any other name is answered `421` with the name it asked for and what to set, whether this is set or not ([an installation without a git host](#an-installation-without-a-git-host)). With a git host every name is answered unless this is set, and then the same holds. `/healthz` and `/readyz` are answered under any name. |
 | `DATABASE_URL` | all | yes | **yes** | PostgreSQL connection string. The search by meaning keeps its vectors under the `vector` extension (pgvector): `migrate` creates the extension and its table where the server offers the extension and the role may create it, and otherwise logs the database's notice and makes neither, so that the search stays by words and everything else runs; the next `migrate` after the extension is installed makes them ([ADR-0064](../docs/adr/search.md)). `migrate` also installs the schema of the job queue, `pgboss`, which `api` and `worker` use without migrating ([the worker](#the-worker)). |
 | `DATABASE_POOL_MAX` | `api`, `worker` | no | no | Default `10` connections per process. |
-| `GIT_HOSTS` | `api`, `worker` | no | no | The git hosts repositories are read from: `gh` (the default) or `none`, for [an installation without a git host](#an-installation-without-a-git-host), which then needs `PACKS_DIR` and takes none of the sign-in settings. Set it the same on both roles: the compose bundle gives it in an overlay (`install.sh --no-git-host`), since `migrate`, which reads `deploy/.env` too, has no `PACKS_DIR`. |
+| `GIT_HOSTS` | `api`, `worker` | no | no | The git hosts repositories are read from: `gh` (the default) or `none`, for [an installation without a git host](#an-installation-without-a-git-host), which then needs `PACKS_DIR` and takes none of the sign-in settings but `AUTH_SECRET`, where it keeps accounts of its own (`LOCAL_ACCOUNTS`). Set it the same on both roles: the compose bundle gives it in an overlay (`install.sh --no-git-host`), since `migrate`, which reads `deploy/.env` too, has no `PACKS_DIR`. |
 | `GITHUB_API_URL` | `api`, `worker` | no | no | Default `https://api.github.com`. GitHub Enterprise Server: `https://<host>/api/v3`. |
 | `GITHUB_TOKEN` | `api`, `worker` | no | **yes** | Optional, no scopes needed. Raises the GitHub rate limit for public-repo reads; without it the anonymous limit applies to the whole deployment. |
 | `GITHUB_WEB_URL` | `api` | no | no | Where people sign in at the git host. Default: derived from `GITHUB_API_URL` (`https://github.com`, or the origin of a GitHub Enterprise Server). |
@@ -449,7 +449,7 @@ The tree copied in is then kept as a version like any other, and can be put back
 - **`ADMIN_TOKEN` publishes nothing.**
   It is taken at [the admin API](#the-admin-api) and nowhere else: the routes that publish refuse it like any other credential that may not, so the token that can do everything to an installation is never sent to the address its visitors reach.
   To publish yourself, make a token that may, `"address":"/local"` for one that publishes anywhere, and publish with it.
-  Putting a kept version back and withdrawing a pack are yours alone, at the admin API, and each is an event of [the audit record](#the-audit-record) as well as a row of the pack's own record:
+  Putting a kept version back and withdrawing a pack are yours, at the admin API, or an administrator's where the installation keeps accounts ([people of the installation](#people-of-the-installation)), and each is an event of [the audit record](#the-audit-record) as well as a row of the pack's own record:
 
   ```sh
   curl -H "Authorization: Bearer $ADMIN_TOKEN" http://127.0.0.1:11187/admin/v1/packs/local/acme/handbook
@@ -853,7 +853,7 @@ An event says:
 - `createdAt`: when.
 - `actor`: who, as a `kind` with an `id` and a `label` where there is one.
   `operator` is the operator's token, which has neither; `nobody` is a request that presented nothing the deployment knows; `account` is an account of the installation, with its `id` and its email as the `label`:
-  one that signed in, or an administrator at the operations given to one ([people of the installation](#people-of-the-installation)); `token` is for what a token of an installation does, which nothing records yet.
+  one that signed in, or an administrator at the operations given to one ([people of the installation](#people-of-the-installation)); `token` is a token of the installation, with its `id` and its label: one that published a pack.
 - `client`: from where, as the `address` and the `country` a trusted proxy named, each `null` when unknown.
 - `action` and `target`: what, from the table below, and on what: an address, an id or a name.
 - `outcome`: `done`; `refused`, for what the request got wrong, a status from 400; or `failed`, for what the deployment could not do, a status from 500.
@@ -934,7 +934,7 @@ What then happens, and what to know when operating it:
 - The deployment is the OAuth authorization server of its own addresses: `/.well-known/oauth-authorization-server/oauth`, `/.well-known/oauth-protected-resource/...`, `/oauth/*` and `/auth/*` have to reach the server, like `/gh/*`.
   Serve nothing of your own at `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration` or `/.well-known/oauth-protected-resource`: the server leaves them empty on purpose, so that a public address looks to every client like one that needs no sign-in.
   AI apps register themselves; a registration grants nothing until a person agrees on the consent page.
-  `POST /oauth/register` is the one place where anyone can write a row: the server keeps the number of unused clients bounded and removes them after a week, and limiting how fast one client can ask is for what you put in front, as for every other anonymous endpoint.
+  `POST /oauth/register` lets anyone write a row: the server keeps the number of unused clients bounded, removes them after a week, and counts how fast one client asks (the bucket `register` of `RATE_LIMITS`).
 - A person can make a token for an agent that has nobody to sign in: a scheduled job, a server ([ADR-0040](../docs/adr/access.md)).
   It reads one repository, as that person, until it expires or they remove it, and it is checked against GitHub like every other request of theirs.
   Nothing is configured for it.
@@ -1016,7 +1016,7 @@ Signed in, an administrator has an entry in the header's menu to `/manage`, page
 They open on an *overview*: how many people, tokens and packs there are, what needs a look (a person who has not chosen a password, a token that ended or ends within a week, a pack whose index failed) and the latest of the record.
 Beside it are *People*, where an account is made with its one-time password shown once and, in a panel of its own, renamed, given another role and the packs it reads or publishes, given a new one-time password, disabled and enabled; *Tokens*, where a pack token is made with the line its agent is given, shown once, and disconnected;
 *Packs*, with what each pack serves, who published it, its index and who reads it, public or private and from which setting, who reads each owner's packs, the record of publications, and a pack's page where who reads it is set, a kept version put back, the pack withdrawn or read now, a change of who reads asked first in words that say who stops or starts reading;
-and *Record*, the audit record a page at a time under a heading for each day, by the start of an action's name, who acted and a range of days in UTC.
+and *Record*, the audit record a page at a time under a heading for each day, by the start of an action's name, who acted and a range of days, the reader's own.
 Every list there is read a page at a time and searched on the server ([ADR-0183](../docs/adr/installation.md)).
 To anyone else, members included, `/manage` is the page of a path that is nothing, and where `LOCAL_ACCOUNTS` is off the server has no such page.
 The featured list, the pages of the deployment's own, the pictures, the showcase, the other lists, the usage statistics and the purge have no page there and stay yours through the admin API; a [page of your own](#a-ui-with-pages-of-your-own) reaches the administrators' operations with the session of whoever is signed in too.
@@ -1235,7 +1235,7 @@ What the server needs to know about that front:
   A page URL without the parameter is answered in the language the request's `Accept-Language` asks for, else the default, and says `vary: accept-language` ([ADR-0021](../docs/adr/web.md)): a cache that ignores `Vary` must not cache it.
   HTML asks to be revalidated; files under `/assets/` never change.
   Every file answers byte ranges (`Accept-Ranges: bytes`), which video playback on phones depends on: a cache in front passes `Range` through, or serves whole files itself.
-  On an address (`/gh/...`) the response depends on the request: a `GET` that accepts `text/html` gets a page rendered with what the address serves, everything else is MCP.
+  On an address (`/gh/...`) the response depends on the request: a `GET` or a `HEAD` gets a page rendered with what the address serves, unless its `Accept` names `application/json` or `text/event-stream`, and everything else is MCP.
   The page says `vary: accept`, and `accept-language` as well without the parameter, and asks to be revalidated; MCP responses say `no-store`.
   A cache that honors both may cache the path; one that ignores `Vary` must not.
   A page of the documentation (`/docs/...`) depends on the request the same way: a request whose `Accept` prefers `text/markdown` is answered with the page's Markdown, which `/docs/<page>.md` serves as well, and everything else with the page ([ADR-0189](../docs/adr/docs-site.md)).

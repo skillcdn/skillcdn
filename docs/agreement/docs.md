@@ -18,7 +18,7 @@ A future session starts with no memory of this one; the repository must be enoug
 | Database schema | migration, `packages/db/README.md` data model |
 | Build, image or CI | `deploy/README.md` |
 | A package's entry points or how it is used | that package's `README.md`, which names the entry points and what each is for, never every export; the example under "Usage" is a whole module, which `pnpm check` compiles, and is run by whoever changes it |
-| Which pages of the documentation a package implements | the sentence of its README's block for an agent that names them as `docs/<slug>.md`: that is what the package is packed with ([ADR-0192](../adr/docs-site.md)) |
+| Which pages of the documentation a package implements | the sentence of its README's block for an agent that names them as `docs/<slug>.md`: the package is packed with every page its README names so ([ADR-0192](../adr/docs-site.md)) |
 | A roadmap item is started, finished or dropped | `docs/roadmap.md`, as its first section says an entry is written |
 | A rule of the whole repository | `AGENTS.md` when every session needs it, else the page of this folder it belongs to, named in the last section of `AGENTS.md` with when it is read |
 | A rule or a gotcha of one workspace | "Rules" or "Gotchas" in that workspace's `AGENTS.md`, or the page beside it that holds them |
