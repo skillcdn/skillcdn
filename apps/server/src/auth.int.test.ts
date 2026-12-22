@@ -447,6 +447,24 @@ describe("a private repository", () => {
       installations: [],
     });
   });
+
+  it("is not listed while the git host cannot be asked, and signs out whoever it no longer vouches for", async () => {
+    const h = harness();
+    const alice = await h.signIn("alice");
+    h.login.unreachable(true);
+    const down = await get(h, "/api/v1/me/repositories", alice);
+    expect(down.status).toBe(503);
+    expect(await codeOf(down)).toBe("mount.unavailable");
+    h.login.unreachable(false);
+    expect((await get(h, "/api/v1/me/repositories", alice)).status).toBe(200);
+
+    h.login.revoke("alice");
+    const refused = await get(h, "/api/v1/me/repositories", alice);
+    expect(refused.status).toBe(401);
+    expect(await codeOf(refused)).toBe("auth.required");
+    expect(refused.headers.getSetCookie()[0]).toMatch(/^__Host-skillcdn_session=; .*Max-Age=0/);
+    expect(await whoIs(h, alice)).toBeNull();
+  });
 });
 
 describe("a public repository", () => {
