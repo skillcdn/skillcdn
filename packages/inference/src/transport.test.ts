@@ -106,6 +106,16 @@ describe("the transport of a call", () => {
     expect(halfway.message).toBe("the inference server did not answer within 80 ms");
   });
 
+  it("fails a call whose server goes away halfway through its answer, at once", async () => {
+    const url = await serving((_request, response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.write('{"data": [', () => response.destroy());
+    });
+    const dropped = await failureOf(postJson(call(url), {}));
+    expect(dropped.code).toBe("inference_unreachable");
+    expect(dropped.message).toBe("the inference server could not be reached");
+  });
+
   it("waits for an answer that takes its time, begun late and paused in the middle", async () => {
     const url = await serving((_request, response) => {
       setTimeout(() => {
