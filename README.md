@@ -162,10 +162,11 @@ One `use_skill(path)` prompt starts loading a skill.
 The server introduces the pack and its folders when an agent connects; browsing and search provide the rest.
 Names are display metadata, and every content path keeps its actual spelling from the repository root.
 
-An agent whose host implements the [MCP skills extension](docs/specs/tools.md#the-skills-extension) receives the same skills as skills: listed with a digest for every file, and each `SKILL.md` served as a plain Agent Skills document with its inherited rules and required files inside it, under `skill://gh/<owner>/<repo>/<path>`.
+An agent whose host implements the [MCP skills extension](docs/specs/tools.md#the-skills-extension) receives the same skills as skills: each with a digest for every file, and its `SKILL.md` served as a plain Agent Skills document with its inherited rules and required files inside it, under `skill://gh/<owner>/<repo>/<path>`.
+Its list of skills names those of a mount while their names and descriptions are few enough to be said in every request ([what a listing names](docs/specs/tools.md#what-a-listing-names)).
 
 Connect the pack's root by default, so one connection reaches skills for different tasks and their shared Markdown references.
-Sub-path connections remain available when a narrower scope is wanted.
+Sub-path connections remain available when a narrower scope is wanted, and a folder whose skills are few is listed by the extension when it is connected by itself.
 Optional `SKILLCDN.md` files describe folders, add common rules and explicitly exclude files or subtrees; nested rules arrive with each skill in order.
 Repositories without those manifests still work through their real folder structure and optional README introductions.
 Discovery stays brief; agents load instructions and references only when needed.

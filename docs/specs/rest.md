@@ -317,7 +317,8 @@ Never waits for the index.
 ### `GET /api/v1/listing/<address>?cursor=` and `?uri=`
 
 The skills extension as data ([the skills extension](tools.md#the-skills-extension)), for a program that installs skills into an agent's own folder.
-Without `uri`, a page of the skills the mount lists, in path order, as `skills/list` lists them: each with its `uri`, its `frontmatter` as data and its `resources`, every served file of the skill directory with `uri`, `digest` (`sha256:` and 64 hex digits over the bytes a read returns) and `size`; `nextCursor` continues the page and `total` counts the listed skills.
+Without `uri`, a page of the listed skills inside the mount, in path order, every one of them, whether `skills/list` names the skills of the mount or none ([what a listing names](tools.md#what-a-listing-names)):
+each with its `uri`, its `frontmatter` as data and its `resources`, every served file of the skill directory with `uri`, `digest` (`sha256:` and 64 hex digits over the bytes a read returns) and `size`; `nextCursor` continues the page and `total` counts the listed skills.
 With `uri`, what one URI of the listing names, under `item` by its `kind`: a `skill`, with its entry, the assembled `SKILL.md` as `document` and the `digest` of it, which `skills/get` and `resources/read` answer over MCP;
 a `file`, with its `mimeType`, its `text` or its bytes as a base64 `blob`, and the `digest` the listing declared; or a `directory`, with the `resources` under it as `resources/directory/read` lists them.
 The answer names the `commit` it was read from.

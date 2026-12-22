@@ -1636,10 +1636,19 @@ export class Reader<M extends MountContext = MountContext> {
     };
   }
 
-  /** A page of the skills the extension lists inside the mount. */
+  /**
+   * A page of the skills the extension serves inside the mount. Asked as `skills/list` names
+   * them (`bounded`), the page holds every such skill while the names and descriptions of the
+   * mount's skills fit the bound of `fitSkillListing`, and none over it, whatever the cursor
+   * (ADR-0196); asked without, it holds them all, as a program that installs skills reads them.
+   */
   async listSkills(
     asked: M,
-    input: { readonly cursor?: string | undefined; readonly limit?: number | undefined },
+    input: {
+      readonly cursor?: string | undefined;
+      readonly limit?: number | undefined;
+      readonly bounded?: boolean | undefined;
+    },
     waitMs: number,
   ): Promise<IndexNotReady | { readonly status: "ready"; readonly result: SkillsPage }> {
     const outcome = await this.#index(asked, waitMs);
@@ -1653,16 +1662,19 @@ export class Reader<M extends MountContext = MountContext> {
     const page = listListedSkills(entries, mount.address.path, offset, limit, {
       includeRestricted: servedInFull(mount),
     });
+    // All of them or none: the first skills of a list would read as the whole of it.
+    const none = input.bounded === true && !page.listing.listed;
+    const named = none ? [] : page.skills;
     const skills = (
-      await Promise.all(page.skills.map((skill) => this.#skillEntry(mount, index, root, skill)))
+      await Promise.all(named.map((skill) => this.#skillEntry(mount, index, root, skill)))
     ).filter((entry) => entry !== undefined);
     return {
       status: "ready",
       result: {
         skills,
         nextCursor:
-          offset + page.skills.length < page.total
-            ? nextContinuation(key, offset + page.skills.length)
+          !none && offset + named.length < page.total
+            ? nextContinuation(key, offset + named.length)
             : undefined,
         total: page.total,
         mount: this.summary(mount, index),

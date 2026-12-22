@@ -498,7 +498,7 @@ A repository that says nothing has **no license**.
 ## What the skills extension serves
 
 A host that implements the MCP skills extension receives the skills of a mount as skills, with every file digested ([tools](tools.md#the-skills-extension)).
-What it lists is decided when the commit is indexed ([ADR-0024](../adr/skills.md), [ADR-0025](../adr/skills.md), [ADR-0033](../adr/skills.md)):
+Which skills it serves, the listed ones, is decided when the commit is indexed ([ADR-0024](../adr/skills.md), [ADR-0025](../adr/skills.md), [ADR-0033](../adr/skills.md)), and which of them `skills/list` names is decided for the mount:
 
 - **A skill is listed when a host can hold it whole:** its directory is named after it (or it is the root skill), every served file inside its directory within `READ_MAX_FILE_BYTES` is stored, there are at most 512 of them, and they total at most 16 MiB.
   The files of nested skills count as the enclosing skill's.
@@ -513,6 +513,12 @@ What it lists is decided when the commit is indexed ([ADR-0024](../adr/skills.md
   Its files leave search with it, so that a copy does not come back through its reference files; the copy and its files stay browsable and readable by path, and counts cover only what can be discovered.
 - A skill that is not listed stays loadable and readable through the tools.
   Its warnings say why it is not listed, and `check` prints `extension: not listed (<reason>)` for it: `name_directory_mismatch`, `too_many_files`, `too_large`, `file_unavailable` (a file within the limit, or a shared page the skill includes, could not be stored), `duplicate`, `hidden` or `uri_collision`.
+- **`skills/list` names the listed skills of a mount while they are few.**
+  A host gives its model the name and the description of every skill a listing names, in every request, so where those of a mount's listed skills come to more than a listing holds, `skills/list` names none of them ([what a listing names](tools.md#what-a-listing-names), [ADR-0196](../adr/skills.md)).
+  Each stays served by its URI and loadable through the tools.
+  An author has two levers.
+  A description says what the skill does and when to use it in its first sentence, and stays short: every character of it is counted.
+  And the address of a folder mounts that folder alone, so a folder whose skills fit is named whole when it is connected by itself.
 
 The `SKILL.md` a listed skill is served as is assembled from its sources, and its digest is computed over that document: the front matter of the source, re-serialized with every value quoted and without the `skillcdn` key; a line that names the files it was assembled from; one line per file left out for its size, with the size and where to fetch it;
 the bodies of the repository manifests from the repository root to the nearest, each under `--- applicable rules: <path> ---`; the skill's own body under `--- instructions ---`; and the files it includes, each under `--- included file: <path> ---`, the shared pages outside its directory among them ([shared pages](#shared-pages)).

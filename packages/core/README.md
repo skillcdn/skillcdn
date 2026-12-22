@@ -107,7 +107,7 @@ Ancestor `exclude` paths and unreadable manifest scopes take precedence over pub
 MCP discovery summaries and serialized response budgets keep selection separate from full context loading; REST retains full metadata.
 
 For the MCP skills extension: `skillDocumentInput` and `assembleSkillDocument` turn a skill's sources into the one document it is served as, so that the indexer's digest and the reader's bytes agree;
-`renderSkillSections` gives the tools the same sections; `skillListingProblem` says why a skill cannot be listed; `formatSkillUri` and `parseSkillUri` implement the URI grammar; `decodeText` is the one UTF-8 decoder every adapter uses.
+`renderSkillSections` gives the tools the same sections; `skillListingProblem` says why a skill cannot be listed, and `fitSkillListing` whether `skills/list` names the skills of a mount; `formatSkillUri` and `parseSkillUri` implement the URI grammar; `decodeText` is the one UTF-8 decoder every adapter uses.
 
 `parseOwnerPath` and `formatOwnerPath` read and write `/gh/<owner>`, the path of the page of an account, with the owner rules of the address grammar.
 `rest/account.ts` also holds the paths the pages and the server share for signing in (`AUTH_ROUTES`, `loginPath`, and `SIGN_IN_PARAM` with `signInPath`, by which the server asks a page to open the sign-in dialog and tells it why a sign-in did not complete), the account pages and the consent page, so that neither side spells them on its own.

@@ -1,4 +1,9 @@
-import type { IndexEntry, LicenseKind } from "@skillcdn/core";
+import {
+  fitSkillListing,
+  type IndexEntry,
+  type LicenseKind,
+  type SkillListingFit,
+} from "@skillcdn/core";
 import { compareByteOrder, sortedByPath } from "./order.js";
 
 // What the reader asks of the served entries of an index, as questions over the list the store
@@ -122,8 +127,9 @@ export function getSkillsAt(
 }
 
 /**
- * The skills the MCP skills extension lists inside a mount, in path order: a page of them from
- * `offset`, and how many there are in all.
+ * The skills the MCP skills extension serves inside a mount, in path order: a page of them from
+ * `offset`, how many there are in all, and whether `skills/list` names them, which is decided
+ * over all of them and never over a page (ADR-0196).
  */
 export function listListedSkills(
   entries: readonly IndexEntry[],
@@ -131,7 +137,7 @@ export function listListedSkills(
   offset: number,
   limit: number,
   options: { readonly includeRestricted: boolean },
-): { readonly skills: IndexEntry[]; readonly total: number } {
+): { readonly skills: IndexEntry[]; readonly total: number; readonly listing: SkillListingFit } {
   // A restrictive skill is listed only where the repository is served in full: vouched for
   // (ADR-0026) or private (ADR-0062).
   const restricted: LicenseKind = "restrictive";
@@ -146,7 +152,11 @@ export function listListedSkills(
     ),
     (entry) => entry.path,
   );
-  return { skills: listed.slice(offset, offset + limit), total: listed.length };
+  return {
+    skills: listed.slice(offset, offset + limit),
+    total: listed.length,
+    listing: fitSkillListing(listed),
+  };
 }
 
 /**

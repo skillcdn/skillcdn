@@ -100,6 +100,8 @@ A shared `.md` reference outside the skill works through a repository-root conne
 
 An agent finds a skill by its description, through a search or a folder listing, and loads it by the exact path of its `SKILL.md`: the rules from the root down, then the instructions, then the included files, in pages until complete ([loading a skill](../specs/tools.md#loading-a-skill)).
 A host that implements the MCP skills extension receives the same skills as skills, assembled from these sources and digested as served ([what the extension serves](../specs/skill-repo.md#what-the-skills-extension-serves)): a skill is listed there when a host can hold it whole, which `skillcdn check` reports for each.
+The host's own list of skills names the skills of what was connected only while their names and descriptions are few, since a host says both to its model in every request:
+say what a skill does and when to use it in the first sentence of its description, keep it short, and keep the skills of one kind of work in a folder, which is listed when it is connected by its own address ([what a listing names](../specs/tools.md#what-a-listing-names)).
 Two skills with the same name in different folders stay distinct, and a copy of a skill under a hidden directory is loadable by its path and nothing else.
 
 The two routes carry a long skill differently.

@@ -774,10 +774,13 @@ export { type SkillDocumentSources, skillDocumentInput } from "./skill-document-
 export {
   describeListingProblem,
   describeOmittedFile,
+  fitSkillListing,
   isHiddenSkill,
   SKILL_LISTING_MAX_BYTES,
   SKILL_LISTING_MAX_FILES,
+  SKILL_LISTING_MAX_LENGTH,
   type SkillListingFile,
+  type SkillListingFit,
   type SkillListingInput,
   type SkillListingProblem,
   skillListingProblem,

@@ -392,11 +392,11 @@ What it serves comes from the same index, under the same publication policy, exc
 
 | Method | Answer |
 |---|---|
-| `skills/list` | The listed skills inside the mount in path order, 20 per page with `nextCursor`; a client that stops walking a list after a number of pages, 64 for the TypeScript SDK's client by default, reaches 1,280 skills at this size, and a mount that lists more is out of such a client's reach until the application around it raises the limit. |
-| `skills/get` | The same entry for one listed skill by URI. |
+| `skills/list` | The listed skills inside the mount in path order, 20 per page with `nextCursor`, while their names and descriptions fit a listing, and no entry where they do not ([what a listing names](#what-a-listing-names)). |
+| `skills/get` | The same entry for one listed skill by URI, whether `skills/list` names it or not. |
 | `resources/read` | The bytes a URI names, as text (`text/markdown`, `application/json`, ...) or as base64 (`blob`) when they are not text. The `SKILL.md` of a skill is the assembled document, whole: it is not read in pages, however long it is ([format](skill-repo.md#what-the-skills-extension-serves)). |
 | `resources/directory/read` | The direct children of a directory URI: `name`, `uri` and `mimeType`, with `inode/directory` for a directory. |
-| `resources/list` | The `SKILL.md` resources of the listed skills, paged like `skills/list`; `resources/templates/list` is empty. |
+| `resources/list` | The `SKILL.md` resources of the skills `skills/list` names, paged like it; `resources/templates/list` is empty. |
 
 One method needs more than its row:
 
@@ -418,6 +418,22 @@ Skills that are not listed stay available through the tools, and say why they ar
 
 A skill this mount describes without serving is not listed by the extension, and its URIs name nothing ([licenses](skill-repo.md#licenses)).
 
+### What a listing names
+
+`skills/list` names the listed skills of a mount only while their names and descriptions are few enough to be said in every request ([ADR-0196](../adr/skills.md)).
+A host that implements the extension gives its model a name and a description for every skill a listing names, in every request of a conversation, within a budget that every skill of the session shares.
+So where the `name` and the `description` of every listed skill inside the mount come to at most 4,000 characters together, `skills/list` names them all, and `resources/list` with it.
+Over that, both answer no entry, on every page, with the cache fields of any other answer.
+What is counted is the two fields of the front matter a skill is served with, without the white space around them, as the index of the commit holds them.
+
+The rule is all or nothing, since the first skills of a list would read as the whole of it.
+The bound is the server's own and no setting: a pack lists the same skills at every deployment and from the command (`SKILL_LISTING_MAX_LENGTH` and `fitSkillListing` of `@skillcdn/core`).
+A listed skill is answered by its URI whether `skills/list` names it or not, by `skills/get`, `resources/read` and `resources/directory/read`, and the tools find and load it as they do in any mount.
+The same skills are data over REST, every one of them, since that listing is for a program that installs skills ([REST](rest.md#get-apiv1listingaddresscursor-and-uri)).
+
+The mount is what decides: the address of a folder mounts that folder alone ([address](address.md)), so a folder whose skills fit the bound is named whole when it is connected by itself.
+An author keeps a pack within it by descriptions that say what a skill does and when to use it in their first sentence and stay short ([format](skill-repo.md#what-the-skills-extension-serves)).
+
 ### What one host does with it
 
 Run on 2026-12-01 against the hosted service: Claude Code 2.1.333 in its terminal, signed in to claude.ai, with Opus 5.5, the mounts of skillcdn/skills (35 skills), skillcdn/console (8), google/skills (226) and anthropics/skills (19) added as servers, and in another session the claude.ai connectors of the first two.
@@ -436,10 +452,20 @@ Run on 2026-12-01 against the hosted service: Claude Code 2.1.333 in its termina
 | Scan | A skill of a directory connector, or of a custom connector of an organization that keeps scanning on, loads after a scan: 100 KB a text file, 400 KB a skill, none with an archive, WebP, OTF or text under `dist/`; the custom connectors run loaded unscanned | read; the limits untested |
 | Approval | None in auto mode, its default; in manual mode once per version of a skill, and again when a file changes | verified in auto mode; read |
 
-So a mount of more than 100 skills reaches this host with the first 100 of its path order, and the address of a folder of it mounts the rest.
+So a listing of more than 100 skills reached this host with the first 100 of its path order.
 A description may not reach the model at all, even of a pack of 35: in both tasks the skill it chose had none in its listing, and it chose by the name.
 Its documentation, read again on 2026-12-04, states the same count of skills a server, the same scan limits and the same names.
+
+Run again on 2026-12-22 with Claude Code 2.1.354 in its terminal, against a pack of 49 skills served by the command, each description about 1,000 characters, in a session with 34 skills of its own:
+
+| | Claude Code 2.1.354 | How known |
+|---|---|---|
+| Descriptions within the budget | With the pack's 49 skills listed, every description of the pack was cut near 250 characters, and so were those of 10 of the session's own skills | verified |
+| A skill no listing names | Given the `skill://` address of a skill that `skills/list` did not name, it asked `skills/get` for it and loaded it as a skill of its own | verified |
+| A listed skill | Loaded with its own `Skill` tool in the first request of the task | verified |
+
 What follows for the server is decided: the document stays whole, the listing in path order, and neither `check` nor the connection instructions name a host's limit or its commands ([ADR-0143](../adr/skills.md)).
+`skills/list` names a mount's skills only while they are few, by a bound of the server's own, and every listed skill stays within reach of the extension by its URI ([what a listing names](#what-a-listing-names), [ADR-0196](../adr/skills.md)).
 
 ## Across every pack of a deployment
 

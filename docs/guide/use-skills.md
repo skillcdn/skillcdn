@@ -26,6 +26,7 @@ There is nothing to install, and the app reads the repository as it is on the br
 
 An app that connects to an address receives four read-only tools: one to browse the folders, one to search the skills and documents, one to load a skill, and one to read a file.
 An app that implements the MCP skills extension receives the skills themselves, each as a complete document with the rules of the pack inside it.
+It shows them in its own list of skills where what you connected has few enough of them; the skills of a larger pack are found and loaded by the agent through the tools, and the address of one of its folders connects that folder alone ([what a listing names](../specs/tools.md#what-a-listing-names)).
 Either way the agent finds a skill by its description, loads it, follows its workflow and reads the files it points to when a step needs them.
 [What an agent gets over MCP](../specs/tools.md) describes the tools, and [the format](../specs/skill-repo.md) what a pack can say.
 

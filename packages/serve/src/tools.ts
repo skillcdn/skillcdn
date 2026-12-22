@@ -437,7 +437,14 @@ export async function createMountServer<M extends ServedMount>(
   const cursor = z.string().max(4096).optional();
   const uri = z.string().min(1).max(2048);
   const listSkills = async (input: { cursor?: string | undefined }) => {
-    const answer = await reader.listSkills(mount, { cursor: input.cursor }, indexWaitMs);
+    // As the extension names them: every skill of the mount, or none where their names and
+    // descriptions are more than a listing holds (ADR-0196). Each is answered by its URI below
+    // either way, and the REST listing, which is for a program, names them all.
+    const answer = await reader.listSkills(
+      mount,
+      { cursor: input.cursor, bounded: true },
+      indexWaitMs,
+    );
     if (answer.status !== "ready") {
       return { skills: [], nextCursor: undefined, ttlMs: INDEXING_TTL_MS };
     }
