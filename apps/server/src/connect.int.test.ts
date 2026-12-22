@@ -8,9 +8,11 @@ import {
   restConnectViewSchema,
   restRepoTokensSchema,
 } from "@skillcdn/core";
+import { createConnectRequest, deleteExpiredConnectRequests } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CONNECT_REQUEST_TTL_MS } from "./auth/connections.js";
+import { CONNECT_REQUEST_TTL_MS, MAX_WAITING_CONNECT_REQUESTS } from "./auth/connections.js";
+import { MAX_REPO_TOKENS_PER_USER } from "./auth/repo-tokens.js";
 import { movableClock } from "./testing/clock.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
@@ -121,6 +123,44 @@ describe("beginning a connection", () => {
     expect(publishing.status).toBe(400);
     expect(await codeOf(publishing)).toBe("connect.not_published");
     expect((await begin(h, { ...good, may: "read" })).status).toBe(201);
+  });
+
+  it("is refused, with when to come back, while as many wait as a deployment holds", async () => {
+    // At a time of its own, long past for every other request of this file.
+    const clock = movableClock();
+    clock.advance(30 * DAY_MS);
+    const h = harness({ clock });
+    const now = clock.now();
+    const expiresAt = new Date(now.getTime() + CONNECT_REQUEST_TTL_MS);
+    const waiting = Array.from({ length: MAX_WAITING_CONNECT_REQUESTS - 1 }, (_, index) =>
+      createConnectRequest(
+        testDatabase.database,
+        {
+          code: `FULL-${index}`,
+          secretHash: `full-${index}`,
+          address: SECRET,
+          agent: "An agent",
+          expiresAt,
+          now,
+        },
+        MAX_WAITING_CONNECT_REQUESTS,
+      ),
+    );
+    await Promise.all(waiting);
+    try {
+      const last = await started(h);
+      const refused = await begin(h, { address: SECRET, agent: "An agent" });
+      expect(refused.status).toBe(503);
+      expect(refused.headers.get("retry-after")).toBe("60");
+      expect(await codeOf(refused)).toBe("connect.busy");
+      // Whoever waits is not put out by those who come after.
+      expect(await (await claim(h, last.secret)).json()).toMatchObject({ status: "pending" });
+      // A request whose time is up holds no place.
+      clock.advance(CONNECT_REQUEST_TTL_MS + 1000);
+      await started(h);
+    } finally {
+      await deleteExpiredConnectRequests(testDatabase.database, clock.now());
+    }
   });
 
   it("does not exist on a deployment where nobody signs in", async () => {
@@ -386,6 +426,33 @@ describe("claiming", () => {
     // Handed over once: the code and the secret are spent.
     expect((await claim(h, secret)).status).toBe(404);
     expect((await look(h, cookie, code)).status).toBe(404);
+  });
+
+  it("makes one token, however many claims arrive at once", async () => {
+    const h = harness();
+    const cookie = await h.signIn(newcomer(h.login));
+    const { code, secret } = await started(h);
+    await decide(h, cookie, code, { approve: true });
+    const claims = await Promise.all(Array.from({ length: 4 }, () => claim(h, secret)));
+    expect(claims.map(({ status }) => status).sort()).toEqual([200, 404, 404, 404]);
+    expect((await tokensOf(h, cookie)).items).toHaveLength(1);
+  });
+
+  it("makes none for a person who holds as many as one may", async () => {
+    const h = harness();
+    const cookie = await h.signIn(newcomer(h.login));
+    const { code, secret } = await started(h);
+    await decide(h, cookie, code, { approve: true });
+    const body = { address: SECRET, label: "The nightly job", expiresInDays: 30 };
+    await Promise.all(
+      Array.from({ length: MAX_REPO_TOKENS_PER_USER }, () =>
+        fromPage(h, cookie, "POST", `${REST_ROUTES.me}/tokens`, body),
+      ),
+    );
+    const full = await claim(h, secret);
+    expect(full.status).toBe(409);
+    expect(await codeOf(full)).toBe("token.limit");
+    expect((await tokensOf(h, cookie)).items).toHaveLength(MAX_REPO_TOKENS_PER_USER);
   });
 
   it("names and times the token as the person chose", async () => {

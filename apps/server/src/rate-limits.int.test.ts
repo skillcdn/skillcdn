@@ -3,12 +3,14 @@ import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillc
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadWebBundle, type WebBundle } from "./http/web.js";
 import { RATE_LIMIT_DEFAULTS } from "./limits/limits.js";
+import { ADMIN, account, fresh } from "./testing/accounts.js";
 import { movableClock } from "./testing/clock.js";
 import { createFixtureHost } from "./testing/fixture-host.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 import {
   BROWSER,
+  fromPage,
   HERE,
   inputOf,
   jsonPost,
@@ -218,12 +220,8 @@ describe("a client registering itself", () => {
 });
 
 describe("a command asking to connect", () => {
-  const begin = (h: Pick<Harness, "request">, peer: string) =>
-    h.request(
-      REST_ROUTES.connect,
-      jsonPost({ address: "/gh/acme/secret-skills", agent: "An agent on a laptop" }),
-      { peer },
-    );
+  const begin = (h: Pick<Harness, "request">, peer: string, address = "/gh/acme/secret-skills") =>
+    h.request(REST_ROUTES.connect, jsonPost({ address, agent: "An agent on a laptop" }), { peer });
 
   it("is taken so many times from one address, and refused before anything is kept", async () => {
     const h = harness("connect=2/600");
@@ -235,26 +233,56 @@ describe("a command asking to connect", () => {
     expect((await begin(h, THERE)).status).toBe(201);
   });
 
-  it("lets a person look for so many codes that name nothing, each person for themselves", async () => {
-    const h = harness("connect-code=2/600");
-    const [alice, bob] = [await h.signIn("alice"), await h.signIn("bob")];
-    const look = (cookie: string, code: string) =>
-      h.request(`${REST_ROUTES.connect}/${code}`, { headers: { cookie } }, { peer: HERE });
-    const started = (await (await begin(h, THERE)).json()) as { code: string };
+  /** Both kinds of sign-in answer the page of a code, each with routes of its own. */
+  const DOORS: readonly [
+    string,
+    HarnessOptions,
+    string,
+    (h: Harness, name: string) => Promise<string>,
+  ][] = [
+    [
+      "people of a git host sign in",
+      { login: createFixtureLogin() },
+      "/gh/acme/secret-skills",
+      (h, name) => h.signIn(name),
+    ],
+    [
+      "the installation keeps accounts",
+      { localAccounts: true, adminToken: ADMIN, packsRoot: ".", packsAccess: "token" },
+      "/local/acme/skills",
+      async (h, name) => (await account(h, fresh(name))).cookie,
+    ],
+  ];
 
-    // A code that names a request is not counted, however often it is read.
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-      expect((await look(alice, started.code)).status).toBe(200);
-    }
-    expect((await look(alice, "ABCD-EFGH")).status).toBe(404);
-    expect((await look(alice, "not a code")).status).toBe(404);
-    // Past the count nothing is looked up for them, whatever the code names.
-    await expectLimited(await look(alice, "HJKM-NPQR"), 600);
-    await expectLimited(await look(alice, started.code), 600);
-    // The person beside them, behind the same address, is another client.
-    expect((await look(bob, "ABCD-EFGH")).status).toBe(404);
-    expect((await look(bob, started.code)).status).toBe(200);
-  });
+  it.each(DOORS)(
+    "lets a person look for so many codes that name nothing, each for themselves, where %s",
+    async (_, options, address, signIn) => {
+      const rateLimits = limitsOf("connect-code=3/600");
+      const h = createHarness(testDatabase, { ...options, rateLimits });
+      const [alice, bob] = [await signIn(h, "alice"), await signIn(h, "bob")];
+      const look = (cookie: string, code: string) =>
+        h.request(`${REST_ROUTES.connect}/${code}`, { headers: { cookie } }, { peer: HERE });
+      const decline = (cookie: string, code: string) =>
+        fromPage(h, cookie, "POST", `${REST_ROUTES.connect}/${code}/decision`, { approve: false });
+      const started = (await (await begin(h, THERE, address)).json()) as { code: string };
+
+      // A code that names a request is not counted, however often it is read.
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        expect((await look(alice, started.code)).status).toBe(200);
+      }
+      expect((await look(alice, "ABCD-EFGH")).status).toBe(404);
+      expect((await look(alice, "not a code")).status).toBe(404);
+      // An answer to a code that names nothing looks for one as well.
+      expect((await decline(alice, "ABCD-EFGH")).status).toBe(404);
+      // Past the count nothing is looked up for them, whatever the code names.
+      await expectLimited(await look(alice, "HJKM-NPQR"), 600);
+      await expectLimited(await look(alice, started.code), 600);
+      await expectLimited(await decline(alice, started.code), 600);
+      // The person beside them, behind the same address, is another client.
+      expect((await look(bob, "ABCD-EFGH")).status).toBe(404);
+      expect((await look(bob, started.code)).status).toBe(200);
+    },
+  );
 });
 
 describe("a request about a name nothing is known of", () => {

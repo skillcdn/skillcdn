@@ -388,6 +388,8 @@ describe("the tokens an account makes for its agents", () => {
       expect(refused.status, JSON.stringify(body)).toBe(400);
       expect(await codeOf(refused)).toBe("token.invalid");
     }
+    const huge = await ask(h, member, { address: RIVERS, label: "x".repeat(17_000) });
+    expect(huge.status).toBe(413);
     const week = await makeMine(h, member, { address: RIVERS, expiresInDays: 7 });
     expect(Date.parse(week.item.expiresAt ?? "") - Date.now()).toBeLessThanOrEqual(7 * DAY_MS);
     // A token without an end (ADR-0181), which its maker's grants still bound at every use.
@@ -402,6 +404,8 @@ describe("the tokens an account makes for its agents", () => {
     expect((await end(h, member, week.item.id)).status).toBe(204);
     expect(await reads(h, RIVERS, week.token)).toBe(401);
 
+    const command = await started(h, RIVERS);
+    expect((await decide(h, member, command.code, YES)).status).toBe(200);
     await Promise.all(
       Array.from({ length: MAX_PACK_TOKENS_PER_ACCOUNT }, () =>
         makeMine(h, member, { address: RIVERS }),
@@ -410,6 +414,10 @@ describe("the tokens an account makes for its agents", () => {
     const over = await ask(h, member, { address: RIVERS, label: "one more" });
     expect(over.status).toBe(409);
     expect(await codeOf(over)).toBe("token.limit");
+    // Nor is there one more for a command that was approved before.
+    const claiming = await claim(h, command.secret);
+    expect(claiming.status).toBe(409);
+    expect(await codeOf(claiming)).toBe("token.limit");
     // Another account's tokens are not this one's count.
     await makeMine(h, other, { address: RIVERS });
   });
@@ -593,6 +601,16 @@ describe("connecting a command with a code an account approves", () => {
     expect(JSON.stringify(await recorded(testDatabase))).not.toContain(given.token);
     expect(JSON.stringify(h.logs)).not.toContain(given.token);
     expect(JSON.stringify(h.logs)).not.toContain(asked.secret);
+  });
+
+  it("makes one token, however many claims arrive at once", async () => {
+    const h = installation();
+    const member = await account(h, fresh("ines"), { grants: [{ address: "/local/atlas" }] });
+    const asked = await started(h, RIVERS);
+    expect((await decide(h, member, asked.code, YES)).status).toBe(200);
+    const claims = await Promise.all(Array.from({ length: 4 }, () => claim(h, asked.secret)));
+    expect(claims.map(({ status }) => status).sort()).toEqual([200, 404, 404, 404]);
+    expect((await listOf(h, member)).items).toHaveLength(1);
   });
 
   it("approves a command that asks to publish only where a grant lets the person publish", async () => {
