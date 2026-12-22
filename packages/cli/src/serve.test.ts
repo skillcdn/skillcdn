@@ -1,10 +1,11 @@
 import { request } from "node:http";
+import { type AddressInfo, createServer } from "node:net";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
-import { type CliIo, EXIT_UNREADABLE, EXIT_USAGE, runCli } from "./cli.js";
+import { type CliIo, EXIT_FAILURE, EXIT_UNREADABLE, EXIT_USAGE, runCli } from "./cli.js";
 import { MANIFEST, repository, skill, writeFiles } from "./testing/pack.js";
 import { harness, run, servedAt } from "./testing/run.js";
 
@@ -46,6 +47,21 @@ describe("skillcdn serve", () => {
     const port = await run(["serve", root, "--port", "http"]);
     expect(port.code).toBe(EXIT_USAGE);
     expect(port.err).toContain("--port takes a port number");
+  });
+
+  it("says which port it cannot listen on, and serves nothing", async () => {
+    const root = await repository(FILES);
+    const taken = createServer();
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    const { port } = taken.address() as AddressInfo;
+    try {
+      const { code, out, err } = await run(["serve", root, "--port", String(port)]);
+      expect(code).toBe(EXIT_FAILURE);
+      expect(out).toBe("");
+      expect(err).toContain(`Cannot listen on 127.0.0.1 at port ${port}: `);
+    } finally {
+      await new Promise((resolve) => taken.close(resolve));
+    }
   });
 
   it("serves the directory over HTTP until stopped, and reads it again as it changes", async () => {

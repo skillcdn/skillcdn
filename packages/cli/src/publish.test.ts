@@ -21,6 +21,8 @@ import { json, run as runCommand } from "./testing/run.js";
 
 const ORIGIN = "https://packs.example";
 const ADMIN_ORIGIN = "http://127.0.0.1:11187";
+/** An address of the internet, spoken to without TLS. */
+const FAR = "http://203.0.113.9";
 // Made of one repeated character each: the secret scan of CI takes a constant named for a
 // token with a varied value for a real one (docs/agreement/gotchas.md).
 const PUBLISH_TOKEN = `scdn_pub_${"p".repeat(32)}`;
@@ -650,6 +652,37 @@ describe("skillcdn publish", () => {
     expect(nowhere.err).toContain("--token-stdin goes with --url");
     expect(at.requests.length).toBe(sent);
   });
+
+  it.each<readonly [what: string, args: (root: string) => string[], stdin: string | undefined]>([
+    ["publish", (root) => ["publish", root, "local/harbour/handbook"], undefined],
+    [
+      "publish with one from standard input",
+      (root) => ["publish", root, "local/harbour/handbook", "--url", FAR, "--token-stdin"],
+      PUBLISH_TOKEN,
+    ],
+    ["pull", (root) => ["pull", "local/harbour/handbook", join(root, "copy")], undefined],
+    ["list the versions", () => ["versions", "local/harbour/handbook"], undefined],
+    ["administer", () => ["admin", "tokens", "--url", FAR], undefined],
+    [
+      "administer with one from standard input",
+      () => ["admin", "tokens", "--url", FAR, "--token-stdin"],
+      ADMIN_TOKEN,
+    ],
+  ])(
+    "sends no token over plain HTTP beyond a private network to %s (ADR-0176)",
+    async (_what, args, stdin) => {
+      const at = await deployment();
+      const root = await directory(PACK);
+      const { code, out, err } = await run(args(root), at, {
+        environment: { ...AUTHOR, SKILLCDN_URL: FAR, ...(stdin === undefined ? OPERATOR : {}) },
+        ...(stdin === undefined ? {} : { stdin: `${stdin}\n` }),
+      });
+      expect(code).toBe(EXIT_USAGE);
+      expect(err).toContain(`${FAR} is not reached over plain HTTP`);
+      expect(at.requests).toEqual([]);
+      for (const token of [PUBLISH_TOKEN, ADMIN_TOKEN]) expect(out + err).not.toContain(token);
+    },
+  );
 
   it("connects with --publish for the packs of the directory, and publishes with the token it keeps", async () => {
     const at = await deployment();

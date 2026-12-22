@@ -564,6 +564,63 @@ describe("a pack at a deployment", () => {
     expect(nobody.err).toContain("--token-stdin");
   });
 
+  it("asks on for an approval while the deployment fails, until the time to approve is up", async () => {
+    const root = await repository(PACK);
+    const deployment = await deploymentOf(root);
+    const failing = (failures: number, expiresAt: string): Deployment & { claims: number } => {
+      const at = {
+        ...deployment,
+        claims: 0,
+        fetch: async (url: string) => {
+          if (!url.endsWith("/claim")) {
+            return json(
+              {
+                code: "ABCD-EFGH",
+                url: "https://skillcdn.example/connect/ABCD-EFGH",
+                secret: "scdn_cx_secret",
+                expiresAt,
+                intervalSeconds: 5,
+              },
+              201,
+            );
+          }
+          at.claims += 1;
+          if (at.claims <= failures) {
+            return json({ error: { code: "mount.unavailable", message: "Not now." } }, 503);
+          }
+          return json({
+            status: "connected",
+            token: "scdn_repo_connected",
+            item: {
+              id: "11111111-1111-4111-8111-111111111111",
+              address: "/gh/acme/skills",
+              label: "An agent",
+              createdAt: "2026-10-18T00:00:00.000Z",
+              expiresAt: null,
+              lastUsedAt: null,
+            },
+          });
+        },
+      };
+      return at;
+    };
+    const args = ["login", "--url", "https://skillcdn.example", "gh/acme/skills"];
+    // What a person approved while it was away is not lost.
+    const away = failing(2, "2026-10-18T00:10:00.000Z");
+    const store = createMemoryStore();
+    expect((await run(args, away, { store })).code).toBe(0);
+    expect(away.claims).toBe(3);
+    expect((await store.load())?.logins).toMatchObject([{ token: "scdn_repo_connected" }]);
+    // Past that time nothing waits there any more: what the deployment says is the answer.
+    const late = failing(2, "2026-10-17T23:59:59.000Z");
+    const nothing = createMemoryStore();
+    const refused = await run(args, late, { store: nothing });
+    expect(refused.code).toBe(EXIT_UNREADABLE);
+    expect(refused.err).toContain("Not now.");
+    expect(late.claims).toBe(1);
+    expect(await nothing.load()).toBeUndefined();
+  });
+
   it("binds a directory on this machine, and reads it with no deployment and no token", async () => {
     const root = await repository(PACK, "acme");
     const deployment = await deploymentOf(root);
