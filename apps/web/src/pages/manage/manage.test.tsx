@@ -403,6 +403,8 @@ describe("the way into the administrators' pages", () => {
       "/manage/packs/harbour",
       "/manage/packs/harbour/tides/more",
       "/manage/packs/../tides",
+      "/manage/packs/harbour/tides@main",
+      "/manage/packs/harbour/tides:docs",
       "/manage/tokens/harbour/tides",
       "/managed",
     ]) {

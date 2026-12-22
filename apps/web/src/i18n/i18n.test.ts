@@ -110,6 +110,15 @@ describe("the language of a URL", () => {
       "/gh/acme/skills@release/1.2:docs?file=a+b.md&lang=ko#top",
     );
   });
+
+  it("stays on this site, whatever the address of the page begins with", () => {
+    // The path of `https://skills.example//elsewhere.example/a` is what the links are made from,
+    // and as a link of its own it would be another site's address.
+    for (const language of LANGUAGES) {
+      expect(withLanguage("//elsewhere.example/a", language)).toMatch(/^\/a(\?lang=ko)?$/);
+      expect(withLanguage("/\\elsewhere.example/a", language)).toMatch(/^\/a(\?lang=ko)?$/);
+    }
+  });
 });
 
 describe("the language a page is shown in", () => {

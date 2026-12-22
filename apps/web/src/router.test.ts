@@ -5,6 +5,7 @@ import {
   accountHref,
   addressFromInput,
   browseHref,
+  connectHref,
   docsHref,
   localOwnerHref,
   matchRoute,
@@ -178,6 +179,16 @@ describe("matchRoute", () => {
   it("has one page that asks about a connecting app", () => {
     expect(matchRoute("/oauth/consent", "?request=abc")).toEqual({ name: "consent" });
     expect(matchRoute("/oauth/authorize", "")).toEqual({ name: "not-found" });
+  });
+
+  it("has one page that asks about a command, with the code of its address or without one", () => {
+    expect(matchRoute(connectHref(), "")).toEqual({ name: "connect", code: undefined });
+    for (const code of ["ABCD-EFGH", "a".repeat(16)]) {
+      expect(matchRoute(connectHref(code), "?lang=ko")).toEqual({ name: "connect", code });
+    }
+    for (const path of ["/connect/", "/connect/ABCD/EFGH", `/connect/${"a".repeat(17)}`]) {
+      expect(matchRoute(path, ""), path).toEqual({ name: "not-found" });
+    }
   });
 
   it("shows the states page in development only", () => {

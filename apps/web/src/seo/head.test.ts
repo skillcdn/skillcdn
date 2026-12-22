@@ -143,8 +143,15 @@ describe("buildHead", () => {
       "https://skills.example/search/card%20news",
     ]);
     expect(listed.jsonLd.map((data) => data["@type"])).toEqual(["SearchResultsPage"]);
-    // Fewer, none, or not there yet: a page, with its title, that search engines leave alone.
-    for (const data of [results(SEARCH_INDEX_MIN_RESULTS - 1), results(0), undefined]) {
+    // Fewer, none, or not there yet, and what is left of a search whose words ran out of their
+    // time (ADR-0091): a page, with its title, that search engines leave alone.
+    const enough = results(SEARCH_INDEX_MIN_RESULTS).search;
+    for (const data of [
+      results(SEARCH_INDEX_MIN_RESULTS - 1),
+      results(0),
+      undefined,
+      { search: { ...enough, ranking: { meaning: true, reranked: false, words: false } } },
+    ]) {
       const head = buildHead(route, "en", ORIGIN, data);
       expect(head.indexable).toBe(false);
       expect(head.canonical).toBeUndefined();
@@ -256,14 +263,14 @@ describe("buildHead", () => {
     });
     const crumbs = page.jsonLd[1] as {
       readonly "@type": string;
-      readonly itemListElement: readonly { name: string; item?: string }[];
+      readonly itemListElement: readonly { position: number; name: string; item?: string }[];
     };
     expect(crumbs["@type"]).toBe("BreadcrumbList");
     // Every step names its URL: a search engine refuses a trail whose middle step has none.
-    expect(crumbs.itemListElement.map((item) => [item.name, item.item])).toEqual([
-      ["Documentation", "https://skills.example/docs"],
-      ["Reference", "https://skills.example/docs#reference"],
-      ["The SkillCDN Format", "https://skills.example/docs/format"],
+    expect(crumbs.itemListElement.map((item) => [item.position, item.name, item.item])).toEqual([
+      [1, "Documentation", "https://skills.example/docs"],
+      [2, "Reference", "https://skills.example/docs#reference"],
+      [3, "The SkillCDN Format", "https://skills.example/docs/format"],
     ]);
     const written = renderHead(page);
     expect(written).toContain('<meta name="robots" content="index,follow"');
@@ -414,7 +421,12 @@ describe("buildHead", () => {
     ]);
     expect(overview.title).toContain("Acme/skills");
     expect(overview.description).toContain("review, release");
-    expect(overview.jsonLd.map((data) => data["@type"])).toEqual(["SoftwareSourceCode"]);
+    expect(overview.jsonLd).toEqual([
+      expect.objectContaining({
+        "@type": "SoftwareSourceCode",
+        codeRepository: "https://github.com/Acme/skills",
+      }),
+    ]);
 
     const skill = buildHead(matchRoute("/gh/acme/skills", "?skill=review"), "en", ORIGIN, {
       mount: MOUNT,
@@ -428,7 +440,12 @@ describe("buildHead", () => {
     });
     expect(skill.title).toBe("review · Acme/skills | SkillCDN");
     expect(skill.description).toContain("Reviews a change for the things a linter cannot see.");
-    expect(skill.jsonLd.map((data) => data["@type"])).toEqual(["TechArticle"]);
+    expect(skill.jsonLd).toEqual([
+      expect.objectContaining({
+        "@type": "TechArticle",
+        isPartOf: { "@type": "SoftwareSourceCode", name: "Acme/skills" },
+      }),
+    ]);
     // A skill the address does not have is no page to index.
     expect(
       buildHead(matchRoute("/gh/acme/skills", "?skill=other"), "en", ORIGIN, { mount: MOUNT })
