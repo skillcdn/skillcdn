@@ -118,18 +118,12 @@ describe("signing in", () => {
     expect(stored?.accessToken).not.toContain("ghu_");
   });
 
-  it.each([
-    ["//evil.test/path", "/"],
-    ["https://evil.test/", "/"],
-    ["/\\evil.test", "/"],
-    ["javascript:alert(1)", "/"],
-    ["explore", "/"],
-    ["/account/apps?x=1#frag", "/account/apps?x=1"],
-  ])("only comes back to a page of its own: %s", async (returnTo, expected) => {
+  // What is a page of its own is `safeReturnTo`'s to say, with the cases of auth/login.test.ts.
+  it("only comes back to a page of its own", async () => {
     const h = harness();
-    const { state, cookie } = await leave(h, returnTo);
+    const { state, cookie } = await leave(h, "//evil.test/path");
     const done = await arrive(h, { code: h.login.codeFor("alice", state), state }, cookie);
-    expect(done.headers.get("location")).toBe(expected);
+    expect(done.headers.get("location")).toBe("/");
   });
 
   it("does not finish a sign-in that this browser did not start", async () => {
