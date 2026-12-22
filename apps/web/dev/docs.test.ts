@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { long, nav } from "../testing/documentation.js";
 import { temporaryTree } from "../testing/tree.js";
 import {
@@ -466,52 +466,6 @@ describe("loadDocs", () => {
     });
     expect(() => loadDocs(root)).toThrow(message);
   });
-
-  it("reads the documentation of this repository, every link of it resolving", () => {
-    const docs = loadDocs(REPOSITORY_ROOT, { complete: true });
-    const pages = docs.catalog.sections.flatMap((section) => section.pages);
-    expect(pages.length).toBeGreaterThan(5);
-    for (const page of pages) {
-      expect(page.title, page.file).not.toBe("");
-      expect(page.description, page.file).not.toBe("");
-      expect(docs.content[page.slug]?.body, page.file).toBeTruthy();
-      // Nothing of the repository's own structure leaks into the site's links.
-      expect(docs.content[page.slug]?.body, page.file).not.toMatch(/\]\(\.\.?\//);
-      expect(docs.sources.pages[page.slug], page.file).toBeTruthy();
-      if (page.parts === undefined) continue;
-      // A split page: each part is one second-level section of its file, with its own text and
-      // Markdown, and every heading that moved is found where the page says it went.
-      const ids = new Map<string, ReadonlySet<string>>(
-        [page, ...page.parts].map((entry) => [
-          entry.slug,
-          new Set(entry.headings.map((heading) => heading.id)),
-        ]),
-      );
-      expect(page.parts.length, page.file).toBeGreaterThan(1);
-      for (const part of page.parts) {
-        expect(part.slug.startsWith(`${page.slug}/`), part.slug).toBe(true);
-        expect(part.description, part.slug).not.toBe("");
-        const body = docs.content[part.slug]?.body ?? "";
-        expect(body, part.slug).not.toBe("");
-        expect(body, part.slug).not.toMatch(/\]\(\.\.?\//);
-        // One section a page: no second-level heading of the file is left in a part.
-        expect(body, part.slug).not.toMatch(/^## /m);
-        expect(docs.sources.pages[part.slug]?.startsWith(`# `), part.slug).toBe(true);
-      }
-      expect(docs.sources.whole[page.slug], page.file).toMatch(/^## /m);
-      for (const [from, to] of Object.entries(docs.content[page.slug]?.anchors ?? {})) {
-        const [path = "", fragment] = to.split("#");
-        const slug = path === "" ? page.slug : `${page.slug}/${path}`;
-        expect(ids.has(slug), `${page.file}#${from}`).toBe(true);
-        // The outline of a page lists two levels; a deeper heading is on the page all the same.
-        if (fragment !== undefined && ids.get(slug)?.has(fragment) !== true) {
-          expect(docs.content[slug]?.body, `${page.file}#${from}`).toBeTruthy();
-        }
-      }
-    }
-    // Every document of the repository is read and rendered, which takes longer with each one
-    // written: past the default of five seconds on a machine that runs the other tests beside it.
-  }, 30_000);
 });
 
 /** A glob over a path with `/` separators: `**` crosses directories, `*` and `?` do not. */
@@ -697,24 +651,64 @@ describe("what describes a page", () => {
   });
 });
 
-describe("the files the navigation publishes", () => {
-  // Read once for the tests below: loading the documentation renders every page of it, and
-  // doing so for each question ran past the time a test has on a loaded machine.
-  let docs: ReturnType<typeof loadDocs> | undefined;
-  const checkout = (): ReturnType<typeof loadDocs> => {
-    docs ??= loadDocs(REPOSITORY_ROOT);
-    return docs;
-  };
-  let files: string[] | undefined;
-  const published = (): string[] => {
-    files ??= [
+describe("the documentation of this repository", () => {
+  // Read once for the tests below, and refused here when a link of it leads nowhere: every page
+  // is read and rendered, which takes longer with each one written, past the default of five
+  // seconds on a machine that runs the other tests beside it.
+  let docs: ReturnType<typeof loadDocs>;
+  let published: readonly string[];
+  beforeAll(() => {
+    docs = loadDocs(REPOSITORY_ROOT, { complete: true });
+    published = [
       NAV_FILE,
-      ...checkout().catalog.sections.flatMap((section) => section.pages.map((page) => page.file)),
+      ...docs.catalog.sections.flatMap((section) => section.pages.map((page) => page.file)),
     ];
-    return files;
-  };
+  }, 30_000);
 
-  it("survive .dockerignore, so that the image builds the pages", () => {
+  it("is read whole, every link of it resolving", () => {
+    const pages = docs.catalog.sections.flatMap((section) => section.pages);
+    expect(pages.length).toBeGreaterThan(5);
+    for (const page of pages) {
+      expect(page.title, page.file).not.toBe("");
+      expect(page.description, page.file).not.toBe("");
+      expect(docs.content[page.slug]?.body, page.file).toBeTruthy();
+      // Nothing of the repository's own structure leaks into the site's links.
+      expect(docs.content[page.slug]?.body, page.file).not.toMatch(/\]\(\.\.?\//);
+      expect(docs.sources.pages[page.slug], page.file).toBeTruthy();
+      if (page.parts === undefined) continue;
+      // A split page: each part is one second-level section of its file, with its own text and
+      // Markdown, and every heading that moved is found where the page says it went.
+      const ids = new Map<string, ReadonlySet<string>>(
+        [page, ...page.parts].map((entry) => [
+          entry.slug,
+          new Set(entry.headings.map((heading) => heading.id)),
+        ]),
+      );
+      expect(page.parts.length, page.file).toBeGreaterThan(1);
+      for (const part of page.parts) {
+        expect(part.slug.startsWith(`${page.slug}/`), part.slug).toBe(true);
+        expect(part.description, part.slug).not.toBe("");
+        const body = docs.content[part.slug]?.body ?? "";
+        expect(body, part.slug).not.toBe("");
+        expect(body, part.slug).not.toMatch(/\]\(\.\.?\//);
+        // One section a page: no second-level heading of the file is left in a part.
+        expect(body, part.slug).not.toMatch(/^## /m);
+        expect(docs.sources.pages[part.slug]?.startsWith(`# `), part.slug).toBe(true);
+      }
+      expect(docs.sources.whole[page.slug], page.file).toMatch(/^## /m);
+      for (const [from, to] of Object.entries(docs.content[page.slug]?.anchors ?? {})) {
+        const [path = "", fragment] = to.split("#");
+        const slug = path === "" ? page.slug : `${page.slug}/${path}`;
+        expect(ids.has(slug), `${page.file}#${from}`).toBe(true);
+        // The outline of a page lists two levels; a deeper heading is on the page all the same.
+        if (fragment !== undefined && ids.get(slug)?.has(fragment) !== true) {
+          expect(docs.content[slug]?.body, `${page.file}#${from}`).toBeTruthy();
+        }
+      }
+    }
+  });
+
+  it("has its files survive .dockerignore, so that the image builds the pages", () => {
     // The pages are built inside the image, from a build context that .dockerignore trims down
     // to what the image needs. A file docs/nav.json names has to survive the trimming, or the
     // image fails to build, in CI alone: pnpm check never builds it.
@@ -725,15 +719,10 @@ describe("the files the navigation publishes", () => {
     expect(leftOutOfTheImage(rules, "packages/core/README.md")).toBe(true);
     expect(leftOutOfTheImage(rules, "docs/adr/README.md")).toBe(true);
     expect(leftOutOfTheImage(rules, "apps/server/.env")).toBe(true);
-    const files = published();
-    expect(files.length).toBeGreaterThan(5);
-    expect(files.filter((file) => leftOutOfTheImage(rules, file))).toEqual([]);
-    // The first test to ask renders every page of the documentation: past the default of five
-    // seconds where the other tests run beside it and no task is answered from the cache, as
-    // in the check of a release.
-  }, 30_000);
+    expect(published.filter((file) => leftOutOfTheImage(rules, file))).toEqual([]);
+  });
 
-  it("travel in the published package, and make the same pages there at its own tag (ADR-0101, ADR-0190)", () => {
+  it("travels in the published package, and makes the same pages there at its own tag (ADR-0101, ADR-0190)", () => {
     // In a checkout the pages read the repository; the package carries a copy, which its
     // prepack writes, and the pages it builds in an installation's directory read that.
     expect(documentationRoot()).toBe(REPOSITORY_ROOT);
@@ -747,7 +736,7 @@ describe("the files the navigation publishes", () => {
       "documentation",
       copy,
     ]);
-    expect(published().filter((file) => !existsSync(join(copy, ...file.split("/"))))).toEqual([]);
+    expect(published.filter((file) => !existsSync(join(copy, ...file.split("/"))))).toEqual([]);
     // The format's own license goes with its specification.
     expect(existsSync(join(copy, "docs", "specs", "LICENSE"))).toBe(true);
     // No file of the copy links into the repository at the default branch: a README that is a
@@ -755,7 +744,7 @@ describe("the files the navigation publishes", () => {
     const atBranch =
       /https:\/\/(?:github\.com\/skillcdn\/skillcdn\/(?:blob|tree)|raw\.githubusercontent\.com\/skillcdn\/skillcdn)\/main\//;
     const everyAtBranch = new RegExp(atBranch.source, "g");
-    const pages = published().filter((file) => file.endsWith(".md"));
+    const pages = published.filter((file) => file.endsWith(".md"));
     expect(
       pages.filter((file) => atBranch.test(readFileSync(join(copy, ...file.split("/")), "utf8"))),
     ).toEqual([]);
@@ -769,23 +758,21 @@ describe("the files the navigation publishes", () => {
         ),
       ) as T;
     const packaged = loadDocs(copy, { complete: false, ref: tag });
-    expect(packaged.catalog).toEqual(checkout().catalog);
-    expect(packaged.content).toEqual(atTag(checkout().content));
-    expect(packaged.sources).toEqual(atTag(checkout().sources));
+    expect(packaged.catalog).toEqual(docs.catalog);
+    expect(packaged.content).toEqual(atTag(docs.content));
+    expect(packaged.sources).toEqual(atTag(docs.sources));
     // And the checkout's pages do hold such links, so the comparison is of something.
-    expect(JSON.stringify(checkout().content).match(everyAtBranch)?.length ?? 0).toBeGreaterThan(
-      50,
-    );
+    expect(JSON.stringify(docs.content).match(everyAtBranch)?.length ?? 0).toBeGreaterThan(50);
     expect(JSON.stringify(packaged.content)).not.toMatch(atBranch);
-    // The packaged copy is rendered as well, so this one takes as long as the one above.
+    // The packaged copy is read and rendered as well, which takes as long as the checkout's.
   }, 30_000);
 
-  it("are inputs of the web build and its tests in turbo.json, so that a change rebuilds the pages", () => {
+  it("is an input of the web build and its tests in turbo.json, so that a change rebuilds the pages", () => {
     for (const task of ["@skillcdn/web#build", "@skillcdn/web#test"]) {
       const inputs = turboInputs(task);
       expect(inputs.length).toBeGreaterThan(0);
       expect(
-        published().filter((file) => !inputs.some((input) => input.test(file))),
+        published.filter((file) => !inputs.some((input) => input.test(file))),
         task,
       ).toEqual([]);
     }
