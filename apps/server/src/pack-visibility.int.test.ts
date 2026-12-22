@@ -2,8 +2,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  REST_ROUTES,
   restDirectoryPacksSchema,
   restFeaturedSchema,
+  restNewAccountTokenSchema,
   restPacksSchema,
   restPackVisibilitySetSchema,
   restSearchSchema,
@@ -17,11 +19,13 @@ import {
   account,
   forgetRecord,
   fresh,
+  grant,
   operator,
   operatorHeaders,
   operatorReads,
   packToken,
   recorded,
+  ungrant,
 } from "./testing/accounts.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 import { packFiles, writePack } from "./testing/local-packs.js";
@@ -254,6 +258,50 @@ describe("a private pack of the directory", () => {
     const owner = await page(h, "/local/atlas", granted.cookie);
     expect(owner.status).toBe(200);
     expect(owner.headers.get("cache-control")).toBe("private, no-store");
+  });
+
+  it("is listed and found by a search for whoever reads it now, and for nobody who once did", async () => {
+    const h = installation();
+    await ready(h, RIVERS, {});
+    await ready(h, ROADS, {});
+    await setVisibility(h, "/local/atlas", "private");
+    const member = await account(h, fresh("joon"), { grants: [{ address: "/local/atlas" }] });
+    const makesFor = async (address: string) => {
+      const body = { address, label: "the atlas's agent" };
+      const path = `${REST_ROUTES.me}/pack-tokens`;
+      const made = await fromPage(h, member.cookie, "POST", path, body);
+      return bearer(restNewAccountTokenSchema.parse(await made.json()).token);
+    };
+    const own = await makesFor("/local/atlas");
+    const narrow = await makesFor(RIVERS);
+    const operators = bearer((await packToken(h, { address: ROADS })).token);
+    const session = { cookie: member.cookie };
+
+    /** What of the owner's packs a request is listed, which has to be what it finds in them. */
+    const shown = async (headers: Record<string, string>) => {
+      const kestrel = await found(h, "kestrel", headers);
+      const milestone = await found(h, "milestone", headers);
+      const packs = await listed(h, headers, "?owner=atlas");
+      expect([...kestrel.addresses, ...milestone.addresses]).toEqual(packs);
+      return packs;
+    };
+    expect(await shown({})).toEqual([]);
+    expect(await shown(session)).toEqual([RIVERS, ROADS]);
+    expect(await shown(own)).toEqual([RIVERS, ROADS]);
+    expect(await shown(narrow)).toEqual([RIVERS]);
+    expect(await shown(operators)).toEqual([ROADS]);
+
+    // The grant is of one pack now: so is what the member reads, and their token with them.
+    await ungrant(h, member, "/local/atlas");
+    expect(await shown(own)).toEqual([]);
+    expect((await grant(h, member.id, RIVERS)).status).toBe(201);
+    expect(await shown(session)).toEqual([RIVERS]);
+    expect(await shown(own)).toEqual([RIVERS]);
+    // Disabled, they read nothing by either. The operator's token is not theirs to lose.
+    expect((await operator(h, "POST", `/accounts/${member.id}/disable`)).status).toBe(200);
+    expect(await shown(session)).toEqual([]);
+    expect(await shown(own)).toEqual([]);
+    expect(await shown(operators)).toEqual([ROADS]);
   });
 
   it("is decided by its own setting, else its owner's, else the installation's default", async () => {
