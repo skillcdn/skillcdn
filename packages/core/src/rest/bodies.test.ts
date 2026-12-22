@@ -22,6 +22,7 @@ import {
   skillOutcome,
 } from "./bodies.js";
 import {
+  type RestMount,
   restBrowseSchema,
   restFileSchema,
   restFindSchema,
@@ -43,6 +44,24 @@ import {
 // Every body the API answers with reads back as the result it was built from, so that a
 // program on the REST API renders what an MCP client's model is given. The bodies are also
 // parsed with the schemas, as a client parses them.
+
+/** The body of a browse, once it has parsed as itself and read back as its result. */
+function browseThereAndBack(result: BrowseResult) {
+  const body = browseBody({ status: "ready", result });
+  expect(restBrowseSchema.parse(body)).toEqual(body);
+  if (body.status !== "ready") throw new Error("not ready");
+  expect(browseResultOf(body, mount)).toEqual(result);
+  return body;
+}
+
+/** The body of a search or a listing, once it has parsed as itself and read back as its result. */
+function findThereAndBack(result: FindResult) {
+  const body = findBody({ status: "ready", result });
+  expect(restFindSchema.parse(body)).toEqual(body);
+  if (body.status !== "ready") throw new Error("not ready");
+  expect(findResultOf(body, mount)).toEqual(result);
+  return body;
+}
 
 const COMMIT = acme.commit;
 
@@ -123,6 +142,15 @@ const restMount = mountBody(
   { status: "ready", overview },
 );
 
+/** What is known of a mount beside its index, where a test is about the index. */
+const facts = {
+  address: address("/gh/acme/skills"),
+  repository: restMount.repository,
+  commit: COMMIT,
+  verified: true,
+  image: () => null,
+};
+
 describe("the mounts body", () => {
   it("parses with the schema and reads back as the summary and the catalog of the address", () => {
     expect(restMountSchema.parse(restMount)).toEqual(restMount);
@@ -150,16 +178,7 @@ describe("the mounts body", () => {
   });
 
   it("says that the index is not ready, and reads that back", () => {
-    const indexing = mountBody(
-      {
-        address: address("/gh/acme/skills"),
-        repository: restMount.repository,
-        commit: COMMIT,
-        verified: true,
-        image: () => null,
-      },
-      { status: "indexing" },
-    );
+    const indexing = mountBody(facts, { status: "indexing" });
     expect(indexing.index).toEqual({ status: "indexing" });
     expect(indexing.image).toBeNull();
     expect(mountSummaryOf(indexing)).toMatchObject({
@@ -176,13 +195,6 @@ describe("the mounts body", () => {
 
   it("names the commit the index was read from, with the newest beside it when that is another (ADR-0068)", () => {
     const served = "fedcba9876543210fedcba9876543210fedcba98";
-    const facts = {
-      address: address("/gh/acme/skills"),
-      repository: restMount.repository,
-      commit: COMMIT,
-      verified: true,
-      image: () => null,
-    };
     const failed = mountBody(facts, {
       status: "ready",
       overview: {
@@ -222,62 +234,38 @@ describe("the mounts body", () => {
   });
 
   it("says how the mount is searched: by words alone unless the overview says otherwise", () => {
-    expect(restMount.index.status === "ready" ? restMount.index.search : undefined).toEqual({
-      meaning: false,
-      embedding: null,
-    });
-    const state = catalogStateOf(restMount);
-    // Read back, the words answer alone: a catalog made from the body says so too.
-    expect(state.status === "ready" ? state.catalog.search : null).toEqual({
-      meaning: false,
-      embedding: undefined,
-    });
-    const facts = {
-      address: address("/gh/acme/skills"),
-      repository: restMount.repository,
-      commit: COMMIT,
-      verified: true,
-      image: () => null,
+    const searchOf = (body: RestMount) =>
+      body.index.status === "ready" ? body.index.search : undefined;
+    const readBack = (body: RestMount) => {
+      const state = catalogStateOf(body);
+      return state.status === "ready" ? state.catalog.search : undefined;
     };
-    const embedding = mountBody(facts, {
-      status: "ready",
-      overview: {
-        ...overview,
-        search: { meaning: true, embedding: { status: "in_progress", embedded: 3, total: 12 } },
-      },
-    });
+    expect(searchOf(restMount)).toEqual({ meaning: false, embedding: null });
+    // Read back, the words answer alone: a catalog made from the body says so too.
+    expect(readBack(restMount)).toEqual({ meaning: false, embedding: undefined });
+
+    const search: MountOverview["search"] = {
+      meaning: true,
+      embedding: { status: "in_progress", embedded: 3, total: 12 },
+    };
+    const embedding = mountBody(facts, { status: "ready", overview: { ...overview, search } });
     expect(restMountSchema.parse(embedding)).toEqual(embedding);
-    const search = embedding.index.status === "ready" ? embedding.index.search : undefined;
-    expect(search).toEqual({
-      meaning: true,
-      embedding: { status: "in_progress", embedded: 3, total: 12 },
-    });
-    const read = catalogStateOf(embedding);
-    expect(read.status === "ready" ? read.catalog.search : undefined).toEqual({
-      meaning: true,
-      embedding: { status: "in_progress", embedded: 3, total: 12 },
-    });
-    expect(renderInstructions(read)).toContain("matches words and meaning");
+    expect(searchOf(embedding)).toEqual(search);
+    expect(readBack(embedding)).toEqual(search);
+    expect(renderInstructions(catalogStateOf(embedding))).toContain("matches words and meaning");
     // Nothing counted: the vectors are there, and that is all that is known.
     const uncounted = mountBody(facts, {
       status: "ready",
       overview: { ...overview, search: { meaning: true, embedding: undefined } },
     });
-    expect(uncounted.index.status === "ready" ? uncounted.index.search : undefined).toEqual({
-      meaning: true,
-      embedding: null,
-    });
-    const back = catalogStateOf(uncounted);
-    expect(back.status === "ready" ? back.catalog.search : undefined).toEqual({
-      meaning: true,
-      embedding: undefined,
-    });
+    expect(searchOf(uncounted)).toEqual({ meaning: true, embedding: null });
+    expect(readBack(uncounted)).toEqual({ meaning: true, embedding: undefined });
   });
 });
 
 describe("the browse body", () => {
   it("round-trips, with the licensing of a skill entry", () => {
-    const result: BrowseResult = {
+    const body = browseThereAndBack({
       mount,
       path: path("marketing"),
       overview: { path: path("marketing/README.md"), title: "Marketing", description: undefined },
@@ -299,16 +287,12 @@ describe("the browse body", () => {
       ],
       nextCursor: "next",
       diagnostics: [],
-    };
-    const body = browseBody({ status: "ready", result });
-    expect(restBrowseSchema.parse(body)).toEqual(body);
-    if (body.status !== "ready") throw new Error("not ready");
+    });
     expect(body.commit).toBe(COMMIT);
-    expect(browseResultOf(body, mount)).toEqual(result);
   });
 
   it("round-trips the manifest of a folder, the pictures of its entries, and what an outline says of originals and pictures", () => {
-    const folder: BrowseResult = {
+    browseThereAndBack({
       mount,
       path: path("docs"),
       manifestPath: path("docs/SKILLCDN.md"),
@@ -328,11 +312,7 @@ describe("the browse body", () => {
       ],
       nextCursor: undefined,
       diagnostics: [],
-    };
-    const folderBody = browseBody({ status: "ready", result: folder });
-    expect(restBrowseSchema.parse(folderBody)).toEqual(folderBody);
-    if (folderBody.status !== "ready") throw new Error("not ready");
-    expect(browseResultOf(folderBody, mount)).toEqual(folder);
+    });
     const outlined: BrowseResult = {
       mount,
       path: path("docs/manual/ch3.md"),
@@ -356,11 +336,8 @@ describe("the browse body", () => {
         images: [{ path: path("docs/manual/images/a.png"), alt: "A figure" }],
       },
     };
-    const outlinedBody = browseBody({ status: "ready", result: outlined });
-    expect(restBrowseSchema.parse(outlinedBody)).toEqual(outlinedBody);
-    if (outlinedBody.status !== "ready") throw new Error("not ready");
-    expect(browseResultOf(outlinedBody, mount)).toEqual(outlined);
-    const pointer: BrowseResult = {
+    browseThereAndBack(outlined);
+    browseThereAndBack({
       ...outlined,
       outline: {
         path: path("docs/manual/ch3.md"),
@@ -372,10 +349,43 @@ describe("the browse body", () => {
         sourceUrl: "https://x/raw",
         lfs: { size: 12_345 },
       },
+    });
+  });
+
+  it("round-trips the outline of a file, with the reason there is none (ADR-0063)", () => {
+    const result: BrowseResult = {
+      mount,
+      path: path("docs/billing.md"),
+      entries: [],
+      nextCursor: "more",
+      diagnostics: [],
+      outline: {
+        path: path("docs/billing.md"),
+        size: 2048,
+        totalLength: 1990,
+        headings: [
+          { level: 1, text: "Billing", offset: 0, length: 120 },
+          { level: 2, text: "", offset: 120, length: 1870 },
+        ],
+        truncated: true,
+      },
     };
-    const pointerBody = browseBody({ status: "ready", result: pointer });
-    if (pointerBody.status !== "ready") throw new Error("not ready");
-    expect(browseResultOf(pointerBody, mount)).toEqual(pointer);
+    expect(browseThereAndBack(result).outline?.totalLength).toBe(1990);
+    const refused = browseThereAndBack({
+      ...result,
+      nextCursor: undefined,
+      outline: {
+        path: path("docs/billing.md"),
+        size: 2048,
+        totalLength: undefined,
+        headings: [],
+        truncated: false,
+        unavailable: "described_only",
+        license: { kind: "restrictive", name: "CC-BY-NC-4.0", source: path("LICENSE") },
+        sourceUrl: "https://example.test/billing.md",
+      },
+    });
+    expect(refused.outline?.totalLength).toBeNull();
   });
 
   it("drops an entry whose path is not one, and a folder whose path is not one", () => {
@@ -402,11 +412,24 @@ describe("the browse body", () => {
     expect(browseResultOf(hostile, mount)?.entries).toEqual([]);
     expect(browseResultOf({ ...hostile, path: "/abs" }, mount)).toBeUndefined();
   });
+
+  it("drops an outline whose path is not one", () => {
+    const hostile = restBrowseSchema.parse({
+      status: "ready",
+      commit: COMMIT,
+      path: "docs",
+      entries: [],
+      outline: { path: "../x", size: 1, totalLength: 1, headings: [], truncated: false },
+      nextCursor: null,
+    });
+    if (hostile.status !== "ready") throw new Error("not ready");
+    expect(browseResultOf(hostile, mount)?.outline).toBeUndefined();
+  });
 });
 
 describe("the find body", () => {
   it("round-trips a listing and a search", () => {
-    const listing: FindResult = {
+    findThereAndBack({
       mount,
       query: undefined,
       path: path(""),
@@ -432,13 +455,8 @@ describe("the find body", () => {
       totals: { skills: 1, documents: 1 },
       diagnostics: [],
       nextCursor: undefined,
-    };
-    const listed = findBody({ status: "ready", result: listing });
-    expect(restFindSchema.parse(listed)).toEqual(listed);
-    if (listed.status !== "ready") throw new Error("not ready");
-    expect(findResultOf(listed, mount)).toEqual(listing);
-
-    const search: FindResult = {
+    });
+    findThereAndBack({
       mount,
       query: "ads",
       path: path("marketing"),
@@ -458,10 +476,74 @@ describe("the find body", () => {
       totals: undefined,
       diagnostics: [],
       nextCursor: "more",
-    };
-    const found = findBody({ status: "ready", result: search });
-    if (found.status !== "ready") throw new Error("not ready");
-    expect(findResultOf(found, mount)).toEqual(search);
+    });
+  });
+
+  it("round-trips the sections of a document result (ADR-0063)", () => {
+    const body = findThereAndBack({
+      mount,
+      query: "discount",
+      path: path(""),
+      items: [
+        {
+          kind: "document",
+          path: path("docs/billing.md"),
+          title: "Billing",
+          summary: "How a workspace is charged.",
+          skillDirectory: undefined,
+          sections: [
+            {
+              heading: ["Billing", "Discounts"],
+              offset: 620,
+              length: 1370,
+              excerpt: "Volume discounts apply from ten seats.",
+            },
+            { heading: [], offset: 0, length: 40, excerpt: undefined },
+          ],
+        },
+      ],
+      totals: undefined,
+      diagnostics: [],
+      nextCursor: undefined,
+    });
+    const item = body.items[0];
+    if (item?.kind !== "document") throw new Error("not a document");
+    expect(item.sections?.[1]?.excerpt).toBeNull();
+  });
+
+  it("leaves a result without sections as it was", () => {
+    const earlier = restFindSchema.parse({
+      status: "ready",
+      query: "x",
+      items: [
+        { kind: "document", path: "docs/a.md", title: null, summary: null, skillDirectory: null },
+      ],
+      totals: null,
+    });
+    if (earlier.status !== "ready") throw new Error("not ready");
+    const item = findResultOf(earlier, mount).items[0];
+    expect(item?.kind === "document" && "sections" in item).toBe(false);
+  });
+
+  it("round-trips the mark of a document that is the map of its folder", () => {
+    findThereAndBack({
+      mount,
+      query: "items",
+      path: path(""),
+      items: [
+        {
+          kind: "document",
+          path: path("docs/README.md"),
+          title: "The manual",
+          summary: undefined,
+          skillDirectory: undefined,
+          overview: true,
+        },
+      ],
+      nextCursor: undefined,
+      totals: undefined,
+      diagnostics: [],
+    });
   });
 });
 
@@ -575,37 +657,10 @@ describe("the files body", () => {
   });
 });
 
-describe("the find body and the maps", () => {
-  it("round-trips the mark of a document that is the map of its folder", () => {
-    const result: FindResult = {
-      mount,
-      query: "items",
-      path: path(""),
-      items: [
-        {
-          kind: "document",
-          path: path("docs/README.md"),
-          title: "The manual",
-          summary: undefined,
-          skillDirectory: undefined,
-          overview: true,
-        },
-      ],
-      nextCursor: undefined,
-      totals: undefined,
-      diagnostics: [],
-    };
-    const body = findBody({ status: "ready", result });
-    expect(restFindSchema.parse(body)).toEqual(body);
-    if (body.status !== "ready") throw new Error("not ready");
-    expect(findResultOf(body, mount).items[0]).toMatchObject({ overview: true });
-  });
-});
-
 describe("the listing body", () => {
   const SKILL_URI = "skill://gh/acme/skills/marketing/ads/SKILL.md";
   const NOTE_URI = "skill://gh/acme/skills/marketing/ads/references/tone.md";
-  const digestOf = (letter: string) => "sha256:" + letter.repeat(64);
+  const digestOf = (letter: string) => `sha256:${letter.repeat(64)}`;
   const entry = {
     uri: SKILL_URI,
     frontmatter: { name: "ads", description: "Writes ad copy.", metadata: { version: "2" } },
