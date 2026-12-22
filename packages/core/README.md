@@ -51,7 +51,7 @@ Three areas need more than their row:
   and a heading that names the identifiers a query begins with, which puts its document first (`queryIdentifiers`, `headingNames`, `isHeadedBy`, [ADR-0079](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/search.md)).
 - **The structure of a document**: its outline of headings with the offset and length of each section (`outlineMarkdown`, `headingPaths`),
   every section of a document in order (`sectionsOf`), under the version of those rules that what is computed from a section is keyed by (`SECTIONING_VERSION`),
-  a section's text without its heading line (`sectionBody`) the text a section is embedded as for the search by meaning (`embeddingTextOf`),
+  a section's text without its heading line (`sectionBody`), the text a section is embedded as for the search by meaning (`embeddingTextOf`),
   the text a skill's name and description are embedded as, its head (`headTextOf`, kept under `HEAD_SECTION`),
   and every text a body is embedded as, in one list (`embeddedTextsOf`),
   the sections a search matched, with an excerpt (`matchSections`),

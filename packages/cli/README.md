@@ -66,7 +66,7 @@ Either way the reads are a deployment's reads, and what is printed is what the m
 
 One command needs more than its row:
 
-- `skill [<pack>] <path>`: A skill longer than one read prints is printed in parts, so that the host running the agent shows each whole ([ADR-0108](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/results.md)):
+- `skill [<pack>] <path>`: A skill longer than what one read prints is printed in parts, so that the host running the agent shows each whole ([ADR-0108](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/results.md)):
   a part that is not the last says how many pages of the skill follow it, at its head and at its end, and ends with the command that prints the next (`--cursor`), and the last says that the skill is complete ([ADR-0124](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/results.md));
   a part ends after a line, and a part after the first names the skill without saying its description, license, files and references again ([ADR-0113](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/results.md)); `--json` prints it whole.
 
