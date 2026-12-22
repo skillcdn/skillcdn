@@ -485,6 +485,7 @@ describe("signing in", () => {
     [json(400, { message: "no" }), "invalid"],
     [{ status: 200, headers: {}, body: "<html>not json</html>" }, "invalid"],
     [json(200, { token_type: "bearer" }), "invalid"],
+    [new TypeError("fetch failed"), "transient"],
   ] as const)("answers a token endpoint that misbehaves as what it is", async (reply, kind) => {
     const { fetchLike } = replay({ [TOKEN]: reply });
     expect((await failureOf(login(fetchLike).refresh("ghr_x"))).kind).toBe(kind);
