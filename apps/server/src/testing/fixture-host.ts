@@ -48,7 +48,14 @@ function gitBlobHash(bytes: Uint8Array): string {
   return createHash("sha1").update(`blob ${bytes.byteLength}\0`).update(bytes).digest("hex");
 }
 
-function readFixture(name: string): FixtureFile[] {
+/** The fixtures read so far: a file asked for by its hash is looked for in the whole repository. */
+const fixtures = new Map<string, readonly FixtureFile[]>();
+
+function readFixture(name: string): readonly FixtureFile[] {
+  const known = fixtures.get(name);
+  if (known !== undefined) {
+    return known;
+  }
   const files: FixtureFile[] = [];
   const walk = (directory: string, prefix: string): void => {
     for (const child of readdirSync(directory).sort()) {
@@ -74,6 +81,7 @@ function readFixture(name: string): FixtureFile[] {
     }
   };
   walk(join(FIXTURES_ROOT, name), "");
+  fixtures.set(name, files);
   return files;
 }
 
@@ -111,7 +119,10 @@ export interface FixtureHost extends GitHost, GitHostDirectory {
   }[];
   /** Makes `getTree` wait until the returned function is called. */
   holdTrees(): () => void;
-  /** Extra files that exist in every repository, for cases the committed fixtures do not cover. */
+  /**
+   * A file every repository has from now on, for cases the committed fixtures do not cover: in
+   * the place of the fixture's own at the same path, as one tree has one entry a path.
+   */
   addFile(path: string, bytes: Uint8Array): void;
   /**
    * Makes a public repository stop being one, as its owner making it private does: the host's
@@ -201,7 +212,8 @@ export function createFixtureHost(
     if (!known.has(directory)) {
       throw new GitHostError("not_found", "not found on the git host");
     }
-    return [...readFixture(directory), ...extra];
+    const files = [...readFixture(directory), ...extra];
+    return [...new Map(files.map((file) => [file.entry.path, file])).values()];
   };
 
   return {
