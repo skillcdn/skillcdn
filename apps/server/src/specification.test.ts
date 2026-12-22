@@ -1,8 +1,6 @@
-import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
-  type Embedder,
   type FindResult,
   fragmentOf,
   headingNames,
@@ -20,6 +18,7 @@ import {
   memorySearchWithMeaning,
   SPECIFICATION_PACK_PATH,
 } from "./retrieval/evaluate.js";
+import { bagOfWords } from "./testing/embedders.js";
 
 // The specification pack, searched as an agent searches a long specification (ADR-0078,
 // ADR-0079): by the number of a clause, the name of a table, the identifier of a definition, and
@@ -103,45 +102,24 @@ const JOINED = (() => {
   return parts;
 })();
 
-/** A bag of words as a vector: letters only, so a number is nothing to it and a name one word among many. */
-function bagOfWords(synonyms: Readonly<Record<string, string>> = {}): Embedder {
-  const dimensions = 64;
-  const vectorOf = (text: string): Float32Array => {
-    const vector = new Float32Array(dimensions);
-    for (const token of text.toLowerCase().match(/[a-z]+/g) ?? []) {
-      const word = synonyms[token] ?? token;
-      const at = (createHash("sha1").update(word).digest()[0] ?? 0) % dimensions;
-      vector[at] = (vector[at] ?? 0) + 1;
-    }
-    return vector;
-  };
-  return {
-    model: "bag-of-words",
-    dimensions,
-    maxTexts: 16,
-    maxTextChars: 8000,
-    maxBatchChars: 32_000,
-    embed: async (texts) => ({ vectors: texts.map(vectorOf), tokens: 0 }),
-  };
-}
-
 const firstOf = (result: FindResult): string | undefined => {
   const first = result.items[0];
   return first?.kind === "document" ? first.path : undefined;
 };
 
-describe("the specification pack, searched by words and meaning", () => {
-  let words: MemorySearch;
-  let both: MemorySearch;
+let words: MemorySearch;
+let pack: Awaited<ReturnType<typeof memoryReader>>;
+beforeAll(async () => {
+  words = await memorySearch(SPECIFICATION_PACK_PATH);
+  pack = await memoryReader(SPECIFICATION_PACK_PATH);
+});
 
+describe("the specification pack, searched by words and meaning", () => {
+  let both: MemorySearch;
   beforeAll(async () => {
-    words = await memorySearch(SPECIFICATION_PACK_PATH);
-    both = (
-      await memorySearchWithMeaning(
-        { embedder: bagOfWords({ noticing: "detection", vanished: "loss", signal: "carrier" }) },
-        SPECIFICATION_PACK_PATH,
-      )
-    ).find;
+    // It knows nothing of a number, and takes a name for one word among many.
+    const { embedder } = bagOfWords({ noticing: "detection", vanished: "loss", signal: "carrier" });
+    both = (await memorySearchWithMeaning({ embedder }, SPECIFICATION_PACK_PATH)).find;
   });
 
   it("has enough of every kind of question to mean something", () => {
@@ -234,7 +212,7 @@ describe("the specification pack, had as data (ADR-0080)", () => {
       });
 
   it("answers a table that stands in three files in one read, with every row the files write", async () => {
-    const { reader, mount } = await memoryReader(SPECIFICATION_PACK_PATH);
+    const { reader, mount } = pack;
     const answer = await reader.rows(mount, { path: ANNEX, heading: "TABLE C-2" });
     if (answer.kind !== "found") throw new Error(answer.kind);
     const { result } = answer;
@@ -263,7 +241,7 @@ describe("the specification pack, had as data (ADR-0080)", () => {
   });
 
   it("answers the definitions of a chapter as the code they are", async () => {
-    const { reader, mount } = await memoryReader(SPECIFICATION_PACK_PATH);
+    const { reader, mount } = pack;
     const answer = await reader.code(mount, { path: `${SET}/06-messages` });
     if (answer.kind !== "found") throw new Error(answer.kind);
     expect(answer.result.blocks.map((block) => /^(\w+) ::= /.exec(block.text)?.[1])).toEqual(
@@ -280,7 +258,7 @@ describe("the specification pack, had as data (ADR-0080)", () => {
   });
 
   it("says in the outline of a file of the table how many rows each section holds", async () => {
-    const { reader, mount } = await memoryReader(SPECIFICATION_PACK_PATH);
+    const { reader, mount } = pack;
     const file = [...FILES.keys()].find((path) => path.includes("table-c-2-modifier-codes-aa"));
     const answer = await reader.browse(mount, { path: file }, 0);
     if (answer.status !== "ready") throw new Error(answer.status);
@@ -291,7 +269,7 @@ describe("the specification pack, had as data (ADR-0080)", () => {
 
 describe("the specification pack, followed by its references (ADR-0082)", () => {
   it("resolves every link that names a section, to less than half of the file it stands in", async () => {
-    const { reader, mount } = await memoryReader(SPECIFICATION_PACK_PATH);
+    const { reader, mount } = pack;
     let links = 0;
     let sectionChars = 0;
     let fileChars = 0;
@@ -320,7 +298,7 @@ describe("the specification pack, followed by its references (ADR-0082)", () => 
   });
 
   it("gives a clause with the clauses under it, and a clause without any as itself", async () => {
-    const { reader, mount } = await memoryReader(SPECIFICATION_PACK_PATH);
+    const { reader, mount } = pack;
     const general = `${SET}/04-link-control/010-4.1-general.md`;
     const answer = await reader.file(mount, { path: general });
     if (answer.kind !== "found") throw new Error(answer.kind);
@@ -359,7 +337,6 @@ describe("the notes of the specification pack (ADR-0083)", () => {
   });
 
   it("are marked in a search result, so that an agent quotes the clause and not the note", async () => {
-    const words = await memorySearch(SPECIFICATION_PACK_PATH);
     const result = await words("what a buoy keeps when it gives up");
     const note = result.items.find(
       (item) => item.kind === "document" && item.path.endsWith("carrier-loss-and-resumption.md"),

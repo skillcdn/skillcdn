@@ -1,8 +1,7 @@
-import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { type Embedder, outlineMarkdown } from "@skillcdn/core";
-import { describe, expect, it } from "vitest";
+import { type FindResult, outlineMarkdown } from "@skillcdn/core";
+import { beforeAll, describe, expect, it } from "vitest";
 import {
   DOCUMENT_PACK_PATH,
   evaluateMatch,
@@ -10,6 +9,7 @@ import {
   formatMatchReport,
   formatRetrievalReport,
   loadRetrievalSet,
+  type MemorySearch,
   MULTILINGUAL_PACK_PATH,
   MULTILINGUAL_SET_PATH,
   memorySearch,
@@ -19,6 +19,26 @@ import {
   scoreOf,
   scoreOfLanguage,
 } from "./retrieval/evaluate.js";
+import { bagOfWords } from "./testing/embedders.js";
+
+// Each pack is read into one index for the whole file, and a question that two tests measure is
+// asked of it once.
+
+let handbook: MemorySearch;
+let library: MemorySearch;
+beforeAll(async () => {
+  handbook = askedOnce(await memorySearch(DOCUMENT_PACK_PATH));
+  library = askedOnce(await memorySearch(MULTILINGUAL_PACK_PATH));
+});
+
+function askedOnce(find: MemorySearch): MemorySearch {
+  const answers = new Map<string, Promise<FindResult>>();
+  return (query) => {
+    const answer = answers.get(query) ?? find(query);
+    answers.set(query, answer);
+    return answer;
+  };
+}
 
 // The lexical baseline of the retrieval evaluation set (ADR-0063), over the command's index in
 // memory: the numbers search by words alone reaches (2026-10-23, reading rules version 12, each
@@ -40,8 +60,7 @@ describe("the retrieval evaluation set", () => {
   });
 
   it("holds the lexical baseline, in English and in Korean", async () => {
-    const find = await memorySearch();
-    const score = await evaluateRetrieval(set, (question) => find(question.query));
+    const score = await evaluateRetrieval(set, (question) => handbook(question.query));
     const report = formatRetrievalReport(score);
     for (const language of ["en", "ko"] as const) {
       const part = scoreOfLanguage(score, language);
@@ -59,8 +78,7 @@ describe("the retrieval evaluation set", () => {
   });
 
   it("names the sections of a document result with what reads them", async () => {
-    const find = await memorySearch();
-    const result = await find("waive a late fee");
+    const result = await handbook("waive a late fee");
     const first = result.items[0];
     expect(first?.kind).toBe("document");
     if (first?.kind !== "document") throw new Error("not a document");
@@ -83,15 +101,13 @@ describe("the retrieval evaluation set", () => {
     const foreign = loadRetrievalSet(MULTILINGUAL_SET_PATH);
     const queries = (questions: typeof set.questions): string[] =>
       questions.map((question) => question.query);
-    const first = await memorySearch();
-    const own = await evaluateMatch(queries(set.questions), (query) => first(query));
+    const own = await evaluateMatch(queries(set.questions), handbook);
     expect(own.none).toBe(0);
     expect(own.close).toBeGreaterThanOrEqual(0.45);
-    const other = await evaluateMatch(queries(foreign.questions), (query) => first(query));
+    const other = await evaluateMatch(queries(foreign.questions), handbook);
     expect(other.none).toBe(0);
     expect(other.close).toBeLessThanOrEqual(0.05);
-    const second = await memorySearch(MULTILINGUAL_PACK_PATH);
-    const hard = await evaluateMatch(queries(foreign.questions), (query) => second(query));
+    const hard = await evaluateMatch(queries(foreign.questions), library);
     expect(hard.none).toBe(0);
     expect(formatMatchReport("its own", own)).toMatch(
       /^its own: 60 queries, a close match on \d+%, none on 0%\n$/,
@@ -101,32 +117,10 @@ describe("the retrieval evaluation set", () => {
   it("runs by words and meaning with an embedder, as a profile is measured", async () => {
     // A bag of words as a vector, with a few words that mean another: what the words miss, the
     // embedder finds, and the search says that meaning took part.
-    const synonyms: Readonly<Record<string, string>> = { pardon: "waive", tardy: "late" };
-    const dimensions = 64;
-    const vectorOf = (text: string): Float32Array => {
-      const vector = new Float32Array(dimensions);
-      for (const token of text.toLowerCase().match(/[a-z]+/g) ?? []) {
-        const word = synonyms[token] ?? token;
-        const at = (createHash("sha1").update(word).digest()[0] ?? 0) % dimensions;
-        vector[at] = (vector[at] ?? 0) + 1;
-      }
-      return vector;
-    };
-    let documents = 0;
-    const embedder: Embedder = {
-      model: "bag-of-words",
-      dimensions,
-      maxTexts: 16,
-      maxTextChars: 8000,
-      maxBatchChars: 32_000,
-      async embed(texts, as) {
-        if (as === "document") documents += texts.length;
-        return { vectors: texts.map(vectorOf), tokens: 0 };
-      },
-    };
+    const { embedder, calls } = bagOfWords({ pardon: "waive", tardy: "late" });
     const { find, embedded } = await memorySearchWithMeaning({ embedder });
     expect(embedded.bodies).toBeGreaterThan(0);
-    expect(embedded.sections).toBe(documents);
+    expect(embedded.sections).toBe(calls.flat().length);
     expect(embedded.milliseconds).toBeGreaterThanOrEqual(0);
     const result = await find("pardon a tardy fee");
     expect(result.ranking).toEqual({ meaning: true, reranked: false });
@@ -225,8 +219,7 @@ describe("the multilingual retrieval evaluation set", () => {
   });
 
   it("holds the lexical baseline in every language and on the codes asked verbatim, and no more across languages", async () => {
-    const find = await memorySearch(MULTILINGUAL_PACK_PATH);
-    const score = await evaluateRetrieval(set, (question) => find(question.query));
+    const score = await evaluateRetrieval(set, (question) => library(question.query));
     const report = formatRetrievalReport(score);
     const atLeast = (part: RetrievalScore, floor: Partial<RetrievalScore>, label: string): void => {
       for (const [key, value] of Object.entries(floor) as [keyof RetrievalScore, number][]) {
