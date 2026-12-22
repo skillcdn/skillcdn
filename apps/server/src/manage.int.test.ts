@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -21,13 +21,17 @@ import {
   account,
   forgetRecord,
   fresh,
+  operator,
   operatorHeaders,
+  operatorReads,
+  packToken,
   passwordOf,
   recorded,
+  type SignedIn,
 } from "./testing/accounts.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 import { packFiles, tarOf, writePack } from "./testing/local-packs.js";
-import { codeOf } from "./testing/requests.js";
+import { BROWSER, bearer, codeOf, fromPage, get, page } from "./testing/requests.js";
 import { createWebBuild } from "./testing/web-build.js";
 
 // What an administrator of the installation does (ADR-0172): a chosen part of the admin API
@@ -74,27 +78,43 @@ interface Ask {
 }
 
 /** A request to an administrator's operation, as a page of the installation sends it. */
-function ask(
+const ask = (
   h: Harness,
   { method, path, body }: Ask,
-  as: {
-    readonly cookie?: string;
-    /** Left out, the installation's own; null for a request that names none. */
-    readonly origin?: string | null;
-    readonly bearer?: string;
-  } = {},
-): Promise<Response> {
-  const origin = as.origin === undefined ? h.origin : as.origin;
-  return h.request(`${MANAGE}${path}`, {
-    method,
-    headers: {
-      ...(origin === null ? {} : { origin }),
-      ...(as.cookie === undefined ? {} : { cookie: as.cookie }),
-      ...(as.bearer === undefined ? {} : { authorization: `Bearer ${as.bearer}` }),
-      ...(body === undefined ? {} : { "content-type": "application/json" }),
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
+  { cookie }: { readonly cookie?: string } = {},
+  origin?: string | null,
+): Promise<Response> => fromPage(h, cookie, method, `${MANAGE}${path}`, body, origin);
+
+/** What a page of an administrator reads of their operations. */
+async function reads<T>(h: Harness, as: SignedIn, path: string): Promise<T> {
+  const response = await ask(h, { method: "GET", path }, as);
+  expect(response.status, path).toBe(200);
+  return (await response.json()) as T;
+}
+
+/**
+ * An operation is an administrator's alone: a visitor, the operator's token and a member are
+ * refused it, and one that changes something is refused to a page of another origin and to a
+ * request that names none.
+ */
+async function expectRefusals(h: Harness, asked: Ask, admin: SignedIn, member: SignedIn) {
+  const name = `${asked.method} ${asked.path}`;
+  const refused = async (response: Response, status: number, code: string) =>
+    expect([name, response.status, await codeOf(response)]).toEqual([name, status, code]);
+  // The operator's token is nothing here, with a session or without.
+  const withToken = (headers: Record<string, string>) =>
+    h.request(`${MANAGE}${asked.path}`, {
+      method: asked.method,
+      headers: { ...operatorHeaders, ...headers, origin: h.origin },
+      ...(asked.body === undefined ? {} : { body: JSON.stringify(asked.body) }),
+    });
+  await refused(await ask(h, asked), 401, "auth.required");
+  await refused(await withToken({}), 401, "auth.required");
+  await refused(await ask(h, asked, member), 403, "manage.forbidden");
+  await refused(await withToken({ cookie: member.cookie }), 403, "manage.forbidden");
+  for (const origin of asked.method === "GET" ? [] : [ELSEWHERE, null]) {
+    await refused(await ask(h, asked, admin, origin), 403, "auth.forbidden_origin");
+  }
 }
 
 describe("the operations an administrator is given", () => {
@@ -208,28 +228,8 @@ describe("the operations an administrator is given", () => {
       const asked = step.ask();
       const name = `${asked.method} ${asked.path}`;
 
-      const visitor = await ask(h, asked);
-      expect(visitor.status, name).toBe(401);
-      expect(await codeOf(visitor), name).toBe("auth.required");
-      // The operator's token is nothing here, with a session or without.
-      const byToken = await ask(h, asked, { bearer: ADMIN });
-      expect(byToken.status, name).toBe(401);
-      expect(await codeOf(byToken), name).toBe("auth.required");
-      const byMember = await ask(h, asked, { cookie: member.cookie });
-      expect(byMember.status, name).toBe(403);
-      expect(await codeOf(byMember), name).toBe("manage.forbidden");
-      const memberWithToken = await ask(h, asked, { cookie: member.cookie, bearer: ADMIN });
-      expect(memberWithToken.status, name).toBe(403);
-
-      if (asked.method !== "GET") {
-        for (const origin of [ELSEWHERE, null]) {
-          const foreign = await ask(h, asked, { cookie: admin.cookie, origin });
-          expect(foreign.status, name).toBe(403);
-          expect(await codeOf(foreign), name).toBe("auth.forbidden_origin");
-        }
-      }
-
-      const done = await ask(h, asked, { cookie: admin.cookie });
+      await expectRefusals(h, asked, admin, member);
+      const done = await ask(h, asked, admin);
       expect(done.status, name).toBe(step.status);
       expect(done.headers.get("cache-control"), name).toBe("no-store");
       await step.after?.(done);
@@ -254,7 +254,7 @@ describe("the operations an administrator is given", () => {
     const h = harness();
     const admin = await account(h, fresh("hana"), { role: "admin" });
     await forgetRecord(testDatabase);
-    const unknown = await ask(h, { method: "GET", path: "/nothing" }, { cookie: admin.cookie });
+    const unknown = await ask(h, { method: "GET", path: "/nothing" }, admin);
     expect(unknown.status).toBe(404);
     const said = await unknown.json();
 
@@ -288,7 +288,7 @@ describe("the operations an administrator is given", () => {
     ];
     for (const asked of kept) {
       const name = `${asked.method} ${asked.path}`;
-      const response = await ask(h, asked, { cookie: admin.cookie });
+      const response = await ask(h, asked, admin);
       expect(response.status, name).toBe(404);
       expect(await response.json(), name).toEqual(said);
     }
@@ -315,20 +315,15 @@ describe("the operations an administrator is given", () => {
     }
     // Nothing was done, and so nothing recorded: the operator's lists are as they were.
     expect(await recorded(testDatabase)).toEqual([]);
-    const lists = await h.request("/admin/v1/repositories", { headers: operatorHeaders });
-    expect(((await lists.json()) as { items: unknown[] }).items).toEqual([]);
+    expect(await operatorReads(h, "/repositories")).toEqual({ items: [] });
   });
 
   it("lists the directory's packs and makes tokens as theirs", async () => {
     const h = harness({ packsPublish: {} });
     const admin = await account(h, fresh("hana"), { role: "admin" });
-    const mine = { cookie: admin.cookie };
 
     // The list is the operator's list.
-    const listed = await ask(h, { method: "GET", path: "/packs" }, mine);
-    expect(listed.status).toBe(200);
-    const theirs = await h.request("/admin/v1/packs", { headers: operatorHeaders });
-    expect(await listed.json()).toEqual(await theirs.json());
+    expect(await reads(h, admin, "/packs")).toEqual(await operatorReads(h, "/packs"));
 
     // A token takes what it may as the operator's does, and says the administrator made it.
     const made = await ask(
@@ -338,25 +333,18 @@ describe("the operations an administrator is given", () => {
         path: "/pack-tokens",
         body: { address: "/local/atlas", label: "a publisher", may: "publish" },
       },
-      mine,
+      admin,
     );
     expect(made.status).toBe(201);
-    const item = ((await made.json()) as { item: { id: string; may: string; madeBy: unknown } })
-      .item;
+    const { item } = (await made.json()) as { item: { id: string; may: string; madeBy: unknown } };
     expect(item).toMatchObject({ may: "publish", madeBy: admin.id });
-    const operators = await h.request("/admin/v1/pack-tokens", {
-      method: "POST",
-      headers: operatorHeaders,
-      body: JSON.stringify({ address: "/local", label: "the operator's" }),
-    });
-    const own = ((await operators.json()) as { item: { id: string; madeBy: unknown } }).item;
-    expect(own.madeBy).toBeNull();
-    const all = (await (
-      await h.request("/admin/v1/pack-tokens", { headers: operatorHeaders })
-    ).json()) as {
-      items: { id: string; madeBy: unknown }[];
-    };
-    expect(all.items.find((one) => one.id === item.id)?.madeBy).toBe(admin.id);
+    const own = await packToken(h, { address: "/local" });
+    const { items } = await operatorReads<{ items: { id: string; madeBy: unknown }[] }>(
+      h,
+      "/pack-tokens",
+    );
+    const makerOf = (id: string) => items.find((one) => one.id === id)?.madeBy;
+    expect([makerOf(item.id), makerOf(own.id)]).toEqual([admin.id, null]);
   });
 
   it("reads a published pack and its record, puts a version back and withdraws it, as the administrator in both records", async () => {
@@ -367,22 +355,13 @@ describe("the operations an administrator is given", () => {
       const admin = await account(h, fresh("hana"), { role: "admin" });
       const member = await account(h, fresh("ines"), { role: "member" });
       const address = "/local/harbour/tides";
-      const publisher = await h.request("/admin/v1/pack-tokens", {
-        method: "POST",
-        headers: operatorHeaders,
-        body: JSON.stringify({ address, label: "the harbour's publisher", may: "publish" }),
-      });
-      const { token } = (await publisher.json()) as { token: string };
+      const { token } = await packToken(h, { address, may: "publish" });
       const versions: string[] = [];
       for (const sentence of ["High water at noon.", "High water at one."]) {
         const put = await h.request(`/api/v1/packs${address}`, {
           method: "PUT",
-          headers: { authorization: `Bearer ${token}` },
-          body: await tarOf({
-            "SKILLCDN.md":
-              "---\nname: Tides\ndescription: Tides, as a pack of documents for the harbour's agents.\ndocuments:\n  - docs\nlicense: MIT\n---\n",
-            "docs/README.md": `# Tides\n\n${sentence}\n`,
-          }),
+          headers: bearer(token),
+          body: await tarOf(packFiles("Tides", sentence)),
         });
         expect(put.status).toBe(200);
         versions.push(restPublishedSchema.parse(await put.json()).version);
@@ -401,22 +380,8 @@ describe("the operations an administrator is given", () => {
       const answers: unknown[] = [];
       for (const { ask: asked, status } of steps) {
         const name = `${asked.method} ${asked.path}`;
-        const visitor = await ask(h, asked);
-        expect(visitor.status, name).toBe(401);
-        const byToken = await ask(h, asked, { bearer: ADMIN });
-        expect(byToken.status, name).toBe(401);
-        expect(await codeOf(byToken), name).toBe("auth.required");
-        const byMember = await ask(h, asked, { cookie: member.cookie });
-        expect(byMember.status, name).toBe(403);
-        expect(await codeOf(byMember), name).toBe("manage.forbidden");
-        if (asked.method !== "GET") {
-          for (const origin of [ELSEWHERE, null]) {
-            const foreign = await ask(h, asked, { cookie: admin.cookie, origin });
-            expect(foreign.status, name).toBe(403);
-            expect(await codeOf(foreign), name).toBe("auth.forbidden_origin");
-          }
-        }
-        const done = await ask(h, asked, { cookie: admin.cookie });
+        await expectRefusals(h, asked, admin, member);
+        const done = await ask(h, asked, admin);
         expect(done.status, name).toBe(status);
         expect(done.headers.get("cache-control"), name).toBe("no-store");
         answers.push(await done.json());
@@ -435,9 +400,7 @@ describe("the operations an administrator is given", () => {
       // The record of publications names the administrator, by id and by email, as the audit
       // record does; and the tree they put back says who put it there.
       const rows = restPublicationsSchema.parse(
-        await (
-          await h.request(`/admin/v1/publications?address=${address}`, { headers: operatorHeaders })
-        ).json(),
+        await operatorReads(h, `/publications?address=${address}`),
       ).items;
       const theirs = { kind: "account", id: admin.id, label: admin.email };
       expect(rows.map((row) => [row.action, row.outcome, row.by])).toEqual([
@@ -459,21 +422,15 @@ describe("the operations an administrator is given", () => {
         ]);
       }
       // A kept version brings the withdrawn pack back, and the tree in place says who put it.
-      const kept = restPackSchema.parse(
-        await (await h.request(`/admin/v1/packs${address}`, { headers: operatorHeaders })).json(),
-      );
+      const kept = restPackSchema.parse(await operatorReads(h, `/packs${address}`));
       expect(kept.published).toBeNull();
       const back = await ask(
         h,
         { method: "POST", path: `/packs${address}/versions/${kept.versions[0]?.id}/restore` },
-        { cookie: admin.cookie },
+        admin,
       );
       expect(back.status).toBe(200);
-      const again = restPackSchema.parse(
-        await (
-          await ask(h, { method: "GET", path: `/packs${address}` }, { cookie: admin.cookie })
-        ).json(),
-      );
+      const again = restPackSchema.parse(await reads(h, admin, `/packs${address}`));
       expect(again.published?.publishedBy).toEqual(theirs);
     } finally {
       rmSync(own, { recursive: true, force: true });
@@ -483,8 +440,7 @@ describe("the operations an administrator is given", () => {
   it("puts back no version and withdraws no pack where the deployment takes no published packs", async () => {
     const h = harness();
     const admin = await account(h, fresh("hana"), { role: "admin" });
-    const mine = { cookie: admin.cookie };
-    const said = await (await ask(h, { method: "GET", path: "/nothing" }, mine)).json();
+    const said = await (await ask(h, { method: "GET", path: "/nothing" }, admin)).json();
     for (const asked of [
       { method: "GET", path: "/packs/local/atlas/rivers" },
       { method: "POST", path: "/packs/local/atlas/rivers/versions/v1/restore" },
@@ -495,7 +451,7 @@ describe("the operations an administrator is given", () => {
       { method: "GET", path: "/packs/gh/acme/skills" },
     ] satisfies Ask[]) {
       const name = `${asked.method} ${asked.path}`;
-      const response = await ask(h, asked, mine);
+      const response = await ask(h, asked, admin);
       expect(response.status, name).toBe(404);
       expect(await response.json(), name).toEqual(said);
     }
@@ -504,32 +460,24 @@ describe("the operations an administrator is given", () => {
   it("answers what the operator's own operations answer, by the same handlers", async () => {
     const h = harness();
     const admin = await account(h, fresh("hana"), { role: "admin" });
-    const mine = { cookie: admin.cookie };
 
     const email = fresh("mira");
     const making = await ask(
       h,
       { method: "POST", path: "/accounts", body: { email, role: "member", name: "Mira" } },
-      mine,
+      admin,
     );
     const body = (await making.json()) as { password: string; item: { id: string } };
     expect(body.password).toMatch(/^[2-9A-HJ-NP-Z]{5}(-[2-9A-HJ-NP-Z]{5}){3}$/);
     // The operator sees the account an administrator made, and the reverse.
-    const theirs = (await (
-      await h.request(`/admin/v1/accounts?query=${encodeURIComponent(email)}`, {
-        headers: operatorHeaders,
-      })
-    ).json()) as { items: { id: string; email: string }[] };
-    const seen = (await (
-      await ask(h, { method: "GET", path: `/accounts?query=${encodeURIComponent(email)}` }, mine)
-    ).json()) as {
-      items: { id: string; email: string }[];
-    };
-    expect(seen).toEqual(theirs);
-    expect(seen.items.some((item) => item.id === body.item.id && item.email === email)).toBe(true);
+    const found = `/accounts?query=${encodeURIComponent(email)}`;
+    const seen = await reads(h, admin, found);
+    expect(seen).toEqual(await operatorReads(h, found));
     // In the shapes of the contract the pages read them with.
     restLocalAccountPasswordSchema.parse(body);
-    restLocalAccountsSchema.parse(seen);
+    expect(restLocalAccountsSchema.parse(seen).items).toEqual([
+      expect.objectContaining({ id: body.item.id, email }),
+    ]);
 
     // A token an administrator made reads the pack.
     const token = await ask(
@@ -539,28 +487,21 @@ describe("the operations an administrator is given", () => {
         path: "/pack-tokens",
         body: { address: "/local/atlas/rivers", label: "a reader" },
       },
-      mine,
+      admin,
     );
-    const secret = ((await token.json()) as { token: string }).token;
-    const read = await h.request("/api/v1/mounts/local/atlas/rivers", {
-      headers: { authorization: `Bearer ${secret}` },
-    });
+    const { token: secret } = (await token.json()) as { token: string };
+    const read = await h.request("/api/v1/mounts/local/atlas/rivers", { headers: bearer(secret) });
     expect(read.status).toBe(200);
 
     // The audit record, read with what a page of it asks.
-    const audit = await ask(h, { method: "GET", path: "/audit?action=account.made" }, mine);
-    const events = (await audit.json()) as {
-      items: { action: string; actor: { kind: string; id: string; label: string } }[];
-    };
-    restAuditEventsSchema.parse(events);
+    const events = restAuditEventsSchema.parse(await reads(h, admin, "/audit?action=account.made"));
     expect(events.items[0]).toMatchObject({
       action: "account.made",
       actor: { kind: "account", id: admin.id, label: admin.email },
       target: email,
     });
     // What this administrator did, and what nobody else did, by who acted.
-    const byThem = await ask(h, { method: "GET", path: `/audit?actor=${admin.id}` }, mine);
-    const done = restAuditEventsSchema.parse(await byThem.json());
+    const done = restAuditEventsSchema.parse(await reads(h, admin, `/audit?actor=${admin.id}`));
     expect(done.items.length).toBeGreaterThan(0);
     expect(done.items.every((event) => event.actor.id === admin.id)).toBe(true);
     expect(done.items.map((event) => event.action)).toContain("pack_token.made");
@@ -573,7 +514,6 @@ describe("the operations an administrator is given", () => {
   it("answers the accounts and the tokens a page at a time, alike at both doors (ADR-0183)", async () => {
     const h = harness();
     const admin = await account(h, fresh("paging-admin"), { role: "admin" });
-    const mine = { cookie: admin.cookie };
     // Accounts of their own, found by a word nobody else's email holds.
     const word = "paged-people";
     const emails: string[] = [];
@@ -583,25 +523,20 @@ describe("the operations an administrator is given", () => {
       const making = await ask(
         h,
         { method: "POST", path: "/accounts", body: { email, role: "member" } },
-        mine,
+        admin,
       );
       expect(making.status).toBe(201);
     }
-    const accounts = async (query: string, door: "operator" | "manage" = "manage") =>
-      restLocalAccountsSchema.parse(
-        await (door === "operator"
-          ? await h.request(`/admin/v1/accounts?${query}`, { headers: operatorHeaders })
-          : await ask(h, { method: "GET", path: `/accounts?${query}` }, mine)
-        ).json(),
-      );
+    const accounts = async (query: string) =>
+      restLocalAccountsSchema.parse(await reads(h, admin, `/accounts?${query}`));
     const first = await accounts(`query=${word}&limit=2`);
     expect([first.total, first.items.map((item) => item.email)]).toEqual([5, emails.slice(0, 2)]);
     expect(first.nextCursor).not.toBeNull();
     const after = `query=${word}&limit=2&cursor=${encodeURIComponent(first.nextCursor ?? "")}`;
     const second = await accounts(after);
     expect(second.items.map((item) => item.email)).toEqual(emails.slice(2, 4));
-    // The same handler answers the operatorHeaders, the same page after the same cursor.
-    expect(await accounts(after, "operator")).toEqual(second);
+    // The same handler answers the operator, the same page after the same cursor.
+    expect(await operatorReads(h, `/accounts?${after}`)).toEqual(second);
     const third = await accounts(
       `query=${word}&limit=2&cursor=${encodeURIComponent(second.nextCursor ?? "")}`,
     );
@@ -615,12 +550,12 @@ describe("the operations an administrator is given", () => {
     expect((await accounts(`query=${word}&role=member&disabled=false`)).total).toBe(5);
     expect((await accounts(`query=${word}&disabled=true`)).total).toBe(0);
     for (const query of ["limit=0", "limit=101", "cursor=!", "role=owner", "disabled=yes"]) {
-      const refused = await ask(h, { method: "GET", path: `/accounts?${query}` }, mine);
-      expect([
+      const refused = await ask(h, { method: "GET", path: `/accounts?${query}` }, admin);
+      expect([query, refused.status, await codeOf(refused)]).toEqual([
         query,
-        refused.status,
-        ((await refused.json()) as { error: { code: string } }).error.code,
-      ]).toEqual([query, 400, "account.invalid_query"]);
+        400,
+        "account.invalid_query",
+      ]);
     }
 
     // Tokens newest first, searched by their label.
@@ -631,14 +566,12 @@ describe("the operations an administrator is given", () => {
       const making = await ask(
         h,
         { method: "POST", path: "/pack-tokens", body: { address: "/local/atlas/rivers", label } },
-        mine,
+        admin,
       );
       expect(making.status).toBe(201);
     }
     const tokens = async (query: string) =>
-      restPackTokensSchema.parse(
-        await (await ask(h, { method: "GET", path: `/pack-tokens?${query}` }, mine)).json(),
-      );
+      restPackTokensSchema.parse(await reads(h, admin, `/pack-tokens?${query}`));
     const newest = await tokens(`query=${word}&limit=2`);
     expect([newest.total, newest.items.map((item) => item.label)]).toEqual([3, labels.slice(0, 2)]);
     const oldest = await tokens(
@@ -651,7 +584,7 @@ describe("the operations an administrator is given", () => {
     for (const query of ["limit=500", "cursor=1_x"]) {
       expect([
         query,
-        (await ask(h, { method: "GET", path: `/pack-tokens?${query}` }, mine)).status,
+        (await ask(h, { method: "GET", path: `/pack-tokens?${query}` }, admin)).status,
       ]).toEqual([query, 400]);
     }
   });
@@ -665,56 +598,24 @@ describe("the operations an administrator is given", () => {
         ["fen", "tides"],
         ["moor", "charts"],
       ] as const) {
-        const pack = join(own, owner, name);
-        mkdirSync(join(pack, "docs"), { recursive: true });
-        writeFileSync(
-          join(pack, "SKILLCDN.md"),
-          `---\nname: ${name}\ndescription: The ${name} of the valley, as a pack of documents.\ndocuments:\n  - docs\n---\n`,
-        );
-        writeFileSync(join(pack, "docs", "README.md"), `# ${name}\n`);
+        writePack(own, owner, name, packFiles(name));
       }
       const h = harness({ packsRoot: own });
       const admin = await account(h, fresh("summing-admin"), { role: "admin" });
-      const mine = { cookie: admin.cookie };
-      const waiting = fresh("summing-waiting");
-      expect(
-        (
-          await ask(
-            h,
-            { method: "POST", path: "/accounts", body: { email: waiting, role: "member" } },
-            mine,
-          )
-        ).status,
-      ).toBe(201);
+      const waiting = { email: fresh("summing-waiting"), role: "member" };
+      expect((await operator(h, "POST", "/accounts", waiting)).status).toBe(201);
       const soon = "summing soon";
-      for (const [label, expiresInDays] of [
-        [soon, 3],
-        ["summing later", 30],
-      ] as const) {
-        const making = await ask(
-          h,
-          {
-            method: "POST",
-            path: "/pack-tokens",
-            body: { address: "/local/fen", label, expiresInDays },
-          },
-          mine,
-        );
-        expect(making.status).toBe(201);
-      }
+      await packToken(h, { address: "/local/fen", label: soon, expiresInDays: 3 });
+      await packToken(h, { address: "/local/fen", label: "summing later", expiresInDays: 30 });
       // An owner set apart with no pack, and a pack with a setting of its own.
       for (const [path, visibility] of [
         ["/packs/local/quarry/visibility", "private"],
         ["/packs/local/moor/charts/visibility", "private"],
       ] as const) {
-        expect((await ask(h, { method: "PUT", path, body: { visibility } }, mine)).status).toBe(
-          200,
-        );
+        expect((await operator(h, "PUT", path, { visibility })).status).toBe(200);
       }
 
-      const summed = restManageSummarySchema.parse(
-        await (await ask(h, { method: "GET", path: "/summary" }, mine)).json(),
-      );
+      const summed = restManageSummarySchema.parse(await reads(h, admin, "/summary"));
       // The people and tokens of the other tests of this file are counted too: what is checked
       // is what each count holds.
       expect(summed.people?.total).toBeGreaterThanOrEqual(2);
@@ -735,18 +636,14 @@ describe("the operations an administrator is given", () => {
       // Nothing read yet: three packs, none indexed.
       expect(summed.packs).toEqual({ total: 3, ready: 0, indexing: 0, failed: 0 });
       // The same handler answers the operator.
-      const operators = restManageSummarySchema.parse(
-        await (await h.request("/admin/v1/summary", { headers: operatorHeaders })).json(),
-      );
+      const operators = restManageSummarySchema.parse(await operatorReads(h, "/summary"));
       expect([operators.people?.total, operators.packs]).toEqual([
         summed.people?.total,
         summed.packs,
       ]);
 
       const owners = async (query: string) =>
-        restPackOwnersSchema.parse(
-          await (await ask(h, { method: "GET", path: `/pack-owners?${query}` }, mine)).json(),
-        );
+        restPackOwnersSchema.parse(await reads(h, admin, `/pack-owners?${query}`));
       const all = await owners("");
       expect(all).toEqual({
         items: [
@@ -765,7 +662,7 @@ describe("the operations an administrator is given", () => {
       expect((await owners("query=OO")).items.map((item) => item.owner)).toEqual(["moor"]);
       const packCursor = Buffer.from("fen/reeds").toString("base64url");
       for (const query of ["limit=0", "cursor=!", `cursor=${packCursor}`]) {
-        const refused = await ask(h, { method: "GET", path: `/pack-owners?${query}` }, mine);
+        const refused = await ask(h, { method: "GET", path: `/pack-owners?${query}` }, admin);
         expect([query, refused.status]).toEqual([query, 400]);
       }
     } finally {
@@ -776,41 +673,28 @@ describe("the operations an administrator is given", () => {
   it("holds the last administrator as one, and lets an account that is none in no longer", async () => {
     const h = harness();
     // Every administrator another test left is disabled first: this one is then the last.
-    const before = (await (
-      await h.request("/admin/v1/accounts?role=admin&disabled=false&limit=100", {
-        headers: operatorHeaders,
-      })
-    ).json()) as {
-      items: { id: string; role: string; disabledAt: string | null }[];
-    };
+    const before = await operatorReads<{ items: { id: string }[] }>(
+      h,
+      "/accounts?role=admin&disabled=false&limit=100",
+    );
     const admin = await account(h, fresh("hana"), { role: "admin" });
     for (const other of before.items) {
-      if (other.role === "admin" && other.disabledAt === null) {
-        const disabled = await h.request(`/admin/v1/accounts/${other.id}/disable`, {
-          method: "POST",
-          headers: operatorHeaders,
-        });
-        expect(disabled.status).toBe(200);
-      }
+      expect((await operator(h, "POST", `/accounts/${other.id}/disable`)).status).toBe(200);
     }
-    const mine = { cookie: admin.cookie };
     const self = `/accounts/${admin.id}`;
-    const demoting = await ask(h, { method: "PATCH", path: self, body: { role: "member" } }, mine);
+    const demote: Ask = { method: "PATCH", path: self, body: { role: "member" } };
+    const demoting = await ask(h, demote, admin);
     expect(demoting.status).toBe(409);
     expect(await codeOf(demoting)).toBe("account.last_admin");
-    const disabling = await ask(h, { method: "POST", path: `${self}/disable` }, mine);
+    const disabling = await ask(h, { method: "POST", path: `${self}/disable` }, admin);
     expect(disabling.status).toBe(409);
 
     // With another administrator there, the first makes itself a member: its next request
     // is a member's.
     const second = await account(h, fresh("keeper"), { role: "admin" });
-    const demoted = await ask(h, { method: "PATCH", path: self, body: { role: "member" } }, mine);
-    expect(demoted.status).toBe(200);
-    const after = await ask(h, { method: "GET", path: "/accounts" }, mine);
-    expect(after.status).toBe(403);
-    expect(
-      (await ask(h, { method: "GET", path: "/accounts" }, { cookie: second.cookie })).status,
-    ).toBe(200);
+    expect((await ask(h, demote, admin)).status).toBe(200);
+    expect((await ask(h, { method: "GET", path: "/accounts" }, admin)).status).toBe(403);
+    expect((await ask(h, { method: "GET", path: "/accounts" }, second)).status).toBe(200);
     // A refusal at the door is a line of the log with the account, and no event.
     expect(h.logs).toContainEqual(
       expect.objectContaining({
@@ -828,12 +712,12 @@ describe("where the administrators' operations are", () => {
     const apart = harness({ adminPort: 11187 });
     const admin = await account(apart, fresh("hana"), { role: "admin" });
     for (const path of ["/admin/v1/accounts", "/admin/v1/repositories", "/admin/v1/audit"]) {
-      const response = await apart.request(path, { headers: { cookie: admin.cookie } });
+      const response = await get(apart, path, admin.cookie);
       expect(response.status, path).toBe(404);
       expect(await codeOf(response), path).toBe("not_found");
     }
     // The operations given to an administrator are on that listener, and not on the operator's.
-    const given = await ask(apart, { method: "GET", path: "/accounts" }, { cookie: admin.cookie });
+    const given = await ask(apart, { method: "GET", path: "/accounts" }, admin);
     expect(given.status).toBe(200);
     const onOperator = await apart.operatorRequest(`${MANAGE}/accounts`, {
       headers: { cookie: admin.cookie, ...operatorHeaders },
@@ -843,7 +727,7 @@ describe("where the administrators' operations are", () => {
     // On one listener the admin API asks for the operator's token, whoever is signed in.
     const together = harness();
     const there = await together.signInAccount(admin.email, passwordOf(admin.email));
-    const refused = await together.request("/admin/v1/accounts", { headers: { cookie: there } });
+    const refused = await get(together, "/admin/v1/accounts", there);
     expect(refused.status).toBe(401);
     expect(await codeOf(refused)).toBe("admin.unauthorized");
   });
@@ -876,16 +760,15 @@ describe("the administrators' pages", () => {
         publicUrl: "https://skillcdn.test",
         tags: { landingSections: [], packs: "token", signIn: "local", gitHost: false },
       });
-      const browser = { accept: "text/html,application/xhtml+xml" };
       // The browser shows the area to an administrator alone (ADR-0175); the server does not
       // know who asks for a document, and sends everyone the same one.
       const kept = harness({ web, gitHosts: "none", landing: false });
       const admin = await account(kept, fresh("ines"), { role: "admin" });
-      for (const headers of [browser, { ...browser, cookie: admin.cookie }]) {
+      for (const cookie of [undefined, admin.cookie]) {
         for (const path of ["/manage", "/manage/people", "/manage/packs/atlas/rivers"]) {
-          const page = await kept.request(path, { headers });
-          expect(page.status, path).toBe(200);
-          expect(page.headers.get("cache-control"), path).toBe(
+          const shown = await page(kept, path, cookie);
+          expect(shown.status, path).toBe(200);
+          expect(shown.headers.get("cache-control"), path).toBe(
             "public, max-age=0, must-revalidate",
           );
         }
@@ -899,7 +782,7 @@ describe("the administrators' pages", () => {
         web,
       });
       for (const path of ["/manage", "/manage/people"]) {
-        expect((await none.request(path, { headers: browser })).status, path).toBe(404);
+        expect((await none.request(path, { headers: BROWSER })).status, path).toBe(404);
       }
     } finally {
       build.remove();
