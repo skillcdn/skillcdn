@@ -396,6 +396,12 @@ describe("an issuer's keys", () => {
     const second = await signer("ES256", undefined);
     const keys = keysWith(documents({ keys: [first.jwk, second.jwk] }).fetchDocument);
     await verifyAssertion(await sign(claims(), { by: second }), keys, expected);
+    // One that none of them signed is refused for its signature, as with a kid.
+    const third = await signer("ES256", undefined);
+    const forged = await sign(claims(), { by: third });
+    const error = await refusal(verifyAssertion(forged, keys, expected));
+    expect(error.verified).toBe(false);
+    expect(error.message).toMatch(/signature/);
   });
 
   it("refuse an assertion without a kid that more than two keys of its algorithm fit", async () => {
