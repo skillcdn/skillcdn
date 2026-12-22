@@ -1,6 +1,7 @@
 # Architecture: workspaces and boundaries
 
-> A page of the [architecture](../architecture.md), whose index has the overview and names the other areas. It describes the system as it is built and is kept current in the change that makes it otherwise.
+> A page of the [architecture](../architecture.md), whose index has the overview and names the other areas.
+> It describes the system as it is built and is kept current in the change that makes it otherwise.
 
 ## Workspaces and boundaries
 
@@ -22,12 +23,21 @@
 Where new things go:
 
 - A new git host is a new package that implements the git-host port from `core`.
-- What has one consumer starts as a module inside `apps/server` and moves into a package when a second consumer appears, not before: the indexing pipeline moved to `packages/indexer` when the `check` command became one ([ADR-0045](../adr/packages.md)), the reads to `packages/reader` when the command was to answer them from a directory ([ADR-0054](../adr/packages.md)), and the MCP and REST edges to `packages/serve` when the command was to serve one ([ADR-0057](../adr/packages.md)), and the inference adapters to `packages/inference` when the command was to search a directory by meaning ([ADR-0066](../adr/packages.md)).
+- What has one consumer starts as a module inside `apps/server` and moves into a package when a second consumer appears, not before:
+  the indexing pipeline moved to `packages/indexer` when the `check` command became one ([ADR-0045](../adr/packages.md)), the reads to `packages/reader` when the command was to answer them from a directory ([ADR-0054](../adr/packages.md)),
+  and the MCP and REST edges to `packages/serve` when the command was to serve one ([ADR-0057](../adr/packages.md)), and the inference adapters to `packages/inference` when the command was to search a directory by meaning ([ADR-0066](../adr/packages.md)).
 - Anything that needs the network, the clock, randomness or the environment is a port in `core` with an adapter elsewhere.
 
 ## Related repositories
 
-Two reference repositories sit beside this one: examples that follow the standard and are meant for real use, built toward a team of AI agents that works beside its people, each agent with the skills of its job and all of them on one board. Nothing here imports from either, and neither defines anything of the specification:
+Two reference repositories sit beside this one: examples that follow the standard and are meant for real use, built toward a team of AI agents that works beside its people, each agent with the skills of its job and all of them on one board.
+Nothing here imports from either, and neither defines anything of the specification:
 
-- [`skillcdn/skills`](https://github.com/skillcdn/skills), the reference pack, in the format [specs/skill-repo.md](../specs/skill-repo.md) specifies: skills for a company's work, one folder per area (marketing, design, engineering, product, media, operations, writing), with the document sets the skills of one tool share. A skill there is written from work done once with the real tool and run again by a fresh agent before it ships. It is what the explorer offers to try and what a fresh deployment shows, it is meant to be forked into a pack of one's own, and its skills that make a document pack and work one are the method the format leaves to the agent ([document packs](../specs/skill-repo.md#document-packs)).
-- [`skillcdn/console`](https://github.com/skillcdn/console), the reference console: the board where an organization's people decide and its agents work, with the tasks, the runs on them, what was handed in and the decisions that wait for a person. An agent works as the person whose `console` command it runs or, as an agent account, as a member of its own: made by an administrator, with a manager above it, a machine and a desk repository of its own, assigned work and asked as a colleague is. It reads a project's skills from a deployment, or from a directory on its own machine where none is reachable. It has its own repository, versions and releases, and is packaged on npm so that anyone can build their own console from it ([ADR-0047](../adr/repository.md)). It consumes the published packages from npm and the REST API of a deployment, like any other consumer; `apps/web` stays the UI of a deployment.
+- [`skillcdn/skills`](https://github.com/skillcdn/skills), the reference pack, in the format [specs/skill-repo.md](../specs/skill-repo.md) specifies: skills for a company's work, one folder per area (marketing, design, engineering, product, media, operations, writing), with the document sets the skills of one tool share.
+  A skill there is written from work done once with the real tool and run again by a fresh agent before it ships.
+  It is what the explorer offers to try and what a fresh deployment shows, it is meant to be forked into a pack of one's own, and its skills that make a document pack and work one are the method the format leaves to the agent ([document packs](../specs/skill-repo.md#document-packs)).
+- [`skillcdn/console`](https://github.com/skillcdn/console), the reference console: the board where an organization's people decide and its agents work, with the tasks, the runs on them, what was handed in and the decisions that wait for a person.
+  An agent works as the person whose `console` command it runs or, as an agent account, as a member of its own: made by an administrator, with a manager above it, a machine and a desk repository of its own, assigned work and asked as a colleague is.
+  It reads a project's skills from a deployment, or from a directory on its own machine where none is reachable.
+  It has its own repository, versions and releases, and is packaged on npm so that anyone can build their own console from it ([ADR-0047](../adr/repository.md)).
+  It consumes the published packages from npm and the REST API of a deployment, like any other consumer; `apps/web` stays the UI of a deployment.

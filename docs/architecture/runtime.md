@@ -1,10 +1,12 @@
 # Architecture: the runtime
 
-> A page of the [architecture](../architecture.md), whose index has the overview and names the other areas. It describes the system as it is built and is kept current in the change that makes it otherwise.
+> A page of the [architecture](../architecture.md), whose index has the overview and names the other areas.
+> It describes the system as it is built and is kept current in the change that makes it otherwise.
 
 ## Runtime: one image, several roles
 
-`apps/server` builds into a single container image. The container command selects the role:
+`apps/server` builds into a single container image.
+The container command selects the role:
 
 | Role | What it does | Scaling |
 |---|---|---|
@@ -14,16 +16,24 @@
 | `check` | Reads a directory as the indexer reads a commit and prints what an agent would get; for repository authors, before they push ([ADR-0020](../adr/format.md)). Needs no database and no git host. The same code is the `skillcdn check` command of `packages/cli`, for authors without the image. | Runs on an author's machine or in a repository's CI, then exits. |
 | `purge` | Removes what was indexed for one repository, then exits ([ADR-0026](../adr/format.md)). The same purge is a route of the admin API. | Runs from an operator's shell when content must go. |
 
-Process contract: `GET /healthz` reports liveness, `GET /readyz` reports readiness (database reachable, schema at the expected version), both on the listener everyone reaches. On `SIGTERM` the process stops accepting work, drains what is in flight, hands unfinished indexing back to the database and exits within the grace period.
+Process contract: `GET /healthz` reports liveness, `GET /readyz` reports readiness (database reachable, schema at the expected version), both on the listener everyone reaches.
+On `SIGTERM` the process stops accepting work, drains what is in flight, hands unfinished indexing back to the database and exits within the grace period.
 
 ## Configuration and secrets
 
-- Configuration comes from environment variables only, parsed and validated once at boot in `apps/server/src/config/`. Invalid configuration stops the process with a clear message.
+- Configuration comes from environment variables only, parsed and validated once at boot in `apps/server/src/config/`.
+  Invalid configuration stops the process with a clear message.
 - Every secret `NAME` may also be supplied as `NAME_FILE`, so container secret mounts work.
-- A deployment without a git host (`GIT_HOSTS=none`) constructs no connection to one in any role: what would ask a host has nothing to ask with, and an address of one is a name that is nothing ([ADR-0168](../adr/installation.md)). Settings that contradict it stop the process at boot.
-- Nothing secret is baked into an image, passed as a build argument or committed. Hosted deployments inject values from the platform's secret store at runtime.
+- A deployment without a git host (`GIT_HOSTS=none`) constructs no connection to one in any role: what would ask a host has nothing to ask with, and an address of one is a name that is nothing ([ADR-0168](../adr/installation.md)).
+  Settings that contradict it stop the process at boot.
+- Nothing secret is baked into an image, passed as a build argument or committed.
+  Hosted deployments inject values from the platform's secret store at runtime.
 - [`.env.example`](../../.env.example) is the contract and is updated with the code.
 
 ## Observability
 
-JSON logs to stdout: every line carries the role, the lines of a request its request id, and the lines of indexing and of a tool call the repository, the commit and the account id; never content or tokens. An error is written with its message and stack and those of its causes. The error of a database statement that failed carries the values the statement ran with, which may be the words of a search, a path or the text of a file: the log holds the statement and what the database said of it, without them. Metrics and tracing will attach through OpenTelemetry. Nothing vendor-specific lives in the code.
+JSON logs to stdout: every line carries the role, the lines of a request its request id, and the lines of indexing and of a tool call the repository, the commit and the account id; never content or tokens.
+An error is written with its message and stack and those of its causes.
+The error of a database statement that failed carries the values the statement ran with, which may be the words of a search, a path or the text of a file: the log holds the statement and what the database said of it, without them.
+Metrics and tracing will attach through OpenTelemetry.
+Nothing vendor-specific lives in the code.

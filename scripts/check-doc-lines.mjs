@@ -37,12 +37,6 @@ export const TABLE_BOUND = 4300;
 /** A long sentence is not broken where a piece shorter than this would be left on a line. */
 const MIN_PIECE = 40;
 
-/**
- * The decisions are left out for now, while their folder is given another structure. A path that
- * names the folder, or a file of it, is read all the same.
- */
-const ADR_FOLDER_LEFT_OUT = "docs/adr";
-
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Files an agent is handed, and the index held to the same number of lines. */
@@ -66,9 +60,6 @@ export function leftOut(file) {
   }
   return undefined;
 }
-
-const inAdrFolder = (path) =>
-  path === ADR_FOLDER_LEFT_OUT || path.startsWith(`${ADR_FOLDER_LEFT_OUT}/`);
 
 /** A glob over a path with `/` separators: `**` crosses directories, `*` and `?` do not. */
 function globRegex(pattern) {
@@ -100,7 +91,7 @@ export function documentFiles(paths = [], cwd = ROOT) {
     .sort();
   if (paths.length === 0) {
     return {
-      files: tracked.filter((file) => leftOut(file) === undefined && !inAdrFolder(file)),
+      files: tracked.filter((file) => leftOut(file) === undefined),
       refused: [],
     };
   }
@@ -118,13 +109,10 @@ export function documentFiles(paths = [], cwd = ROOT) {
       refused.push(`${given}: no Markdown file of the repository`);
       continue;
     }
-    const read = named.filter(
-      (file) => leftOut(file) === undefined && (!inAdrFolder(file) || inAdrFolder(path)),
-    );
+    const read = named.filter((file) => leftOut(file) === undefined);
     for (const file of read) files.add(file);
     if (read.length > 0) continue;
-    const why = leftOut(named[0]) ?? `${ADR_FOLDER_LEFT_OUT}/ is read only when it is named`;
-    refused.push(`${given}: left out (${why})`);
+    refused.push(`${given}: left out (${leftOut(named[0])})`);
   }
   return { files: [...files].sort(), refused };
 }

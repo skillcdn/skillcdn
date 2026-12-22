@@ -9,9 +9,14 @@
   <a href="https://github.com/skillcdn/skillcdn/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-3a6dd4"></a>
 </p>
 
-> **For an AI agent reading this:** an installed copy of this package carries what it serves, as Markdown, in `docs/` beside this file: `docs/tools.md` (what an agent gets over MCP) and `docs/rest-api.md` (the REST API). They are the pages of this version, so read them there and not from the network, starting from `docs/README.md`, which says how long each file is; a long page is a map of its sections, each a file of its own. What changed in each version is in `CHANGELOG.md`, beside this file. The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/serve@0.7.1:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/serve@0.7.1: <words>`.
+> **For an AI agent reading this:** an installed copy of this package carries what it serves, as Markdown, in `docs/` beside this file: `docs/tools.md` (what an agent gets over MCP) and `docs/rest-api.md` (the REST API).
+> They are the pages of this version, so read them there and not from the network, starting from `docs/README.md`, which says how long each file is; a long page is a map of its sections, each a file of its own.
+> What changed in each version is in `CHANGELOG.md`, beside this file.
+> The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/serve@0.7.1:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/serve@0.7.1: <words>`.
 
-What a [SkillCDN](https://skillcdn.ai) address serves, as code that serves it anywhere: the four tools, the prompt and the MCP skills extension of [the MCP surface](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/tools.md), and the routes of [the REST API](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/rest.md) that read an address, over the reader of [`@skillcdn/reader`](https://www.npmjs.com/package/@skillcdn/reader). The server of a deployment composes it with its own mounts, its sign-in and its statistics; the `skillcdn` command serves a directory with it, over stdio to one agent or over HTTP to any ([ADR-0057](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/packages.md)).
+What a [SkillCDN](https://skillcdn.ai) address serves, as code that serves it anywhere:
+the four tools, the prompt and the MCP skills extension of [the MCP surface](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/tools.md), and the routes of [the REST API](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/rest.md) that read an address, over the reader of [`@skillcdn/reader`](https://www.npmjs.com/package/@skillcdn/reader).
+The server of a deployment composes it with its own mounts, its sign-in and its statistics; the `skillcdn` command serves a directory with it, over stdio to one agent or over HTTP to any ([ADR-0057](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/packages.md)).
 
 ## Usage
 
@@ -81,7 +86,8 @@ console.log(`MCP at ${listening.url}/local/skillcdn/skills, REST under ${listeni
 
 ## What it exports
 
-The entry points, and what each is for. The table names what you start from, not every export: the constants, helpers and types beside them are in the declarations the package ships, with the doc comments they carry, which an editor shows.
+The entry points, and what each is for.
+The table names what you start from, not every export: the constants, helpers and types beside them are in the declarations the package ships, with the doc comments they carry, which an editor shows.
 
 | Export | What it does |
 |---|---|
@@ -93,7 +99,9 @@ The entry points, and what each is for. The table names what you start from, not
 | `ServedMount` | A `MountContext` with what the edges need besides the reads: `trustedUntil` and `visibility`. |
 | `localMountBody`, `mountOf`, `errorBody`, `hostFailure`, the replies | What the pieces above are made of, for an app that composes them its own way. |
 
-Node.js 24 or newer. Nothing here signs anyone in or keeps anything: who may read an address, and what is counted, is the composing app's. So is how much one client may ask: an app that limits it raises `RequestLimitedError` of `@skillcdn/core` from its reader or its search, and the routes answer it `429` with `retry-after`, a tool with an error result that says when to ask again.
+Node.js 24 or newer.
+Nothing here signs anyone in or keeps anything: who may read an address, and what is counted, is the composing app's.
+So is how much one client may ask: an app that limits it raises `RequestLimitedError` of `@skillcdn/core` from its reader or its search, and the routes answer it `429` with `retry-after`, a tool with an error result that says when to ask again.
 
 ## Rules
 

@@ -9,9 +9,14 @@
   <a href="https://github.com/skillcdn/skillcdn/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-3a6dd4"></a>
 </p>
 
-> **For an AI agent reading this:** an installed copy of this package carries the contracts it holds, as Markdown, in `docs/` beside this file: `docs/format.md` (the SkillCDN Format), `docs/addresses.md` (addresses), `docs/tools.md` (what an agent gets over MCP) and `docs/rest-api.md` (the REST API). They are the pages of this version, so read them there and not from the network, starting from `docs/README.md`, which says how long each file is; a long page is a map of its sections, each a file of its own. What changed in each version is in `CHANGELOG.md`, beside this file. The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/core@0.7.1:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/core@0.7.1: <words>`.
+> **For an AI agent reading this:** an installed copy of this package carries the contracts it holds, as Markdown, in `docs/` beside this file: `docs/format.md` (the SkillCDN Format), `docs/addresses.md` (addresses), `docs/tools.md` (what an agent gets over MCP) and `docs/rest-api.md` (the REST API).
+> They are the pages of this version, so read them there and not from the network, starting from `docs/README.md`, which says how long each file is; a long page is a map of its sections, each a file of its own.
+> What changed in each version is in `CHANGELOG.md`, beside this file.
+> The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/core@0.7.1:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/core@0.7.1: <words>`.
 
-[SkillCDN](https://skillcdn.ai) turns any git repository into an MCP server. This package is its contracts: the address scheme, the SkillCDN Format, the tool contracts and the text they render, the REST schemas and bodies, the search word rules, the types of an index, and the ports the rest of the system implements. Pure TypeScript with no I/O and no Node.js APIs: it runs unchanged in the server, in tests, in a browser, and in whatever else reads or writes a SkillCDN address.
+[SkillCDN](https://skillcdn.ai) turns any git repository into an MCP server.
+This package is its contracts: the address scheme, the SkillCDN Format, the tool contracts and the text they render, the REST schemas and bodies, the search word rules, the types of an index, and the ports the rest of the system implements.
+Pure TypeScript with no I/O and no Node.js APIs: it runs unchanged in the server, in tests, in a browser, and in whatever else reads or writes a SkillCDN address.
 
 ```sh
 npm install @skillcdn/core
@@ -19,7 +24,8 @@ npm install @skillcdn/core
 
 ## What belongs here
 
-By area, with the names to start from. The table does not name every export: the rest are in the declarations the package ships, with the doc comments they carry, which an editor shows.
+By area, with the names to start from.
+The table does not name every export: the rest are in the declarations the package ships, with the doc comments they carry, which an editor shows.
 
 | Area | Spec |
 |---|---|
@@ -39,7 +45,9 @@ By area, with the names to start from. The table does not name every export: the
 
 ## What does not
 
-Network calls, SQL, file access, environment variables, logging setup, HTTP types. Those live in adapters that implement the ports defined here. The reading rules that turn a commit into an index are [`@skillcdn/indexer`](https://www.npmjs.com/package/@skillcdn/indexer).
+Network calls, SQL, file access, environment variables, logging setup, HTTP types.
+Those live in adapters that implement the ports defined here.
+The reading rules that turn a commit into an index are [`@skillcdn/indexer`](https://www.npmjs.com/package/@skillcdn/indexer).
 
 ## Usage
 
@@ -55,27 +63,44 @@ if (parsed.ok) {
 }
 ```
 
-Parsers return a `Result` and never throw. A `RepoPath` can only come from `parseRepoPath`, so a function that takes one does not need to think about traversal.
+Parsers return a `Result` and never throw.
+A `RepoPath` can only come from `parseRepoPath`, so a function that takes one does not need to think about traversal.
 
-`extractMarkdownReferences(sourcePath, markdown)` recognizes local `.md` links in prose and resolves them to repository-root paths. It ignores code and external URLs and bounds input size and reference count. `resolveMarkdownReference` exposes the same path resolution for a single destination. These helpers identify references; the indexer decides whether their destinations may be served.
+`extractMarkdownReferences(sourcePath, markdown)` recognizes local `.md` links in prose and resolves them to repository-root paths.
+It ignores code and external URLs and bounds input size and reference count.
+`resolveMarkdownReference` exposes the same path resolution for a single destination.
+These helpers identify references; the indexer decides whether their destinations may be served.
 
-`inspectMarkdownReferences` also reports when those inspection bounds are reached, and `inspectMarkdownLinks` lists every local link by what it names: the references, the pictures with their alternative text, and the other files, which the indexer reports on and the outline of a document names (ADR-0076), with the bounds that were passed; told that the file is a document, it holds it to the number of its links alone and not to the files they name (ADR-0186); `resolveLocalLink` resolves any local destination, `documentSources` and `resolveDocumentSource` read a document's front-matter `source`, `isImagePath` and `isBinaryPath` know a picture and a file that is never text by its extension, `parseLfsPointer` reads a Git LFS pointer, and `lfsFileUrl` and `localRawFileUrl` name where the bytes of such files are (ADR-0077). `browseCatalogFiles` builds immediate folder entries and descendant counts from already published files; both the server and the working-tree check use it.
+`inspectMarkdownReferences` also reports when those inspection bounds are reached, and `inspectMarkdownLinks` lists every local link by what it names: the references, the pictures with their alternative text, and the other files, which the indexer reports on and the outline of a document names (ADR-0076), with the bounds that were passed;
+told that the file is a document, it holds it to the number of its links alone and not to the files they name (ADR-0186);
+`resolveLocalLink` resolves any local destination, `documentSources` and `resolveDocumentSource` read a document's front-matter `source`, `isImagePath` and `isBinaryPath` know a picture and a file that is never text by its extension, `parseLfsPointer` reads a Git LFS pointer, and `lfsFileUrl` and `localRawFileUrl` name where the bytes of such files are (ADR-0077).
+`browseCatalogFiles` builds immediate folder entries and descendant counts from already published files; both the server and the working-tree check use it.
 
-`isServedPath` combines skill declarations, the nearest repository manifest's document directories, and explicit includes. A valid `SKILL.md` can declare a skill anywhere, including a hidden directory. A declaration permits ordinary descendants; further hidden descendants need their own declaration or a Markdown link.
+`isServedPath` combines skill declarations, the nearest repository manifest's document directories, and explicit includes.
+A valid `SKILL.md` can declare a skill anywhere, including a hidden directory.
+A declaration permits ordinary descendants; further hidden descendants need their own declaration or a Markdown link.
 
-`isSharedIncludePath` says whether a skill may include a document from outside its directory: a page served under a document directory that a manifest at or above the skill declares ([ADR-0044](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/format.md)). `resolveRepoPath` resolves a path written as a link destination is, from the repository root with a leading `/` or relative to a directory; links and include lists share it.
+`isSharedIncludePath` says whether a skill may include a document from outside its directory: a page served under a document directory that a manifest at or above the skill declares ([ADR-0044](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/format.md)).
+`resolveRepoPath` resolves a path written as a link destination is, from the repository root with a leading `/` or relative to a directory; links and include lists share it.
 
-Ancestor `exclude` paths and unreadable manifest scopes take precedence over publication. `selectReadmePaths` and `folderOverview` supply optional original-language introductions without loading their bodies or adding search results. MCP discovery summaries and serialized response budgets keep selection separate from full context loading; REST retains full metadata.
+Ancestor `exclude` paths and unreadable manifest scopes take precedence over publication.
+`selectReadmePaths` and `folderOverview` supply optional original-language introductions without loading their bodies or adding search results.
+MCP discovery summaries and serialized response budgets keep selection separate from full context loading; REST retains full metadata.
 
-For the MCP skills extension: `skillDocumentInput` and `assembleSkillDocument` turn a skill's sources into the one document it is served as, so that the indexer's digest and the reader's bytes agree; `renderSkillSections` gives the tools the same sections; `skillListingProblem` says why a skill cannot be listed; `formatSkillUri` and `parseSkillUri` implement the URI grammar; `decodeText` is the one UTF-8 decoder every adapter uses.
+For the MCP skills extension: `skillDocumentInput` and `assembleSkillDocument` turn a skill's sources into the one document it is served as, so that the indexer's digest and the reader's bytes agree;
+`renderSkillSections` gives the tools the same sections; `skillListingProblem` says why a skill cannot be listed; `formatSkillUri` and `parseSkillUri` implement the URI grammar; `decodeText` is the one UTF-8 decoder every adapter uses.
 
-`parseOwnerPath` and `formatOwnerPath` read and write `/gh/<owner>`, the path of the page of an account, with the owner rules of the address grammar. `rest/account.ts` also holds the paths the pages and the server share for signing in (`AUTH_ROUTES`, `loginPath`, and `SIGN_IN_PARAM` with `signInPath`, by which the server asks a page to open the sign-in dialog and tells it why a sign-in did not complete), the account pages and the consent page, so that neither side spells them on its own.
+`parseOwnerPath` and `formatOwnerPath` read and write `/gh/<owner>`, the path of the page of an account, with the owner rules of the address grammar.
+`rest/account.ts` also holds the paths the pages and the server share for signing in (`AUTH_ROUTES`, `loginPath`, and `SIGN_IN_PARAM` with `signInPath`, by which the server asks a page to open the sign-in dialog and tells it why a sign-in did not complete), the account pages and the consent page, so that neither side spells them on its own.
 
-Everything public is exported from `src/index.ts`. There are no deep imports.
+Everything public is exported from `src/index.ts`.
+There are no deep imports.
 
 ## Entry points
 
-The main entry point exports everything. Two narrow ones export parts of it, for a program that starts often, a command run once per step of an agent, and needs only that part: importing the main one loads zod and yaml, which are most of the time it takes ([ADR-0140](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/packages.md)). A name a narrow entry point exports is the same value the main one exports, so a program may import from both.
+The main entry point exports everything.
+Two narrow ones export parts of it, for a program that starts often, a command run once per step of an agent, and needs only that part: importing the main one loads zod and yaml, which are most of the time it takes ([ADR-0140](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/packages.md)).
+A name a narrow entry point exports is the same value the main one exports, so a program may import from both.
 
 | Import | What it is |
 |---|---|
@@ -90,7 +115,8 @@ import { restMountSchema } from "@skillcdn/core/rest";
 
 ## Status
 
-Pre-1.0: the surface may change between minor versions, and the changelog says what changed. The specifications linked above describe the contracts; the code follows them.
+Pre-1.0: the surface may change between minor versions, and the changelog says what changed.
+The specifications linked above describe the contracts; the code follows them.
 
 ## Rules
 

@@ -9,11 +9,17 @@
   <a href="https://github.com/skillcdn/skillcdn/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-3a6dd4"></a>
 </p>
 
-> **For an AI agent reading this:** an installed copy of this package carries the reading rules it implements, as Markdown, in `docs/` beside this file: `docs/format.md` (the SkillCDN Format). It is the page of this version, so read it there and not from the network, starting from `docs/README.md`, which says how long each file is; a long page is a map of its sections, each a file of its own. What changed in each version is in `CHANGELOG.md`, beside this file. The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/indexer@0.7.1:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/indexer@0.7.1: <words>`.
+> **For an AI agent reading this:** an installed copy of this package carries the reading rules it implements, as Markdown, in `docs/` beside this file: `docs/format.md` (the SkillCDN Format).
+> It is the page of this version, so read it there and not from the network, starting from `docs/README.md`, which says how long each file is; a long page is a map of its sections, each a file of its own.
+> What changed in each version is in `CHANGELOG.md`, beside this file.
+> The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/indexer@0.7.1:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/indexer@0.7.1: <words>`.
 
-The reading rules of [SkillCDN](https://skillcdn.ai) as code: how a commit becomes an index, and what an agent gets from it. The server indexes every commit with this package, and the `skillcdn check` command ([`@skillcdn/cli`](https://www.npmjs.com/package/@skillcdn/cli)) reads a working tree with the same code, so a repository that passes `check` is served as `check` showed it ([ADR-0045](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/packages.md)).
+The reading rules of [SkillCDN](https://skillcdn.ai) as code: how a commit becomes an index, and what an agent gets from it.
+The server indexes every commit with this package, and the `skillcdn check` command ([`@skillcdn/cli`](https://www.npmjs.com/package/@skillcdn/cli)) reads a working tree with the same code, so a repository that passes `check` is served as `check` showed it ([ADR-0045](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/packages.md)).
 
-Node.js only: it hashes bytes, for `checkDirectory` reads a directory, and for a pack's archive reads and writes one. No network, no database, no environment of its own: the git host, the blob store and the limits are passed in. Nothing from a repository is executed, and symbolic links are never followed.
+Node.js only: it hashes bytes, for `checkDirectory` reads a directory, and for a pack's archive reads and writes one.
+No network, no database, no environment of its own: the git host, the blob store and the limits are passed in.
+Nothing from a repository is executed, and symbolic links are never followed.
 
 ## Usage
 
@@ -46,7 +52,8 @@ process.exitCode = exit;
 
 ## What it exports
 
-The entry points, and what each is for. The table names what you start from, not every export: the constants, helpers and types beside them are in the declarations the package ships, with the doc comments they carry, which an editor shows.
+The entry points, and what each is for.
+The table names what you start from, not every export: the constants, helpers and types beside them are in the declarations the package ships, with the doc comments they carry, which an editor shows.
 
 | Export | What it does |
 |---|---|
@@ -65,11 +72,15 @@ The types of an index (`IndexEntry`, `SnapshotIndex`, `SkillFrontMatter`, `Snaps
 
 ## Tests
 
-`build-index.test.ts` verifies publication through skill declarations, document directories and bounded local Markdown links, including hidden paths and manifest boundaries kept when reads or limits fail; linked reference files are readable without becoming search results. `check.test.ts` covers what a working tree has and a git tree does not: hidden skill roots, `.git`, `node_modules` and symbolic links. `limits.test.ts` covers the variables. `tar.test.ts` covers the archive: what the writer writes and the tar of the machine writes read back, and every archive that is no pack's refused by name, cut short and damaged ones included.
+`build-index.test.ts` verifies publication through skill declarations, document directories and bounded local Markdown links, including hidden paths and manifest boundaries kept when reads or limits fail; linked reference files are readable without becoming search results.
+`check.test.ts` covers what a working tree has and a git tree does not: hidden skill roots, `.git`, `node_modules` and symbolic links.
+`limits.test.ts` covers the variables.
+`tar.test.ts` covers the archive: what the writer writes and the tar of the machine writes read back, and every archive that is no pack's refused by name, cut short and damaged ones included.
 
 ## Status
 
-Pre-1.0: the surface may change between minor versions, and the changelog says what changed. The SkillCDN Format, which it implements, is specified in [skill-repo.md](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/skill-repo.md).
+Pre-1.0: the surface may change between minor versions, and the changelog says what changed.
+The SkillCDN Format, which it implements, is specified in [skill-repo.md](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/skill-repo.md).
 
 ## Rules
 

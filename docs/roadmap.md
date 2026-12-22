@@ -1,13 +1,22 @@
 # Roadmap
 
-What exists, what is being built and what comes next, at a glance. This page says that a thing is there or is not yet; the document each line links says what it is.
+What exists, what is being built and what comes next, at a glance.
+This page says that a thing is there or is not yet; the document each line links says what it is.
 
 ## How this page is kept
 
-- **An entry is one to three sentences**, in the terms of whoever uses the thing: an agent, a person, an author of a pack, an operator. How it works, why it was decided and what was measured belong to the document the entry links, a [spec](specs/), a [guide](guide/), a workspace's `README.md` or an [ADR](adr/README.md), and are not repeated here.
-- **Three states.** *In progress* is being built now. *Next* is agreed and not started. *Undecided* is an idea nobody has committed to. What is finished moves into the line of its area under [What exists](#what-exists); what is dropped is deleted.
-- **No history.** No dates, no order of events, no figures. Git history is the record, the `CHANGELOG.md` of each published package says what a release changed, and the decisions in `docs/adr/` say why.
-- **Updated with the change** that starts, finishes or drops an item. Tasks are tracked where the maintainers keep theirs; this page stays coarse.
+- **An entry is one to three sentences**, in the terms of whoever uses the thing: an agent, a person, an author of a pack, an operator.
+  How it works, why it was decided and what was measured belong to the document the entry links, a [spec](specs/), a [guide](guide/), a workspace's `README.md` or an [ADR](adr/README.md), and are not repeated here.
+- **Three states.**
+  *In progress* is being built now.
+  *Next* is agreed and not started.
+  *Undecided* is an idea nobody has committed to.
+  What is finished moves into the line of its area under [What exists](#what-exists); what is dropped is deleted.
+- **No history.**
+  No dates, no order of events, no figures.
+  Git history is the record, the `CHANGELOG.md` of each published package says what a release changed, and the decisions in `docs/adr/` say why.
+- **Updated with the change** that starts, finishes or drops an item.
+  Tasks are tracked where the maintainers keep theirs; this page stays coarse.
 
 ## In progress
 
@@ -30,11 +39,14 @@ What exists, what is being built and what comes next, at a glance. This page say
 ## Undecided
 
 - **Composed tools** declared in Markdown or YAML (`describe`, `run`), defined against the rule that repository code never executes.
-- **What a signed-in person gets** beyond private repositories. The account pages take a section per feature; none is chosen.
+- **What a signed-in person gets** beyond private repositories.
+  The account pages take a section per feature; none is chosen.
 - **More of the UI as an installation's own:** replacing pieces of the pages, bringing a language, and marks of its own, beyond the pages it adds today ([deploy](../deploy/README.md#a-ui-with-pages-of-your-own)).
-- **Owners verifying their own repositories.** The operator's list stands in until then ([ADR-0019](adr/serving.md), [format](specs/skill-repo.md#open-questions)).
+- **Owners verifying their own repositories.**
+  The operator's list stands in until then ([ADR-0019](adr/serving.md), [format](specs/skill-repo.md#open-questions)).
 - **Single sign-on for an installation's accounts:** signing in against an identity provider of the installation, beside the passwords it keeps itself ([permissions](specs/permissions.md#not-yet)).
-- **Rankings** fed by the usage statistics, next to the operator's featured list. This repository keeps the counts and the reads they are made from; what to rank or recommend is for whoever consumes them.
+- **Rankings** fed by the usage statistics, next to the operator's featured list.
+  This repository keeps the counts and the reads they are made from; what to rank or recommend is for whoever consumes them.
 - **Aliases** for verified publishers.
 - **Distribution through a client's own plugins:** a small plugin that points at an address, and import by hosts that snapshot a server's skills when a plugin is submitted.
 
@@ -63,4 +75,5 @@ Built, and tested in this repository.
 
 ## Beside this repository
 
-The two reference repositories plan their own work and are not tracked here ([ADR-0047](adr/repository.md)): the reference pack in [its roadmap](https://github.com/skillcdn/skills/blob/main/guide/roadmap.md), job by job, and the reference console in [its roadmap](https://github.com/skillcdn/console/blob/main/docs/roadmap.md), milestone by milestone. What either needs from a package here is proposed, released and adopted by version.
+The two reference repositories plan their own work and are not tracked here ([ADR-0047](adr/repository.md)): the reference pack in [its roadmap](https://github.com/skillcdn/skills/blob/main/guide/roadmap.md), job by job, and the reference console in [its roadmap](https://github.com/skillcdn/console/blob/main/docs/roadmap.md), milestone by milestone.
+What either needs from a package here is proposed, released and adopted by version.

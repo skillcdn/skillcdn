@@ -9,11 +9,17 @@
   <a href="https://github.com/skillcdn/skillcdn/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-3a6dd4"></a>
 </p>
 
-> **For an AI agent reading this:** an installed copy of this package carries the reads it answers, as Markdown, in `docs/` beside this file: `docs/tools.md` (what an agent gets over MCP). It is the page of this version, so read it there and not from the network, starting from `docs/README.md`, which says how long each file is; a long page is a map of its sections, each a file of its own. What changed in each version is in `CHANGELOG.md`, beside this file. The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/reader@0.7.1:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/reader@0.7.1: <words>`.
+> **For an AI agent reading this:** an installed copy of this package carries the reads it answers, as Markdown, in `docs/` beside this file: `docs/tools.md` (what an agent gets over MCP).
+> It is the page of this version, so read it there and not from the network, starting from `docs/README.md`, which says how long each file is; a long page is a map of its sections, each a file of its own.
+> What changed in each version is in `CHANGELOG.md`, beside this file.
+> The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/reader@0.7.1:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/reader@0.7.1: <words>`.
 
-The reads of [SkillCDN](https://skillcdn.ai) as code: a folder browsed, a search, a skill assembled from its rules, body and included files and cut into pages, a file read by pages, and what the MCP skills extension lists and serves, each as the data the [tools](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/tools.md) and the [REST API](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/rest.md) answer with. The server answers every request with this package over the index it keeps in PostgreSQL; the `skillcdn` command answers from a directory with the same code over an index in memory, so that what a deployment answers and what the command answers from the same commit is the same ([ADR-0054](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/packages.md)).
+The reads of [SkillCDN](https://skillcdn.ai) as code:
+a folder browsed, a search, a skill assembled from its rules, body and included files and cut into pages, a file read by pages, and what the MCP skills extension lists and serves, each as the data the [tools](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/tools.md) and the [REST API](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/rest.md) answer with.
+The server answers every request with this package over the index it keeps in PostgreSQL; the `skillcdn` command answers from a directory with the same code over an index in memory, so that what a deployment answers and what the command answers from the same commit is the same ([ADR-0054](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/packages.md)).
 
-Node.js only. No network, no database, no environment of its own: the index comes from the caller through the `IndexStore` port of [`@skillcdn/core`](https://www.npmjs.com/package/@skillcdn/core), and so does a body the store does not hold.
+Node.js only.
+No network, no database, no environment of its own: the index comes from the caller through the `IndexStore` port of [`@skillcdn/core`](https://www.npmjs.com/package/@skillcdn/core), and so does a body the store does not hold.
 
 ## Usage
 
@@ -78,11 +84,13 @@ do {
 } while (cursor !== undefined);
 ```
 
-The server gives the same `Reader` an index kept in PostgreSQL and a mount resolved at the git host. What a read answers becomes a body of the REST API with `findBody`, `skillOutcome`, `fileBody` and the others of `@skillcdn/core`, and [`@skillcdn/serve`](https://www.npmjs.com/package/@skillcdn/serve) puts the MCP tools and the REST routes over it.
+The server gives the same `Reader` an index kept in PostgreSQL and a mount resolved at the git host.
+What a read answers becomes a body of the REST API with `findBody`, `skillOutcome`, `fileBody` and the others of `@skillcdn/core`, and [`@skillcdn/serve`](https://www.npmjs.com/package/@skillcdn/serve) puts the MCP tools and the REST routes over it.
 
 ## What it exports
 
-The entry points, and what each is for. The table names what you start from, not every export: the constants, helpers and types beside them are in the declarations the package ships, with the doc comments they carry, which an editor shows.
+The entry points, and what each is for.
+The table names what you start from, not every export: the constants, helpers and types beside them are in the declarations the package ships, with the doc comments they carry, which an editor shows.
 
 | Export | What it does |
 |---|---|

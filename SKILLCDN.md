@@ -81,4 +81,8 @@ translations:
 ---
 # Reading this pack
 
-The pack is SkillCDN's documentation: `docs/`, where `docs/README.md` says what each file is for, the self-hosting guide `deploy/README.md`, and of every published package its `README.md`, which says what the package is for and how it is used, and its `CHANGELOG.md`: `packages/cli`, whose README is the reference of the `skillcdn` command, `packages/core`, `indexer`, `inference`, `reader`, `client`, `serve` and `brand`, and `apps/web`. The guides say how a pack is written and used, the specifications say what SkillCDN reads and serves today, and the decisions in `docs/adr/`, a page for each area, say why. For how something behaves now, quote the specification: a decision says what was chosen and why, not the behavior in detail. A changelog says what changed and in which version, and the packages share one version; for how something behaves now, quote the specification, never a changelog.
+The pack is SkillCDN's documentation: `docs/`, where `docs/README.md` says what each file is for, the self-hosting guide `deploy/README.md`, and of every published package its `README.md`, which says what the package is for and how it is used, and its `CHANGELOG.md`:
+`packages/cli`, whose README is the reference of the `skillcdn` command, `packages/core`, `indexer`, `inference`, `reader`, `client`, `serve` and `brand`, and `apps/web`.
+The guides say how a pack is written and used, the specifications say what SkillCDN reads and serves today, and the decisions in `docs/adr/`, a page for each area, say why.
+For how something behaves now, quote the specification: a decision says what was chosen and why, not the behavior in detail.
+A changelog says what changed and in which version, and the packages share one version; for how something behaves now, quote the specification, never a changelog.

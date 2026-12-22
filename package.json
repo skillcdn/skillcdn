@@ -23,7 +23,7 @@
     "test": "turbo run test",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
-    "check": "biome ci . && node scripts/check-text-safety.mjs && node scripts/check-agent-files.mjs && node scripts/check-decisions.mjs && node scripts/check-licenses.mjs && node scripts/stamp-documentation-version.mjs --check && turbo run build typecheck test && node scripts/check-readme-examples.mjs",
+    "check": "biome ci . && node scripts/check-text-safety.mjs && node scripts/check-agent-files.mjs && node scripts/check-decisions.mjs && node scripts/check-doc-lines.mjs && node scripts/check-licenses.mjs && node scripts/stamp-documentation-version.mjs --check && turbo run build typecheck test && node scripts/check-readme-examples.mjs",
     "dev": "turbo run dev dev:tsc --filter=!@skillcdn/web",
     "dev:web": "turbo run dev --filter=@skillcdn/web",
     "dev:web:api": "turbo run dev:api --filter=@skillcdn/web",

@@ -9,9 +9,15 @@
   <a href="https://github.com/skillcdn/skillcdn/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-3a6dd4"></a>
 </p>
 
-> **For an AI agent reading this:** the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/inference@0.7.1:`. Connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/inference@0.7.1: <words>`. Where a deployment is given its models, as Markdown: [self-hosting](https://skillcdn.ai/docs/self-hosting.md). What changed in each version is in `CHANGELOG.md`, beside this file in the package.
+> **For an AI agent reading this:** the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/inference@0.7.1:`.
+> Connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/inference@0.7.1: <words>`.
+> Where a deployment is given its models, as Markdown: [self-hosting](https://skillcdn.ai/docs/self-hosting.md).
+> What changed in each version is in `CHANGELOG.md`, beside this file in the package.
 
-The `Embedder` and `Reranker` ports of [`@skillcdn/core`](https://www.npmjs.com/package/@skillcdn/core) implemented over the two HTTP shapes that inference servers share ([ADR-0064](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/search.md), [ADR-0065](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/deploy.md), [ADR-0066](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/packages.md)): `POST <url>` with `input` and `model`, answered with one vector per text under `data`; and `POST <url>` with `query` and the candidates, answered with each candidate's index and score, in either of its spellings. A deployment's server embeds the sections of indexed commits and the queries of its searches with them, and the `skillcdn` command embeds a directory and its queries with the same code against a server on the person's machine. No server's SDK: a change of server or of model is a change of the URL and the model name.
+The `Embedder` and `Reranker` ports of [`@skillcdn/core`](https://www.npmjs.com/package/@skillcdn/core) implemented over the two HTTP shapes that inference servers share ([ADR-0064](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/search.md), [ADR-0065](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/deploy.md),
+[ADR-0066](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/packages.md)): `POST <url>` with `input` and `model`, answered with one vector per text under `data`; and `POST <url>` with `query` and the candidates, answered with each candidate's index and score, in either of its spellings.
+A deployment's server embeds the sections of indexed commits and the queries of its searches with them, and the `skillcdn` command embeds a directory and its queries with the same code against a server on the person's machine.
+No server's SDK: a change of server or of model is a change of the URL and the model name.
 
 ## Usage
 
@@ -49,11 +55,13 @@ try {
 }
 ```
 
-`createRerankApi` is made the same way and scores candidates against a query. Which models a deployment is given, and the settings that name them, are in [the self-hosting guide](https://github.com/skillcdn/skillcdn/blob/main/deploy/README.md#the-inference-server-and-the-model-profiles).
+`createRerankApi` is made the same way and scores candidates against a query.
+Which models a deployment is given, and the settings that name them, are in [the self-hosting guide](https://github.com/skillcdn/skillcdn/blob/main/deploy/README.md#the-inference-server-and-the-model-profiles).
 
 ## What it exports
 
-The entry points, and what each is for. The table names what you start from, not every export: the constants, helpers and types beside them are in the declarations the package ships, with the doc comments they carry, which an editor shows.
+The entry points, and what each is for.
+The table names what you start from, not every export: the constants, helpers and types beside them are in the declarations the package ships, with the doc comments they carry, which an editor shows.
 
 | Export | What it does |
 |---|---|
@@ -64,7 +72,8 @@ The entry points, and what each is for. The table names what you start from, not
 | `InferenceError`, `isTransientInferenceError`, `isInferenceTimeout`, `cutText`, `FetchLike` | A failure by what the caller does about it: `inference_unreachable`, `inference_busy` and `inference_failed` are the server's moment and worth a retry by whoever queues the call; `inference_refused`, `inference_malformed` and `inference_too_many` are not. A call that was sent and ran out of its time says so (`timedOut`), as a call that asks too much of the server in its time does. `cutText` cuts to characters and, when given, to estimated tokens, never through a character. The adapters take any `fetch`. |
 | `inferenceFetch` | The `fetch` to hand the adapters where there is no other: one call over Node's HTTP client, which waits for an answer as long as the call's timeout says. The platform's `fetch` ends a call whose answer has not begun after five minutes, whatever its timeout, which a batch of long texts on a machine without a GPU exceeds. A redirect is answered as it came and never followed. |
 
-The adapters retry nothing themselves: a worker retries through its queue, a search answers by words alone. Node.js 24 or newer; the `fetch` it is given, which is `inferenceFetch` in the server and in the command.
+The adapters retry nothing themselves: a worker retries through its queue, a search answers by words alone.
+Node.js 24 or newer; the `fetch` it is given, which is `inferenceFetch` in the server and in the command.
 
 ## Tests
 

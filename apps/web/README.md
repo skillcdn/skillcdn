@@ -1,10 +1,17 @@
 # @skillcdn/web
 
-The web UI: a landing page and an explorer that shows what an agent gets from an address. English and Korean. Vite, React and plain CSS; the build is static files, prerendered once per language ([ADR-0009](../../docs/adr/web.md)), plus a module the server uses to render the page of an address with its data ([ADR-0011](../../docs/adr/web.md)).
+The web UI: a landing page and an explorer that shows what an agent gets from an address.
+English and Korean.
+Vite, React and plain CSS; the build is static files, prerendered once per language ([ADR-0009](../../docs/adr/web.md)), plus a module the server uses to render the page of an address with its data ([ADR-0011](../../docs/adr/web.md)).
 
-> **For an AI agent reading this:** an installed copy of this package carries the files the documentation is made from, in `documentation/` beside this file, at their paths in the repository: `documentation/docs/nav.json` lists them with the page each one is, and how a deployment is given the pages this package builds is in `documentation/deploy/README.md` (self-hosting). They are the files of this version, so search them there and not on the network; the long ones are read a section at a time. What changed in each version is in `CHANGELOG.md`, beside this file. The same documentation is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/web@0.7.1:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/web@0.7.1: <words>`.
+> **For an AI agent reading this:** an installed copy of this package carries the files the documentation is made from, in `documentation/` beside this file, at their paths in the repository: `documentation/docs/nav.json` lists them with the page each one is, and how a deployment is given the pages this package builds is in `documentation/deploy/README.md` (self-hosting).
+> They are the files of this version, so search them there and not on the network; the long ones are read a section at a time.
+> What changed in each version is in `CHANGELOG.md`, beside this file.
+> The same documentation is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/web@0.7.1:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/web@0.7.1: <words>`.
 
-It is optional. A deployment without it is still a complete MCP and REST server for public repositories, and the UI uses nothing but the [REST API](../../docs/specs/rest.md). Signing in is the one thing that needs it: where people sign in and where they allow an app are pages.
+It is optional.
+A deployment without it is still a complete MCP and REST server for public repositories, and the UI uses nothing but the [REST API](../../docs/specs/rest.md).
+Signing in is the one thing that needs it: where people sign in and where they allow an app are pages.
 
 It is published as [`@skillcdn/web`](https://www.npmjs.com/package/@skillcdn/web), with the command that builds it, so that an installation builds the pages with screens of its own from a version of them ([ADR-0101](../../docs/adr/packages.md)).
 
@@ -17,16 +24,24 @@ npm install @skillcdn/web@<release> vite @vitejs/plugin-react
 npx skillcdn-web build --config site.config.tsx --out web
 ```
 
-`site.config.tsx` names the pages ([below](#pages-of-an-installations-own)), and `web` is then the product's pages with yours among them, for the server's `WEB_ROOT` ([deploy](../../deploy/README.md#a-ui-with-pages-of-your-own)). The output directory is emptied first, so the command refuses one that holds anything but a build. A build writes no source maps, which would lay out the sources of the pages, yours among them, for anyone who loads them; `--source-maps` (or `SKILLCDN_WEB_SOURCE_MAPS=true`) writes them for the pages the browser loads. `npx skillcdn-web dev --config site.config.tsx` serves the pages while you write yours, against fixtures, or against a deployment with `--api https://skills.example.com`.
+`site.config.tsx` names the pages ([below](#pages-of-an-installations-own)), and `web` is then the product's pages with yours among them, for the server's `WEB_ROOT` ([deploy](../../deploy/README.md#a-ui-with-pages-of-your-own)).
+The output directory is emptied first, so the command refuses one that holds anything but a build.
+A build writes no source maps, which would lay out the sources of the pages, yours among them, for anyone who loads them; `--source-maps` (or `SKILLCDN_WEB_SOURCE_MAPS=true`) writes them for the pages the browser loads.
+`npx skillcdn-web dev --config site.config.tsx` serves the pages while you write yours, against fixtures, or against a deployment with `--api https://skills.example.com`.
 
-- **What the package carries:** the sources of the pages and the steps of their build, the documentation of its release, which the pages publish under `/docs`, the [license](../../LICENSE) with its [notice](../../NOTICE), the [trademark policy](../../TRADEMARKS.md) and the [third-party notices](../../THIRD-PARTY-NOTICES.md). Vite and its React plugin build the pages and are installed beside it.
-- **Types:** a configuration imports `defineSite` and the types of what a page is given from `@skillcdn/web`. Add `"types": ["vite/client"]` to the `tsconfig.json` of the directory for the CSS modules of your pages.
-- **The marks:** the pages show the SkillCDN name, symbol and wordmark where they always do, and a build made with the package may keep them as the UI of your deployment. They stay KDX Labs' marks: your own pages may not use them for anything of yours ([trademark policy](../../TRADEMARKS.md)).
-- **One release:** the pages and the server change together. Build again with the package of the release you move to.
+- **What the package carries:** the sources of the pages and the steps of their build, the documentation of its release, which the pages publish under `/docs`, the [license](../../LICENSE) with its [notice](../../NOTICE), the [trademark policy](../../TRADEMARKS.md) and the [third-party notices](../../THIRD-PARTY-NOTICES.md).
+  Vite and its React plugin build the pages and are installed beside it.
+- **Types:** a configuration imports `defineSite` and the types of what a page is given from `@skillcdn/web`.
+  Add `"types": ["vite/client"]` to the `tsconfig.json` of the directory for the CSS modules of your pages.
+- **The marks:** the pages show the SkillCDN name, symbol and wordmark where they always do, and a build made with the package may keep them as the UI of your deployment.
+  They stay KDX Labs' marks: your own pages may not use them for anything of yours ([trademark policy](../../TRADEMARKS.md)).
+- **One release:** the pages and the server change together.
+  Build again with the package of the release you move to.
 
 ## Run it
 
-You need git and [pnpm](https://pnpm.io/installation) (`winget install pnpm.pnpm` on Windows, `brew install pnpm` on macOS). pnpm fetches the right Node.js by itself. No container runtime, no database, no server and no token are involved.
+You need git and [pnpm](https://pnpm.io/installation) (`winget install pnpm.pnpm` on Windows, `brew install pnpm` on macOS). pnpm fetches the right Node.js by itself.
+No container runtime, no database, no server and no token are involved.
 
 ```sh
 git clone https://github.com/skillcdn/skillcdn.git
@@ -38,15 +53,28 @@ pnpm dev:web          # http://localhost:11189
 The development server answers the REST API from fixtures (`dev/fixtures.ts`), so every page works and every state can be reached:
 
 - **<http://localhost:11189/dev/states>** lists every state of every page (loading, indexing, empty, errors, long texts, a partial index) and shows every building block on one page.
-- The same page has a link that signs you in as the fixture person, at once, since there is no git host to ask; the button in the sign-in dialog does the same. Signed in, the header has the account menu, `/gh/acme/private-skills` opens, and the account pages and the consent page have something to show; sign out from the menu. The fixture server knows one person and keeps that state for everyone until it restarts.
+- The same page has a link that signs you in as the fixture person, at once, since there is no git host to ask; the button in the sign-in dialog does the same.
+  Signed in, the header has the account menu, `/gh/acme/private-skills` opens, and the account pages and the consent page have something to show; sign out from the menu.
+  The fixture server knows one person and keeps that state for everyone until it restarts.
 - The fixtures' deployment has a console, so the console section of the front page links one, at an example address; `SKILLCDN_CONSOLE_URL` in `apps/web/.env.local` names a real one to click through to.
 - The development server writes into the page the links a deployment with terms and a privacy policy has, so the footer and the sentence under the sign-in button show both.
-- Add `?lang=ko` to any URL to force Korean; that is then your preference, like a click in the language switcher, until you pick another. Without a parameter the page is shown in that preference, else your browser's language, and the URL stays as it is. Links inside the app never carry the parameter.
-- Add `?country=DE` to any URL to see the page as a fresh visitor from that country sees analytics ([ADR-0051](../../docs/adr/web.md)): a country that asks first (the European Economic Area, the United Kingdom and Switzerland, as the server lists them by default) shows the consent card; any other, `?country=KR` say, runs analytics at once, and the footer's "Cookie settings" opens the same card to turn them off and on. `&gpc=1` is a browser that signals Global Privacy Control: never asked, nothing to choose. What would go to analytics is logged in the browser console. Without the parameter the page has no analytics, as a deployment without an id.
+- Add `?lang=ko` to any URL to force Korean; that is then your preference, like a click in the language switcher, until you pick another.
+  Without a parameter the page is shown in that preference, else your browser's language, and the URL stays as it is.
+  Links inside the app never carry the parameter.
+- Add `?country=DE` to any URL to see the page as a fresh visitor from that country sees analytics ([ADR-0051](../../docs/adr/web.md)):
+  a country that asks first (the European Economic Area, the United Kingdom and Switzerland, as the server lists them by default) shows the consent card; any other, `?country=KR` say, runs analytics at once, and the footer's "Cookie settings" opens the same card to turn them off and on.
+  `&gpc=1` is a browser that signals Global Privacy Control: never asked, nothing to choose.
+  What would go to analytics is logged in the browser console.
+  Without the parameter the page has no analytics, as a deployment without an id.
 
-To look at real repositories instead, the UI can run in front of a real server, which answers the REST API and MCP while the pages stay local: `pnpm dev:web:live` uses the hosted service at `https://skillcdn.ai`, and `pnpm dev:web:api` a server on this machine (see [`apps/server`](../server/README.md), `http://127.0.0.1:11188`). Either takes another server from `SKILLCDN_API_URL` in `apps/web/.env.local`. Fixtures remain the way to see every state, since a real server only shows the states its repositories are in. In these modes signing in belongs to that server: its routes are passed through, and the git host sends the browser back to the server's own `PUBLIC_URL`, not to the development UI.
+To look at real repositories instead, the UI can run in front of a real server, which answers the REST API and MCP while the pages stay local: `pnpm dev:web:live` uses the hosted service at `https://skillcdn.ai`, and `pnpm dev:web:api` a server on this machine (see [`apps/server`](../server/README.md), `http://127.0.0.1:11188`).
+Either takes another server from `SKILLCDN_API_URL` in `apps/web/.env.local`.
+Fixtures remain the way to see every state, since a real server only shows the states its repositories are in.
+In these modes signing in belongs to that server: its routes are passed through, and the git host sends the browser back to the server's own `PUBLIC_URL`, not to the development UI.
 
-The integrated server's default port is **11188**. To serve the built UI there as well, build the web workspace and point `WEB_ROOT` at `apps/web/dist` when starting the server. The separate Vite development UI uses **11189**, the next port up, and may choose a higher available one when that is occupied; it does not change the API port.
+The integrated server's default port is **11188**.
+To serve the built UI there as well, build the web workspace and point `WEB_ROOT` at `apps/web/dist` when starting the server.
+The separate Vite development UI uses **11189**, the next port up, and may choose a higher available one when that is occupied; it does not change the API port.
 
 ## Where the design lives
 
@@ -80,37 +108,71 @@ The integrated server's default port is **11188**. To serve the built UI there a
 | Social-preview images | `public/og/og-<language>.png`, 1200 x 630. Replace the files, or restyle `src/pages/og-card.tsx` and take new screenshots of `/dev/og?lang=en` and `/dev/og?lang=ko` in a 1200 x 630 window (a headless browser with `--screenshot` and `--window-size=1200,630` does; force the language, since the page otherwise follows the browser's). The card shows the words of the first screen beside the three AI employees of its scene, each with its face, its name, its trade and what it is doing (`TEAM` in `og-card.tsx`, the words from `landing.agents.scene`). Retake them whenever the hero copy changes, or the names, trades or faces of the scene's agents. The page of an address and a page of the documentation name a card the server draws instead (`/social/...`); `socialCard` in [`src/social.ts`](src/social.ts) and `docsSocialCard` in [`src/entry-server.tsx`](src/entry-server.tsx) write their words. |
 | What machines read | [`src/seo/head.ts`](src/seo/head.ts): title, description, canonical and alternate URLs, the social-preview tags and the structured data (the site as one organization with its search as a search action, the application, the first clip of the showcase where there is one, and the questions; the page of a term as a page of results; a page of the documentation as an article with its breadcrumbs, and with where its Markdown is, as `<link rel="alternate" type="text/markdown">`). A page has one `<title>`, the head's: the mark names the site with a label, and the build fails on a page with another count. The page of a term is offered to search engines once it has `SEARCH_INDEX_MIN_RESULTS` results, and says `noindex` otherwise. `renderLlmsTxt` in [`src/entry-server.tsx`](src/entry-server.tsx) writes `llms.txt` from the same words, with where the documentation is a pack right after what the site is and the documentation listed as Markdown, the sections of a split page under it; `renderLlmsGuidesTxt` writes the guides alone into `llms-guides.txt`, which a test keeps under 100,000 bytes, and `renderLlmsFullTxt` writes every page into `llms-full.txt`, a split one whole ([ADR-0189](../../docs/adr/docs-site.md)). The words themselves live in `meta` in the language packs; `meta.landing.about` is the one plain sentence that says what SkillCDN is. |
 
-Styles are CSS modules: a class is local to its component, so renaming or restyling one cannot break another. Breakpoints are `40rem`, `52rem` and `60rem`, and `64rem` and `80rem` on the documentation pages, for their second and third columns.
+Styles are CSS modules: a class is local to its component, so renaming or restyling one cannot break another.
+Breakpoints are `40rem`, `52rem` and `60rem`, and `64rem` and `80rem` on the documentation pages, for their second and third columns.
 
 ## Repository explorer
 
-The overview uses `browse` to show one folder at a time, in three groups: the folders in it (each with the name its manifest gives it, its description, and what it holds), the skills (title and description in the visitor's language where the overview lists a translation, the license as the index resolved it, and whether the skill is only described), and the documents. A folder name is shown once: as the title when the folder has no other name, in the code face beside the name when it has. `?path=marketing` selects a folder within the existing connection; breadcrumbs and scoped search never change the connected address. Every returned path is relative to the repository root, including when the address mounts a subdirectory. A skill opens with `?skill=marketing/skills/campaign/SKILL.md`; names are display text, not identifiers. The header of the page names the branch or ref the address follows, the commit, the path and the license, linked to the license file at the host when that is where the index found it, and marks a verified repository with a check in the accent.
+The overview uses `browse` to show one folder at a time, in three groups: the folders in it (each with the name its manifest gives it, its description, and what it holds), the skills (title and description in the visitor's language where the overview lists a translation, the license as the index resolved it, and whether the skill is only described), and the documents.
+A folder name is shown once: as the title when the folder has no other name, in the code face beside the name when it has.
+`?path=marketing` selects a folder within the existing connection; breadcrumbs and scoped search never change the connected address.
+Every returned path is relative to the repository root, including when the address mounts a subdirectory.
+A skill opens with `?skill=marketing/skills/campaign/SKILL.md`; names are display text, not identifiers.
+The header of the page names the branch or ref the address follows, the commit, the path and the license, linked to the license file at the host when that is where the index found it, and marks a verified repository with a check in the accent.
 
-When a folder has a README overview, its short introduction and a link to the original appear in the explorer, with or without a manifest. The link opens the existing file view; the page does not preload the full README or choose a translated source from the UI language. Overview-only files do not inflate search results or document counts.
+When a folder has a README overview, its short introduction and a link to the original appear in the explorer, with or without a manifest.
+The link opens the existing file view; the page does not preload the full README or choose a translated source from the UI language.
+Overview-only files do not inflate search results or document counts.
 
-Browse and search have continuation pages, including repositories with more skills than fit in the initial overview. The skill view renders each inherited manifest in order, appends context pages until complete, and shows required file contents. Supporting files remain accessible through folder browsing. Markdown resolves a leading slash from the repository root, rejects traversal outside it, and respects unavailable references reported by the REST API. The underlying tool contract is `browse_repo`, `search_repo`, `load_skill` and `read_repo_file` ([tools](../../docs/specs/tools.md)); the routes of the [REST API](../../docs/specs/rest.md) answer the same reads as JSON.
+Browse and search have continuation pages, including repositories with more skills than fit in the initial overview.
+The skill view renders each inherited manifest in order, appends context pages until complete, and shows required file contents.
+Supporting files remain accessible through folder browsing.
+Markdown resolves a leading slash from the repository root, rejects traversal outside it, and respects unavailable references reported by the REST API.
+The underlying tool contract is `browse_repo`, `search_repo`, `load_skill` and `read_repo_file` ([tools](../../docs/specs/tools.md)); the routes of the [REST API](../../docs/specs/rest.md) answer the same reads as JSON.
 
-`dev/fixtures.ts` includes nested team groups, duplicate skill names and a folder with 230 skills. The development states page links to scoped searches and pagination. Server rendering receives `browse` or `find` alongside `mount` and seeds the same keys the browser requests in `src/api/keys.ts`.
+`dev/fixtures.ts` includes nested team groups, duplicate skill names and a folder with 230 skills.
+The development states page links to scoped searches and pagination.
+Server rendering receives `browse` or `find` alongside `mount` and seeds the same keys the browser requests in `src/api/keys.ts`.
 
 ## How it is built
 
-`pnpm --filter @skillcdn/web run build` runs `skillcdn-web build` (`bin/skillcdn-web.mjs`), the command an installation runs, which does three things: the client bundle, with `licenses/npm.txt`, the notices of the npm packages it bundled (`dev/licenses.ts`); a self-contained bundle of `src/entry-server.tsx` that renders pages to HTML (`dist/render/entry-server.js`); and `scripts/prerender.mjs`, which writes into `dist/`:
+`pnpm --filter @skillcdn/web run build` runs `skillcdn-web build` (`bin/skillcdn-web.mjs`), the command an installation runs, which does three things: the client bundle, with `licenses/npm.txt`, the notices of the npm packages it bundled (`dev/licenses.ts`);
+a self-contained bundle of `src/entry-server.tsx` that renders pages to HTML (`dist/render/entry-server.js`); and `scripts/prerender.mjs`, which writes into `dist/`:
 
 - every static page once per language (`index.html`, `index.ko.html`, `explore/index.html`, ...), with its title, description, canonical and `hreflang` links, social-preview tags and structured data already in the HTML, because most crawlers do not run scripts;
-- the documentation ([ADR-0049](../../docs/adr/docs-site.md)): `docs/index.html` and `docs/<slug>/index.html` per language, and `docs/<slug>/<section>/index.html` for each section of a page that is split ([ADR-0188](../../docs/adr/docs-site.md)), each listed in the sitemap in English alone (`alternates` in the manifest); the Markdown of each page as `docs/<slug>.md` with its links made absolute, the two naming each other in the manifest (`markdown` on the page's route, `canonical` on the Markdown's, [ADR-0189](../../docs/adr/docs-site.md)); `llms-guides.txt` with the guides, and `llms-full.txt` with every page in it;
+- the documentation ([ADR-0049](../../docs/adr/docs-site.md)): `docs/index.html` and `docs/<slug>/index.html` per language, and `docs/<slug>/<section>/index.html` for each section of a page that is split ([ADR-0188](../../docs/adr/docs-site.md)), each listed in the sitemap in English alone (`alternates` in the manifest);
+  the Markdown of each page as `docs/<slug>.md` with its links made absolute, the two naming each other in the manifest (`markdown` on the page's route, `canonical` on the Markdown's, [ADR-0189](../../docs/adr/docs-site.md)); `llms-guides.txt` with the guides, and `llms-full.txt` with every page in it;
 - a shell for pages that depend on data, for a host that cannot render them;
 - `template.html`, the document that pages are rendered into, kept for the server;
 - `llms.txt` per language;
 - `routes.json`, which tells whatever serves `dist/` which file answers which URL in which language, and names the render module;
 - `fonts/`, two unmodified faces of the pages' typeface, copied from the `pretendard` package, which the server sets the social previews of addresses in ([ADR-0032](../../docs/adr/web.md)).
 
-The explorer view of an address is rendered by the server per request: it calls `renderAddressPage` from the render module with the language, the origin, the URL, what the deployment has (`features`: the sections of the landing, whether the search is there, whether there is a git host and how the packs of the deployment's own directory are read, which the server also writes into the head of every page for the browser to read, [ADR-0075](../../docs/adr/web.md)) and the answers the page would ask the REST API for, and the page carries those answers in a JSON element (`#skillcdn-data`) so that the browser hydrates instead of loading them again (`src/api/initial-data.ts`, `src/api/use-resource.ts`). Those answers are the page's at the location it was rendered at and for whoever was signed in then, a private repository's among them: once the page moves to another location, or the person signed in signs out, nothing is taken from them any more, and a page that asks again asks the server. The page of a search term goes through `renderSearchPage` with the results the same way, and `renderSitePage` renders a page of the build per request where the deployment's features differ from what the build prerendered. The head of that page (`src/seo/head.ts`) says whether it may be indexed: the overview of an address without a ref and one skill are; a ref, a file, a search or an index that is not ready are not. The front page is rendered the same way, through `renderLandingPage` with the operator's showcase, empty or not; `renderLlmsTxt` takes the showcase too. Where the deployment shows no landing, the front page is the browse page: `renderLandingPage` then renders it with the lists it shows (`featured` and `packs`, the first page of `GET /api/v1/packs`, which `renderAddressPage` takes for `/explore` and for the page of an owner of such packs as well), `renderLlmsTxt` says what the deployment is in place of what the landing promises, and `siteSocialCard` gives the words of the card the server draws for `/`. Without a render module the prerendered page answers, and the browser asks `GET /api/v1/showcase` after it has mounted. A page of the deployment's own is rendered through `renderLegalPage` with its document, or with the absence of one, which the page shows as not found. The page of an account goes through `renderAddressPage` as well, with the first page of `GET /api/v1/owners/...`, and may be indexed once the account has something public to show; the pages of whoever is signed in and the consent page are rendered without data, as their frame. The page of an address names a card the server draws as its social preview (`/social/<address>?lang=..`, and `&skill=` for one skill); `socialCard` in [`src/social.ts`](src/social.ts) writes the card's words from the packs, and the server draws them ([ADR-0032](../../docs/adr/web.md)).
+The explorer view of an address is rendered by the server per request: it calls `renderAddressPage` from the render module with the language, the origin, the URL, what the deployment has (`features`:
+the sections of the landing, whether the search is there, whether there is a git host and how the packs of the deployment's own directory are read, which the server also writes into the head of every page for the browser to read,
+[ADR-0075](../../docs/adr/web.md)) and the answers the page would ask the REST API for, and the page carries those answers in a JSON element (`#skillcdn-data`) so that the browser hydrates instead of loading them again (`src/api/initial-data.ts`, `src/api/use-resource.ts`).
+Those answers are the page's at the location it was rendered at and for whoever was signed in then, a private repository's among them: once the page moves to another location, or the person signed in signs out, nothing is taken from them any more, and a page that asks again asks the server.
+The page of a search term goes through `renderSearchPage` with the results the same way, and `renderSitePage` renders a page of the build per request where the deployment's features differ from what the build prerendered.
+The head of that page (`src/seo/head.ts`) says whether it may be indexed: the overview of an address without a ref and one skill are; a ref, a file, a search or an index that is not ready are not.
+The front page is rendered the same way, through `renderLandingPage` with the operator's showcase, empty or not; `renderLlmsTxt` takes the showcase too.
+Where the deployment shows no landing, the front page is the browse page:
+`renderLandingPage` then renders it with the lists it shows (`featured` and `packs`, the first page of `GET /api/v1/packs`, which `renderAddressPage` takes for `/explore` and for the page of an owner of such packs as well), `renderLlmsTxt` says what the deployment is in place of what the landing promises, and `siteSocialCard` gives the words of the card the server draws for `/`.
+Without a render module the prerendered page answers, and the browser asks `GET /api/v1/showcase` after it has mounted.
+A page of the deployment's own is rendered through `renderLegalPage` with its document, or with the absence of one, which the page shows as not found.
+The page of an account goes through `renderAddressPage` as well, with the first page of `GET /api/v1/owners/...`, and may be indexed once the account has something public to show; the pages of whoever is signed in and the consent page are rendered without data, as their frame.
+The page of an address names a card the server draws as its social preview (`/social/<address>?lang=..`, and `&skill=` for one skill); `socialCard` in [`src/social.ts`](src/social.ts) writes the card's words from the packs, and the server draws them ([ADR-0032](../../docs/adr/web.md)).
 
-Languages share their paths; `?lang=ko` forces Korean on that page. A URL without a parameter is served in the language the request's `Accept-Language` asks for, else English, so a link preview is in the language of the app that fetches it ([ADR-0021](../../docs/adr/web.md)); the page served is that language's own, canonical URL included. In a browser such a URL is shown in the visitor's language, without the URL changing: when the visitor's choice differs from what the server sent, `public/boot.js` hides the page and the app renders it in that language ([ADR-0013](../../docs/adr/web.md)); otherwise the app hydrates what it got, which the root records with `data-lang`. Links inside the app carry no language, whatever page they are on ([ADR-0015](../../docs/adr/web.md)), and a language the URL forces becomes the visitor's preference ([ADR-0017](../../docs/adr/web.md)). Pages carry a placeholder instead of the public origin, which the server fills in, so one build works on any domain. For a plain static host, build with `SKILLCDN_PUBLIC_URL=https://your.host` and the origin is written into the files; such a host serves the default language only.
+Languages share their paths; `?lang=ko` forces Korean on that page.
+A URL without a parameter is served in the language the request's `Accept-Language` asks for, else English, so a link preview is in the language of the app that fetches it ([ADR-0021](../../docs/adr/web.md)); the page served is that language's own, canonical URL included.
+In a browser such a URL is shown in the visitor's language, without the URL changing: when the visitor's choice differs from what the server sent, `public/boot.js` hides the page and the app renders it in that language ([ADR-0013](../../docs/adr/web.md)); otherwise the app hydrates what it got, which the root records with `data-lang`.
+Links inside the app carry no language, whatever page they are on ([ADR-0015](../../docs/adr/web.md)), and a language the URL forces becomes the visitor's preference ([ADR-0017](../../docs/adr/web.md)).
+Pages carry a placeholder instead of the public origin, which the server fills in, so one build works on any domain.
+For a plain static host, build with `SKILLCDN_PUBLIC_URL=https://your.host` and the origin is written into the files; such a host serves the default language only.
 
 ## Pages of an installation's own
 
-An installation adds screens of its own to the pages without changing this workspace ([ADR-0099](../../docs/adr/web.md)): what its operator looks at, how its people have a pack made. A build is given a configuration, a file anywhere on the machine that exports `site`, which names the pages:
+An installation adds screens of its own to the pages without changing this workspace ([ADR-0099](../../docs/adr/web.md)): what its operator looks at, how its people have a pack made.
+A build is given a configuration, a file anywhere on the machine that exports `site`, which names the pages:
 
 ```tsx
 import { defineSite } from "@skillcdn/web";
@@ -137,37 +199,76 @@ SKILLCDN_WEB_CONFIG=/srv/acme-ui/site.config.tsx pnpm --filter @skillcdn/web run
 
 [`examples/site`](examples/site/site.config.tsx) is a configuration with one page, which the tests render.
 
-- **What a page is given** (`SitePageContext` in [`src/site-pages.ts`](src/site-pages.ts)): `client`, the REST API of the deployment as `@skillcdn/client` types it; `language` and `words`, the tag of the language shown and the product's words in it; `origin`; `search`, the query of the page's address, where a page keeps what it shows; and `navigation`, `go` and `replace`, which move to another page without loading a document. A page brings its own words, by language.
-- **Where a page lives:** `/pages/<key>`, the same in every language; `sitePageHref(key)` names it. A key is lowercase letters, digits and hyphens, and a build fails on one that is not, or on a key twice.
-- **A page is drawn in the browser alone.** The server answers its address with the frame, and `render` is called once the frame is up: never where pages are rendered to HTML, so a page may use `window` and storage as it likes, and is never a page for a search engine. A page that is to be found is a page of the product, added as the others are.
-- **What a page may reach** is what the content security policy of the pages lets every page reach: scripts, styles and connections of the deployment's own origin. The admin API is there for a page that is given the operator's token; another service is reached where the installation's reverse proxy puts it under the same origin.
+- **What a page is given** (`SitePageContext` in [`src/site-pages.ts`](src/site-pages.ts)): `client`, the REST API of the deployment as `@skillcdn/client` types it; `language` and `words`, the tag of the language shown and the product's words in it;
+  `origin`; `search`, the query of the page's address, where a page keeps what it shows; and `navigation`, `go` and `replace`, which move to another page without loading a document.
+  A page brings its own words, by language.
+- **Where a page lives:** `/pages/<key>`, the same in every language; `sitePageHref(key)` names it.
+  A key is lowercase letters, digits and hyphens, and a build fails on one that is not, or on a key twice.
+- **A page is drawn in the browser alone.**
+  The server answers its address with the frame, and `render` is called once the frame is up: never where pages are rendered to HTML, so a page may use `window` and storage as it likes, and is never a page for a search engine.
+  A page that is to be found is a page of the product, added as the others are.
+- **What a page may reach** is what the content security policy of the pages lets every page reach: scripts, styles and connections of the deployment's own origin.
+  The admin API is there for a page that is given the operator's token; another service is reached where the installation's reverse proxy puts it under the same origin.
 - **How it looks** is the tokens' to say (`var(--color-...)`, `var(--space-...)` of `src/styles/tokens.css`), in a CSS module beside the page, without inline styles.
-- **What it imports:** `react`, `@skillcdn/client` and `@skillcdn/core` are resolved from the package wherever the file stands, so the installation's directory needs nothing else for them; `@skillcdn/web` is `src/site-pages.ts`, with its declarations in the package. What a page imports beyond them is the installation's own dependency, and the build lists it with the others in `licenses/npm.txt`. The development server takes the same configuration (`--config`, or `SKILLCDN_WEB_CONFIG` in `.env.local` or the environment of `pnpm --filter @skillcdn/web run dev`).
+- **What it imports:** `react`, `@skillcdn/client` and `@skillcdn/core` are resolved from the package wherever the file stands, so the installation's directory needs nothing else for them; `@skillcdn/web` is `src/site-pages.ts`, with its declarations in the package.
+  What a page imports beyond them is the installation's own dependency, and the build lists it with the others in `licenses/npm.txt`.
+  The development server takes the same configuration (`--config`, or `SKILLCDN_WEB_CONFIG` in `.env.local` or the environment of `pnpm --filter @skillcdn/web run dev`).
 - **In a checkout, run the build of this workspace itself** (`pnpm --filter @skillcdn/web run build`), as above, once what it depends on is built: the task runner keeps the output of a build by what is in the repository, and a configuration is not.
 
 ## Adding a language
 
-A pack in `src/i18n/messages/`, an entry in `src/i18n/languages.ts` and in `src/i18n/index.ts`, the code in the list in `public/boot.js`, and `public/og/og-<language>.png`. Tests fail until they all agree.
+A pack in `src/i18n/messages/`, an entry in `src/i18n/languages.ts` and in `src/i18n/index.ts`, the code in the list in `public/boot.js`, and `public/og/og-<language>.png`.
+Tests fail until they all agree.
 
 ## Constraints
 
-- **REST only.** The UI may import types, schemas and the address parser from `@skillcdn/core`, the REST API from `@skillcdn/client` and the files it serves from `@skillcdn/brand`, and nothing else from the workspace. Signing in and out are navigations to the server (`/auth/...`), never a request the UI makes with a credential of its own: the browser holds a session cookie scripts cannot read, and nothing else. The render module is the one thing the server calls, and it takes plain data.
-- **Repository content is untrusted.** Markdown is rendered as React elements, never as HTML. Raw HTML stays text, and links go to `http(s)`, `mailto` or another file of the same mount. Pictures are shown ([ADR-0030](../../docs/adr/web.md)): from their own `https` URL, or for a path of the repository from the host's raw copy at the commit the page shows, loaded lazily and without a referrer; anything else stands as its text. The picture that stands for a repository and its owner's picture arrive from the REST API as URLs and are shown the same way (`Picture` and `Avatar` in `components/ui.tsx`): decorative, without a referrer, and gone as a whole when the host does not serve them ([ADR-0031](../../docs/adr/web.md)).
-- **No inline scripts or styles**, so the pages work under a strict content security policy. The one exception is not in this workspace: the server may add an operator's tags to the head of every page (search-console verification, analytics, the deployment's own legal links; see `deploy/README.md`), and widens the policy for exactly those. Analytics ask first only where the visitor's region asks ([ADR-0051](../../docs/adr/web.md)): the server's bootstrap leaves `window.skillcdnAnalytics` on the page and says whether this visitor is asked; where they are, the consent card (`components/consent-banner.tsx`) asks once and hands the answer back, and nothing loads before that; elsewhere analytics run at once and the footer offers to turn them off; a browser that signals Global Privacy Control never loads them. What the pages then send is below, under [Analytics](#analytics).
-- **No secrets in the client.** Everything in a browser bundle is public.
-- **What is one person's is not rendered for search engines or kept.** The page of a private repository, the account pages, the administrators' pages and the consent page say `noindex`; the page of a private repository names no social preview; and when a person signs out, a private repository on screen is asked for again as anyone would.
+- **REST only.**
+  The UI may import types, schemas and the address parser from `@skillcdn/core`, the REST API from `@skillcdn/client` and the files it serves from `@skillcdn/brand`, and nothing else from the workspace.
+  Signing in and out are navigations to the server (`/auth/...`), never a request the UI makes with a credential of its own: the browser holds a session cookie scripts cannot read, and nothing else.
+  The render module is the one thing the server calls, and it takes plain data.
+- **Repository content is untrusted.**
+  Markdown is rendered as React elements, never as HTML.
+  Raw HTML stays text, and links go to `http(s)`, `mailto` or another file of the same mount.
+  Pictures are shown ([ADR-0030](../../docs/adr/web.md)): from their own `https` URL, or for a path of the repository from the host's raw copy at the commit the page shows, loaded lazily and without a referrer; anything else stands as its text.
+  The picture that stands for a repository and its owner's picture arrive from the REST API as URLs and are shown the same way (`Picture` and `Avatar` in `components/ui.tsx`): decorative, without a referrer, and gone as a whole when the host does not serve them ([ADR-0031](../../docs/adr/web.md)).
+- **No inline scripts or styles**, so the pages work under a strict content security policy.
+  The one exception is not in this workspace: the server may add an operator's tags to the head of every page (search-console verification, analytics, the deployment's own legal links; see `deploy/README.md`), and widens the policy for exactly those.
+  Analytics ask first only where the visitor's region asks ([ADR-0051](../../docs/adr/web.md)): the server's bootstrap leaves `window.skillcdnAnalytics` on the page and says whether this visitor is asked;
+  where they are, the consent card (`components/consent-banner.tsx`) asks once and hands the answer back, and nothing loads before that; elsewhere analytics run at once and the footer offers to turn them off; a browser that signals Global Privacy Control never loads them.
+  What the pages then send is below, under [Analytics](#analytics).
+- **No secrets in the client.**
+  Everything in a browser bundle is public.
+- **What is one person's is not rendered for search engines or kept.**
+  The page of a private repository, the account pages, the administrators' pages and the consent page say `noindex`; the page of a private repository names no social preview; and when a person signs out, a private repository on screen is asked for again as anyone would.
 - **No business model in the UI**: no plans, prices or checkout (root `AGENTS.md`, rule 6).
 
 ## Analytics
 
-What the pages send when a deployment has analytics and they may run ([ADR-0050](../../docs/adr/web.md)). Everything goes through `src/analytics.ts`, the one module that talks to the script, and nothing leaves the page that is not public.
+What the pages send when a deployment has analytics and they may run ([ADR-0050](../../docs/adr/web.md)).
+Everything goes through `src/analytics.ts`, the one module that talks to the script, and nothing leaves the page that is not public.
 
-- **Whether they run** is decided per visitor ([ADR-0051](../../docs/adr/web.md)): the server writes into each page, before the bootstrap, whether this visitor is asked first. In the regions the deployment asks (`ANALYTICS_CONSENT_REGIONS`, by default the European Economic Area, the United Kingdom and Switzerland), and whenever the visitor could not be placed, the card asks and nothing is loaded until they agree; elsewhere analytics run at once, and the footer's "Cookie settings" opens the same card (`components/consent-banner.tsx`) to turn them off, or on again; keeping or allowing them is the button, turning them off the quieter choice beside it. The words say cookies, not analytics, as a visitor expects them said. A browser that signals Global Privacy Control is never asked and never loads them. The answer is kept in `localStorage` (`skillcdn-consent`) for the next visit. The script's consent mode carries the same regions as its defaults, so a visitor the service itself places in one of them has analytics storage denied whatever the page was told.
+- **Whether they run** is decided per visitor ([ADR-0051](../../docs/adr/web.md)): the server writes into each page, before the bootstrap, whether this visitor is asked first.
+  In the regions the deployment asks (`ANALYTICS_CONSENT_REGIONS`, by default the European Economic Area, the United Kingdom and Switzerland), and whenever the visitor could not be placed, the card asks and nothing is loaded until they agree;
+  elsewhere analytics run at once, and the footer's "Cookie settings" opens the same card (`components/consent-banner.tsx`) to turn them off, or on again; keeping or allowing them is the button, turning them off the quieter choice beside it.
+  The words say cookies, not analytics, as a visitor expects them said.
+  A browser that signals Global Privacy Control is never asked and never loads them.
+  The answer is kept in `localStorage` (`skillcdn-consent`) for the next visit.
+  The script's consent mode carries the same regions as its defaults, so a visitor the service itself places in one of them has analytics storage denied whatever the page was told.
 
-- **Page views** are sent by the app, not by the script: `page_title` is the kind of page, and `page_location` a path that names only what is public. The page of a public repository is its address (`/gh/owner/repo[@ref][/path]`), with `view` (`overview`, `folder`, `search`, `skill`, `file`), `visibility`, and `skill` for a skill that loaded; a repository that is not public, or is nothing, is `/gh/-/-` with `visibility` or `outcome`; an account is its path, or `/gh/-`; the consent page is sent without its query; a bad address and a missing page are `/bad-address` and `/not-found`; the administrators' pages send nothing, no view and no event ([ADR-0175](../../docs/adr/installation.md)). Every view carries `site_language`. `page_referrer` is the page before, as it was sent, or the outside site the visitor came from; never a page of this origin, which is `/-`.
-- **Every event names its page as the last view did**: the same `page_location`, `page_title` and `page_referrer`, and the script is told them too (`set`), for what it sends of its own, since it would otherwise send the document's URL, title and referrer with every event. Before the first view the page is `/-`, titled `-`, which the server's bootstrap tells the script before it loads.
-- **Events**, each with parameters from a short list: `address_submit` (`kind`: `repository`, `owner`, `invalid`); `cta_click` (`id`: `console_start`, `steps_start` and `start`, the ways to the start page from the console's bar, the steps and the last call; `featured_all`, `organizations_join`, `console_pack`, `console_open` where the deployment names a console, `builders_join`); `start_copy` (`step`: `skills`, `board`, `employee`, `team`; `what`: `address`, `command`, `sentence`; `client` for a command), what was copied on the start page; `search_submit` (`from`: `landing`, `start`, `explore`, `results`, each also as `<from>_chip` for a term offered under the box; `empty`), never with the term; `search_result_click` (`kind`: `skill`, `document`, `section`, `pack`; `pack`: what the pack is); `showcase_click` (`target`: `pack`); `connect_client` (`client`); `connect_start` (`client`, `method`: `install`, `open`, `copy_address`, `copy_config`, `copy_command`, `copy_shell`); `message_copy` (`client`); `sign_in_open` (`from`: `header`, `private`, `account`, `browse`); `sign_in_start` (`from`: `dialog`, `consent`, `connect`); `login` (`method`: `gh`, sent by the page the tab comes back to signed in); `app_consent` (`approved`); `command_connect` (`approved`); `token_create`; `index_now` (`queued`). `client` is one of the connection guide's clients (`components/connect-clients.ts`).
-- The funnel's key events are `connect_start`, `login`, `token_create` and `app_consent`. The property is set up to match, once: key events, a custom dimension per parameter, and its own measurement of page changes and of site search turned off, since the pages count their pages themselves and never send a search term ([`deploy/README.md`](../../deploy/README.md#the-analytics-property)).
+- **Page views** are sent by the app, not by the script: `page_title` is the kind of page, and `page_location` a path that names only what is public.
+  The page of a public repository is its address (`/gh/owner/repo[@ref][/path]`), with `view` (`overview`, `folder`, `search`, `skill`, `file`), `visibility`, and `skill` for a skill that loaded; a repository that is not public, or is nothing, is `/gh/-/-` with `visibility` or `outcome`;
+  an account is its path, or `/gh/-`; the consent page is sent without its query; a bad address and a missing page are `/bad-address` and `/not-found`; the administrators' pages send nothing, no view and no event ([ADR-0175](../../docs/adr/installation.md)).
+  Every view carries `site_language`.
+  `page_referrer` is the page before, as it was sent, or the outside site the visitor came from; never a page of this origin, which is `/-`.
+- **Every event names its page as the last view did**: the same `page_location`, `page_title` and `page_referrer`, and the script is told them too (`set`), for what it sends of its own, since it would otherwise send the document's URL, title and referrer with every event.
+  Before the first view the page is `/-`, titled `-`, which the server's bootstrap tells the script before it loads.
+- **Events**, each with parameters from a short list: `address_submit` (`kind`: `repository`, `owner`, `invalid`); `cta_click` (`id`: `console_start`, `steps_start` and `start`, the ways to the start page from the console's bar, the steps and the last call; `featured_all`, `organizations_join`, `console_pack`, `console_open` where the deployment names a console, `builders_join`);
+  `start_copy` (`step`: `skills`, `board`, `employee`, `team`; `what`: `address`, `command`, `sentence`; `client` for a command), what was copied on the start page; `search_submit` (`from`: `landing`, `start`, `explore`, `results`, each also as `<from>_chip` for a term offered under the box; `empty`), never with the term; `search_result_click` (`kind`: `skill`, `document`, `section`, `pack`;
+  `pack`: what the pack is); `showcase_click` (`target`: `pack`); `connect_client` (`client`); `connect_start` (`client`, `method`: `install`, `open`, `copy_address`, `copy_config`, `copy_command`, `copy_shell`); `message_copy` (`client`); `sign_in_open` (`from`:
+  `header`, `private`, `account`, `browse`); `sign_in_start` (`from`: `dialog`, `consent`, `connect`); `login` (`method`: `gh`, sent by the page the tab comes back to signed in); `app_consent` (`approved`); `command_connect` (`approved`); `token_create`; `index_now` (`queued`).
+  `client` is one of the connection guide's clients (`components/connect-clients.ts`).
+- The funnel's key events are `connect_start`, `login`, `token_create` and `app_consent`.
+  The property is set up to match, once: key events, a custom dimension per parameter, and its own measurement of page changes and of site search turned off, since the pages count their pages themselves and never send a search term ([`deploy/README.md`](../../deploy/README.md#the-analytics-property)).
 
 ## Rules
 

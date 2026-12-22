@@ -1,6 +1,7 @@
 # Architecture: stack and delivery
 
-> A page of the [architecture](../architecture.md), whose index has the overview and names the other areas. It describes the system as it is built and is kept current in the change that makes it otherwise.
+> A page of the [architecture](../architecture.md), whose index has the overview and names the other areas.
+> It describes the system as it is built and is kept current in the change that makes it otherwise.
 
 ## Stack
 
@@ -24,9 +25,17 @@ Libraries are added to `package.json` when first used; this table records the de
 
 ## Delivery
 
-Trunk-based development. Maintainers currently push directly to `main`; a pull-request gate comes later. CI runs on every push: lint, build, typecheck, tests, secret scan, and an image build that is then exercised. `main` is kept releasable. The release workflow publishes the image of each release from the commit its packages were published from ([ADR-0087](../adr/deploy.md)); a deployment runs that image, or pins a green commit and builds its own. Rolling an image out happens outside this repository; [`deploy/README.md`](../../deploy/README.md) defines the contract.
+Trunk-based development.
+Maintainers currently push directly to `main`; a pull-request gate comes later.
+CI runs on every push: lint, build, typecheck, tests, secret scan, and an image build that is then exercised.
+`main` is kept releasable.
+The release workflow publishes the image of each release from the commit its packages were published from ([ADR-0087](../adr/deploy.md)); a deployment runs that image, or pins a green commit and builds its own.
+Rolling an image out happens outside this repository; [`deploy/README.md`](../../deploy/README.md) defines the contract.
 
-Nine packages are published to npm under the `@skillcdn` scope, `core`, `indexer`, `inference`, `reader`, `client`, `serve`, `cli`, `brand` and `web`, at one shared version ([ADR-0058](../adr/packages.md)), each with its own changelog from changesets, which it publishes, a README that names the documentation of its own version ([ADR-0190](../adr/docs-site.md)) and, in `docs/`, the pages of the documentation it implements ([ADR-0192](../adr/docs-site.md)), published by the release workflow through the registry's trusted publishing, with provenance and no stored secret ([ADR-0046](../adr/packages.md)); `brand` carries the pictures of the brand under the trademark policy rather than the code's license ([ADR-0048](../adr/packages.md)), and `web` the sources of the pages with the command that builds them, so that an installation builds its UI with pages of its own from a version rather than a checkout ([ADR-0101](../adr/packages.md)). The server has no version of its own: the image of a release is named by the version the packages share, and a deployment that builds its own image pins a commit.
+Nine packages are published to npm under the `@skillcdn` scope, `core`, `indexer`, `inference`, `reader`, `client`, `serve`, `cli`, `brand` and `web`, at one shared version ([ADR-0058](../adr/packages.md)), each with its own changelog from changesets, which it publishes, a README that names the documentation of its own version ([ADR-0190](../adr/docs-site.md)) and, in `docs/`,
+the pages of the documentation it implements ([ADR-0192](../adr/docs-site.md)), published by the release workflow through the registry's trusted publishing, with provenance and no stored secret ([ADR-0046](../adr/packages.md));
+`brand` carries the pictures of the brand under the trademark policy rather than the code's license ([ADR-0048](../adr/packages.md)), and `web` the sources of the pages with the command that builds them, so that an installation builds its UI with pages of its own from a version rather than a checkout ([ADR-0101](../adr/packages.md)).
+The server has no version of its own: the image of a release is named by the version the packages share, and a deployment that builds its own image pins a commit.
 
 Because old and new versions overlap during a rollout:
 

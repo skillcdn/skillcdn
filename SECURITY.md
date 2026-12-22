@@ -2,9 +2,12 @@
 
 ## Reporting a vulnerability
 
-Please report security issues privately. Do **not** open a public issue, discussion or pull request for a suspected vulnerability.
+Please report security issues privately.
+Do **not** open a public issue, discussion or pull request for a suspected vulnerability.
 
-Use GitHub's private vulnerability reporting for this repository: **Security → Report a vulnerability**. Include what you found, how to reproduce it, and the impact you expect. We will acknowledge the report, keep you informed while we investigate, and credit you when the fix ships unless you prefer otherwise.
+Use GitHub's private vulnerability reporting for this repository: **Security → Report a vulnerability**.
+Include what you found, how to reproduce it, and the impact you expect.
+We will acknowledge the report, keep you informed while we investigate, and credit you when the fix ships unless you prefer otherwise.
 
 If the issue affects the hosted service at `skillcdn.ai` rather than the code, report it the same way and say so.
 
@@ -26,9 +29,11 @@ Out of scope: findings that require a compromised git-host account with legitima
 
 ## Supported versions
 
-SkillCDN is pre-alpha. Only the default branch receives security fixes.
+SkillCDN is pre-alpha.
+Only the default branch receives security fixes.
 
 ## Please do not
 
-- Access, modify or retain data that is not yours. Use your own repositories and accounts for testing.
+- Access, modify or retain data that is not yours.
+  Use your own repositories and accounts for testing.
 - Run tests that degrade the hosted service for other users.
