@@ -1,41 +1,22 @@
-import { mkdir, mkdtemp, symlink, utimes, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { symlink, utimes } from "node:fs/promises";
 import { join } from "node:path";
-import { parseRepoPath, type RepoPath } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
 import { INDEX_LIMIT_DEFAULTS } from "./limits.js";
 import { bytesOf, openWorkingTreeFile, readDirectory, readWorkingTree } from "./read-directory.js";
+import { directoryOf, PNG, path } from "./testing/pack.js";
 
 // A working tree read with the pictures and the originals a pack carries (ADR-0077): listed by a
 // stand-in hash and read from disk when something asks for their bytes, never with the tree.
 
-function path(value: string): RepoPath {
-  const parsed = parseRepoPath(value);
-  if (!parsed.ok) throw new Error("invalid test path");
-  return parsed.value;
-}
-
-const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
-
-async function pack(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "skillcdn-tree-"));
-  await mkdir(join(root, "docs", "images"), { recursive: true });
-  await mkdir(join(root, "docs", "sources"), { recursive: true });
-  await mkdir(join(root, "skills", "draw", "assets"), { recursive: true });
-  await writeFile(
-    join(root, "SKILLCDN.md"),
-    "---\nname: Manual\ndescription: A manual.\ndocuments:\n  - docs\n---\n",
-  );
-  await writeFile(join(root, "docs", "ch3.md"), "# Chapter 3\n\n![A figure](images/a.png)\n");
-  await writeFile(join(root, "docs", "images", "a.png"), PNG);
-  await writeFile(join(root, "docs", "sources", "manual.pdf"), "%PDF-1.7 not really");
-  await writeFile(
-    join(root, "skills", "draw", "SKILL.md"),
-    "---\nname: draw\ndescription: Draws.\n---\n# Draw\n",
-  );
-  await writeFile(join(root, "skills", "draw", "assets", "icon.png"), PNG);
-  return root;
-}
+const pack = (): Promise<string> =>
+  directoryOf({
+    "SKILLCDN.md": "---\nname: Manual\ndescription: A manual.\ndocuments:\n  - docs\n---\n",
+    "docs/ch3.md": "# Chapter 3\n\n![A figure](images/a.png)\n",
+    "docs/images/a.png": PNG,
+    "docs/sources/manual.pdf": "%PDF-1.7 not really",
+    "skills/draw/SKILL.md": "---\nname: draw\ndescription: Draws.\n---\n# Draw\n",
+    "skills/draw/assets/icon.png": PNG,
+  });
 
 describe("reading a working tree", () => {
   it("reads the text files with the tree, and lists the rest to be read when asked", async () => {
@@ -91,8 +72,7 @@ describe("reading a working tree", () => {
     expect(new TextDecoder().decode(Buffer.concat(chunks))).toBe("%PDF-1.7 not really");
     expect(await openWorkingTreeFile(root, path("docs"))).toBeUndefined();
     expect(await openWorkingTreeFile(root, path("docs/missing.pdf"))).toBeUndefined();
-    const outside = await mkdtemp(join(tmpdir(), "skillcdn-outside-"));
-    await writeFile(join(outside, "secret.txt"), "secret");
+    const outside = await directoryOf({ "secret.txt": "secret" });
     try {
       await symlink(join(outside, "secret.txt"), join(root, "docs", "link.txt"), "file");
       await symlink(outside, join(root, "docs", "elsewhere"), "junction");

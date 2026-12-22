@@ -1,10 +1,19 @@
-import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { INDEX_VERSION } from "./build-index.js";
 import { checkDirectory, NO_PACK, reviewDirectory, WHAT_MAKES_A_PACK } from "./check.js";
 import { INDEX_LIMIT_DEFAULTS } from "./limits.js";
+import { directoryOf } from "./testing/pack.js";
+
+const skill = (name: string, description: string, body = ""): string =>
+  `---\nname: ${name}\ndescription: ${description}\n---\n${body}`;
+/** Lines of forty-two bytes each. */
+const lines = (count: number): string =>
+  "A line of forty characters, with its end.\n".repeat(count);
+/** What the report says a client is told on connect, and what follows it. */
+const connectionOf = (report: string): string =>
+  report.split("What a client is told on connect")[1] ?? "";
 
 async function check(directory: string, limits = INDEX_LIMIT_DEFAULTS) {
   let report = "";
@@ -22,21 +31,12 @@ async function check(directory: string, limits = INDEX_LIMIT_DEFAULTS) {
 // tree has and a git tree does not is covered here, in directories made for the purpose.
 describe("checking a working tree", () => {
   it("reads hidden skill declarations while skipping .git and node_modules", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skillcdn-check-"));
-    await mkdir(join(root, "skills", "hello"), { recursive: true });
-    await mkdir(join(root, ".git"), { recursive: true });
-    await mkdir(join(root, ".agents", "skills", "hidden"), { recursive: true });
-    await mkdir(join(root, "node_modules", "pkg"), { recursive: true });
-    await writeFile(
-      join(root, "skills", "hello", "SKILL.md"),
-      "---\nname: hello\ndescription: Says hello.\n---\n# Hello\n",
-    );
-    await writeFile(join(root, ".git", "HEAD"), "ref: refs/heads/main\n");
-    await writeFile(
-      join(root, ".agents", "skills", "hidden", "SKILL.md"),
-      "---\nname: hidden\ndescription: Hidden skill root.\n---\n# Hidden\n",
-    );
-    await writeFile(join(root, "node_modules", "pkg", "SKILL.md"), "not a skill\n");
+    const root = await directoryOf({
+      "skills/hello/SKILL.md": skill("hello", "Says hello.", "# Hello\n"),
+      ".git/HEAD": "ref: refs/heads/main\n",
+      ".agents/skills/hidden/SKILL.md": skill("hidden", "Hidden skill root.", "# Hidden\n"),
+      "node_modules/pkg/SKILL.md": "not a skill\n",
+    });
     const { code, report } = await check(root);
     expect(code).toBe(0);
     expect(report).toContain(
@@ -48,8 +48,7 @@ describe("checking a working tree", () => {
   });
 
   it("names the shared pages a skill carries, apart from its own files", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skillcdn-check-shared-"));
-    const files = {
+    const root = await directoryOf({
       "SKILLCDN.md": "---\ndescription: Shared pages.\ndocuments: [docs]\n---\n# Rules\n",
       "docs/tool/models.md": "# Models\n\nWhat the tool's models do.\n",
       "marketing/skills/ad/SKILL.md":
@@ -57,12 +56,7 @@ describe("checking a working tree", () => {
       "marketing/skills/ad/references/own.md": "# Own\n",
       "media/SKILLCDN.md": "---\ndescription: Media.\n---\n",
       "media/docs/cast.md": "# Cast\n",
-    };
-    for (const [name, contents] of Object.entries(files)) {
-      const parts = name.split("/");
-      await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
-      await writeFile(join(root, ...parts), contents);
-    }
+    });
     const { code, report } = await check(root);
     expect(code).toBe(0);
     expect(report).toContain(
@@ -77,22 +71,15 @@ describe("checking a working tree", () => {
   });
 
   it("says in how many pages a skill is read, and what a large one is made of", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skillcdn-check-pages-"));
-    const lines = (count: number) => "A line of forty characters, with its end.\n".repeat(count);
-    const files = {
+    const root = await directoryOf({
       "SKILLCDN.md": "---\ndescription: Pages.\n---\n# Rules\n\nAsk first.\n",
-      "skills/small/SKILL.md": "---\nname: small\ndescription: A small skill.\n---\n# Small\n",
+      "skills/small/SKILL.md": skill("small", "A small skill.", "# Small\n"),
       "skills/large/SKILL.md":
         "---\nname: large\ndescription: A large skill.\nskillcdn:\n  include:\n    - references/long.md\n    - references/short.md\n---\n# Large\n\nRead both.\n",
-      // Forty-two bytes a line: a thousand lines are a little under three pages of 16 KiB.
+      // A thousand lines are a little under three pages of 16 KiB.
       "skills/large/references/long.md": lines(1_000),
       "skills/large/references/short.md": lines(10),
-    };
-    for (const [name, contents] of Object.entries(files)) {
-      const parts = name.split("/");
-      await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
-      await writeFile(join(root, ...parts), contents);
-    }
+    });
     const { code, report } = await check(root);
     // A large skill is a note, never a failure.
     expect(code).toBe(0);
@@ -114,28 +101,23 @@ describe("checking a working tree", () => {
   });
 
   it("says when the document a skill is served as is more than a tool result holds (ADR-0125)", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skillcdn-check-served-"));
-    // Forty-two bytes a line.
-    const lines = (count: number) => "A line of forty characters, with its end.\n".repeat(count);
-    const front = (name: string) => `---\nname: ${name}\ndescription: A skill of ${name}.\n---\n`;
-    const files: Record<string, string> = {
+    const root = await directoryOf({
       "SKILLCDN.md": "---\ndescription: Served.\n---\n# Rules\n\nAsk first.\n",
-      "skills/small/SKILL.md": `${front("small")}# Small\n`,
+      "skills/small/SKILL.md": skill("small", "A small skill.", "# Small\n"),
       // 21 KB: two pages of the tools, and a document a tool result would still hold.
-      "skills/paged/SKILL.md": `${front("paged")}# Paged\n\n${lines(500)}`,
+      "skills/paged/SKILL.md": skill("paged", "A skill of two pages.", `# Paged\n\n${lines(500)}`),
       // 29 KB of instructions.
-      "skills/long/SKILL.md": `${front("long")}# Long\n\n${lines(700)}`,
+      "skills/long/SKILL.md": skill("long", "A long skill.", `# Long\n\n${lines(700)}`),
       // 26 KB of rules above a skill of a few bytes: the document carries them too.
       "area/SKILLCDN.md": `---\ndescription: An area with long rules.\n---\n# Area rules\n\n${lines(620)}`,
-      "area/skills/brief/SKILL.md": `${front("brief")}# Brief\n`,
+      "area/skills/brief/SKILL.md": skill("brief", "A brief skill.", "# Brief\n"),
       // As long as the long one, and not served through the extension at all.
-      "skills/misnamed/SKILL.md": `${front("another")}# Misnamed\n\n${lines(700)}`,
-    };
-    for (const [name, contents] of Object.entries(files)) {
-      const parts = name.split("/");
-      await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
-      await writeFile(join(root, ...parts), contents);
-    }
+      "skills/misnamed/SKILL.md": skill(
+        "another",
+        "A misnamed skill.",
+        `# Misnamed\n\n${lines(700)}`,
+      ),
+    });
     const { code, report } = await check(root);
     // A long document is a note, never a failure.
     expect(code).toBe(0);
@@ -166,26 +148,36 @@ describe("checking a working tree", () => {
   });
 
   it("says where a page of a skill ends inside a code block, a table or a line (ADR-0123)", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skillcdn-check-cuts-"));
     const numbered = (count: number, line: (number: string) => string) =>
       Array.from({ length: count }, (_, at) => line(String(at + 1).padStart(4, "0"))).join("");
-    const front = (name: string) => `---\nname: ${name}\ndescription: A skill of ${name}.\n---\n`;
     const files: Record<string, string> = {
       // Nineteen bytes of rules come before every skill, so a page has 16,365 left for its body.
       "SKILLCDN.md": "---\ndescription: Cuts.\n---\n# Rules\n\nAsk first.\n",
       // Thirteen bytes above lines of fifteen: 1,090 of them fit, and line 1091 begins page 2.
-      "skills/code/SKILL.md": `${front("code")}# Cut\n\n\`\`\`sh\n${numbered(2_000, (n) => `echo line ${n}\n`)}\`\`\`\n`,
+      "skills/code/SKILL.md": skill(
+        "code",
+        "A skill of code.",
+        `# Cut\n\n\`\`\`sh\n${numbered(2_000, (n) => `echo line ${n}\n`)}\`\`\`\n`,
+      ),
       // Twenty-eight bytes above rows of twenty: 816 of them fit, and row 817 begins page 2.
-      "skills/table/SKILL.md": `${front("table")}# Wide\n\n| a | b |\n|---|---|\n${numbered(1_500, (n) => `| row ${n} | cell |\n`)}`,
+      "skills/table/SKILL.md": skill(
+        "table",
+        "A skill of a table.",
+        `# Wide\n\n| a | b |\n|---|---|\n${numbered(1_500, (n) => `| row ${n} | cell |\n`)}`,
+      ),
       // A line of 20,000 bytes, which no page holds.
-      "skills/line/SKILL.md": `${front("line")}# Long\n\n${"word ".repeat(4_000).trim()}\n`,
-      "skills/whole/SKILL.md": `${front("whole")}# Whole\n\n${"A paragraph of a skill that is read whole.\n\n".repeat(600)}`,
+      "skills/line/SKILL.md": skill(
+        "line",
+        "A skill of one line.",
+        `# Long\n\n${"word ".repeat(4_000).trim()}\n`,
+      ),
+      "skills/whole/SKILL.md": skill(
+        "whole",
+        "A skill of paragraphs.",
+        `# Whole\n\n${"A paragraph of a skill that is read whole.\n\n".repeat(600)}`,
+      ),
     };
-    for (const [name, contents] of Object.entries(files)) {
-      const parts = name.split("/");
-      await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
-      await writeFile(join(root, ...parts), contents);
-    }
+    const root = await directoryOf(files);
     const { code, report } = await check(root);
     // Where a page ends is a note, never a failure.
     expect(code).toBe(0);
@@ -209,21 +201,16 @@ describe("checking a working tree", () => {
   });
 
   it("says when the directory cannot be read", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skillcdn-check-missing-"));
-    const { code, report } = await check(join(root, "does-not-exist"));
+    const { code, report } = await check(join(await directoryOf(), "does-not-exist"));
     expect(code).toBe(2);
     expect(report).toContain("not a directory that can be read");
   });
 
   it("keeps a symlink policy closed without reading or walking its target", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skillcdn-check-policy-link-"));
-    const target = await mkdtemp(join(tmpdir(), "skillcdn-check-policy-target-"));
-    await mkdir(join(root, "team", "write"), { recursive: true });
-    await writeFile(
-      join(root, "team", "write", "SKILL.md"),
-      "---\nname: write\ndescription: A skill behind an unreadable policy.\n---\nWrite a draft.\n",
-    );
-    await writeFile(join(target, "target.md"), "This target must never be read.\n");
+    const root = await directoryOf({
+      "team/write/SKILL.md": skill("write", "A skill behind an unreadable policy.", "Write.\n"),
+    });
+    const target = await directoryOf({ "target.md": "This target must never be read.\n" });
     // Junctions need no symlink privilege on Windows; neither kind may become a policy.
     await symlink(target, join(root, "team", "SKILLCDN.md"), "junction");
     const { code, report } = await check(root);
@@ -236,23 +223,18 @@ describe("checking a working tree", () => {
   });
 
   it("uses README introductions without adding searchable documents", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skillcdn-check-overview-"));
-    await mkdir(join(root, "team", "write"), { recursive: true });
-    await writeFile(
-      join(root, "README.md"),
-      "# Writing library\n\nFind the right writing skill.\n\nDetailed setup stays optional.\n",
-    );
-    await writeFile(join(root, "team", "README.md"), "# Editors\n\nTeam writing workflows.\n");
-    await writeFile(
-      join(root, "team", "write", "SKILL.md"),
-      "---\nname: write\ndescription: Write a draft.\n---\nDraft the message.\n",
-    );
+    const root = await directoryOf({
+      "README.md":
+        "# Writing library\n\nFind the right writing skill.\n\nDetailed setup stays optional.\n",
+      "team/README.md": "# Editors\n\nTeam writing workflows.\n",
+      "team/write/SKILL.md": skill("write", "Write a draft.", "Draft the message.\n"),
+    });
     const { code, report } = await check(root);
     expect(code).toBe(0);
     expect(report).toContain("Skills: 1");
     expect(report).toContain("Documents outside the skills: 0");
     expect(report).toContain("Optional overview files: 2");
-    const connection = report.split("What a client is told on connect")[1];
+    const connection = connectionOf(report);
     // What the pack is comes first, and a folder of skills that describes itself is a kind of
     // work, said by its first sentence.
     expect(connection).toContain(
@@ -272,56 +254,48 @@ describe("checking a working tree", () => {
 
   it("names no address of the skills extension in what a client is told on connect", async () => {
     // A host that implements the extension has the addresses from it, and no model can use one.
-    const root = join(await mkdtemp(join(tmpdir(), "skillcdn-check-uri-")), "harbour", "handbook");
-    await mkdir(join(root, "tides"), { recursive: true });
-    await writeFile(
-      join(root, "tides", "SKILL.md"),
-      "---\nname: tides\ndescription: Reads the tides.\n---\n# Tides\n",
-    );
-    const { code, report } = await check(root);
+    const root = await directoryOf({
+      "harbour/handbook/tides/SKILL.md": skill("tides", "Reads the tides.", "# Tides\n"),
+    });
+    const { code, report } = await check(join(root, "harbour", "handbook"));
     expect(code).toBe(0);
-    const connection = report.split("What a client is told on connect")[1];
+    const connection = connectionOf(report);
     expect(connection).toContain("Skills and documents from handbook (commit 0000000).");
     expect(connection).toContain("\n  tides/SKILL.md: tides. Reads the tides. 1 skill\n");
     expect(connection).not.toContain("skills extension");
     expect(report).not.toContain("skill://");
   });
 
+  // Longer than a line of the instructions has room for, where there are many lines.
+  const ON_CALL = "Releases, incidents and the reviews after them, for whoever is on call. ";
+
   it("says what the bound of the instructions cost the folders (ADR-0112)", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skillcdn-check-room-"));
-    const description = "Releases, incidents and the reviews after them, for whoever is on call. ";
     // Skills that no folder describes are rows, and a row says less where they do not fit whole.
-    for (let index = 0; index < 20; index += 1) {
-      const name = `act-${String(index).padStart(2, "0")}`;
-      await mkdir(join(root, name), { recursive: true });
-      await writeFile(
-        join(root, name, "SKILL.md"),
-        `---\nname: ${name}\ndescription: ${description.repeat(2)}\n---\nAct.\n`,
-      );
-    }
+    const names = Array.from({ length: 20 }, (_, at) => `act-${String(at).padStart(2, "0")}`);
+    const root = await directoryOf(
+      Object.fromEntries(
+        names.map((name) => [`${name}/SKILL.md`, skill(name, ON_CALL.repeat(2), "Act.\n")]),
+      ),
+    );
     const { code, report } = await check(root);
     expect(code).toBe(0);
     expect(report).toMatch(
       /What a client is told on connect \(\d+ of 2000 characters; the folder lines say less, to fit\):/,
     );
-    const connection = report.split("What a client is told on connect")[1];
+    const connection = connectionOf(report);
     expect(connection).toContain("act-19/SKILL.md: act-19. Releases, incidents");
     expect(connection).not.toContain("not listed here");
   });
 
   it("says what the bound of the instructions cost the kinds of work, where those are said", async () => {
-    const description = "Releases, incidents and the reviews after them, for whoever is on call. ";
     const told = async (areas: number): Promise<string> => {
-      const root = await mkdtemp(join(tmpdir(), "skillcdn-check-kinds-"));
-      for (let index = 0; index < areas; index += 1) {
-        const area = join(root, `area-${String(index).padStart(2, "0")}`);
-        await mkdir(join(area, "act"), { recursive: true });
-        await writeFile(join(area, "README.md"), `# Area ${index}\n\n${description.repeat(2)}\n`);
-        await writeFile(
-          join(area, "act", "SKILL.md"),
-          `---\nname: act-${index}\ndescription: Acts for area ${index}.\n---\nAct.\n`,
-        );
+      const files: Record<string, string> = {};
+      for (let at = 0; at < areas; at += 1) {
+        const area = `area-${String(at).padStart(2, "0")}`;
+        files[`${area}/README.md`] = `# Area ${at}\n\n${ON_CALL.repeat(2)}\n`;
+        files[`${area}/act/SKILL.md`] = skill(`act-${at}`, `Acts for area ${at}.`, "Act.\n");
       }
+      const root = await directoryOf(files);
       const { code, report } = await check(root);
       expect(code).toBe(0);
       return report;
@@ -331,44 +305,36 @@ describe("checking a working tree", () => {
     expect(less).toMatch(
       /What a client is told on connect \(\d+ of 2000 characters; the lines of the kinds say less, to fit\):/,
     );
-    const connection = less.split("What a client is told on connect")[1];
+    const connection = connectionOf(less);
     expect(connection).toContain("\n  area-19/: Releases, incidents and the reviews");
     expect(connection).not.toContain("more kinds");
     // Past that the last kinds are counted, and the report says how many.
     const counted = await told(28);
     const cost = /; (\d+) of 28 kinds are counted and not said, for want of room\):/.exec(counted);
     expect(cost).not.toBeNull();
-    expect(counted.split("What a client is told on connect")[1]).toContain(
+    expect(connectionOf(counted)).toContain(
       `\n  and ${cost?.[1]} more kinds: browse_repo lists every folder\n`,
     );
     // Two packs of some fifty files each are read: more than the default time under a full check.
   }, 30_000);
 
   it("shows folder metadata on connect and distinguishes published support from linked references", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skillcdn-check-tree-"));
-    const files = {
+    const root = await directoryOf({
       "team/SKILLCDN.md": "---\nname: Editors\ndescription: Team workflows.\nlanguage: ko\n---\n",
-      "team/review/SKILL.md":
-        "---\nname: review\ndescription: Review a draft.\n---\n[Shared](/shared.md)\n",
+      "team/review/SKILL.md": skill("review", "Review a draft.", "[Shared](/shared.md)\n"),
       "team/review/reference.md": "# Local support\n",
       "team/review/.unpublished.md": "# Not published\n",
-      "team/review/child/SKILL.md":
-        "---\nname: child\ndescription: Review a specific section.\n---\n",
+      "team/review/child/SKILL.md": skill("child", "Review a specific section."),
       "docs/guide.md": "# Repository guide\n",
       "shared.md": "# Shared reference\n",
-    };
-    for (const [name, contents] of Object.entries(files)) {
-      const parts = name.split("/");
-      await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
-      await writeFile(join(root, ...parts), contents);
-    }
+    });
     const { code, report } = await check(root);
     expect(code).toBe(0);
     expect(report).toContain("Skills: 2");
     expect(report).toContain("- review (team/review)\n  Review a draft.\n  files: 1\n");
     expect(report).toContain("Documents outside the skills: 1\n- docs/guide.md");
     expect(report).toContain("Linked reference files: 1");
-    const connection = report.split("What a client is told on connect")[1];
+    const connection = connectionOf(report);
     expect(connection).toContain("\n  team/: Team workflows\n");
     expect(connection).toContain("\n  Documents: docs/ (1).\n");
     expect(connection).not.toContain("shared.md");
@@ -376,12 +342,10 @@ describe("checking a working tree", () => {
   });
 
   it("reports reference limits as index issues instead of unreadable manifests", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skillcdn-check-references-"));
-    await mkdir(join(root, "skills", "pilot"), { recursive: true });
-    await writeFile(
-      join(root, "skills", "pilot", "SKILL.md"),
-      `---\nname: pilot\ndescription: Brings a ship in.\n---\n${Array.from({ length: 201 }, (_, i) => `[Reference](/shared/${i}.md)`).join("\n")}\n`,
-    );
+    const links = Array.from({ length: 201 }, (_, i) => `[Reference](/shared/${i}.md)`);
+    const root = await directoryOf({
+      "skills/pilot/SKILL.md": skill("pilot", "Brings a ship in.", `${links.join("\n")}\n`),
+    });
     const { code, report } = await check(root);
     expect(code).toBe(1);
     // A skill is bounded by the files it names, and what it could have made readable is cut.
@@ -463,26 +427,20 @@ describe("checking a working tree", () => {
   });
 
   it("notes a section longer than one read carries, and fails nothing for it (ADR-0081)", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skillcdn-check-sections-"));
-    await mkdir(join(root, "docs"));
     // A table of 1,400 rows under one heading: one section, read whole for one row.
-    const table = [
-      "## TABLE C-2 Modifier codes",
-      "",
-      "| Code | Meaning |",
-      "|---|---|",
-      ...Array.from({ length: 1400 }, () => "| AA | a code and what it means |"),
-    ];
-    await writeFile(
-      join(root, "docs", "codes.md"),
-      ["# Codes", "", "A short introduction.", "", ...table, "", "## Notes", "", "Short.", ""].join(
-        "\n",
-      ),
-    );
-    await writeFile(
-      join(root, "docs", "guide.md"),
-      ["# Guide", "", "Short throughout.", ""].join("\n"),
-    );
+    const root = await directoryOf({
+      "docs/codes.md": [
+        "# Codes\n",
+        "A short introduction.\n",
+        "## TABLE C-2 Modifier codes\n",
+        "| Code | Meaning |",
+        "|---|---|",
+        ...Array.from({ length: 1400 }, () => "| AA | a code and what it means |"),
+        "\n## Notes\n",
+        "Short.\n",
+      ].join("\n"),
+      "docs/guide.md": "# Guide\n\nShort throughout.\n",
+    });
     const { code, report } = await check(root);
     expect(code).toBe(0);
     expect(report).toContain("Notes: 1");
@@ -492,13 +450,11 @@ describe("checking a working tree", () => {
     expect(report).toContain(" characters, more than one read carries (40000)");
     expect(report).toContain("ok: no index diagnostics");
     // A pack whose sections are all read at once has no notes to show.
-    await writeFile(join(root, "docs", "codes.md"), ["# Codes", "", "Short.", ""].join("\n"));
+    await writeFile(join(root, "docs", "codes.md"), "# Codes\n\nShort.\n");
     expect((await check(root)).report).not.toContain("Notes:");
   });
 
   it("says whether skills/list names the pack's skills, with the two numbers, and fails nothing for it (ADR-0196)", async () => {
-    const skill = (name: string, description: string): string =>
-      `---\nname: ${name}\ndescription: ${description}\n---\n# ${name}\n`;
     // Few skills, shortly described: the extension names them, and the line says how much of
     // the bound they take. A skill the extension does not serve is not counted.
     const few = await directoryOf({
@@ -546,31 +502,14 @@ describe("checking a working tree", () => {
   });
 
   it("gives what the report says as data, in the report's own words (ADR-0173)", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skillcdn-check-review-"));
-    await mkdir(join(root, "docs"));
-    await mkdir(join(root, "skills", "hello"), { recursive: true });
-    await writeFile(
-      join(root, "SKILLCDN.md"),
-      "---\ndescription: A pack.\ndocuments: [docs]\n---\n",
-    );
-    await writeFile(
-      join(root, "skills", "hello", "SKILL.md"),
-      "---\nname: hello\ndescription: Says hello.\n---\n# Hello\n",
-    );
-    await writeFile(
-      join(root, "docs", "long.md"),
-      [
-        "# Long",
-        "",
-        ...Array.from({ length: 1400 }, () => "| AA | a code and what it means |"),
-      ].join("\n"),
-    );
-    // More links than a document has inspected, each to a file that is not there, in a section
-    // short enough to be read at once.
-    await writeFile(
-      join(root, "docs", "links.md"),
-      Array.from({ length: 2001 }, (_, i) => `[r](/s/${i}.md)`).join("\n"),
-    );
+    const root = await directoryOf({
+      "SKILLCDN.md": "---\ndescription: A pack.\ndocuments: [docs]\n---\n",
+      "skills/hello/SKILL.md": skill("hello", "Says hello.", "# Hello\n"),
+      "docs/long.md": `# Long\n\n${"| AA | a code and what it means |\n".repeat(1400)}`,
+      // More links than a document has inspected, each to a file that is not there, in a section
+      // short enough to be read at once.
+      "docs/links.md": Array.from({ length: 2001 }, (_, i) => `[r](/s/${i}.md)`).join("\n"),
+    });
     const { code, report } = await check(root);
     const review = await reviewDirectory({ directory: root, limits: INDEX_LIMIT_DEFAULTS });
     if (review === undefined) throw new Error("the directory was not read");
@@ -603,17 +542,6 @@ describe("checking a working tree", () => {
     ).toBe(undefined);
   });
 });
-
-/** A directory made of the files given, by their paths. */
-async function directoryOf(files: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "skillcdn-check-pack-"));
-  for (const [name, contents] of Object.entries(files)) {
-    const parts = name.split("/");
-    await mkdir(join(root, ...parts.slice(0, -1)), { recursive: true });
-    await writeFile(join(root, ...parts), contents);
-  }
-  return root;
-}
 
 // What a pack is, judged once for a check and a publish, and what its author is told of what is
 // not served or found badly (ADR-0174).

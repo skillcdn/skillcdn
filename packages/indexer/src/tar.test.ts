@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
@@ -15,6 +14,7 @@ import {
   type UnpackedTar,
   unpackTar,
 } from "./tar.js";
+import { directoryOf } from "./testing/pack.js";
 
 // The archive a pack travels as (ADR-0173): what our writer writes our reader reads back, what
 // the tar of this machine writes it reads too, and what is no pack's archive is refused whole,
@@ -23,10 +23,6 @@ import {
 const LIMITS: TarLimits = { maxBytes: 4_194_304, maxFileBytes: 1_048_576, maxFiles: 100 };
 const BLOCK = 512;
 const text = (value: string): Uint8Array => new TextEncoder().encode(value);
-
-async function scratch(): Promise<string> {
-  return mkdtemp(join(tmpdir(), "skillcdn-tar-"));
-}
 
 async function* chunksOf(bytes: Uint8Array, size = 1000): AsyncGenerator<Uint8Array> {
   for (let at = 0; at < bytes.byteLength; at += size) {
@@ -104,7 +100,7 @@ async function unpack(
   archive: Uint8Array,
   limits: TarLimits = LIMITS,
 ): Promise<{ directory: string; result: Awaited<ReturnType<typeof unpackTar>> }> {
-  const directory = await scratch();
+  const directory = await directoryOf();
   return { directory, result: await unpackTar({ source: chunksOf(archive), directory, limits }) };
 }
 
@@ -129,19 +125,16 @@ async function refusedAs(
 }
 
 async function tree(): Promise<string> {
-  const root = await scratch();
-  await mkdir(join(root, "docs", "deep"), { recursive: true });
-  await mkdir(join(root, "skills", "draw"), { recursive: true });
-  await mkdir(join(root, ".git"), { recursive: true });
-  await mkdir(join(root, "skills", "node_modules", "left"), { recursive: true });
-  await writeFile(join(root, "SKILLCDN.md"), "---\nname: Manual\ndescription: A manual.\n---\n");
-  await writeFile(join(root, "docs", "one.md"), "# One\n");
-  await writeFile(join(root, "docs", "empty.md"), "");
-  await writeFile(join(root, "docs", "deep", "block.bin"), new Uint8Array(BLOCK * 3).fill(7));
-  await writeFile(join(root, "docs", "문서.md"), "# 문서\n");
-  await writeFile(join(root, "skills", "draw", "SKILL.md"), "---\nname: draw\n---\n");
-  await writeFile(join(root, ".git", "HEAD"), "ref: refs/heads/main\n");
-  await writeFile(join(root, "skills", "node_modules", "left", "index.js"), "left out\n");
+  const root = await directoryOf({
+    "SKILLCDN.md": "---\nname: Manual\ndescription: A manual.\n---\n",
+    "docs/one.md": "# One\n",
+    "docs/empty.md": "",
+    "docs/deep/block.bin": new Uint8Array(BLOCK * 3).fill(7),
+    "docs/문서.md": "# 문서\n",
+    "skills/draw/SKILL.md": "---\nname: draw\n---\n",
+    ".git/HEAD": "ref: refs/heads/main\n",
+    "skills/node_modules/left/index.js": "left out\n",
+  });
   const time = new Date(1_700_000_000_000);
   await utimes(join(root, "docs", "one.md"), time, time);
   return root;
@@ -201,7 +194,7 @@ describe("an archive written and read back", () => {
     const long = `${"d".repeat(120)}/${"e".repeat(130)}.md`;
     await mkdir(join(root, "d".repeat(120)), { recursive: true });
     await writeFile(join(root, ...long.split("/")), "long\n");
-    const work = await scratch();
+    const work = await directoryOf();
     const expected = (await listPackedFiles(root)).files.map((file) => file.path);
     for (const [flags, name] of [
       ["-cf", "pack.tar"],
@@ -507,7 +500,7 @@ describe("an archive that is no pack's", () => {
       yield raw({ name: "a.md", data: text("a") });
       throw new Error("the connection was lost");
     }
-    const directory = await scratch();
+    const directory = await directoryOf();
     await expect(unpackTar({ source: failing(), directory, limits: LIMITS })).rejects.toThrow(
       "the connection was lost",
     );

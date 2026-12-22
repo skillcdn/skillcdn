@@ -1,107 +1,21 @@
 import { createHash } from "node:crypto";
 import {
   assembleSkillDocument,
-  type BlobStore,
-  decodeText,
-  type GitHost,
-  GitHostError,
-  type IndexLimits,
   MAX_LICENSE_TEXT_LENGTH,
   MAX_LINK_MARKDOWN_LENGTH,
   MAX_MARKDOWN_LINKS,
   MAX_MARKDOWN_REFERENCES,
-  parseRepoPath,
-  type RepoPath,
   skillDocumentInput,
-  type TreeEntry,
 } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
-import { buildSnapshotIndex, TEXT_PER_TURN } from "./build-index.js";
+import { TEXT_PER_TURN } from "./build-index.js";
 import { gitBlobHash } from "./git-hash.js";
-import { INDEX_LIMIT_DEFAULTS } from "./limits.js";
-
-function path(value: string): RepoPath {
-  const parsed = parseRepoPath(value);
-  if (!parsed.ok) throw new Error("invalid test path");
-  return parsed.value;
-}
+import { index, path } from "./testing/pack.js";
 
 const skill = (body = "", extra = ""): string =>
   `---\nname: example\ndescription: An example skill.\n${extra}---\n${body}`;
 const manifest = (body = "", extra = "documents: []\n"): string =>
   `---\ndescription: Example collection.\n${extra}---\n${body}`;
-
-async function index(
-  files: Record<string, string>,
-  options: {
-    limits?: Partial<IndexLimits>;
-    unreadable?: string[];
-    symlinks?: string[];
-    truncated?: boolean;
-    pause?: () => Promise<void>;
-    commit?: string;
-  } = {},
-) {
-  const bytes = new Map<string, Uint8Array>();
-  const entries: TreeEntry[] = Object.entries(files).map(([name, body]) => {
-    const data = new TextEncoder().encode(body);
-    const hash = gitBlobHash(data);
-    bytes.set(hash, data);
-    return {
-      path: path(name),
-      hash,
-      size: data.byteLength,
-      type: options.symlinks?.includes(name) ? "symlink" : "file",
-    };
-  });
-  const unreadable = new Set(
-    entries.filter((entry) => options.unreadable?.includes(entry.path)).map((entry) => entry.hash),
-  );
-  const fetched: string[] = [];
-  const gitHost: Pick<GitHost, "getTree" | "readBlob"> = {
-    async getTree() {
-      return { entries, truncated: options.truncated ?? false };
-    },
-    async readBlob(_coordinates, hash) {
-      fetched.push(hash);
-      const data = bytes.get(hash);
-      if (data === undefined || unreadable.has(hash))
-        throw new GitHostError("not_found", "unavailable test file");
-      return data;
-    },
-  };
-  const stored = new Map<string, Uint8Array>();
-  const blobStore: BlobStore = {
-    async read(hash) {
-      const body = stored.get(hash);
-      return body === undefined ? undefined : decodeText(body);
-    },
-    async readBytes(hash) {
-      return stored.get(hash);
-    },
-    async write(hash, body) {
-      stored.set(hash, body);
-    },
-    async missing(hashes) {
-      return new Set(hashes.filter((hash) => !stored.has(hash)));
-    },
-  };
-  const result = await buildSnapshotIndex({
-    gitHost,
-    blobStore,
-    coordinates: { host: "gh", owner: "example", repo: "skills" },
-    commit: options.commit ?? "a".repeat(40),
-    limits: { ...INDEX_LIMIT_DEFAULTS, ...options.limits },
-    signal: new AbortController().signal,
-    pause: options.pause,
-  });
-  return {
-    ...result,
-    byPath: new Map(result.entries.map((entry) => [entry.path, entry])),
-    fetched,
-    stored,
-  };
-}
 
 describe("repository publication and link indexing", () => {
   it("keeps translated front-matter out of skill and Markdown search bodies", async () => {
