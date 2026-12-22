@@ -29,13 +29,15 @@ function only(limits: Partial<RateLimits>): RateLimits {
   };
 }
 
+/** A limiter of these buckets alone, by a clock the test moves. */
+function limiterOf(rates: Partial<RateLimits>, maxClients?: number) {
+  const { clock, advance } = clockAt();
+  return { limiter: new RateLimiter({ clock, limits: only(rates), maxClients }), advance };
+}
+
 describe("RateLimiter", () => {
   it("takes the count of a bucket within its window and says when the next is taken", () => {
-    const { clock, advance } = clockAt();
-    const limiter = new RateLimiter({
-      clock,
-      limits: only({ register: { count: 2, seconds: 60 } }),
-    });
+    const { limiter, advance } = limiterOf({ register: { count: 2, seconds: 60 } });
     expect(limiter.take("register", "a")).toEqual({ allowed: true });
     advance(10);
     expect(limiter.take("register", "a")).toEqual({ allowed: true });
@@ -45,11 +47,7 @@ describe("RateLimiter", () => {
   });
 
   it("takes again once the window that began with the first request is over", () => {
-    const { clock, advance } = clockAt();
-    const limiter = new RateLimiter({
-      clock,
-      limits: only({ register: { count: 1, seconds: 60 } }),
-    });
+    const { limiter, advance } = limiterOf({ register: { count: 1, seconds: 60 } });
     expect(limiter.take("register", "a").allowed).toBe(true);
     advance(59);
     expect(limiter.take("register", "a").allowed).toBe(false);
@@ -61,11 +59,7 @@ describe("RateLimiter", () => {
   });
 
   it("counts a refusal as nothing", () => {
-    const { clock, advance } = clockAt();
-    const limiter = new RateLimiter({
-      clock,
-      limits: only({ connect: { count: 1, seconds: 10 } }),
-    });
+    const { limiter, advance } = limiterOf({ connect: { count: 1, seconds: 10 } });
     limiter.take("connect", "a");
     for (let attempt = 0; attempt < 100; attempt += 1) {
       limiter.take("connect", "a");
@@ -75,10 +69,9 @@ describe("RateLimiter", () => {
   });
 
   it("counts each client and each bucket apart", () => {
-    const { clock } = clockAt();
-    const limiter = new RateLimiter({
-      clock,
-      limits: only({ connect: { count: 1, seconds: 60 }, register: { count: 1, seconds: 60 } }),
+    const { limiter } = limiterOf({
+      connect: { count: 1, seconds: 60 },
+      register: { count: 1, seconds: 60 },
     });
     expect(limiter.take("connect", "a").allowed).toBe(true);
     expect(limiter.take("connect", "b").allowed).toBe(true);
@@ -88,11 +81,7 @@ describe("RateLimiter", () => {
   });
 
   it("says whether the next would be taken without counting it", () => {
-    const { clock, advance } = clockAt();
-    const limiter = new RateLimiter({
-      clock,
-      limits: only({ "connect-code": { count: 1, seconds: 60 } }),
-    });
+    const { limiter, advance } = limiterOf({ "connect-code": { count: 1, seconds: 60 } });
     expect(limiter.check("connect-code", "a")).toEqual({ allowed: true });
     expect(limiter.check("connect-code", "a")).toEqual({ allowed: true });
     limiter.take("connect-code", "a");
@@ -102,11 +91,7 @@ describe("RateLimiter", () => {
   });
 
   it("never refuses a client without a key, nor in a bucket that is off", () => {
-    const { clock } = clockAt();
-    const limiter = new RateLimiter({
-      clock,
-      limits: only({ connect: { count: 1, seconds: 60 } }),
-    });
+    const { limiter } = limiterOf({ connect: { count: 1, seconds: 60 } });
     for (let attempt = 0; attempt < 5; attempt += 1) {
       expect(limiter.take("connect", undefined).allowed).toBe(true);
       expect(limiter.take("search", "a").allowed).toBe(true);
@@ -116,12 +101,7 @@ describe("RateLimiter", () => {
   });
 
   it("remembers a bounded number of clients, and forgets the ones that began first", () => {
-    const { clock, advance } = clockAt();
-    const limiter = new RateLimiter({
-      clock,
-      limits: only({ connect: { count: 1, seconds: 60 } }),
-      maxClients: 3,
-    });
+    const { limiter, advance } = limiterOf({ connect: { count: 1, seconds: 60 } }, 3);
     for (const key of ["a", "b", "c"]) {
       limiter.take("connect", key);
       advance(1);
@@ -137,11 +117,7 @@ describe("RateLimiter", () => {
   });
 
   it("lets go of the windows that ended when a new client arrives", () => {
-    const { clock, advance } = clockAt();
-    const limiter = new RateLimiter({
-      clock,
-      limits: only({ connect: { count: 1, seconds: 60 } }),
-    });
+    const { limiter, advance } = limiterOf({ connect: { count: 1, seconds: 60 } });
     for (let client = 0; client < 50; client += 1) {
       limiter.take("connect", `client ${client}`);
     }
@@ -152,11 +128,7 @@ describe("RateLimiter", () => {
   });
 
   it("starts over when the clock is behind the window it kept", () => {
-    const { clock, advance } = clockAt();
-    const limiter = new RateLimiter({
-      clock,
-      limits: only({ connect: { count: 1, seconds: 60 } }),
-    });
+    const { limiter, advance } = limiterOf({ connect: { count: 1, seconds: 60 } });
     limiter.take("connect", "a");
     advance(-3600);
     expect(limiter.take("connect", "a").allowed).toBe(true);
