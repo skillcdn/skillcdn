@@ -226,7 +226,7 @@ describe("the brand files", () => {
     expect(banner.at(1199, 599)).toEqual(opaque(GROUND));
     expect(storedFirstPixel(bytes)).toEqual(opaque(GROUND));
     expect(banner.symbol, "the symbol is there").toBeGreaterThan(0.01);
-    expect(banner.at(600, 300)[3], "the wordmark is there, in white").toBe(255);
+    expect(banner.at(600, 300), "the wordmark is there, in white").toEqual(opaque("#ffffff"));
   });
 
   it("keep the favicon transparent, white underneath, in the sizes a browser asks for", () => {
