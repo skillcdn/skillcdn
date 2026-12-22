@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createEmbeddingsApi, type EmbeddingsApiOptions } from "./embeddings-api.js";
 import type { FetchLike } from "./inference.js";
-import { codeOf, json, serving } from "./testing/replies.js";
+import { codeOf, failureOf, json, serving } from "./testing/replies.js";
 
 const URL_ = "http://inference.test/v1/embeddings";
 const DIMENSIONS = 8;
@@ -147,28 +147,31 @@ describe("the embeddings API adapter", () => {
     expect(Array.from(vectors[0] ?? [])).toEqual([0.6, 0.8, 0, 0, 0, 0, 0, 0].map(Math.fround));
   });
 
-  it("answers malformed for vectors of fewer dimensions, for a missing one and for something else", async () => {
-    const replies = [
-      json({ data: [{ index: 0, embedding: vector(0, 7) }] }),
-      json({ data: [{ index: 0, embedding: vector(0) }] }),
-      json({
+  it("answers malformed for vectors of fewer dimensions than are configured", async () => {
+    const { fetchLike } = serving(() => json({ data: [{ index: 0, embedding: vector(0, 7) }] }));
+    const failure = await failureOf(api(fetchLike).embed(["a"], "document"));
+    expect(failure.code).toBe("inference_malformed");
+    expect(failure.message).toContain("7 dimensions where 8 are configured");
+  });
+
+  it.each([
+    ["without the vector of a text", { data: [{ index: 0, embedding: vector(0) }] }],
+    [
+      "with two vectors of one text",
+      {
         data: [
           { index: 0, embedding: vector(0) },
           { index: 0, embedding: vector(0) },
         ],
-      }),
-      json({ data: [{ index: 5, embedding: vector(0) }] }),
-      json({ error: "nothing" }),
-    ];
-    const { fetchLike } = serving((nth) => replies[nth - 1] ?? json({}));
-    const embedder = api(fetchLike);
-    const sizes = embedder.embed(["a"], "document");
-    await expect(sizes).rejects.toThrow("7 dimensions where 8 are configured");
-    for (let reply = 1; reply < replies.length; reply += 1) {
-      await expect(codeOf(embedder.embed(["a", "b"], "document"))).resolves.toBe(
-        "inference_malformed",
-      );
-    }
+      },
+    ],
+    ["with the vector of a text nobody sent", { data: [{ index: 5, embedding: vector(0) }] }],
+    ["in another shape", { error: "nothing" }],
+  ])("takes an answer %s for malformed", async (_what, reply) => {
+    const { fetchLike } = serving(() => json(reply));
+    await expect(codeOf(api(fetchLike).embed(["a", "b"], "document"))).resolves.toBe(
+      "inference_malformed",
+    );
   });
 
   it("says what shape an answer that is not embeddings had, and never what it said", async () => {

@@ -9,7 +9,7 @@ import {
   isTransientInferenceError,
   postJson,
 } from "./inference.js";
-import { codeOf, json } from "./testing/replies.js";
+import { codeOf, failureOf, json } from "./testing/replies.js";
 
 interface Deferred<T> {
   readonly promise: Promise<T>;
@@ -169,10 +169,11 @@ describe("postJson", () => {
 
   it("tells apart a server that is away, one that is overloaded, one that failed and one that refused", async () => {
     const away: FetchLike = () => Promise.reject(new TypeError("fetch failed"));
-    await expect(codeOf(postJson(call(away), {}))).resolves.toBe("inference_unreachable");
-    await expect(postJson(call(away), {})).rejects.toThrow(
-      /^the inference server could not be reached$/,
-    );
+    const unreached = await failureOf(postJson(call(away), {}));
+    expect(unreached.code).toBe("inference_unreachable");
+    expect(unreached.message).toBe("the inference server could not be reached");
+    // It says so apart from a call whose time ran out.
+    expect(isInferenceTimeout(unreached)).toBe(false);
     const reply = (status: number, body = "") =>
       postJson(
         call(async () => new Response(body, { status })),
@@ -189,13 +190,12 @@ describe("postJson", () => {
 
   it("keeps one clean line of a refusal for the log", async () => {
     const said = `{"error": "model\u0000 not\n found ${"x".repeat(300)}"}`;
-    const refused = postJson(
-      call(async () => new Response(said, { status: 422 })),
-      {},
+    const { message } = await failureOf(
+      postJson(
+        call(async () => new Response(said, { status: 422 })),
+        {},
+      ),
     );
-    const error = await refused.catch((thrown: unknown) => thrown);
-    expect(error).toBeInstanceOf(InferenceError);
-    const message = (error as InferenceError).message;
     expect(message).toContain("(422)");
     expect(message).toContain('{"error": "model not found');
     expect(message).not.toContain("\u0000");
@@ -208,26 +208,10 @@ describe("postJson", () => {
       new Promise((_resolve, reject) => {
         init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
       });
-    await expect(codeOf(postJson({ ...call(hanging), timeoutMs: 20 }, {}))).resolves.toBe(
-      "inference_unreachable",
-    );
-    await expect(postJson({ ...call(hanging), timeoutMs: 20 }, {})).rejects.toThrow(
-      "the inference server did not answer within 20 ms",
-    );
-    // A call whose time ran out says so apart from one that never reached the server.
-    const late = await postJson({ ...call(hanging), timeoutMs: 20 }, {}).catch(
-      (error: unknown) => error,
-    );
+    const late = await failureOf(postJson({ ...call(hanging), timeoutMs: 20 }, {}));
+    expect(late.code).toBe("inference_unreachable");
+    expect(late.message).toBe("the inference server did not answer within 20 ms");
     expect(isInferenceTimeout(late)).toBe(true);
-    const away = await postJson(
-      call(async () => {
-        throw new TypeError("fetch failed");
-      }),
-      {},
-    ).catch((error: unknown) => error);
-    expect(away).toBeInstanceOf(InferenceError);
-    expect((away as InferenceError).code).toBe("inference_unreachable");
-    expect(isInferenceTimeout(away)).toBe(false);
     expect(isInferenceTimeout(new Error("did not answer within"))).toBe(false);
     // An answer that starts in time and does not end in time is the same failure.
     const trickling: FetchLike = async (_url, init) =>
@@ -240,26 +224,21 @@ describe("postJson", () => {
         }),
         { status: 200 },
       );
-    const cutShort = postJson({ ...call(trickling), timeoutMs: 20 }, {});
-    await expect(codeOf(cutShort)).resolves.toBe("inference_unreachable");
-    await expect(postJson({ ...call(trickling), timeoutMs: 20 }, {})).rejects.toThrow(
-      "the inference server did not answer within 20 ms",
-    );
+    const cutShort = await failureOf(postJson({ ...call(trickling), timeoutMs: 20 }, {}));
+    expect(cutShort.code).toBe("inference_unreachable");
+    expect(cutShort.message).toBe("the inference server did not answer within 20 ms");
   });
 
   it("answers malformed for what is not JSON, and for more than it is willing to read", async () => {
-    const text = postJson(
-      call(async () => new Response("not json", { status: 200 })),
-      {},
-    );
-    await expect(codeOf(text)).resolves.toBe("inference_malformed");
-    // What was answered instead is described by its type and size, never quoted.
-    await expect(
+    const page = await failureOf(
       postJson(
         call(async () => new Response("<html>away</html>", { status: 200 })),
         {},
       ),
-    ).rejects.toThrow("did not answer JSON (text/plain;charset=UTF-8, 17 characters)");
+    );
+    expect(page.code).toBe("inference_malformed");
+    // What was answered instead is described by its type and size, never quoted.
+    expect(page.message).toContain("did not answer JSON (text/plain;charset=UTF-8, 17 characters)");
     const long = postJson(
       call(async () => json({ pad: "y".repeat(2000) })),
       {},

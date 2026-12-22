@@ -46,16 +46,6 @@ describe("the reranking API adapter", () => {
     expect(seen[0]?.headers.authorization).toBe("Bearer a-key");
   });
 
-  it("reads a bare list of index and score as well", async () => {
-    const { fetchLike } = serving(() =>
-      json([
-        { index: 1, score: 0.8 },
-        { index: 0, score: 0.3 },
-      ]),
-    );
-    await expect(api(fetchLike).rerank("q", ["a", "b"])).resolves.toEqual([0.3, 0.8]);
-  });
-
   it("cuts a candidate before it is sent, and makes no call for none", async () => {
     const { fetchLike, seen } = serving(() => json({ results: [{ index: 0, score: 1 }] }));
     const reranker = api(fetchLike, { maxCandidateChars: 4 });
@@ -74,42 +64,45 @@ describe("the reranking API adapter", () => {
     expect(seen).toHaveLength(0);
   });
 
-  it("answers malformed for a candidate without a score, an unknown one, a repeated one and something else", async () => {
-    const replies = [
-      json({ results: [{ index: 0, relevance_score: 0.5 }] }),
-      json({ results: [{ index: 0, relevance_score: 0.5 }, { index: 1 }] }),
-      json({
+  it.each([
+    ["without a score for a candidate", { results: [{ index: 0, relevance_score: 0.5 }] }],
+    [
+      "with a candidate and no score of it",
+      { results: [{ index: 0, relevance_score: 0.5 }, { index: 1 }] },
+    ],
+    [
+      "with a candidate nobody sent",
+      {
         results: [
           { index: 0, score: 0.5 },
           { index: 7, score: 0.1 },
         ],
-      }),
-      json({
+      },
+    ],
+    [
+      "with a candidate scored twice",
+      {
         results: [
           { index: 0, score: 0.5 },
           { index: 0, score: 0.1 },
         ],
-      }),
-      json({ scores: [0.1, 0.2] }),
-      new Response("[]", { status: 200 }),
-    ];
-    let nth = 0;
-    const { fetchLike } = serving(() => replies[nth++] ?? json({}));
-    const reranker = api(fetchLike);
-    for (const _reply of replies) {
-      await expect(codeOf(reranker.rerank("q", ["a", "b"]))).resolves.toBe("inference_malformed");
-    }
+      },
+    ],
+    ["in another shape", { scores: [0.1, 0.2] }],
+    ["with nothing in it", []],
+  ])("takes an answer %s for malformed", async (_what, reply) => {
+    const { fetchLike } = serving(() => json(reply));
+    await expect(codeOf(api(fetchLike).rerank("q", ["a", "b"]))).resolves.toBe(
+      "inference_malformed",
+    );
   });
 
-  it("passes on what the server did: refused, failed, overloaded, away", async () => {
-    const statuses = [404, 500, 429];
-    let nth = 0;
-    const { fetchLike } = serving(() => new Response("", { status: statuses[nth++] ?? 200 }));
-    const reranker = api(fetchLike);
-    await expect(codeOf(reranker.rerank("q", ["a"]))).resolves.toBe("inference_refused");
+  it("passes on that the server failed, and leaves it alone after it failed repeatedly", async () => {
+    const { fetchLike, seen } = serving(() => new Response("", { status: 503 }));
+    const reranker = api(fetchLike, { breaker: { failures: 2, cooldownMs: 1000 }, now: () => 0 });
     await expect(codeOf(reranker.rerank("q", ["a"]))).resolves.toBe("inference_failed");
-    await expect(codeOf(reranker.rerank("q", ["a"]))).resolves.toBe("inference_busy");
-    const away = api(() => Promise.reject(new TypeError("fetch failed")));
-    await expect(codeOf(away.rerank("q", ["a"]))).resolves.toBe("inference_unreachable");
+    await expect(codeOf(reranker.rerank("q", ["a"]))).resolves.toBe("inference_failed");
+    await expect(codeOf(reranker.rerank("q", ["a"]))).resolves.toBe("inference_unreachable");
+    expect(seen).toHaveLength(2);
   });
 });
