@@ -499,6 +499,24 @@ Run again on 2026-12-22 with Claude Code 2.1.354 in its terminal, against a pack
 | A skill no listing names | Given the `skill://` address of a skill that `skills/list` did not name, it asked `skills/get` for it and loaded it as a skill of its own | verified |
 | A listed skill | Loaded with its own `Skill` tool in the first request of the task | verified |
 
+Run the same day with Codex 0.179 (`codex exec`, no person), the same pack served by the command over standard input and output, its description changed from run to run.
+The prompts were in Korean: four jobs a model can finish from the prompt alone (minutes from notes, a price quote, a skin care routine, a news script), each with a skill in the pack, and two questions on code that no skill fits.
+
+| The description | A job it names | A job it does not name | A question no skill fits |
+|---|---|---|---|
+| What the pack makes, six jobs named | The skill loaded in 5 runs of 6 | In none of 8, and no tool of the pack called | No tool of the pack called, 2 runs |
+| The same with nine jobs named | In 6 of 8 | Not run | None called, 4 runs |
+| Ten jobs named, after "load a skill from here before you make any of these" | In 11 of 11 | Not run | None called, 3 runs |
+| Six jobs named, after "load a skill from here before you make anything a person will send or keep" | Not run | In 6 of 6 | The pack called in 4 runs of 4, two or three calls each |
+| No job named: the eleven kinds of work by their folders' names, and "load the skill of a job of one of these kinds before you do it" | None is named | In 8 of 8 | The pack called in 4 runs of 4, two to four calls each |
+
+Codex gives its model the first 250 characters of the first line of the instructions before the model looks for the tools (read in its source at 0.171; the runs agree).
+Where the kinds of work are said, that is the pack's name and the beginning of its description.
+So the jobs a description names in its first 230 characters or so are the jobs such a model turns to the pack for.
+A description that sends it to the pack before every job, or before every job of kinds as wide as engineering, is followed where the pack has nothing as well: a question on code took 129,000 to 168,000 input tokens so, against 73,000 to 76,000.
+A line in the workspace's own `AGENTS.md` that says to look in the pack before making what a person sends or keeps was followed in 7 runs of 7, the description left as the pack had it.
+A few runs say little of this host: the minutes, their job named, loaded no skill in 3 runs of 3 earlier that day and in 5 of 6 two hours later, the command and the server unchanged.
+
 What follows for the server is decided: the document stays whole, the listing in path order, and neither `check` nor the connection instructions name a host's limit or its commands ([ADR-0143](../adr/skills.md)).
 `skills/list` names a mount's skills only while they are few, by a bound of the server's own, and every listed skill stays within reach of the extension by its URI ([what a listing names](#what-a-listing-names), [ADR-0196](../adr/skills.md)).
 

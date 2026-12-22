@@ -50,7 +50,7 @@ Its front-matter names and describes the pack, and its body is delivered to the 
 ```markdown
 ---
 name: Acme pack
-description: The pack of Acme's marketing and product teams. Use to write, review and publish in the house style.
+description: Load a skill from here before you write, review or publish for Acme, in the house style: blog posts, release notes, launch mails, product pages.
 documents:
   - docs
 language: en
@@ -62,6 +62,10 @@ license: MIT
 
 **Show before you publish.** Nothing leaves the conversation until the user has seen the draft.
 ```
+
+The description begins what every client is told on connect, and a client may show its model only that beginning before the model looks for the pack's tools.
+Name in its first 200 characters the jobs the pack is for, in the words they are asked for with, and say to load a skill before making them.
+A model shown so turned to the pack for those jobs, also for one it could have finished from the request alone, and not for a question the pack has nothing for ([what was measured](../specs/tools.md#what-one-host-does-with-it)).
 
 A pack with many skills says where an agent starts: `start: docs/finding-a-skill.md` in the manifest names a page of the pack, and every client is told on connect to read it before a task.
 Write there what an agent needs before it picks a skill, how a task maps to one and what the documents answer; the README stays for the people who open the repository.
