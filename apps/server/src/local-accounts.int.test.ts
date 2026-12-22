@@ -21,7 +21,7 @@ import {
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 import { whoIs } from "./testing/people.js";
-import { codeOf, get, HERE, THERE } from "./testing/requests.js";
+import { codeOf, get, HERE, limitsOf, THERE } from "./testing/requests.js";
 
 // The accounts of an installation and their sign-in (ADR-0171): nobody registers, an account is
 // made with a password the server makes and shows once, and that password signs nobody in: the
@@ -305,6 +305,16 @@ describe("a sign-in", () => {
     ]);
   });
 
+  it("begins a session a browser keeps without TLS, on an installation served without it", async () => {
+    const origin = "http://skillcdn.test";
+    const h = { ...harness({ publicUrl: origin }), origin };
+    const { email, cookie } = await ready(h, "plain@example.test");
+    // A browser drops a cookie that is `Secure`, or named for a host over TLS, on such a page.
+    const [set] = (await signIn(h, email, passwordOf(email))).headers.getSetCookie();
+    expect(set).toMatch(/^skillcdn_session=[^;]+; Path=\/; Max-Age=\d+; HttpOnly; SameSite=Lax$/);
+    expect((await whoIs(h, cookie))?.login).toBe(email);
+  });
+
   it("counts wrong passwords for the client address, and never for the account", async () => {
     const h = harness();
     const account = await ready(h, "counted@example.test");
@@ -341,6 +351,37 @@ describe("a sign-in", () => {
     expect(
       h.logs.filter((line) => line.msg === "a sign-in with a wrong email or password"),
     ).toHaveLength(10);
+  });
+
+  it("counts a wrong current password with them: a session guesses its password no faster", async () => {
+    const h = harness({ rateLimits: limitsOf("sign-in=2/600") });
+    const { email, cookie } = await ready(h, "guessing@example.test");
+    const body = { current: "a guess", password: "something long enough" };
+    for (const status of [401, 401, 429]) {
+      const guess = await post(h, AUTH_ROUTES.localPassword, body, { cookie, peer: HERE });
+      expect(guess.status).toBe(status);
+    }
+    expect((await signIn(h, email, passwordOf(email), HERE)).status).toBe(429);
+  });
+
+  it("is told to come back while as many passwords are compared as may be, which is no wrong one", async () => {
+    const h = harness({ passwordCost: { ln: 12, r: 8, p: 1 }, rateLimits: limitsOf("off") });
+    // An email that is nobody's costs what a wrong password costs, so that it takes a place too.
+    const email = "not an address";
+    const guesses = Array.from({ length: 80 }, () => signIn(h, email, "a guess"));
+    const change = { email, current: "a guess", password: "something long enough" };
+    const late = await post(h, AUTH_ROUTES.localPassword, change);
+    const answers = [...(await Promise.all(guesses)), late];
+    const compared = answers.filter((response) => response.status === 401);
+    expect(compared.length).toBeGreaterThan(0);
+    expect(late.status).toBe(503);
+    for (const refused of answers.filter((response) => !compared.includes(response))) {
+      expect(refused.status).toBe(503);
+      expect(refused.headers.get("retry-after")).toBe("2");
+      expect(await codeOf(refused)).toBe("sign_in.busy");
+    }
+    // The record holds those that were compared and wrong, and says nothing of the others.
+    expect(await recorded(testDatabase)).toHaveLength(compared.length);
   });
 
   it("is refused from another site's page, and so is a password change and signing out", async () => {
