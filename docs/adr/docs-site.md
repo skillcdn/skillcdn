@@ -35,10 +35,11 @@ Spec: [apps/web/README.md](../../apps/web/README.md), "Where the design lives" a
 A package's README says near its top, in a block for an agent, where the documentation of its version is: the repository's own pack at the tag of the package's release.
 A script writes the version into that address when the packages are versioned, and `pnpm check` fails on a stale one.
 Its links into the repository's files, from its README, its changelog and the pages it carries, are written to the default branch and lead to that tag in what is packed.
+The web package carries the documentation as the files its pages are built from: their links are packed the same way, and the pages an installation builds from them read a file that is not a page at that tag.
 The `skillcdn` command says the same address under its help and beside its version; a package publishes its changelog, its `homepage` is a page of the documentation, and the pack serves every published package's README and changelog.
 Why: a package is met where there is no checkout, and the default branch describes what is next, not the version installed.
 Rejected: the documentation of every version kept on the site, a second copy of what the tags hold; writing the version by hand, since a forgotten one names the release before; the tag written into the links in the repository, which leads a reader of the default branch to the release before.
-Spec: [stack.md](../architecture/stack.md), "Delivery"; [docs.md](../agreement/docs.md), "Documentation: what changes with what"; [packages/cli/README.md](../../packages/cli/README.md), the block "For an AI agent reading this" above its first section.
+Spec: [stack.md](../architecture/stack.md), "Delivery"; [docs.md](../agreement/docs.md), "Documentation: what changes with what"; [packages/cli/README.md](../../packages/cli/README.md), the block "For an AI agent reading this" above its first section; [apps/web/README.md](../../apps/web/README.md), "The documentation".
 
 ## ADR-0192: A package carries the pages of the documentation it implements, and its README says which
 

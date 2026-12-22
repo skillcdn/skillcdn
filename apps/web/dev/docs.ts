@@ -71,10 +71,43 @@ export function documentationRoot(): string {
     : PACKAGED_DOCUMENTATION;
 }
 
-/** Where a file that is not a page is read: at the git host, on the default branch. */
-const SOURCE_URL = `${REPOSITORY_URL}/blob/main/`;
-const DIRECTORY_URL = `${REPOSITORY_URL}/tree/main/`;
-const RAW_URL = `${REPOSITORY_URL.replace("https://github.com/", "https://raw.githubusercontent.com/")}/main/`;
+/** The default branch of the repository, which the pages of a checkout lead to. */
+const BRANCH = "main";
+
+/**
+ * The ref a file that is not a page is read at, at the git host: the default branch for the pages
+ * of a checkout, and for the pages the published package builds from the copy it carries, the tag
+ * of that package's release, so that an installation's pages lead to the files of the version
+ * they were built from (ADR-0190). `scripts/pack-files.mjs` writes the links of the copy the
+ * same way.
+ */
+export function documentationRef(root: string = documentationRoot()): string {
+  if (root !== PACKAGED_DOCUMENTATION) return BRANCH;
+  const manifest: unknown = JSON.parse(
+    readFileSync(resolve(PACKAGED_DOCUMENTATION, "..", "package.json"), "utf8"),
+  );
+  if (
+    !isRecord(manifest) ||
+    typeof manifest.name !== "string" ||
+    typeof manifest.version !== "string"
+  ) {
+    throw new Error("the package that carries the documentation has no name or no version");
+  }
+  return `${manifest.name}@${manifest.version}`;
+}
+
+/** Where a file that is not a page is read at a ref: the file, a directory, and its bytes. */
+function hostAt(ref: string): {
+  readonly file: string;
+  readonly directory: string;
+  readonly raw: string;
+} {
+  return {
+    file: `${REPOSITORY_URL}/blob/${ref}/`,
+    directory: `${REPOSITORY_URL}/tree/${ref}/`,
+    raw: `${REPOSITORY_URL.replace("https://github.com/", "https://raw.githubusercontent.com/")}/${ref}/`,
+  };
+}
 
 const SECTION_ID = /^[a-z][a-z0-9-]*$/;
 const SLUG = /^[a-z0-9][a-z0-9-]*$/;
@@ -586,6 +619,11 @@ export interface LoadDocsOptions {
    * a checkout, which has `.git`.
    */
   readonly complete?: boolean;
+  /**
+   * The ref of the git host a link to a file that is not a page leads to. Default: what
+   * `documentationRef` says of `root`.
+   */
+  readonly ref?: string;
 }
 
 /**
@@ -597,6 +635,7 @@ export function loadDocs(
   options: LoadDocsOptions = {},
 ): LoadedDocs {
   const complete = options.complete ?? existsSync(join(root, ".git"));
+  const host = hostAt(options.ref ?? documentationRef(root));
   const problems: string[] = [];
   const nav = readNav(root, problems);
 
@@ -755,8 +794,8 @@ export function loadDocs(
         target.path === "" || (present ? statSync(onDisk).isDirectory() : /\/(?:#.*)?$/.test(url));
       const resolved =
         node.type === "image"
-          ? `${RAW_URL}${target.path}`
-          : `${directory ? DIRECTORY_URL : SOURCE_URL}${target.path}${target.fragment}`;
+          ? `${host.raw}${target.path}`
+          : `${directory ? host.directory : host.file}${target.path}${target.fragment}`;
       replacements.push({ ...where, body: resolved, source: resolved });
     }
     if (parsed.titleSpan !== undefined) {

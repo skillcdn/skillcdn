@@ -6,12 +6,18 @@
 // their paths from the repository root. The declarations of what a configuration is written
 // with, in types/, are made by `tsc` before this runs, and taken out with the rest.
 //
+// A link of the documentation into the repository's files is written to the default branch, and
+// in the copy it leads to the tag of the package's release (ADR-0190), as the pages the package
+// builds from the copy do (`documentationRef` of dev/docs.ts): what an installation shows of a
+// version leads to the files of that version.
+//
 //   node scripts/pack-files.mjs copy | remove
 //   node scripts/pack-files.mjs documentation <directory>   (the documentation alone, elsewhere)
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { pin, tagOf } from "../../../scripts/pack-links.mjs";
 
 const WEB = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = resolve(WEB, "..", "..");
@@ -38,12 +44,17 @@ function documentationFiles() {
   return [...files].sort();
 }
 
+/** The documentation as the package carries it: its pages with their links at the package's tag. */
 function copyDocumentation(target) {
+  const { name, version } = JSON.parse(readFileSync(join(WEB, "package.json"), "utf8"));
+  const tag = tagOf(name, version);
   rmSync(target, { recursive: true, force: true });
   for (const file of documentationFiles()) {
+    const from = join(ROOT, ...file.split("/"));
     const to = join(target, ...file.split("/"));
     mkdirSync(dirname(to), { recursive: true });
-    copyFileSync(join(ROOT, ...file.split("/")), to);
+    if (file.endsWith(".md")) writeFileSync(to, pin(readFileSync(from, "utf8"), tag));
+    else copyFileSync(from, to);
   }
 }
 

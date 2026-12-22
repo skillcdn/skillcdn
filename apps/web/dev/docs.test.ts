@@ -6,11 +6,13 @@ import process from "node:process";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   descriptionOf,
+  documentationRef,
   documentationRoot,
   leadOf,
   loadDocs,
   MIN_PART_LENGTH,
   NAV_FILE,
+  PACKAGED_DOCUMENTATION,
   REPOSITORY_ROOT,
 } from "./docs.js";
 
@@ -215,6 +217,26 @@ describe("loadDocs", () => {
     expect(guide.body).toContain("`[span](nowhere.md)`");
     // The other way round, with a fragment checked against the target's headings.
     expect(docs.content.format?.body).toContain("[the guide](/docs/use#connect)");
+  });
+
+  it("reads what is not a page at the ref it is given, and a page as a page", () => {
+    // The published package builds its pages at the tag of its release (ADR-0190).
+    const docs = loadDocs(repository(FILES), { ref: "@skillcdn/web@1.2.3" });
+    const body = docs.content.use?.body ?? "";
+    expect(body).toContain(
+      "[the decision](https://github.com/skillcdn/skillcdn/blob/@skillcdn/web@1.2.3/docs/adr/0001-first.md)",
+    );
+    expect(body).toContain(
+      "[the whole tree](https://github.com/skillcdn/skillcdn/tree/@skillcdn/web@1.2.3/docs/adr)",
+    );
+    expect(body).toContain(
+      "![a picture](https://raw.githubusercontent.com/skillcdn/skillcdn/@skillcdn/web@1.2.3/pictures/one.png)",
+    );
+    expect(docs.sources.pages.use).toContain(
+      "[d]: https://github.com/skillcdn/skillcdn/blob/@skillcdn/web@1.2.3/docs/adr/0001-first.md#context",
+    );
+    expect(body).toContain("[the format](/docs/format#rules)");
+    expect(body).not.toContain("/main/");
   });
 
   it("names the slug after the file, or after the directory of a README", () => {
@@ -758,10 +780,14 @@ describe("the files the navigation publishes", () => {
     // in the check of a release.
   }, 30_000);
 
-  it("travel in the published package, and make the same pages there (ADR-0101)", () => {
+  it("travel in the published package, and make the same pages there at its own tag (ADR-0101, ADR-0190)", () => {
     // In a checkout the pages read the repository; the package carries a copy, which its
     // prepack writes, and the pages it builds in an installation's directory read that.
     expect(documentationRoot()).toBe(REPOSITORY_ROOT);
+    // A checkout leads to the default branch, the package to the tag of its release.
+    expect(documentationRef()).toBe("main");
+    const tag = documentationRef(PACKAGED_DOCUMENTATION);
+    expect(tag).toMatch(/^@skillcdn\/web@\d+\.\d+\.\d+$/);
     root = mkdtempSync(join(tmpdir(), "skillcdn-packaged-docs-"));
     execFileSync(process.execPath, [
       join(REPOSITORY_ROOT, "apps", "web", "scripts", "pack-files.mjs"),
@@ -773,10 +799,34 @@ describe("the files the navigation publishes", () => {
     ).toEqual([]);
     // The format's own license goes with its specification.
     expect(existsSync(join(root, "docs", "specs", "LICENSE"))).toBe(true);
-    const packaged = loadDocs(root, { complete: false });
+    // No file of the copy links into the repository at the default branch: a README that is a
+    // page is written with whole links, and they are packed at the tag like the package's own.
+    const atBranch =
+      /https:\/\/(?:github\.com\/skillcdn\/skillcdn\/(?:blob|tree)|raw\.githubusercontent\.com\/skillcdn\/skillcdn)\/main\//;
+    const everyAtBranch = new RegExp(atBranch.source, "g");
+    const copy = root;
+    const pages = published().filter((file) => file.endsWith(".md"));
+    expect(
+      pages.filter((file) => atBranch.test(readFileSync(join(copy, ...file.split("/")), "utf8"))),
+    ).toEqual([]);
+    // The pages are the checkout's, with every link into the repository's files at the tag: the
+    // links the build resolves, and the ones a file was written with.
+    const atTag = <T>(value: T): T =>
+      JSON.parse(
+        JSON.stringify(value).replace(
+          everyAtBranch,
+          (link) => `${link.slice(0, -"main/".length)}${tag}/`,
+        ),
+      ) as T;
+    const packaged = loadDocs(root, { complete: false, ref: tag });
     expect(packaged.catalog).toEqual(checkout().catalog);
-    expect(packaged.content).toEqual(checkout().content);
-    expect(packaged.sources).toEqual(checkout().sources);
+    expect(packaged.content).toEqual(atTag(checkout().content));
+    expect(packaged.sources).toEqual(atTag(checkout().sources));
+    // And the checkout's pages do hold such links, so the comparison is of something.
+    expect(JSON.stringify(checkout().content).match(everyAtBranch)?.length ?? 0).toBeGreaterThan(
+      50,
+    );
+    expect(JSON.stringify(packaged.content)).not.toMatch(atBranch);
     // The packaged copy is rendered as well, so this one takes as long as the one above.
   }, 30_000);
 

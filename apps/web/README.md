@@ -29,7 +29,7 @@ The output directory is emptied first, so the command refuses one that holds any
 A build writes no source maps, which would lay out the sources of the pages, yours among them, for anyone who loads them; `--source-maps` (or `SKILLCDN_WEB_SOURCE_MAPS=true`) writes them for the pages the browser loads.
 `npx skillcdn-web dev --config site.config.tsx` serves the pages while you write yours, against fixtures, or against a deployment with `--api https://skills.example.com`.
 
-- **What the package carries:** the sources of the pages and the steps of their build, the documentation of its release, which the pages publish under `/docs`, the [license](../../LICENSE) with its [notice](../../NOTICE), the [trademark policy](../../TRADEMARKS.md) and the [third-party notices](../../THIRD-PARTY-NOTICES.md).
+- **What the package carries:** the sources of the pages and the steps of their build, the documentation of its release, which the pages publish under `/docs` and whose links into the repository lead to the files of that release, the [license](../../LICENSE) with its [notice](../../NOTICE), the [trademark policy](../../TRADEMARKS.md) and the [third-party notices](../../THIRD-PARTY-NOTICES.md).
   Vite and its React plugin build the pages and are installed beside it.
 - **Types:** a configuration imports `defineSite` and the types of what a page is given from `@skillcdn/web`.
   Add `"types": ["vite/client"]` to the `tsconfig.json` of the directory for the CSS modules of your pages.
@@ -261,6 +261,8 @@ gives the pages a catalog (`virtual:skillcdn-docs-catalog`, small, imported by t
 the content (`virtual:skillcdn-docs-content`, loaded with the page alone)
 and the Markdown served for agents (`virtual:skillcdn-docs-sources`, read by the render module alone),
 and fails the build on a link that leads nowhere, naming the file and the line.
+At the git host, the pages of a checkout lead to the default branch, and the pages the published package builds from the copy it carries lead to the tag of its release (`documentationRef`; [ADR-0190](../../docs/adr/docs-site.md)).
+A link a file is written with whole, as a package's README is, leads to that tag too in the copy: [`scripts/pack-files.mjs`](scripts/pack-files.mjs) writes it so while the package is packed.
 A page the navigation marks `"split": true` is published as several ([ADR-0188](../../docs/adr/docs-site.md)): each second-level section of its file of `MIN_PART_LENGTH` characters or more is a page of its own, at the id its heading has on the file, and the page keeps what comes before the sections, an outline of them the build writes, and the sections that are shorter;
 a link with a fragment, from another file or within the file, is resolved to where its heading is now, and the page carries where each heading went (`anchors`), which it follows for an address that still names one on the page.
 What describes a page, in its head, on its card and in `llms.txt`, is the navigation's `description`, else what its text opens with (`descriptionOf`): in plain text, without an aside that only links elsewhere, and cut after a whole sentence or a whole word;
