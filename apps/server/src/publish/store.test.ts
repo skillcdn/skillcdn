@@ -5,6 +5,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { stat, utimes } from "node:fs/promises";
@@ -151,13 +152,46 @@ describe("the server's corner of the directory of packs", () => {
     const inPlace = await store.inPlace(PACK);
     expect(inPlace?.directory).toBe(join(root, "acme", "handbook"));
     expect(inPlace?.manifest).toBeUndefined();
-    // So does a file added, and what was kept is still what was written.
+    // So does one of another size at the same time, and a file added; what was kept is still
+    // what was written.
+    const time = upload.manifest.files.find((file) => file.path === "docs/a.md")?.mtimeMs ?? 0;
+    writeFileSync(changed, "another");
+    await setFileTime(changed, time);
+    expect((await store.inPlace(PACK))?.manifest).toBeUndefined();
+    writeFileSync(changed, "a");
+    await setFileTime(changed, time);
+    expect((await store.inPlace(PACK))?.manifest).toEqual(upload.manifest);
+    writeFileSync(join(root, "acme", "handbook", "zz.md"), "added");
+    expect((await store.inPlace(PACK))?.manifest).toBeUndefined();
+    rmSync(join(root, "acme", "handbook", "zz.md"));
     expect(await store.manifestOf(PACK)).toEqual(upload.manifest);
     const described = await store.describe(join(root, "acme", "handbook"));
     expect(described.publishedAt).toBeNull();
     expect(described.files.map((file) => file.path)).toEqual(["SKILLCDN.md", "docs/a.md"]);
     await store.adopt(PACK, described);
     expect((await store.inPlace(PACK))?.manifest).toEqual(described);
+    // One that is no manifest, half written or of another form, is as good as none.
+    const written = join(root, CORNER, "current", "acme", "handbook.json");
+    for (const text of ["", '{"format":1,', JSON.stringify({ ...described, format: 2 })]) {
+      writeFileSync(written, text);
+      expect(await store.inPlace(PACK), text).toEqual({
+        directory: inPlace?.directory,
+        manifest: undefined,
+      });
+    }
+  });
+
+  it("takes no pack from behind a link, whichever of its two directories is one", async () => {
+    const { store, root } = await storeOf();
+    const elsewhere = mkdtempSync(join(tmpdir(), "skillcdn-elsewhere-"));
+    roots.push(elsewhere);
+    mkdirSync(join(elsewhere, "handbook"));
+    writeFileSync(join(elsewhere, "handbook", "SKILLCDN.md"), "not of this directory");
+    mkdirSync(join(root, "acme"));
+    symlinkSync(join(elsewhere, "handbook"), join(root, "acme", "handbook"), "junction");
+    symlinkSync(elsewhere, join(root, "linked"), "junction");
+    expect(await store.inPlace(PACK)).toBeUndefined();
+    expect(await store.inPlace({ owner: "linked", name: "handbook" })).toBeUndefined();
   });
 
   it("believes a manifest in whole seconds where the file system keeps no milliseconds", async () => {
@@ -220,6 +254,38 @@ describe("the server's corner of the directory of packs", () => {
     expect(await swapUnderWay(root, PACK)).toBe(true);
   });
 
+  it("puts the tree before back when the new one cannot be moved in, and loses neither to the other", async () => {
+    const { store, root } = await storeOf();
+    const first = await staged(store, { "SKILLCDN.md": "one" });
+    await store.swap(PACK, first.tree, first.manifest, undefined);
+    const second = await staged(store, { "SKILLCDN.md": "two" });
+    const untouched = async () => {
+      expect((await store.inPlace(PACK))?.manifest).toEqual(first.manifest);
+      expect(readFileSync(join(root, "acme", "handbook", "SKILLCDN.md"), "utf8")).toBe("one");
+      expect(await store.versions(PACK)).toEqual([]);
+      expect(await swapUnderWay(root, PACK)).toBe(false);
+    };
+    const gone = join(root, CORNER, "staging", "gone", "tree");
+    await expect(store.swap(PACK, gone, second.manifest, first.manifest)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await untouched();
+    // A tree nobody said is there, one that came in meanwhile, is not written over.
+    await expect(store.swap(PACK, second.tree, second.manifest, undefined)).rejects.toMatchObject({
+      name: "PackStoreError",
+      code: "busy",
+    });
+    await untouched();
+  });
+
+  it("leaves nothing among the withdrawn when there was no tree to move there", async () => {
+    const { store, root } = await storeOf();
+    const { manifest } = await staged(store, { "SKILLCDN.md": "one" });
+    await expect(store.withdraw(PACK, manifest)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(existsSync(join(root, CORNER, "removed", "acme", "handbook", manifest.id))).toBe(false);
+    expect(await swapUnderWay(root, PACK)).toBe(false);
+  });
+
   it("moves a withdrawn tree to where the server never empties, and keeps the versions", async () => {
     const { store, root } = await storeOf();
     const first = await staged(store, { "SKILLCDN.md": "one" });
@@ -269,6 +335,22 @@ describe("the server's corner of the directory of packs", () => {
     expect(readFileSync(join(root, "acme", "handbook", "SKILLCDN.md"), "utf8")).toBe("one");
     expect((await store.inPlace(PACK))?.manifest).toEqual(first.manifest);
     expect(await store.versions(PACK)).toEqual([]);
+  });
+
+  it("moves nothing for a swap that had moved its tree in, or whose note says nothing", async () => {
+    const { store, root } = await storeOf();
+    const first = await staged(store, { "SKILLCDN.md": "one" });
+    await store.swap(PACK, first.tree, first.manifest, undefined);
+    const second = await staged(store, { "SKILLCDN.md": "two" });
+    await store.swap(PACK, second.tree, second.manifest, first.manifest);
+    const note = join(root, CORNER, "swapping", "acme", "handbook.json");
+    for (const text of [JSON.stringify({ version: first.manifest.id }), "{"]) {
+      writeFileSync(note, text);
+      await store.prepare();
+      expect(await swapUnderWay(root, PACK), text).toBe(false);
+      expect((await store.inPlace(PACK))?.manifest).toEqual(second.manifest);
+      expect(await store.versions(PACK)).toEqual([first.manifest]);
+    }
   });
 
   it("sets a file's time so that it reads back as the whole millisecond asked for", async () => {

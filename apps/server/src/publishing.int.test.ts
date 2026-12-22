@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -12,11 +20,13 @@ import {
   restPublicationsSchema,
   restPublishedSchema,
   restPublishRefusedSchema,
+  restSearchSchema,
   restWithdrawnSchema,
 } from "@skillcdn/core";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { unpackTar } from "@skillcdn/indexer";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { HUB_DEFAULTS } from "./config/config.js";
 import { CORNER } from "./publish/store.js";
 import { ADMIN, operator, operatorReads, packToken, recorded } from "./testing/accounts.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
@@ -861,6 +871,29 @@ describe("one publish of a pack at a time", () => {
     expect((await put(h, "/local/dock/three", archive)).status).toBe(200);
   });
 
+  it("changes nothing while another process exchanges the tree, and says when to ask again", async () => {
+    const h = publishing();
+    const address = "/local/dock/shared";
+    const first = await published(h, address, packWithOriginal("Charts", "The lock is shut."));
+    // The note another process leaves for as long as its two moves take.
+    const note = join(h.root, CORNER, "swapping", "dock", "shared.json");
+    writeFileSync(note, '{"version":null}');
+    const next = await tarOf(packWithOriginal("Charts", "The lock is open."));
+    for (const refused of [await put(h, address, next), await withdraw(h, address)]) {
+      expect(refused.status).toBe(503);
+      expect(refused.headers.get("retry-after")).toBe("5");
+      expect(await codeOf(refused)).toBe("publish.busy");
+    }
+    expect(cornerOf(h.root, "staging")).toEqual([]);
+    expect(await readBack(h, address)).toMatchObject({
+      published: { id: first.version },
+      versions: [],
+    });
+    rmSync(note);
+    expect((await put(h, address, next)).status).toBe(200);
+    expect((await withdraw(h, address)).status).toBe(200);
+  });
+
   it("changes nothing when an upload stops arriving", async () => {
     const h = publishing();
     const archive = await tarOf(packWithOriginal("Charts", "The east quay floods first."));
@@ -1000,10 +1033,43 @@ describe("the trees before, going back, and withdrawing", () => {
     });
   });
 
+  it("puts a kept tree back once, and only while it passes the check a publish of it would", async () => {
+    const h = publishing();
+    const address = "/local/harbour/bells";
+    const first = await published(h, address, packWithOriginal("Bells", "One bell."));
+    const second = await published(h, address, packWithOriginal("Bells", "Two bells."));
+    // The rules may read a kept tree otherwise than when it was published; so may its files.
+    const kept = join(h.root, CORNER, "versions", "harbour", "bells", first.version);
+    const page = join(kept, "tree", "docs", "README.md");
+    const written = readFileSync(page, "utf8");
+    writeFileSync(page, `${written}\nSee [the chart](missing.md).\n`);
+    const refused = await restore(h, address, first.version);
+    expect(refused.status).toBe(422);
+    expect(await codeOf(refused)).toBe("publish.check_failed");
+    expect(await readBack(h, address)).toMatchObject({
+      published: { id: second.version },
+      versions: [{ id: first.version }],
+    });
+
+    writeFileSync(page, written);
+    expect((await restore(h, address, first.version)).status).toBe(200);
+    // It is in place and no longer kept, so that there is nothing to put back a second time.
+    expect(cornerOf(h.root, "versions", "harbour", "bells")).toEqual([second.version]);
+    expect((await restore(h, address, first.version)).status).toBe(404);
+  });
+
   it("withdraws a pack: its tree leaves the directory, and the server forgets it at once", async () => {
     // On the machine's own clock: what a withdrawal writes down is told from what was known before by its time.
-    const h = publishing({ clock: { now: () => new Date() } });
+    const h = publishing({
+      clock: { now: () => new Date() },
+      // An answer of the search is kept for longer than this test runs, unless a pack goes.
+      hub: { ...HUB_DEFAULTS, cacheMs: 60_000 },
+    });
     const address = "/local/harbour/wrecks";
+    const found = async () =>
+      restSearchSchema
+        .parse(await (await h.request("/api/v1/search?query=wreck+lifted")).json())
+        .items.map((item) => item.address);
     const first = await published(
       h,
       address,
@@ -1015,6 +1081,7 @@ describe("the trees before, going back, and withdrawing", () => {
       packWithOriginal("Wrecks", "The wreck was lifted in spring."),
     );
     await served(h, address, second.commit ?? "");
+    expect(await found()).toContain(address);
 
     const response = await withdraw(h, address);
     expect(response.status).toBe(200);
@@ -1034,6 +1101,7 @@ describe("the trees before, going back, and withdrawing", () => {
     // The address is nothing from the next request on, and nothing of its index is left.
     expect((await h.request(`/api/v1/mounts${address}`)).status).toBe(404);
     expect((await h.request(`/api/v1/files${address}?path=docs/tides.md`)).status).toBe(404);
+    expect(await found()).not.toContain(address);
     const packs = restDirectoryPacksSchema.parse(await operatorReads(h, "/packs"));
     expect(packs.items.map((item) => item.address)).not.toContain(address);
     // Withdrawing what is not there is nothing; reading it back shows what is kept, to the
