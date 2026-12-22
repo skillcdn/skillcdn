@@ -14,10 +14,10 @@ import {
   listTopRepositories,
   listTopSubjects,
   type RepoScope,
-  saveRepository,
   usageDayOf,
 } from "./index.js";
 import { usageClients, usageServiceClients } from "./schema.js";
+import { savedRepository, unique } from "./testing/fixtures.js";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "./testing.js";
 
 let testDatabase: TestDatabase;
@@ -33,29 +33,19 @@ afterAll(async () => {
 });
 
 const NOW = new Date("2026-03-10T23:59:30Z");
-let nextHostId = 5000;
 
 async function repository(
   name: string,
   patch: Partial<HostRepository> = {},
 ): Promise<RepoScope & { readonly name: string; readonly owner: string }> {
-  nextHostId += 1;
-  const owner = `Owner${nextHostId}`;
-  const saved = await saveRepository(
+  const owner = `Owner${unique()}`;
+  const scope = await savedRepository(
     database,
-    { host: "gh", owner: owner.toLowerCase(), repo: name.toLowerCase() },
-    {
-      hostRepoId: String(nextHostId),
-      name,
-      defaultBranch: "main",
-      description: undefined,
-      visibility: "public",
-      owner: { hostAccountId: `7${nextHostId}`, login: owner, kind: "organization" },
-      ...patch,
-    },
+    { owner: owner.toLowerCase(), repo: name.toLowerCase() },
+    { name, owner: { hostAccountId: owner, login: owner, kind: "organization" }, ...patch },
     NOW,
   );
-  return { accountId: saved.accountId, repoId: saved.id, name, owner };
+  return { accountId: scope.accountId, repoId: scope.repoId, name, owner };
 }
 
 describe("usageDayOf", () => {
@@ -323,33 +313,16 @@ describe("listTopRepositories", () => {
       NOW,
     );
 
-    const top = await listTopRepositories(database, {
-      metric: "connection",
-      from: "2026-05-01",
-      to: "2026-05-31",
-      limit: 10,
-    });
+    const inMay = { metric: "connection", from: "2026-05-01", to: "2026-05-31" } as const;
+    const top = await listTopRepositories(database, { ...inMay, limit: 10 });
     expect(top.map((row) => [row.name, row.count])).toEqual([
       ["Busy", 42],
       ["Quiet", 9],
     ]);
     expect(top[0]).toMatchObject({ host: "gh", owner: expect.stringMatching(/^Owner/) });
-    expect(
-      await listTopRepositories(database, {
-        metric: "connection",
-        from: "2026-05-01",
-        to: "2026-05-31",
-        limit: 1,
-      }),
-    ).toHaveLength(1);
-    expect(
-      await listTopRepositories(database, {
-        metric: "connection",
-        from: "2026-05-01",
-        to: "2026-05-31",
-        limit: 10,
-        minimum: 10,
-      }),
-    ).toEqual([expect.objectContaining({ name: "Busy" })]);
+    expect(await listTopRepositories(database, { ...inMay, limit: 1 })).toHaveLength(1);
+    expect(await listTopRepositories(database, { ...inMay, limit: 10, minimum: 10 })).toEqual([
+      expect.objectContaining({ name: "Busy" }),
+    ]);
   });
 });

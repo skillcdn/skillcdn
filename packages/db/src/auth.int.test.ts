@@ -1,8 +1,7 @@
-import { type HostRepository, type IndexEntry, NO_LICENSE } from "@skillcdn/core";
+import type { HostRepository, IndexEntry } from "@skillcdn/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   approveConnectRequest,
-  claimSnapshot,
   countUnusedOAuthClients,
   createConnectRequest,
   createOAuthGrant,
@@ -50,15 +49,14 @@ import {
   saveOAuthClient,
   saveOAuthCode,
   saveRepoPermission,
-  saveRepository,
   saveUserCredentials,
   takeApprovedConnectRequest,
   takeOAuthCode,
   touchOAuthGrant,
   touchRepoToken,
   touchSession,
-  writeSnapshotIndex,
 } from "./index.js";
+import { entry, indexCommit, NO_ID, savedRepository, unique } from "./testing/fixtures.js";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "./testing.js";
 
 let testDatabase: TestDatabase;
@@ -75,12 +73,6 @@ afterAll(async () => {
 
 const T0 = new Date("2026-10-01T00:00:00Z");
 const minutes = (count: number) => new Date(T0.getTime() + count * 60_000);
-
-let nextId = 5000;
-const unique = () => {
-  nextId += 1;
-  return nextId;
-};
 
 function signedIn(login = `person-${unique()}`) {
   return saveLogin(database, {
@@ -106,6 +98,43 @@ function registered(redirectUris = ["https://client.example/callback"]) {
     T0,
   );
 }
+
+/** Starts a session, with a token hash of its own and ten hours to live unless said. */
+const startSession = (
+  userId: string,
+  patch: Partial<Parameters<typeof createSession>[1]> = {},
+): Promise<string> =>
+  createSession(database, {
+    userId,
+    tokenHash: `session-${unique()}`,
+    expiresAt: minutes(600),
+    now: T0,
+    ...patch,
+  });
+
+/** A user's sessions as they are listed: every one that lives, and every past one kept. */
+const listed = (userId: string, now: Date, current?: string) =>
+  listSessions(database, userId, {
+    now,
+    current,
+    pastSince: new Date(0),
+    liveLimit: 100,
+    pastLimit: 50,
+  });
+
+/** A private repository, which is what a permission and a token are about. */
+const privateRepo = () => savedRepository(database, {}, { visibility: "private" });
+
+/** What a person allowed a client on the consent page, as its code keeps it. */
+const allowed = (userId: string, oauthClientId: string) => ({
+  oauthClientId,
+  userId,
+  redirectUri: "https://client.example/callback",
+  codeChallenge: "challenge",
+  scope: "read",
+  resource: "https://skills.example/gh/acme/skills",
+  address: "/gh/acme/skills",
+});
 
 const pair = (expiresInMinutes = 60): OAuthTokenPair => {
   const id = unique();
@@ -157,25 +186,13 @@ describe("people", () => {
       login: "new-name",
       name: "Their Name",
     });
-    expect(await findUser(database, "00000000-0000-7000-8000-000000000000")).toBeUndefined();
+    expect(await findUser(database, NO_ID)).toBeUndefined();
   });
 
   it("is the account a repository of theirs already hangs off", async () => {
     const hostAccountId = String(unique());
-    const repository: HostRepository = {
-      hostRepoId: String(unique()),
-      name: "notes",
-      defaultBranch: "main",
-      description: undefined,
-      visibility: "public",
-      owner: { hostAccountId, login: "writer", kind: "user" },
-    };
-    const repo = await saveRepository(
-      database,
-      { host: "gh", owner: "writer", repo: "notes" },
-      repository,
-      T0,
-    );
+    const owner = { hostAccountId, login: "writer", kind: "user" } as const;
+    const repo = await savedRepository(database, {}, { owner });
     const user = await saveLogin(database, {
       host: "gh",
       user: { hostAccountId, login: "writer", name: undefined },
@@ -228,24 +245,13 @@ describe("people", () => {
 });
 
 describe("sessions", () => {
-  /** A user's sessions as they are listed: every one that lives, and every past one kept. */
-  const listed = (userId: string, now: Date, current?: string) =>
-    listSessions(database, userId, {
-      now,
-      current,
-      pastSince: new Date(0),
-      liveLimit: 100,
-      pastLimit: 50,
-    });
   const signOut = (now: Date) => ({ now, by: "sign_out", keep: true }) as const;
 
   it("name their user until they expire or are ended, and an ended one opens nothing again", async () => {
     const user = await signedIn("session-person");
-    const id = await createSession(database, {
-      userId: user.id,
+    const id = await startSession(user.id, {
       tokenHash: "session-hash-1",
       expiresAt: minutes(60),
-      now: T0,
     });
     const found = await findSession(database, "session-hash-1", minutes(59));
     expect(found).toMatchObject({ id, user: { id: user.id, login: "session-person" } });
@@ -268,12 +274,7 @@ describe("sessions", () => {
     expect(live).toEqual([]);
     expect(past).toMatchObject([{ id, ended: { at: minutes(62), by: "sign_out" } }]);
     // The hash is free again: nothing of an ended session names a cookie.
-    await createSession(database, {
-      userId: user.id,
-      tokenHash: "session-hash-1",
-      expiresAt: minutes(120),
-      now: minutes(66),
-    });
+    await startSession(user.id, { tokenHash: "session-hash-1", now: minutes(66) });
     expect((await findSession(database, "session-hash-1", minutes(67)))?.id).not.toBe(id);
   });
 
@@ -286,22 +287,9 @@ describe("sessions", () => {
       platform: '"Windows"',
     };
     const seoul = { address: "203.0.113.7", country: "KR", region: "Seoul", city: "Seoul" };
-    const first = await createSession(database, {
-      userId: user.id,
-      tokenHash: `listed-${unique()}`,
-      expiresAt: minutes(600),
-      now: T0,
-      signedInWith: "gh",
-      browser,
-      from: seoul,
-    });
+    const first = await startSession(user.id, { signedInWith: "gh", browser, from: seoul });
     // A session from before any of this was kept says nothing of its browser.
-    const second = await createSession(database, {
-      userId: user.id,
-      tokenHash: `listed-${unique()}`,
-      expiresAt: minutes(600),
-      now: minutes(5),
-    });
+    const second = await startSession(user.id, { now: minutes(5) });
     const nowhere = { address: undefined, country: undefined, region: undefined, city: undefined };
     expect((await listed(user.id, minutes(6))).live).toEqual([
       {
@@ -359,51 +347,31 @@ describe("sessions", () => {
 
   it("are ended by their id for their owner only, and all the others at once", async () => {
     const [owner, stranger] = [await signedIn(), await signedIn()];
-    const start = (userId: string, at: number) =>
-      createSession(database, {
-        userId,
-        tokenHash: `ending-${unique()}`,
-        expiresAt: minutes(600),
-        now: minutes(at),
-      });
     const [mine, other, third] = [
-      await start(owner.id, 0),
-      await start(owner.id, 1),
-      await start(owner.id, 2),
+      await startSession(owner.id),
+      await startSession(owner.id, { now: minutes(1) }),
+      await startSession(owner.id, { now: minutes(2) }),
     ];
-    const theirs = await start(stranger.id, 0);
-    const ended = (now: Date) => ({ now, by: "ended", keep: true }) as const;
+    const theirs = await startSession(stranger.id);
+    const end = (sessionId: string, now: Date) =>
+      endSessionOf(database, { userId: owner.id, sessionId }, { now, by: "ended", keep: true });
+    const endOthers = (now: Date) =>
+      endOtherSessions(
+        database,
+        { userId: owner.id, exceptSessionId: mine },
+        { now, by: "ended", keep: true },
+      );
     // Somebody else's session, one that is no session and one that ended are the same no.
-    expect(
-      await endSessionOf(database, { userId: owner.id, sessionId: theirs }, ended(minutes(3))),
-    ).toBe(false);
-    expect(
-      await endSessionOf(database, { userId: owner.id, sessionId: owner.id }, ended(minutes(3))),
-    ).toBe(false);
-    expect(
-      await endSessionOf(database, { userId: owner.id, sessionId: other }, ended(minutes(3))),
-    ).toBe(true);
-    expect(
-      await endSessionOf(database, { userId: owner.id, sessionId: other }, ended(minutes(4))),
-    ).toBe(false);
+    expect(await end(theirs, minutes(3))).toBe(false);
+    expect(await end(owner.id, minutes(3))).toBe(false);
+    expect(await end(other, minutes(3))).toBe(true);
+    expect(await end(other, minutes(4))).toBe(false);
     expect((await listed(stranger.id, minutes(5))).live.map((session) => session.id)).toEqual([
       theirs,
     ]);
     // Every other one, and never the one kept or anybody else's.
-    expect(
-      await endOtherSessions(
-        database,
-        { userId: owner.id, exceptSessionId: mine },
-        ended(minutes(6)),
-      ),
-    ).toBe(1);
-    expect(
-      await endOtherSessions(
-        database,
-        { userId: owner.id, exceptSessionId: mine },
-        ended(minutes(7)),
-      ),
-    ).toBe(0);
+    expect(await endOthers(minutes(6))).toBe(1);
+    expect(await endOthers(minutes(7))).toBe(0);
     const { live, past } = await listed(owner.id, minutes(8));
     expect(live.map((session) => session.id)).toEqual([mine]);
     // Newest first, each with when and how it ended.
@@ -417,18 +385,8 @@ describe("sessions", () => {
   it("end when their idle time is up, stay for the history time, and are removed after it", async () => {
     const user = await signedIn();
     const hash = `expiring-${unique()}`;
-    const brief = await createSession(database, {
-      userId: user.id,
-      tokenHash: hash,
-      expiresAt: minutes(10),
-      now: T0,
-    });
-    const lasting = await createSession(database, {
-      userId: user.id,
-      tokenHash: `expiring-${unique()}`,
-      expiresAt: minutes(20),
-      now: T0,
-    });
+    const brief = await startSession(user.id, { tokenHash: hash, expiresAt: minutes(10) });
+    const lasting = await startSession(user.id, { expiresAt: minutes(20) });
     // Past its time it is a past sign-in already, before any sweep wrote that down.
     const before = await listed(user.id, minutes(12));
     expect(before.live.map((session) => session.id)).toEqual([lasting]);
@@ -454,80 +412,50 @@ describe("sessions", () => {
 
   it("go at once where no past sign-in is kept", async () => {
     const user = await signedIn();
-    const start = (expiresAt: Date) => {
-      const tokenHash = `unkept-${unique()}`;
-      return createSession(database, { userId: user.id, tokenHash, expiresAt, now: T0 }).then(
-        (id) => ({ id, tokenHash }),
-      );
-    };
-    const [one, two, three, brief] = [
-      await start(minutes(600)),
-      await start(minutes(600)),
-      await start(minutes(600)),
-      await start(minutes(10)),
-    ];
+    const [signedOut, expired] = [`unkept-${unique()}`, `unkept-${unique()}`];
+    await startSession(user.id, { tokenHash: signedOut });
+    const two = await startSession(user.id);
+    const three = await startSession(user.id);
+    await startSession(user.id, { tokenHash: expired, expiresAt: minutes(10) });
     const gone = { now: minutes(1), by: "sign_out", keep: false } as const;
-    expect(await endSession(database, one.tokenHash, gone)).toBe(true);
-    expect(await endSession(database, one.tokenHash, gone)).toBe(false);
+    expect(await endSession(database, signedOut, gone)).toBe(true);
+    expect(await endSession(database, signedOut, gone)).toBe(false);
     expect(
-      await endSessionOf(
-        database,
-        { userId: user.id, sessionId: two.id },
-        { ...gone, by: "ended" },
-      ),
+      await endSessionOf(database, { userId: user.id, sessionId: two }, { ...gone, by: "ended" }),
     ).toBe(true);
     expect(await expireSessions(database, minutes(11), { keep: false })).toBeGreaterThanOrEqual(1);
     const { live, past } = await listed(user.id, minutes(12));
-    expect(live.map((session) => session.id)).toEqual([three.id]);
+    expect(live.map((session) => session.id)).toEqual([three]);
     expect(past).toEqual([]);
-    expect(await findSession(database, brief.tokenHash, minutes(5))).toBeUndefined();
+    expect(await findSession(database, expired, minutes(5))).toBeUndefined();
   });
 });
 
 describe("clients", () => {
   it("are stored under their identifier, and a document's copy is replaced in place", async () => {
     const id = `https://client.example/${unique()}/client.json`;
-    const first = await saveOAuthClient(
-      database,
-      {
-        clientId: id,
-        source: "document",
-        name: "Before",
-        uri: "https://client.example/",
-        redirectUris: ["https://client.example/a"],
-        authMethod: "none",
-        secretHash: undefined,
-        freshUntil: minutes(60),
-      },
-      T0,
-    );
-    const second = await saveOAuthClient(
-      database,
-      {
-        clientId: id,
-        source: "document",
-        name: "After",
-        uri: undefined,
-        redirectUris: ["https://client.example/b"],
-        authMethod: "none",
-        secretHash: undefined,
-        freshUntil: minutes(120),
-      },
-      minutes(61),
-    );
-    // The row keeps its id, so what was granted before the document changed still names it.
-    expect(second.id).toBe(first.id);
-    expect(await findOAuthClient(database, id)).toEqual({
-      id: first.id,
+    const document = {
       clientId: id,
       source: "document",
+      name: "Before",
+      uri: "https://client.example/",
+      redirectUris: ["https://client.example/a"],
+      authMethod: "none",
+      secretHash: undefined,
+      freshUntil: minutes(60),
+    } as const;
+    const replaced = {
+      ...document,
       name: "After",
       uri: undefined,
       redirectUris: ["https://client.example/b"],
-      authMethod: "none",
-      secretHash: undefined,
       freshUntil: minutes(120),
-    });
+    };
+    const first = await saveOAuthClient(database, document, T0);
+    const second = await saveOAuthClient(database, replaced, minutes(61));
+    // The row keeps its id, so what was granted before the document changed still names it.
+    expect(second.id).toBe(first.id);
+    expect(await findOAuthClient(database, id)).toEqual({ id: first.id, ...replaced });
     expect(await findOAuthClient(database, "scdn_client_nobody")).toBeUndefined();
   });
 
@@ -537,14 +465,8 @@ describe("clients", () => {
     const pending = await registered();
     const user = await signedIn();
     await saveOAuthCode(database, {
+      ...allowed(user.id, pending.id),
       codeHash: `code-${unique()}`,
-      oauthClientId: pending.id,
-      userId: user.id,
-      redirectUri: "https://client.example/callback",
-      codeChallenge: "challenge",
-      scope: "read",
-      resource: "https://skills.example/gh/acme/skills",
-      address: "/gh/acme/skills",
       expiresAt: minutes(1),
     });
     // Too young to be given up on.
@@ -568,17 +490,7 @@ describe("clients", () => {
 
 describe("authorization codes", () => {
   it("are taken once, and not at all once expired", async () => {
-    const user = await signedIn();
-    const client = await registered();
-    const code = {
-      oauthClientId: client.id,
-      userId: user.id,
-      redirectUri: "https://client.example/callback",
-      codeChallenge: "challenge",
-      scope: "read",
-      resource: "https://skills.example/gh/acme/skills",
-      address: "/gh/acme/skills",
-    };
+    const code = allowed((await signedIn()).id, (await registered()).id);
     await saveOAuthCode(database, { ...code, codeHash: "code-once", expiresAt: minutes(1) });
     expect(await takeOAuthCode(database, "code-once", T0)).toEqual(code);
     expect(await takeOAuthCode(database, "code-once", T0)).toBeUndefined();
@@ -591,19 +503,8 @@ describe("authorization codes", () => {
   });
 
   it("go two ways at once to exactly one of them", async () => {
-    const user = await signedIn();
-    const client = await registered();
-    await saveOAuthCode(database, {
-      codeHash: "code-raced",
-      oauthClientId: client.id,
-      userId: user.id,
-      redirectUri: "https://client.example/callback",
-      codeChallenge: "challenge",
-      scope: "read",
-      resource: "https://skills.example/gh/acme/skills",
-      address: "/gh/acme/skills",
-      expiresAt: minutes(1),
-    });
+    const code = allowed((await signedIn()).id, (await registered()).id);
+    await saveOAuthCode(database, { ...code, codeHash: "code-raced", expiresAt: minutes(1) });
     const taken = await Promise.all(
       Array.from({ length: 5 }, () => takeOAuthCode(database, "code-raced", T0)),
     );
@@ -612,6 +513,23 @@ describe("authorization codes", () => {
 });
 
 describe("grants and their tokens", () => {
+  /** Presents a refresh token for the next pair, as the token endpoint does for a client. */
+  const rotate = (
+    refreshHash: string,
+    oauthClientId: string,
+    now: Date,
+    next = pair(),
+    keepPairs = 8,
+  ) =>
+    rotateOAuthRefresh(database, {
+      refreshHash,
+      oauthClientId,
+      next,
+      now,
+      reuseGraceMs: 60_000,
+      keepPairs,
+    });
+
   it("answer for their access token while it lasts, at the address they are for", async () => {
     const { user, grantId, tokens } = await granted(pair(60));
     expect(await findOAuthAccess(database, tokens.accessHash, minutes(59))).toEqual({
@@ -634,16 +552,6 @@ describe("grants and their tokens", () => {
     const { client, grantId, tokens } = await granted();
     const stranger = await registered();
     const next = pair();
-    const rotate = (refreshHash: string, clientId: string, at: Date, with_ = pair()) =>
-      rotateOAuthRefresh(database, {
-        refreshHash,
-        oauthClientId: clientId,
-        next: with_,
-        now: at,
-        reuseGraceMs: 60_000,
-        keepPairs: 8,
-      });
-
     expect(await rotate(tokens.refreshHash, stranger.id, T0)).toEqual({ status: "invalid" });
     expect(await rotate("refresh-never", client.id, T0)).toEqual({ status: "invalid" });
     expect(await rotate(tokens.refreshHash, client.id, minutes(1), next)).toEqual({
@@ -669,31 +577,13 @@ describe("grants and their tokens", () => {
 
   it("refuse a refresh token that has expired", async () => {
     const { client, tokens } = await granted(pair(1));
-    expect(
-      await rotateOAuthRefresh(database, {
-        refreshHash: tokens.refreshHash,
-        oauthClientId: client.id,
-        next: pair(),
-        now: minutes(24),
-        reuseGraceMs: 60_000,
-        keepPairs: 8,
-      }),
-    ).toEqual({ status: "invalid" });
+    expect(await rotate(tokens.refreshHash, client.id, minutes(24))).toEqual({ status: "invalid" });
   });
 
   it("hand one token to two exchanges at once without losing either", async () => {
     const { client, tokens } = await granted();
     const outcomes = await Promise.all(
-      [pair(), pair(), pair()].map((next) =>
-        rotateOAuthRefresh(database, {
-          refreshHash: tokens.refreshHash,
-          oauthClientId: client.id,
-          next,
-          now: minutes(1),
-          reuseGraceMs: 60_000,
-          keepPairs: 8,
-        }),
-      ),
+      [1, 2, 3].map(() => rotate(tokens.refreshHash, client.id, minutes(1))),
     );
     expect(outcomes.map((outcome) => outcome.status)).toEqual(["rotated", "rotated", "rotated"]);
   });
@@ -701,14 +591,7 @@ describe("grants and their tokens", () => {
   it("keep a handful of pairs each, however often a token is presented again", async () => {
     const { client, tokens } = await granted();
     const present = (refreshHash: string, next: OAuthTokenPair, at: Date) =>
-      rotateOAuthRefresh(database, {
-        refreshHash,
-        oauthClientId: client.id,
-        next,
-        now: at,
-        reuseGraceMs: 60_000,
-        keepPairs: 4,
-      });
+      rotate(refreshHash, client.id, at, next, 4);
     // The same refresh token again and again within the grace: a pair of its own each time,
     // until the grant holds four pairs and the token presented is no longer one of them.
     const issued: OAuthTokenPair[] = [];
@@ -801,7 +684,7 @@ describe("grants and their tokens", () => {
     expect(
       await revokeOAuthToken(database, {
         tokenHash: tokens.accessHash,
-        oauthClientId: "00000000-0000-7000-8000-000000000000",
+        oauthClientId: NO_ID,
       }),
     ).toBe(false);
     expect(await findOAuthAccess(database, tokens.accessHash, T0)).toBeDefined();
@@ -826,45 +709,21 @@ describe("grants and their tokens", () => {
   it("go with everything else a user had when the git host stops vouching for them", async () => {
     const { user, tokens } = await granted();
     const tokenHash = `session-${unique()}`;
-    const session = await createSession(database, {
-      userId: user.id,
-      tokenHash,
-      expiresAt: minutes(60),
-      now: T0,
-    });
+    const session = await startSession(user.id, { tokenHash });
     await forgetUserAccess(database, user.id, { now: minutes(1), keepSessions: true });
     expect(await findOAuthAccess(database, tokens.accessHash, T0)).toBeUndefined();
     expect(await listOAuthGrants(database, user.id, T0)).toEqual([]);
     // Their session ended with the rest, and says how.
     expect(await findSession(database, tokenHash, minutes(2))).toBeUndefined();
-    const kept = await listSessions(database, user.id, {
-      now: minutes(2),
-      pastSince: T0,
-      liveLimit: 10,
-      pastLimit: 10,
-    });
+    const kept = await listed(user.id, minutes(2));
     expect(kept.live).toEqual([]);
     expect(kept.past).toMatchObject([{ id: session, ended: { at: minutes(1), by: "access" } }]);
     // Where no past sign-in is kept, a session goes with the rest and leaves nothing.
     const unkept = `session-${unique()}`;
-    await createSession(database, {
-      userId: user.id,
-      tokenHash: unkept,
-      expiresAt: minutes(60),
-      now: minutes(3),
-    });
+    await startSession(user.id, { tokenHash: unkept, now: minutes(3) });
     await forgetUserAccess(database, user.id, { now: minutes(4), keepSessions: false });
     expect(await findSession(database, unkept, minutes(5))).toBeUndefined();
-    expect(
-      (
-        await listSessions(database, user.id, {
-          now: minutes(5),
-          pastSince: T0,
-          liveLimit: 10,
-          pastLimit: 10,
-        })
-      ).past.map((past) => past.id),
-    ).toEqual([session]);
+    expect((await listed(user.id, minutes(5))).past.map((past) => past.id)).toEqual([session]);
     // The user is still who they are, for the next time they sign in.
     expect(await findUser(database, user.id)).toBeDefined();
   });
@@ -880,20 +739,8 @@ describe("grants and their tokens", () => {
 describe("the permission cache", () => {
   it("keeps the host's last answer for a user and a repository, with when it was given", async () => {
     const user = await signedIn();
-    const repo = await saveRepository(
-      database,
-      { host: "gh", owner: "acme", repo: `private-${unique()}` },
-      {
-        hostRepoId: String(unique()),
-        name: "private",
-        defaultBranch: "main",
-        description: undefined,
-        visibility: "private",
-        owner: { hostAccountId: "9001", login: "Acme", kind: "organization" },
-      },
-      T0,
-    );
-    const scope = { userId: user.id, repoId: repo.id };
+    const repo = await privateRepo();
+    const scope = { userId: user.id, repoId: repo.repoId };
     expect(await findRepoPermission(database, scope)).toBeUndefined();
     await saveRepoPermission(database, scope, true, T0);
     expect(await findRepoPermission(database, scope)).toEqual({ allowed: true, checkedAt: T0 });
@@ -913,20 +760,6 @@ describe("the permission cache", () => {
 });
 
 describe("repository tokens", () => {
-  const privateRepo = () =>
-    saveRepository(
-      database,
-      { host: "gh", owner: "acme", repo: `tokens-${unique()}` },
-      {
-        hostRepoId: String(unique()),
-        name: "tokens",
-        defaultBranch: "main",
-        description: undefined,
-        visibility: "private",
-        owner: { hostAccountId: "9001", login: "Acme", kind: "organization" },
-      },
-      T0,
-    );
   const input = (userId: string, repoId: string, patch: { expiresAt?: Date; now?: Date } = {}) => ({
     userId,
     repoId,
@@ -940,11 +773,11 @@ describe("repository tokens", () => {
   it("answer for their hash while they last, with who made them and where they are good", async () => {
     const user = await signedIn();
     const repo = await privateRepo();
-    const made = input(user.id, repo.id);
+    const made = input(user.id, repo.repoId);
     const record = await createRepoToken(database, made, 10);
     expect(record).toEqual({
       id: expect.any(String),
-      repoId: repo.id,
+      repoId: repo.repoId,
       address: "/gh/acme/tokens",
       label: "The nightly job",
       createdAt: T0,
@@ -954,7 +787,7 @@ describe("repository tokens", () => {
     expect(await findRepoTokenAccess(database, made.tokenHash, minutes(59))).toEqual({
       tokenId: record?.id,
       user,
-      repoId: repo.id,
+      repoId: repo.repoId,
       address: "/gh/acme/tokens",
       lastUsedAt: undefined,
     });
@@ -973,10 +806,10 @@ describe("repository tokens", () => {
   it("are listed for their maker, newest first, and taken back by nobody else", async () => {
     const [user, other] = [await signedIn(), await signedIn()];
     const repo = await privateRepo();
-    const first = await createRepoToken(database, input(user.id, repo.id), 10);
+    const first = await createRepoToken(database, input(user.id, repo.repoId), 10);
     const second = await createRepoToken(
       database,
-      input(user.id, repo.id, { now: minutes(1), expiresAt: minutes(30) }),
+      input(user.id, repo.repoId, { now: minutes(1), expiresAt: minutes(30) }),
       10,
     );
     expect((await listRepoTokens(database, user.id, minutes(2))).map((token) => token.id)).toEqual([
@@ -1002,7 +835,7 @@ describe("repository tokens", () => {
     const user = await signedIn();
     const repo = await privateRepo();
     const later = minutes(60 * 24 * 400);
-    const made = { ...input(user.id, repo.id), expiresAt: undefined };
+    const made = { ...input(user.id, repo.repoId), expiresAt: undefined };
     const record = await createRepoToken(database, made, 10);
     expect(record?.expiresAt).toBeUndefined();
     expect(await findRepoTokenAccess(database, made.tokenHash, later)).toBeDefined();
@@ -1012,7 +845,7 @@ describe("repository tokens", () => {
     await deleteExpiredRepoTokens(database, later);
     expect(await findRepoTokenAccess(database, made.tokenHash, later)).toBeDefined();
     // It counts against its maker like any other, and ends when they end it.
-    expect(await createRepoToken(database, input(user.id, repo.id), 1)).toBeUndefined();
+    expect(await createRepoToken(database, input(user.id, repo.repoId), 1)).toBeUndefined();
     expect(await deleteRepoToken(database, { userId: user.id, tokenId: record?.id ?? "" })).toBe(
       true,
     );
@@ -1022,25 +855,25 @@ describe("repository tokens", () => {
   it("are bounded per user: one more than the limit is not stored, and none is ended for it", async () => {
     const user = await signedIn();
     const repo = await privateRepo();
-    const short = input(user.id, repo.id, { expiresAt: minutes(10) });
+    const short = input(user.id, repo.repoId, { expiresAt: minutes(10) });
     expect(await createRepoToken(database, short, 2)).toBeDefined();
-    expect(await createRepoToken(database, input(user.id, repo.id), 2)).toBeDefined();
-    expect(await createRepoToken(database, input(user.id, repo.id), 2)).toBeUndefined();
+    expect(await createRepoToken(database, input(user.id, repo.repoId), 2)).toBeDefined();
+    expect(await createRepoToken(database, input(user.id, repo.repoId), 2)).toBeUndefined();
     expect(await listRepoTokens(database, user.id, minutes(1))).toHaveLength(2);
     expect(await findRepoTokenAccess(database, short.tokenHash, minutes(1))).toBeDefined();
     // One that has expired does not count against its maker, and another user's never does.
     expect(
-      await createRepoToken(database, input(user.id, repo.id, { now: minutes(10) }), 2),
+      await createRepoToken(database, input(user.id, repo.repoId, { now: minutes(10) }), 2),
     ).toBeDefined();
     const other = await signedIn();
-    expect(await createRepoToken(database, input(other.id, repo.id), 1)).toBeDefined();
+    expect(await createRepoToken(database, input(other.id, repo.repoId), 1)).toBeDefined();
   });
 
   it("are removed once they have expired, and go with everything else their maker had", async () => {
     const user = await signedIn();
     const repo = await privateRepo();
-    const brief = input(user.id, repo.id, { expiresAt: minutes(5) });
-    const lasting = input(user.id, repo.id);
+    const brief = input(user.id, repo.repoId, { expiresAt: minutes(5) });
+    const lasting = input(user.id, repo.repoId);
     await createRepoToken(database, brief, 10);
     await createRepoToken(database, lasting, 10);
     expect(await deleteExpiredRepoTokens(database, minutes(4))).toBe(0);
@@ -1056,31 +889,17 @@ describe("repository tokens", () => {
 describe("what an event of the git host ends", () => {
   it("every answer about a repository, for everyone, and nothing about any other", async () => {
     const [alice, bob] = [await signedIn(), await signedIn()];
-    const repoOf = (name: string) =>
-      saveRepository(
-        database,
-        { host: "gh", owner: "acme", repo: `${name}-${unique()}` },
-        {
-          hostRepoId: String(unique()),
-          name,
-          defaultBranch: "main",
-          description: undefined,
-          visibility: "private",
-          owner: { hostAccountId: "9001", login: "Acme", kind: "organization" },
-        },
-        T0,
-      );
-    const [first, second, third] = [await repoOf("a"), await repoOf("b"), await repoOf("c")];
+    const [first, second, third] = [await privateRepo(), await privateRepo(), await privateRepo()];
     for (const user of [alice, bob]) {
       for (const repo of [first, second, third]) {
-        await saveRepoPermission(database, { userId: user.id, repoId: repo.id }, true, T0);
+        await saveRepoPermission(database, { userId: user.id, repoId: repo.repoId }, true, T0);
       }
     }
     expect(await deleteRepoPermissionsOf(database, [])).toBe(0);
-    expect(await deleteRepoPermissionsOf(database, [first.id, second.id])).toBe(4);
+    expect(await deleteRepoPermissionsOf(database, [first.repoId, second.repoId])).toBe(4);
     for (const user of [alice, bob]) {
-      const answer = (repo: { id: string }) =>
-        findRepoPermission(database, { userId: user.id, repoId: repo.id });
+      const answer = ({ repoId }: { repoId: string }) =>
+        findRepoPermission(database, { userId: user.id, repoId });
       expect(await answer(first)).toBeUndefined();
       expect(await answer(second)).toBeUndefined();
       expect(await answer(third)).toMatchObject({ allowed: true });
@@ -1096,30 +915,17 @@ describe("what an event of the git host ends", () => {
       await findUserByHostAccount(database, { host: "gh", hostAccountId: "no-such-account" }),
     ).toBeUndefined();
     // An account that owns repositories and never signed in is nobody here.
-    expect(
-      await findUserByHostAccount(database, { host: "gh", hostAccountId: "9001" }),
-    ).toBeUndefined();
+    const hostAccountId = String(unique());
+    const owner = { hostAccountId, login: "acme", kind: "organization" } as const;
+    await savedRepository(database, {}, { owner });
+    expect(await findUserByHostAccount(database, { host: "gh", hostAccountId })).toBeUndefined();
   });
 });
 
 describe("the indexed repositories of an account", () => {
-  const entry = (path: string, patch: Partial<IndexEntry> = {}): IndexEntry => ({
-    path,
-    kind: "markdown",
-    size: 10,
-    blobSha: "0".repeat(40),
-    skillDir: undefined,
-    name: undefined,
-    title: undefined,
-    description: undefined,
-    frontMatter: undefined,
-    searchable: true,
-    search: "'word':1",
-    visible: true,
-    ...patch,
-  });
   const skill = (directory: string, name: string, patch: Partial<IndexEntry> = {}) =>
-    entry(`${directory}/SKILL.md`, {
+    entry({
+      path: `${directory}/SKILL.md`,
       kind: "skill",
       skillDir: directory,
       name,
@@ -1134,43 +940,31 @@ describe("the indexed repositories of an account", () => {
     entries: IndexEntry[],
     options: { visibility?: "public" | "private"; status?: "ready" | "pending" } = {},
   ) {
-    const repo = await saveRepository(
+    const hostRepoId = String(unique());
+    const repo = await savedRepository(
       database,
-      { host: "gh", owner: owner.login.toLowerCase(), repo: name },
+      { owner: owner.login.toLowerCase(), repo: name },
       {
-        hostRepoId: String(unique()),
+        hostRepoId,
         name,
-        defaultBranch: "main",
         description: `About ${name}.`,
         visibility: options.visibility ?? "public",
         owner,
       },
-      T0,
     );
-    const scope = { accountId: repo.accountId, repoId: repo.id };
     const commit = `${unique()}`.padStart(40, "a");
-    await saveCachedRef(database, scope, "", commit, T0);
-    const snapshot = await ensureSnapshot(database, scope, commit, 1, T0);
-    if (options.status !== "pending") {
-      const claim = { accountId: repo.accountId, snapshotId: snapshot.id };
-      await claimSnapshot(database, claim, "owner", T0, 60_000);
-      await writeSnapshotIndex(
-        database,
-        claim,
-        "owner",
-        {
-          entries,
-          truncated: false,
-          indexedBytes: 0,
-          diagnostics: [],
-          license: NO_LICENSE,
-          version: 1,
-        },
-        T0,
-      );
+    await saveCachedRef(database, repo, "", commit, T0);
+    if (options.status === "pending") {
+      await ensureSnapshot(database, repo, commit, 1, T0);
+    } else {
+      await indexCommit(database, repo, commit, entries);
     }
-    return { repo, commit };
+    return { repo, hostRepoId, commit };
   }
+
+  /** What an account's page lists: its indexed repositories and the first of their skills. */
+  const listedOf = (hostAccountId: string, repositories = 10, skillNames = 5) =>
+    listIndexedRepositories(database, { host: "gh", hostAccountId }, { repositories, skillNames });
 
   it("are the public ones whose default branch holds skills, most skills first", async () => {
     const owner = { hostAccountId: String(unique()), login: "Maker", kind: "user" as const };
@@ -1182,7 +976,8 @@ describe("the indexed repositories of an account", () => {
       skill(".agents/a", "alpha", { searchable: false }),
       // One the manifest leaves out is known to the index and served by nothing.
       skill("drafts/d", "delta", { visible: false }),
-      entry("SKILLCDN.md", {
+      entry({
+        path: "SKILLCDN.md",
         kind: "manifest",
         name: "The Toolbox",
         description: "Tools for the job.",
@@ -1193,10 +988,10 @@ describe("the indexed repositories of an account", () => {
           translations: { ko: { name: "도구 상자" } },
         },
       }),
-      entry("docs/guide.md"),
+      entry({ path: "docs/guide.md" }),
     ]);
     await indexed(owner, "one-skill", [skill("skill", "solo")]);
-    await indexed(owner, "docs-only", [entry("README.md")]);
+    await indexed(owner, "docs-only", [entry({ path: "README.md" })]);
     await indexed(owner, "hidden", [skill("s", "secret")], { visibility: "private" });
     await indexed(owner, "unfinished", [skill("s", "later")], { status: "pending" });
     // Another account's repositories are another account's.
@@ -1204,17 +999,13 @@ describe("the indexed repositories of an account", () => {
       skill("s", "theirs"),
     ]);
 
-    const listed = await listIndexedRepositories(
-      database,
-      { host: "gh", hostAccountId: owner.hostAccountId },
-      { repositories: 10, skillNames: 2 },
-    );
+    const listed = await listedOf(owner.hostAccountId, 10, 2);
     expect(listed.map((repository) => repository.name)).toEqual(["toolbox", "one-skill"]);
     expect(listed[0]).toEqual({
       host: "gh",
       owner: "Maker",
       name: "toolbox",
-      hostRepoId: big.repo.repository.hostRepoId,
+      hostRepoId: big.hostRepoId,
       defaultBranch: "main",
       description: "About toolbox.",
       commit: big.commit,
@@ -1230,20 +1021,8 @@ describe("the indexed repositories of an account", () => {
     });
     expect(listed[1]).toMatchObject({ skillCount: 1, skills: ["solo"], manifest: undefined });
 
-    expect(
-      await listIndexedRepositories(
-        database,
-        { host: "gh", hostAccountId: owner.hostAccountId },
-        { repositories: 1, skillNames: 5 },
-      ),
-    ).toHaveLength(1);
-    expect(
-      await listIndexedRepositories(
-        database,
-        { host: "gh", hostAccountId: "1" },
-        { repositories: 10, skillNames: 5 },
-      ),
-    ).toEqual([]);
+    expect(await listedOf(owner.hostAccountId, 1)).toHaveLength(1);
+    expect(await listedOf("1")).toEqual([]);
   });
 
   it("no longer include a repository the host stopped showing to everyone", async () => {
@@ -1251,13 +1030,7 @@ describe("the indexed repositories of an account", () => {
     const kept = await indexed(owner, "kept", [skill("s", "stays")]);
     const gone = await indexed(owner, "gone", [skill("s", "leaves")]);
     const names = async () =>
-      (
-        await listIndexedRepositories(
-          database,
-          { host: "gh", hostAccountId: owner.hostAccountId },
-          { repositories: 10, skillNames: 5 },
-        )
-      ).map((repository) => repository.name);
+      (await listedOf(owner.hostAccountId)).map((repository) => repository.name);
     expect((await names()).sort()).toEqual(["gone", "kept"]);
 
     // Only within its account, like every write on tenant data.
@@ -1268,16 +1041,12 @@ describe("the indexed repositories of an account", () => {
     );
     await markRepositoryNotPublic(
       database,
-      { accountId: stranger.repo.accountId, repoId: gone.repo.id },
+      { accountId: stranger.repo.accountId, repoId: gone.repo.repoId },
       T0,
     );
     expect((await names()).sort()).toEqual(["gone", "kept"]);
     expect(kept.repo.accountId).toBe(gone.repo.accountId);
-    await markRepositoryNotPublic(
-      database,
-      { accountId: gone.repo.accountId, repoId: gone.repo.id },
-      T0,
-    );
+    await markRepositoryNotPublic(database, gone.repo, T0);
     expect(await names()).toEqual(["kept"]);
     // Its index stays for whoever may still see it; what it is to them is written when they ask.
     const alias = await findRepoByAlias(database, { host: "gh", owner: "keeper", repo: "gone" });

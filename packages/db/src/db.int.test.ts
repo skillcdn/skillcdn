@@ -1,15 +1,5 @@
 import { readFileSync } from "node:fs";
-import {
-  type HostRepository,
-  type IndexEntry,
-  NO_LICENSE,
-  queryLexemes,
-  queryWeights,
-  type ShowcaseTexts,
-  searchFieldsOf,
-  searchVectorOf,
-  serializeSearchVector,
-} from "@skillcdn/core";
+import { type IndexEntry, queryLexemes, queryWeights, type ShowcaseTexts } from "@skillcdn/core";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { drizzleOf } from "./client.js";
@@ -81,6 +71,16 @@ import {
   writeSnapshotIndex,
 } from "./index.js";
 import { blobs, snapshots } from "./schema.js";
+import {
+  entry,
+  hostRepository,
+  indexCommit,
+  indexOf,
+  minutes,
+  NO_ID,
+  savedRepository,
+  T0,
+} from "./testing/fixtures.js";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "./testing.js";
 
 let testDatabase: TestDatabase;
@@ -95,87 +95,13 @@ afterAll(async () => {
   await testDatabase?.drop();
 });
 
-const T0 = new Date("2026-01-01T00:00:00Z");
-const minutes = (count: number) => new Date(T0.getTime() + count * 60_000);
-
-let nextHostId = 1000;
-function hostRepository(patch: Partial<HostRepository> = {}): HostRepository {
-  nextHostId += 1;
-  return {
-    hostRepoId: String(nextHostId),
-    name: "Skills",
-    defaultBranch: "main",
-    description: undefined,
-    visibility: "public",
-    owner: { hostAccountId: `9${nextHostId}`, login: "Acme", kind: "organization" },
-    ...patch,
-  };
-}
-
-async function readySnapshot(entries: IndexEntry[], bodies: Record<string, string> = {}) {
-  const alias = { host: "gh" as const, owner: `owner${nextHostId}`, repo: "skills" };
-  const repo = await saveRepository(database, alias, hostRepository(), T0);
-  const snapshot = await ensureSnapshot(
-    database,
-    { accountId: repo.accountId, repoId: repo.id },
-    "a".repeat(40),
-    1,
-    T0,
-  );
-  const scope: SnapshotScope = { accountId: repo.accountId, snapshotId: snapshot.id };
-  const store = createBlobStore(database);
-  for (const [sha, content] of Object.entries(bodies)) {
-    await store.write(sha, new TextEncoder().encode(content));
-  }
-  expect(await claimSnapshot(database, scope, "builder", T0, 60_000)).toBeDefined();
-  // The indexer builds the search vector of every searchable entry from its body (ADR-0063);
-  // these tests hand the store entries written by hand, so the vector is built here the same way.
-  const vectorized = entries.map((item) =>
-    item.searchable && item.search === undefined
-      ? {
-          ...item,
-          search: serializeSearchVector(searchVectorOf(searchFieldsOf(item, bodies[item.blobSha]))),
-        }
-      : item,
-  );
-  expect(
-    await writeSnapshotIndex(
-      database,
-      scope,
-      "builder",
-      {
-        entries: vectorized,
-        truncated: false,
-        indexedBytes: 0,
-        diagnostics: [],
-        license: NO_LICENSE,
-        version: 1,
-      },
-      T0,
-    ),
-  ).toBe(true);
-  return scope;
-}
+/** The entries as the index of the default branch of a repository of its own. */
+const readySnapshot = async (entries: IndexEntry[], bodies: Record<string, string> = {}) =>
+  indexCommit(database, await savedRepository(database), "a".repeat(40), entries, { bodies });
 
 /** A search as the reader asks it: the words of the query, read with the English rules. */
 const search = (scope: SnapshotScope, mountPath: string, query: string, limit?: number) =>
   searchEntries(database, scope, mountPath, queryLexemes(query), limit);
-
-function entry(patch: Partial<IndexEntry> & Pick<IndexEntry, "path">): IndexEntry {
-  return {
-    kind: "markdown",
-    size: 10,
-    blobSha: `sha-${patch.path}`,
-    skillDir: undefined,
-    name: undefined,
-    title: undefined,
-    description: undefined,
-    frontMatter: undefined,
-    searchable: true,
-    visible: true,
-    ...patch,
-  };
-}
 
 describe("migrations", () => {
   it("reports the schema as current after migrating, and migrating again is a no-op", async () => {
@@ -340,13 +266,7 @@ describe("repositories", () => {
   });
 
   it("caches refs per repository and account", async () => {
-    const repo = await saveRepository(
-      database,
-      { host: "gh", owner: "acme", repo: "refs" },
-      hostRepository(),
-      T0,
-    );
-    const scope = { accountId: repo.accountId, repoId: repo.id };
+    const scope = await savedRepository(database);
     expect(await findCachedRef(database, scope, "")).toBeUndefined();
     await saveCachedRef(database, scope, "", "a".repeat(40), T0);
     await saveCachedRef(database, scope, "", "b".repeat(40), minutes(2));
@@ -356,18 +276,12 @@ describe("repositories", () => {
       previousCommitSha: null,
       checkedAt: minutes(2),
     });
-    const otherAccount = { ...scope, accountId: "00000000-0000-7000-8000-000000000000" };
+    const otherAccount = { ...scope, accountId: NO_ID };
     expect(await findCachedRef(database, otherAccount, "")).toBeUndefined();
   });
 
   it("notes refs that are nothing per repository and account, and forgets them (ADR-0155)", async () => {
-    const repo = await saveRepository(
-      database,
-      { host: "gh", owner: "acme", repo: "missing-refs" },
-      hostRepository(),
-      T0,
-    );
-    const scope = { accountId: repo.accountId, repoId: repo.id };
+    const scope = await savedRepository(database);
     const pinned = `commit:${"d".repeat(40)}`;
     expect(await findMissingRef(database, scope, "gone")).toBeUndefined();
     await saveMissingRef(database, scope, "gone", T0);
@@ -375,7 +289,7 @@ describe("repositories", () => {
     await saveMissingRef(database, scope, "other", minutes(1));
     await saveMissingRef(database, scope, pinned, minutes(1));
     expect(await findMissingRef(database, scope, "gone")).toEqual(minutes(2));
-    const otherAccount = { ...scope, accountId: "00000000-0000-7000-8000-000000000000" };
+    const otherAccount = { ...scope, accountId: NO_ID };
     expect(await findMissingRef(database, otherAccount, "gone")).toBeUndefined();
 
     // One, once the host answered for it after all; then every one, as a push ends them.
@@ -397,13 +311,7 @@ describe("repositories", () => {
   });
 
   it("remembers the commit a ref moves away from when that commit has an index (ADR-0068)", async () => {
-    const repo = await saveRepository(
-      database,
-      { host: "gh", owner: "acme", repo: "previous" },
-      hostRepository(),
-      T0,
-    );
-    const scope = { accountId: repo.accountId, repoId: repo.id };
+    const scope = await savedRepository(database);
     const [a, b, c] = ["a".repeat(40), "b".repeat(40), "c".repeat(40)];
     await saveCachedRef(database, scope, "main", a, T0);
     // Away from a commit that was never indexed: nothing that could answer in its place.
@@ -428,31 +336,22 @@ describe("repositories", () => {
 
   it("is found by the host's id, alone or with the others of its account", async () => {
     const owner = { hostAccountId: "77001", login: "Events", kind: "organization" } as const;
-    const open = hostRepository({ owner, name: "open" });
-    const closed = hostRepository({ owner, name: "closed", visibility: "private" });
-    const first = await saveRepository(
-      database,
-      { host: "gh", owner: "events", repo: "open" },
-      open,
-      T0,
-    );
-    const second = await saveRepository(
-      database,
-      { host: "gh", owner: "events", repo: "closed" },
-      closed,
-      T0,
-    );
-    expect(await findRepoByHostId(database, { host: "gh", hostRepoId: closed.hostRepoId })).toEqual(
-      { repoId: second.id, accountId: second.accountId, visibility: "private" },
-    );
+    const closed = { owner, hostRepoId: "77101", visibility: "private" } as const;
+    const first = await savedRepository(database, { repo: "open" }, { owner });
+    const second = await savedRepository(database, { repo: "closed" }, closed);
+    expect(await findRepoByHostId(database, { host: "gh", hostRepoId: "77101" })).toEqual({
+      repoId: second.repoId,
+      accountId: second.accountId,
+      visibility: "private",
+    });
     expect(
       await findRepoByHostId(database, { host: "gh", hostRepoId: "no-such-id" }),
     ).toBeUndefined();
     const all = await listReposOfHostAccount(database, { host: "gh", hostAccountId: "77001" });
     expect(all.map((repo) => [repo.repoId, repo.visibility]).sort()).toEqual(
       [
-        [first.id, "public"],
-        [second.id, "private"],
+        [first.repoId, "public"],
+        [second.repoId, "private"],
       ].sort(),
     );
     expect(await listReposOfHostAccount(database, { host: "gh", hostAccountId: "77002" })).toEqual(
@@ -482,11 +381,7 @@ describe("repositories", () => {
     });
     expect((await findCachedRef(database, scope, "v1"))?.checkedAt).toEqual(minutes(2));
     // Another account's scope names no ref of this repository.
-    await expireRepoRefs(
-      database,
-      { ...scope, accountId: "00000000-0000-7000-8000-000000000000" },
-      minutes(1),
-    );
+    await expireRepoRefs(database, { ...scope, accountId: NO_ID }, minutes(1));
     expect((await findCachedRef(database, scope, ""))?.checkedAt).toEqual(minutes(5));
   });
 
@@ -507,15 +402,9 @@ describe("repositories", () => {
 
 describe("snapshot lifecycle", () => {
   async function pendingSnapshot(): Promise<SnapshotScope> {
-    const repo = await saveRepository(
-      database,
-      { host: "gh", owner: "acme", repo: `life${nextHostId}` },
-      hostRepository(),
-      T0,
-    );
-    const scope = { accountId: repo.accountId, repoId: repo.id };
-    const first = await ensureSnapshot(database, scope, "d".repeat(40), 1, T0);
-    const again = await ensureSnapshot(database, scope, "d".repeat(40), 1, T0);
+    const repo = await savedRepository(database);
+    const first = await ensureSnapshot(database, repo, "d".repeat(40), 1, T0);
+    const again = await ensureSnapshot(database, repo, "d".repeat(40), 1, T0);
     expect(again.id).toBe(first.id);
     expect(first).toMatchObject({ status: "pending", attempts: 0, truncated: false });
     return { accountId: repo.accountId, snapshotId: first.id };
@@ -539,14 +428,6 @@ describe("snapshot lifecycle", () => {
 
   it("keeps a holder whose lease ran out from touching what its successor holds", async () => {
     const scope = await pendingSnapshot();
-    const index = {
-      entries: [],
-      truncated: false,
-      indexedBytes: 0,
-      diagnostics: [],
-      license: NO_LICENSE,
-      version: 1,
-    };
     expect(await claimSnapshot(database, scope, "first", T0, 60_000)).toBeDefined();
     expect(await claimSnapshot(database, scope, "second", minutes(2), 60_000)).toMatchObject({
       status: "indexing",
@@ -554,7 +435,7 @@ describe("snapshot lifecycle", () => {
     });
     // The first holder, back from a long pause, can neither extend, finish, fail nor release it.
     expect(await renewSnapshotLease(database, scope, "first", minutes(2), 60_000)).toBe(false);
-    expect(await writeSnapshotIndex(database, scope, "first", index, minutes(2))).toBe(false);
+    expect(await writeSnapshotIndex(database, scope, "first", indexOf(), minutes(2))).toBe(false);
     await failSnapshot(database, scope, "first", {
       errorCode: "indexer.failed",
       retryAt: minutes(9),
@@ -563,7 +444,7 @@ describe("snapshot lifecycle", () => {
     await releaseSnapshot(database, scope, "first", minutes(2));
     expect(await getSnapshot(database, scope)).toMatchObject({ status: "indexing", attempts: 2 });
     expect(await renewSnapshotLease(database, scope, "second", minutes(2), 60_000)).toBe(true);
-    expect(await writeSnapshotIndex(database, scope, "second", index, minutes(3))).toBe(true);
+    expect(await writeSnapshotIndex(database, scope, "second", indexOf(), minutes(3))).toBe(true);
     expect(await getSnapshot(database, scope)).toMatchObject({ status: "ready", attempts: 2 });
   });
 
@@ -596,16 +477,14 @@ describe("snapshot lifecycle", () => {
   });
 
   it("leaves a failure no retry mends alone until the reading rules are newer", async () => {
-    const repo = await saveRepository(
+    const repo = await savedRepository(
       database,
-      { host: "gh", owner: "acme", repo: "settled-failure" },
-      hostRepository({ name: "settled-failure" }),
-      T0,
+      { owner: "acme", repo: "settled-failure" },
+      { name: "settled-failure" },
     );
-    const repoScope = { accountId: repo.accountId, repoId: repo.id };
     const commit = "f".repeat(40);
-    await saveCachedRef(database, repoScope, "", commit, T0);
-    const created = await ensureSnapshot(database, repoScope, commit, 1, T0);
+    await saveCachedRef(database, repo, "", commit, T0);
+    const created = await ensureSnapshot(database, repo, commit, 1, T0);
     const scope = { accountId: repo.accountId, snapshotId: created.id };
     await claimSnapshot(database, scope, "first", T0, 60_000);
     await failSnapshot(database, scope, "first", {
@@ -622,7 +501,7 @@ describe("snapshot lifecycle", () => {
     // However long after, under the same rules: not claimed, not sent back, not due ahead.
     const later = minutes(7 * 24 * 60);
     expect(await claimSnapshot(database, scope, "second", later, 60_000)).toBeUndefined();
-    expect(await ensureSnapshot(database, repoScope, commit, 1, later)).toMatchObject({
+    expect(await ensureSnapshot(database, repo, commit, 1, later)).toMatchObject({
       status: "failed",
     });
     const ahead = (indexVersion: number) =>
@@ -640,13 +519,13 @@ describe("snapshot lifecycle", () => {
         listed: ["/gh/acme/settled-failure"],
         everyPack: false,
       });
-    expect(await ahead(1)).not.toContain(repo.id);
-    expect(await ahead(2)).toContain(repo.id);
+    expect(await ahead(1)).not.toContain(repo.repoId);
+    expect(await ahead(2)).toContain(repo.repoId);
     const settled = await left(1);
     expect(await left(2)).toBeGreaterThan(settled);
 
     // Newer rules: back to pending, for whoever asks next to claim.
-    expect(await ensureSnapshot(database, repoScope, commit, 2, later)).toMatchObject({
+    expect(await ensureSnapshot(database, repo, commit, 2, later)).toMatchObject({
       status: "pending",
       errorCode: null,
       failedIndexVersion: null,
@@ -658,18 +537,10 @@ describe("snapshot lifecycle", () => {
 
   it("refuses to write an index for a snapshot it no longer holds", async () => {
     const scope = await pendingSnapshot();
-    const index = {
-      entries: [],
-      truncated: false,
-      indexedBytes: 0,
-      diagnostics: [],
-      license: NO_LICENSE,
-      version: 1,
-    };
-    expect(await writeSnapshotIndex(database, scope, "nobody", index, T0)).toBe(false);
+    expect(await writeSnapshotIndex(database, scope, "nobody", indexOf(), T0)).toBe(false);
     expect(await renewSnapshotLease(database, scope, "nobody", T0, 60_000)).toBe(false);
 
-    const stranger = { ...scope, accountId: "00000000-0000-7000-8000-000000000000" };
+    const stranger = { ...scope, accountId: NO_ID };
     expect(await claimSnapshot(database, stranger, "stranger", T0, 60_000)).toBeUndefined();
     expect(await getSnapshot(database, stranger)).toBeUndefined();
   });
@@ -682,14 +553,7 @@ describe("snapshot lifecycle", () => {
       database,
       scope,
       "first",
-      {
-        entries: [entry({ path: "a.md" })],
-        truncated: true,
-        indexedBytes: 10,
-        diagnostics,
-        license: NO_LICENSE,
-        version: 1,
-      },
+      indexOf([entry({ path: "a.md" })], { truncated: true, diagnostics }),
       T0,
     );
     expect(await getSnapshot(database, scope)).toMatchObject({
@@ -704,26 +568,9 @@ describe("snapshot lifecycle", () => {
   });
 
   it("sends an index that older reading rules built back for a rebuild", async () => {
-    const repo = await saveRepository(
-      database,
-      { host: "gh", owner: "acme", repo: `rules${nextHostId}` },
-      hostRepository(),
-      T0,
-    );
-    const scope = { accountId: repo.accountId, repoId: repo.id };
+    const scope = await savedRepository(database);
     const commit = "e".repeat(40);
-    const built = (version: number) => ({
-      entries: [],
-      truncated: false,
-      indexedBytes: 0,
-      diagnostics: [],
-      license: NO_LICENSE,
-      version,
-    });
-    const first = await ensureSnapshot(database, scope, commit, 1, T0);
-    const snapshot = { accountId: repo.accountId, snapshotId: first.id };
-    await claimSnapshot(database, snapshot, "older", T0, 60_000);
-    await writeSnapshotIndex(database, snapshot, "older", built(1), T0);
+    const snapshot = await indexCommit(database, scope, commit, [], { version: 1 });
     expect(await ensureSnapshot(database, scope, commit, 1, T0)).toMatchObject({
       status: "ready",
       indexVersion: 1,
@@ -738,7 +585,7 @@ describe("snapshot lifecycle", () => {
       status: "indexing",
       attempts: 2,
     });
-    await writeSnapshotIndex(database, snapshot, "newer", built(2), minutes(1));
+    await writeSnapshotIndex(database, snapshot, "newer", indexOf([], { version: 2 }), minutes(1));
     // Older rules never undo a newer index.
     expect(await ensureSnapshot(database, scope, commit, 1, minutes(2))).toMatchObject({
       status: "ready",
@@ -747,13 +594,7 @@ describe("snapshot lifecycle", () => {
   });
 
   it("asks before it makes a row or sends one back, and writes nothing where that is refused", async () => {
-    const repo = await saveRepository(
-      database,
-      { host: "gh", owner: "acme", repo: `asked${nextHostId}` },
-      hostRepository(),
-      T0,
-    );
-    const scope = { accountId: repo.accountId, repoId: repo.id };
+    const scope = await savedRepository(database);
     const commit = "f".repeat(40);
     let asked = 0;
     const starts = async (): Promise<void> => {
@@ -774,22 +615,7 @@ describe("snapshot lifecycle", () => {
 
     // A row that is there and current is read: nothing is asked, whatever state it is in.
     expect((await ensureSnapshot(database, scope, commit, 1, T0, refuses)).id).toBe(made.id);
-    const snapshot = { accountId: repo.accountId, snapshotId: made.id };
-    await claimSnapshot(database, snapshot, "older", T0, 60_000);
-    await writeSnapshotIndex(
-      database,
-      snapshot,
-      "older",
-      {
-        entries: [],
-        truncated: false,
-        indexedBytes: 0,
-        diagnostics: [],
-        license: NO_LICENSE,
-        version: 1,
-      },
-      T0,
-    );
+    await indexCommit(database, scope, commit, []);
     expect(await ensureSnapshot(database, scope, commit, 1, T0, refuses)).toMatchObject({
       status: "ready",
     });
@@ -1016,36 +842,16 @@ describe("search", () => {
   });
 
   it("finds a skill by name, by name in another case, and by directory", async () => {
-    const byName = await findSkills(
-      database,
-      scope,
-      "",
-      { name: "release-notes", directory: undefined },
-      5,
-    );
-    expect(byName.map((skill) => skill.path)).toEqual(["skills/release-notes/SKILL.md"]);
-
-    const byCase = await findSkills(
-      database,
-      scope,
-      "",
-      { name: "incident-review", directory: undefined },
-      5,
-    );
-    expect(byCase.map((skill) => skill.name)).toEqual(["Incident-Review"]);
-
-    const byDirectory = await findSkills(
-      database,
-      scope,
-      "",
-      { name: "skills/incident-review", directory: "skills/incident-review" },
-      5,
-    );
-    expect(byDirectory.map((skill) => skill.name)).toEqual(["Incident-Review"]);
-
-    expect(
-      await findSkills(database, scope, "docs", { name: "release-notes", directory: undefined }, 5),
-    ).toEqual([]);
+    const found = async (name: string, directory?: string, mountPath = "") =>
+      (await findSkills(database, scope, mountPath, { name, directory }, 5)).map(
+        (skill) => skill.name,
+      );
+    expect(await found("release-notes")).toEqual(["release-notes"]);
+    expect(await found("incident-review")).toEqual(["Incident-Review"]);
+    expect(await found("skills/incident-review", "skills/incident-review")).toEqual([
+      "Incident-Review",
+    ]);
+    expect(await found("release-notes", undefined, "docs")).toEqual([]);
   });
 
   it("lists a directory: subdirectories first, then files with their sizes", async () => {
@@ -1075,7 +881,7 @@ describe("search", () => {
   });
 
   it("does not show another account the entries", async () => {
-    const stranger = { ...scope, accountId: "00000000-0000-7000-8000-000000000000" };
+    const stranger = { ...scope, accountId: NO_ID };
     expect(await search(stranger, "", "release", 10)).toEqual([]);
     expect(await listEntries(database, stranger, "", 10)).toEqual([]);
     expect(await getEntry(database, stranger, "docs/releasing.md")).toBeUndefined();
@@ -1225,6 +1031,10 @@ describe("the operator's lists", () => {
   });
 });
 
+/** Stores an upload of these bytes. */
+const upload = (sha: string, contentType: string, ...bytes: number[]) =>
+  putOperatorMedia(database, { sha, contentType, bytes: new Uint8Array(bytes) });
+
 describe("the landing showcase", () => {
   const words: ShowcaseTexts = {
     title: "A spring ad",
@@ -1253,21 +1063,12 @@ describe("the landing showcase", () => {
   };
 
   it("keeps entries by name with the upload in each slot, and refuses uploads that are not there", async () => {
-    expect(
-      await putOperatorMedia(database, {
-        sha: poster,
-        contentType: "image/webp",
-        bytes: new Uint8Array([1, 2, 3]),
-      }),
-    ).toEqual({ contentType: "image/webp", size: 3 });
+    expect(await upload(poster, "image/webp", 1, 2, 3)).toEqual({
+      contentType: "image/webp",
+      size: 3,
+    });
     // The same hash is the same upload: what was stored first stays, and is what is answered.
-    expect(
-      await putOperatorMedia(database, {
-        sha: poster,
-        contentType: "image/png",
-        bytes: new Uint8Array([9]),
-      }),
-    ).toEqual({ contentType: "image/webp", size: 3 });
+    expect(await upload(poster, "image/png", 9)).toEqual({ contentType: "image/webp", size: 3 });
     expect(await putShowcaseEntry(database, { ...base, media: { poster, clip } })).toEqual({
       outcome: "media_missing",
       missing: [clip],
@@ -1276,11 +1077,7 @@ describe("the landing showcase", () => {
     expect(await putShowcaseEntry(database, { ...base, media: { poster } })).toEqual({
       outcome: "created",
     });
-    await putOperatorMedia(database, {
-      sha: clip,
-      contentType: "video/mp4",
-      bytes: new Uint8Array([4, 5]),
-    });
+    await upload(clip, "video/mp4", 4, 5);
     expect(
       await putShowcaseEntry(database, {
         ...base,
@@ -1322,11 +1119,7 @@ describe("the landing showcase", () => {
         cuts: { ko: { link: null, media: { clip: koClip } } },
       }),
     ).toEqual({ outcome: "media_missing", missing: [koClip] });
-    await putOperatorMedia(database, {
-      sha: koClip,
-      contentType: "video/mp4",
-      bytes: new Uint8Array([6]),
-    });
+    await upload(koClip, "video/mp4", 6);
     expect(
       await putShowcaseEntry(database, {
         ...base,
@@ -1380,11 +1173,7 @@ describe("the landing showcase", () => {
       outcome: "media_missing",
       missing: [mark],
     });
-    await putOperatorMedia(database, {
-      sha: mark,
-      contentType: "image/png",
-      bytes: new Uint8Array([8]),
-    });
+    await upload(mark, "image/png", 8);
     expect(await putShowcaseOrganization(database, organization)).toEqual({ outcome: "created" });
     expect(
       await putShowcaseOrganization(database, { ...organization, name: "Acme Corp.", position: 3 }),
@@ -1435,11 +1224,7 @@ describe("the pictures of addresses", () => {
     expect(
       await putOperatorImage(database, { address: "/gh/acme/skills", mediaSha: picture }),
     ).toEqual({ outcome: "media_missing" });
-    await putOperatorMedia(database, {
-      sha: picture,
-      contentType: "image/png",
-      bytes: new Uint8Array([7]),
-    });
+    await upload(picture, "image/png", 7);
     expect(
       await putOperatorImage(database, { address: "/gh/acme/skills", mediaSha: picture }),
     ).toEqual({ outcome: "created" });
@@ -1511,74 +1296,42 @@ describe("the deployment's own pages", () => {
   });
 });
 
-describe("purging a repository by its id", () => {
-  it("removes what purging by name removes", async () => {
-    const scope = await readySnapshot([entry({ path: "README.md", blobSha: "sha-by-id" })], {
-      "sha-by-id": "only here",
-    });
-    const [repoId] = await drizzleOf(database)
-      .select({ repoId: snapshots.repoId })
-      .from(snapshots)
-      .where(eq(snapshots.id, scope.snapshotId))
-      .then((rows) => rows.map((row) => row.repoId));
-    expect(repoId).toBeDefined();
-    expect(await purgeRepositoryIndex(database, repoId ?? "")).toEqual({ snapshots: 1, blobs: 1 });
-    expect(await getSnapshot(database, scope)).toBeUndefined();
-    expect(await purgeRepositoryIndex(database, repoId ?? "")).toEqual({ snapshots: 0, blobs: 0 });
-  });
-});
-
 describe("purging a repository", () => {
   it("removes its snapshots and the bodies nothing references, and nothing else", async () => {
     const store = createBlobStore(database);
-    await store.write("shared-body", new TextEncoder().encode("shared"));
-    await store.write("own-body", new TextEncoder().encode("own"));
-    const kept = await readySnapshot([entry({ path: "keep.md", blobSha: "shared-body" })]);
-    const alias = { host: "gh" as const, owner: `owner${nextHostId}`, repo: "skills" };
-    const repo = await saveRepository(database, alias, hostRepository(), T0);
-    const snapshot = await ensureSnapshot(
+    const kept = await readySnapshot([entry({ path: "keep.md", blobSha: "shared-body" })], {
+      "shared-body": "shared",
+    });
+    const repo = await savedRepository(database);
+    const commit = "b".repeat(40);
+    const scope = await indexCommit(
       database,
-      { accountId: repo.accountId, repoId: repo.id },
-      "b".repeat(40),
-      1,
-      T0,
+      repo,
+      commit,
+      [
+        entry({ path: "a.md", blobSha: "shared-body" }),
+        entry({ path: "b.md", blobSha: "own-body" }),
+      ],
+      { bodies: { "own-body": "own" } },
     );
-    const scope = { accountId: repo.accountId, snapshotId: snapshot.id };
-    await claimSnapshot(database, scope, "builder", T0, 60_000);
-    await writeSnapshotIndex(
-      database,
-      scope,
-      "builder",
-      {
-        entries: [
-          entry({ path: "a.md", blobSha: "shared-body" }),
-          entry({ path: "b.md", blobSha: "own-body" }),
-        ],
-        truncated: false,
-        indexedBytes: 0,
-        diagnostics: [],
-        license: NO_LICENSE,
-        version: 1,
-      },
-      T0,
-    );
-    await saveCachedRef(
-      database,
-      { accountId: repo.accountId, repoId: repo.id },
-      "",
-      "b".repeat(40),
-      T0,
-    );
+    await saveCachedRef(database, repo, "", commit, T0);
 
-    expect(await purgeRepository(database, { ...alias, repo: "never" })).toBeUndefined();
-    expect(await purgeRepository(database, alias)).toEqual({ snapshots: 1, blobs: 1 });
+    expect(await purgeRepository(database, { ...repo.alias, repo: "never" })).toBeUndefined();
+    expect(await purgeRepository(database, repo.alias)).toEqual({ snapshots: 1, blobs: 1 });
     expect(await getSnapshot(database, scope)).toBeUndefined();
-    expect(
-      await findCachedRef(database, { accountId: repo.accountId, repoId: repo.id }, ""),
-    ).toBeUndefined();
+    expect(await findCachedRef(database, repo, "")).toBeUndefined();
     expect(await store.read("shared-body")).toBe("shared");
     expect(await store.read("own-body")).toBeUndefined();
     expect(await getEntry(database, kept, "keep.md")).toBeDefined();
-    expect(await findRepoByAlias(database, alias)).toBeDefined();
+    expect(await findRepoByAlias(database, repo.alias)).toBeDefined();
+  });
+
+  it("by its id removes what purging by name removes", async () => {
+    const scope = await readySnapshot([entry({ path: "README.md", blobSha: "sha-by-id" })], {
+      "sha-by-id": "only here",
+    });
+    expect(await purgeRepositoryIndex(database, scope.repoId)).toEqual({ snapshots: 1, blobs: 1 });
+    expect(await getSnapshot(database, scope)).toBeUndefined();
+    expect(await purgeRepositoryIndex(database, scope.repoId)).toEqual({ snapshots: 0, blobs: 0 });
   });
 });

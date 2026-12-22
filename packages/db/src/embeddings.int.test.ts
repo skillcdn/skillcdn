@@ -1,16 +1,10 @@
-import {
-  type HostRepository,
-  type IndexEntry,
-  NO_LICENSE,
-  SECTIONING_VERSION,
-} from "@skillcdn/core";
+import type { IndexEntry } from "@skillcdn/core";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { drizzleOf } from "./client.js";
 import {
   addEmbeddingUsage,
   blobsWithoutVectors,
-  claimSnapshot,
   countSnapshotsToEmbed,
   type Database,
   deleteEmbeddingsOutsideKey,
@@ -21,17 +15,25 @@ import {
   getSnapshotEmbedding,
   listSnapshotsToEmbed,
   markRepositoryNotPublic,
+  type RepoScope,
   recordSnapshotEmbedding,
-  type SectionVector,
   type SnapshotScope,
   saveCachedRef,
-  saveRepository,
   supportsSectionVectors,
   tierOfSnapshot,
   type VectorKey,
   writeSectionVectors,
-  writeSnapshotIndex,
 } from "./index.js";
+import {
+  entry,
+  indexCommit,
+  KEY,
+  NO_ID,
+  savedRepository,
+  sectionVector,
+  T0,
+  unique,
+} from "./testing/fixtures.js";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "./testing.js";
 
 // How far each snapshot has been embedded (ADR-0064): the worker's record of its slices, the
@@ -50,40 +52,9 @@ afterAll(async () => {
   await testDatabase?.drop();
 });
 
-const T0 = new Date("2026-01-01T00:00:00Z");
 const T1 = new Date("2026-01-01T01:00:00Z");
 const T2 = new Date("2026-01-01T02:00:00Z");
-const KEY: VectorKey = { model: "model-one", dimensions: 4, sectioningVersion: SECTIONING_VERSION };
-const OLD_KEY: VectorKey = { ...KEY, model: "model-zero" };
-
-let nextHostId = 7000;
-function hostRepository(
-  visibility: "public" | "private" = "public",
-  name = "Docs",
-): HostRepository {
-  nextHostId += 1;
-  return {
-    hostRepoId: String(nextHostId),
-    name,
-    defaultBranch: "main",
-    description: undefined,
-    visibility,
-    owner: { hostAccountId: `9${nextHostId}`, login: "Acme", kind: "organization" },
-  };
-}
-
-const entry = (fields: Partial<IndexEntry> & Pick<IndexEntry, "path" | "blobSha">): IndexEntry => ({
-  kind: "markdown",
-  size: 10,
-  skillDir: undefined,
-  name: undefined,
-  title: undefined,
-  description: undefined,
-  frontMatter: undefined,
-  searchable: true,
-  visible: true,
-  ...fields,
-});
+const OLD_KEY: VectorKey = { ...KEY, model: "old-model" };
 
 const DOCUMENT = entry({ path: "docs/a.md", blobSha: "blob-a", title: "A" });
 const MANIFEST = entry({ path: "SKILLCDN.md", kind: "manifest", blobSha: "blob-m" });
@@ -100,7 +71,7 @@ const ENTRIES: IndexEntry[] = [MANIFEST, DOCUMENT];
 
 interface Made {
   readonly scope: SnapshotScope;
-  readonly repo: { readonly accountId: string; readonly repoId: string };
+  readonly repo: RepoScope;
   readonly commit: string;
 }
 
@@ -117,45 +88,31 @@ async function readySnapshot(options: {
   /** What the index holds; a declared pack unless said. */
   readonly entries?: IndexEntry[];
 }): Promise<Made> {
-  const alias = {
-    host: options.host ?? ("gh" as const),
-    owner: `owner${nextHostId}`,
-    repo: (options.name ?? "docs").toLowerCase(),
-  };
-  const saved = await saveRepository(
+  const { host = "gh", name = "Docs", visibility = "public" } = options;
+  const repo = await savedRepository(
     database,
-    alias,
-    hostRepository(options.visibility, options.name),
-    T0,
+    { host, repo: name.toLowerCase() },
+    { name, visibility },
   );
-  const repo = { accountId: saved.accountId, repoId: saved.id };
-  const commit = nextHostId.toString(16).padStart(40, "0");
-  const snapshot = await ensureSnapshot(database, repo, commit, 1, T0);
-  const scope: SnapshotScope = { accountId: repo.accountId, snapshotId: snapshot.id };
-  if (options.ready !== false) {
-    expect(await claimSnapshot(database, scope, "builder", T0, 60_000)).toBeDefined();
-    expect(
-      await writeSnapshotIndex(
-        database,
-        scope,
-        "builder",
-        {
-          entries: options.entries ?? ENTRIES,
-          truncated: false,
-          indexedBytes: 0,
-          diagnostics: [],
-          license: NO_LICENSE,
-          version: 1,
-        },
-        options.indexedAt ?? T0,
-      ),
-    ).toBe(true);
-  }
+  const commit = unique().toString(16).padStart(40, "0");
+  const scope =
+    options.ready === false
+      ? {
+          accountId: repo.accountId,
+          snapshotId: (await ensureSnapshot(database, repo, commit, 1, T0)).id,
+        }
+      : await indexCommit(database, repo, commit, options.entries ?? ENTRIES, {
+          now: options.indexedAt ?? T0,
+        });
   if (options.served) {
     await saveCachedRef(database, repo, "", commit, T0);
   }
   return { scope, repo, commit };
 }
+
+/** The snapshots still to embed under the key, in the order they are embedded. */
+const idsToEmbed = async (options?: Parameters<typeof listSnapshotsToEmbed>[3]) =>
+  (await listSnapshotsToEmbed(database, KEY, 100, options)).map((item) => item.snapshotId);
 
 const progress = (
   bodies: number,
@@ -319,36 +276,23 @@ describe("snapshot embeddings", () => {
     const gone = await readySnapshot({ served: true, entries: [SKILL, DOCUMENT], name: "Gone" });
     await markRepositoryNotPublic(database, gone.repo, T2);
     expect(await tierOf(gone, ["/gh/ACME/gone"])).toBe("other");
+    expect(await idsToEmbed()).not.toContain(gone.scope.snapshotId);
     expect(
-      (await listSnapshotsToEmbed(database, KEY, 100)).map((item) => item.snapshotId),
-    ).not.toContain(gone.scope.snapshotId);
-    expect(
-      await tierOfSnapshot(
-        database,
-        { accountId: other.scope.accountId, snapshotId: "00000000-0000-7000-8000-000000000000" },
-        [],
-      ),
+      await tierOfSnapshot(database, { ...other.scope, snapshotId: NO_ID }, []),
     ).toBeUndefined();
     // Another account's scope sees nothing of it.
     expect(
-      await tierOfSnapshot(
-        database,
-        { accountId: closed.scope.accountId, snapshotId: other.scope.snapshotId },
-        [],
-      ),
+      await tierOfSnapshot(database, { ...other.scope, accountId: closed.scope.accountId }, []),
     ).toBeUndefined();
   });
 
   it("leave the snapshots of private repositories out when asked for public ones", async () => {
     const open = await readySnapshot({ served: true });
     const closed = await readySnapshot({ served: true, visibility: "private" });
-    const ids = (await listSnapshotsToEmbed(database, KEY, 100, { visibility: "public" })).map(
-      (item) => item.snapshotId,
-    );
+    const ids = await idsToEmbed({ visibility: "public" });
     expect(ids).toContain(open.scope.snapshotId);
     expect(ids).not.toContain(closed.scope.snapshotId);
-    const all = (await listSnapshotsToEmbed(database, KEY, 100)).map((item) => item.snapshotId);
-    expect(all).toContain(closed.scope.snapshotId);
+    expect(await idsToEmbed()).toContain(closed.scope.snapshotId);
     expect(await getRepo(database, closed.repo)).toMatchObject({
       id: closed.repo.repoId,
       accountId: closed.repo.accountId,
@@ -419,45 +363,19 @@ describe("snapshot embeddings", () => {
     // The reading rules moved on: the ready index goes back to pending and is built again.
     const again = await ensureSnapshot(database, repo, commit, 2, T1);
     expect(again.status).toBe("pending");
-    expect(await claimSnapshot(database, scope, "rebuilder", T1, 60_000)).toBeDefined();
-    expect(
-      await writeSnapshotIndex(
-        database,
-        scope,
-        "rebuilder",
-        {
-          entries: ENTRIES,
-          truncated: false,
-          indexedBytes: 0,
-          diagnostics: [],
-          license: NO_LICENSE,
-          version: 2,
-        },
-        T1,
-      ),
-    ).toBe(true);
+    await indexCommit(database, repo, commit, ENTRIES, { version: 2, now: T1 });
     expect(await getSnapshotEmbedding(database, scope, KEY)).toBeUndefined();
-    expect(
-      (await listSnapshotsToEmbed(database, KEY, 100)).map((item) => item.snapshotId),
-    ).toContain(scope.snapshotId);
+    expect(await idsToEmbed()).toContain(scope.snapshotId);
   });
 
   it("drop the vectors and the records of every other key, and keep the key's", async () => {
     expect(await supportsSectionVectors(database)).toBe(true);
     const { scope } = await readySnapshot({ served: true });
-    const vector = (blobSha: string, numbers: number[]): SectionVector => ({
-      blobSha,
-      section: 0,
-      heading: [],
-      offset: 0,
-      length: 5,
-      vector: Float32Array.from(numbers),
-    });
     await writeSectionVectors(database, OLD_KEY, [
-      vector("blob-old-1", [1, 0, 0, 0]),
-      vector("blob-old-2", [0, 1, 0, 0]),
+      sectionVector("blob-old-1", 0, [1, 0, 0, 0]),
+      sectionVector("blob-old-2", 0, [0, 1, 0, 0]),
     ]);
-    await writeSectionVectors(database, KEY, [vector("blob-old-1", [0, 0, 1, 0])]);
+    await writeSectionVectors(database, KEY, [sectionVector("blob-old-1", 0, [0, 0, 1, 0])]);
     await recordSnapshotEmbedding(database, scope, OLD_KEY, progress(2, 2, 2, true), T0);
     await recordSnapshotEmbedding(database, scope, KEY, progress(1, 1, 1, true), T0);
 

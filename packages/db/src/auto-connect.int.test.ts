@@ -1,4 +1,3 @@
-import type { HostRepository } from "@skillcdn/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addAutoConnectIssuer,
@@ -23,11 +22,11 @@ import {
   removeAutoConnectIssuer,
   saveLogin,
   saveOAuthClient,
-  saveRepository,
   setAutoConnectEnabled,
   setUpAutoConnect,
   takeAutoConnectSetup,
 } from "./index.js";
+import { savedRepository, unique } from "./testing/fixtures.js";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "./testing.js";
 
 let testDatabase: TestDatabase;
@@ -45,12 +44,6 @@ afterAll(async () => {
 const T0 = new Date("2026-12-01T00:00:00Z");
 const minutes = (count: number) => new Date(T0.getTime() + count * 60_000);
 
-let nextId = 9000;
-const unique = () => {
-  nextId += 1;
-  return nextId;
-};
-
 function person() {
   return saveLogin(database, {
     host: "gh",
@@ -59,18 +52,15 @@ function person() {
   });
 }
 
+/** A private repository, and the address its grants are for. */
 async function repository() {
   const name = `private-${unique()}`;
-  const host: HostRepository = {
-    hostRepoId: String(unique()),
-    name,
-    defaultBranch: "main",
-    description: undefined,
-    visibility: "private",
-    owner: { hostAccountId: String(unique()), login: "acme", kind: "organization" },
-  };
-  const repo = await saveRepository(database, { host: "gh", owner: "acme", repo: name }, host, T0);
-  return { repo, address: `/gh/acme/${name}` };
+  const { repoId } = await savedRepository(
+    database,
+    { owner: "acme", repo: name },
+    { name, visibility: "private" },
+  );
+  return { repoId, address: `/gh/acme/${name}` };
 }
 
 function client() {
@@ -93,37 +83,62 @@ function client() {
 const ISSUER = "https://identity.example/issuers/one";
 const OTHER_ISSUER = "https://identity.example/issuers/two";
 
-/** A maker's grant of a repository of its own, trusting the issuers given, turned on. */
-async function grantOf(issuers: readonly string[] = [ISSUER]) {
-  const maker = await person();
-  const { repo, address } = await repository();
+/** A grant of a repository for a maker, as it is before anything is turned on or trusted. */
+async function createdGrant(userId: string, place: { repoId: string; address: string }) {
+  const { repoId, address } = place;
   const made = await createAutoConnectGrant(
     database,
-    { userId: maker.id, repoId: repo.id, address, tenant: `tenant-${unique()}`, now: T0 },
+    { userId, repoId, address, tenant: `tenant-${unique()}`, now: T0 },
     20,
   );
   if (made.status !== "created") {
     throw new Error("not created");
   }
+  return { userId, grantId: made.grant.id };
+}
+
+/** One maker's grant, which is how every change of it is asked for. */
+type Own = Awaited<ReturnType<typeof createdGrant>>;
+
+const trust = (own: Own, issuer: string, limit = 10) =>
+  addAutoConnectIssuer(database, { ...own, issuer, now: T0 }, limit);
+
+const turn = (own: Own, enabled: boolean) =>
+  setAutoConnectEnabled(database, { ...own, enabled, now: T0 });
+
+/** A maker's grant of a repository of its own, trusting the issuers given, turned on. */
+async function grantOf(issuers: readonly string[] = [ISSUER]) {
+  const maker = await person();
+  const { repoId, address } = await repository();
+  const own = await createdGrant(maker.id, { repoId, address });
   for (const issuer of issuers) {
-    await addAutoConnectIssuer(
-      database,
-      { userId: maker.id, grantId: made.grant.id, issuer, now: T0 },
-      10,
-    );
+    await trust(own, issuer);
   }
-  await setAutoConnectEnabled(database, {
-    userId: maker.id,
-    grantId: made.grant.id,
-    enabled: true,
-    now: T0,
-  });
-  const grant = await findAutoConnectGrant(database, { userId: maker.id, grantId: made.grant.id });
+  await turn(own, true);
+  const grant = await findAutoConnectGrant(database, own);
   if (grant === undefined) {
     throw new Error("not found");
   }
-  return { maker, repo, address, grant };
+  return { maker, repoId, address, own, grant };
 }
+
+/** Express setup of a repository, as the page a person confirms it on asks for it. */
+const setUp = (
+  userId: string,
+  { repoId, address }: { repoId: string; address: string },
+  issuer: string,
+  { tenant = "unused", now = T0, limit = 20 } = {},
+) => setUpAutoConnect(database, { userId, repoId, address, issuer, tenant, now }, limit);
+
+/** Stores the hash of an express setup token of a person and an app, good until `expiresAt`. */
+const setupToken = (tokenHash: string, userId: string, oauthClientId: string, expiresAt: Date) =>
+  createAutoConnectSetup(database, {
+    tokenHash,
+    userId,
+    oauthClientId,
+    address: "/gh/acme/skills",
+    expiresAt,
+  });
 
 /** Issues an access token for an assertion under the grant's issuer, as the token endpoint would. */
 async function issued(
@@ -151,8 +166,8 @@ async function issued(
 describe("auto-connect grants", () => {
   it("are one per maker and repository, turned off until the maker says, and bounded", async () => {
     const maker = await person();
-    const { repo, address } = await repository();
-    const input = { userId: maker.id, repoId: repo.id, address, tenant: `t-${unique()}`, now: T0 };
+    const { repoId, address } = await repository();
+    const input = { userId: maker.id, repoId, address, tenant: `t-${unique()}`, now: T0 };
     const first = await createAutoConnectGrant(database, input, 2);
     expect(first.status).toBe("created");
     if (first.status !== "created") {
@@ -163,21 +178,12 @@ describe("auto-connect grants", () => {
     expect(again).toEqual({ status: "exists", grant: first.grant });
     const second = await repository();
     expect(
-      (
-        await createAutoConnectGrant(
-          database,
-          { ...input, repoId: second.repo.id, address: second.address, tenant: `t-${unique()}` },
-          2,
-        )
-      ).status,
+      (await createAutoConnectGrant(database, { ...input, ...second, tenant: `t-${unique()}` }, 2))
+        .status,
     ).toBe("created");
     const third = await repository();
     expect(
-      await createAutoConnectGrant(
-        database,
-        { ...input, repoId: third.repo.id, address: third.address, tenant: `t-${unique()}` },
-        2,
-      ),
+      await createAutoConnectGrant(database, { ...input, ...third, tenant: `t-${unique()}` }, 2),
     ).toEqual({ status: "limit" });
     expect((await listAutoConnectGrants(database, maker.id)).map((grant) => grant.address)).toEqual(
       [second.address, address],
@@ -185,129 +191,51 @@ describe("auto-connect grants", () => {
   });
 
   it("are seen, changed and removed by their maker alone", async () => {
-    const { maker, grant } = await grantOf();
+    const { maker, own, grant } = await grantOf();
     const stranger = await person();
-    expect(await findAutoConnectGrant(database, { userId: stranger.id, grantId: grant.id })).toBe(
-      undefined,
-    );
-    expect(
-      await setAutoConnectEnabled(database, {
-        userId: stranger.id,
-        grantId: grant.id,
-        enabled: false,
-        now: T0,
-      }),
-    ).toBe(false);
-    expect(
-      await addAutoConnectIssuer(
-        database,
-        { userId: stranger.id, grantId: grant.id, issuer: OTHER_ISSUER, now: T0 },
-        10,
-      ),
-    ).toBe("not_found");
-    expect(
-      await removeAutoConnectIssuer(database, {
-        userId: stranger.id,
-        grantId: grant.id,
-        issuerId: grant.issuers[0]?.id ?? "",
-      }),
-    ).toBe(false);
-    expect(await deleteAutoConnectGrant(database, { userId: stranger.id, grantId: grant.id })).toBe(
-      false,
-    );
+    const theirs = { ...own, userId: stranger.id };
+    const issuerId = grant.issuers[0]?.id ?? "";
+    expect(await findAutoConnectGrant(database, theirs)).toBeUndefined();
+    expect(await turn(theirs, false)).toBe(false);
+    expect(await trust(theirs, OTHER_ISSUER)).toBe("not_found");
+    expect(await removeAutoConnectIssuer(database, { ...theirs, issuerId })).toBe(false);
+    expect(await deleteAutoConnectGrant(database, theirs)).toBe(false);
     expect(await listAutoConnectGrants(database, stranger.id)).toEqual([]);
-    expect(await deleteAutoConnectGrant(database, { userId: maker.id, grantId: grant.id })).toBe(
-      true,
-    );
+    expect(await deleteAutoConnectGrant(database, own)).toBe(true);
     expect(await listAutoConnectGrants(database, maker.id)).toEqual([]);
   });
 
   it("trust an issuer once per repository, whoever made the grant, and up to a bound", async () => {
     const made = await grantOf();
-    expect(
-      await addAutoConnectIssuer(
-        database,
-        { userId: made.maker.id, grantId: made.grant.id, issuer: ISSUER, now: T0 },
-        10,
-      ),
-    ).toBe("exists");
+    expect(await trust(made.own, ISSUER)).toBe("exists");
     // Another maker of the same repository cannot trust it as well.
-    const colleague = await person();
-    const theirs = await createAutoConnectGrant(
-      database,
-      {
-        userId: colleague.id,
-        repoId: made.repo.id,
-        address: made.address,
-        tenant: `t-${unique()}`,
-        now: T0,
-      },
-      20,
-    );
-    if (theirs.status !== "created") {
-      throw new Error("not created");
-    }
-    expect(
-      await addAutoConnectIssuer(
-        database,
-        { userId: colleague.id, grantId: theirs.grant.id, issuer: ISSUER, now: T0 },
-        10,
-      ),
-    ).toBe("in_use");
+    const theirs = await createdGrant((await person()).id, made);
+    expect(await trust(theirs, ISSUER)).toBe("in_use");
     // The grant of another repository may.
     const elsewhere = await grantOf([ISSUER]);
     expect(elsewhere.grant.issuers.map((issuer) => issuer.issuer)).toEqual([ISSUER]);
     // A path makes another issuer; the bound counts them.
-    expect(
-      await addAutoConnectIssuer(
-        database,
-        { userId: made.maker.id, grantId: made.grant.id, issuer: `${ISSUER}/more`, now: T0 },
-        2,
-      ),
-    ).toBe("added");
-    expect(
-      await addAutoConnectIssuer(
-        database,
-        { userId: made.maker.id, grantId: made.grant.id, issuer: OTHER_ISSUER, now: T0 },
-        2,
-      ),
-    ).toBe("limit");
+    expect(await trust(made.own, `${ISSUER}/more`, 2)).toBe("added");
+    expect(await trust(made.own, OTHER_ISSUER, 2)).toBe("limit");
   });
 
   it("say what adding an issuer would come to, before anything is added", async () => {
     const made = await grantOf([ISSUER]);
-    const standing = (userId: string, grantId: string, issuer: string, limit = 10) =>
-      autoConnectIssuerStanding(database, { userId, grantId, issuer }, limit);
-    expect(await standing(made.maker.id, made.grant.id, ISSUER)).toBe("exists");
-    expect(await standing(made.maker.id, made.grant.id, OTHER_ISSUER)).toBe("free");
-    expect(await standing(made.maker.id, made.grant.id, OTHER_ISSUER, 1)).toBe("limit");
+    const standing = (own: Own, issuer: string, limit = 10) =>
+      autoConnectIssuerStanding(database, { ...own, issuer }, limit);
+    expect(await standing(made.own, ISSUER)).toBe("exists");
+    expect(await standing(made.own, OTHER_ISSUER)).toBe("free");
+    expect(await standing(made.own, OTHER_ISSUER, 1)).toBe("limit");
     const colleague = await person();
-    expect(await standing(colleague.id, made.grant.id, OTHER_ISSUER)).toBe("not_found");
-    const theirs = await createAutoConnectGrant(
-      database,
-      {
-        userId: colleague.id,
-        repoId: made.repo.id,
-        address: made.address,
-        tenant: `t-${unique()}`,
-        now: T0,
-      },
-      20,
-    );
-    if (theirs.status !== "created") {
-      throw new Error("not created");
-    }
-    expect(await standing(colleague.id, theirs.grant.id, ISSUER)).toBe("in_use");
+    expect(await standing({ ...made.own, userId: colleague.id }, OTHER_ISSUER)).toBe("not_found");
+    expect(await standing(await createdGrant(colleague.id, made), ISSUER)).toBe("in_use");
     // Nothing was added by asking.
-    expect(
-      (await findAutoConnectGrant(database, { userId: made.maker.id, grantId: made.grant.id }))
-        ?.issuers,
-    ).toHaveLength(1);
+    expect((await findAutoConnectGrant(database, made.own))?.issuers).toHaveLength(1);
 
     // Express setup: another maker's issuer, and a new grant past the bound, are refused; a
     // grant the person has already is not counted again.
     const setup = (userId: string, issuer: string, limit = 20) =>
-      autoConnectSetupStanding(database, { userId, repoId: made.repo.id, issuer }, limit);
+      autoConnectSetupStanding(database, { userId, repoId: made.repoId, issuer }, limit);
     expect(await setup(colleague.id, ISSUER)).toBe("in_use");
     expect(await setup(made.maker.id, ISSUER)).toBe("free");
     expect(await setup(made.maker.id, OTHER_ISSUER, 1)).toBe("free");
@@ -320,35 +248,17 @@ describe("auto-connect grants", () => {
     const made = await grantOf([]);
     const shared = `https://identity.example/shared-${unique()}`;
     const add = (tenant: string) =>
-      addAutoConnectIssuer(
-        database,
-        { userId: made.maker.id, grantId: made.grant.id, issuer: shared, tenant, now: T0 },
-        10,
-      );
+      addAutoConnectIssuer(database, { ...made.own, issuer: shared, tenant, now: T0 }, 10);
     expect(await add("tenant-a")).toBe("added");
     // Added again with another, it keeps the one it has.
     expect(await add("tenant-b")).toBe("exists");
-    const grant = await findAutoConnectGrant(database, {
-      userId: made.maker.id,
-      grantId: made.grant.id,
-    });
+    const grant = await findAutoConnectGrant(database, made.own);
     expect(grant?.issuers).toMatchObject([{ issuer: shared, tenant: "tenant-a" }]);
     expect(await findAutoConnectCandidates(database, { issuer: shared, limit: 2 })).toMatchObject([
       { grantId: made.grant.id, issuerTenant: "tenant-a" },
     ]);
     // Express setup sends an issuer alone, and the grant trusts it as sent.
-    const outcome = await setUpAutoConnect(
-      database,
-      {
-        userId: made.maker.id,
-        repoId: made.repo.id,
-        address: made.address,
-        issuer: shared,
-        tenant: "unused",
-        now: minutes(1),
-      },
-      20,
-    );
+    const outcome = await setUp(made.maker.id, made, shared, { now: minutes(1) });
     expect(outcome.status).toBe("set");
     expect(outcome.status === "set" && outcome.grant.issuers[0]?.tenant).toBeUndefined();
   });
@@ -357,12 +267,7 @@ describe("auto-connect grants", () => {
     const issuer = `https://identity.example/issuers/any-${unique()}`;
     expect(await autoConnectIssuerTrusted(database, issuer)).toBe(false);
     const made = await grantOf([issuer]);
-    await setAutoConnectEnabled(database, {
-      userId: made.maker.id,
-      grantId: made.grant.id,
-      enabled: false,
-      now: T0,
-    });
+    await turn(made.own, false);
     expect(await autoConnectIssuerTrusted(database, issuer)).toBe(true);
     expect(await autoConnectIssuerTrusted(database, `${issuer}/`)).toBe(false);
   });
@@ -378,7 +283,7 @@ describe("auto-connect grants", () => {
         grantId: three.grant.id,
         issuerId: three.grant.issuers[0]?.id,
         issuer: lone,
-        repoId: three.repo.id,
+        repoId: three.repoId,
         address: three.address,
         issuerTenant: undefined,
         tenant: three.grant.tenant,
@@ -386,38 +291,16 @@ describe("auto-connect grants", () => {
         user: three.maker,
       },
     ]);
-    expect((await findAutoConnectCandidates(database, { issuer: ISSUER, limit: 2 })).length).toBe(
-      2,
-    );
-    expect(
-      (
-        await findAutoConnectCandidates(database, {
-          issuer: ISSUER,
-          tenant: two.grant.tenant,
-          limit: 2,
-        })
-      ).map((candidate) => candidate.grantId),
-    ).toEqual([two.grant.id]);
-    expect(
-      (
-        await findAutoConnectCandidates(database, {
-          issuer: ISSUER,
-          address: one.address,
-          limit: 2,
-        })
-      ).map((candidate) => candidate.grantId),
-    ).toEqual([one.grant.id]);
+    const found = async (query: { issuer: string; tenant?: string; address?: string }) =>
+      (await findAutoConnectCandidates(database, { ...query, limit: 2 })).map(
+        (candidate) => candidate.grantId,
+      );
+    expect(await found({ issuer: ISSUER })).toHaveLength(2);
+    expect(await found({ issuer: ISSUER, tenant: two.grant.tenant })).toEqual([two.grant.id]);
+    expect(await found({ issuer: ISSUER, address: one.address })).toEqual([one.grant.id]);
     // A tenant that does not trust the issuer, and an issuer that differs in its path, are nothing.
-    expect(
-      await findAutoConnectCandidates(database, {
-        issuer: lone,
-        tenant: two.grant.tenant,
-        limit: 2,
-      }),
-    ).toEqual([]);
-    expect(await findAutoConnectCandidates(database, { issuer: `${lone}/x`, limit: 2 })).toEqual(
-      [],
-    );
+    expect(await found({ issuer: lone, tenant: two.grant.tenant })).toEqual([]);
+    expect(await found({ issuer: `${lone}/x` })).toEqual([]);
   });
 });
 
@@ -431,13 +314,10 @@ describe("tokens issued under auto-connect", () => {
       user: made.maker,
       address: made.address,
       scope: "read",
-      autoConnectRepoId: made.repo.id,
+      autoConnectRepoId: made.repoId,
     });
     expect(await listOAuthGrants(database, made.maker.id, minutes(1))).toEqual([]);
-    expect(
-      (await findAutoConnectGrant(database, { userId: made.maker.id, grantId: made.grant.id }))
-        ?.lastUsedAt,
-    ).toEqual(T0);
+    expect((await findAutoConnectGrant(database, made.own))?.lastUsedAt).toEqual(T0);
     expect(await findOAuthAccess(database, accessHash, minutes(61))).toBeUndefined();
   });
 
@@ -445,76 +325,52 @@ describe("tokens issued under auto-connect", () => {
     const made = await grantOf([ISSUER, OTHER_ISSUER]);
     const first = await issued(made, ISSUER);
     const second = await issued(made, OTHER_ISSUER);
-    await setAutoConnectEnabled(database, {
-      userId: made.maker.id,
-      grantId: made.grant.id,
-      enabled: false,
-      now: T0,
-    });
+    await turn(made.own, false);
     expect(await findOAuthAccess(database, first.accessHash, minutes(1))).toBeUndefined();
     expect((await issued(made, ISSUER)).ok).toBe(false);
-    await setAutoConnectEnabled(database, {
-      userId: made.maker.id,
-      grantId: made.grant.id,
-      enabled: true,
-      now: T0,
-    });
+    await turn(made.own, true);
     expect(await findOAuthAccess(database, first.accessHash, minutes(1))).toBeDefined();
 
-    const removed = made.grant.issuers.find((issuer) => issuer.issuer === ISSUER)?.id ?? "";
-    expect(
-      await removeAutoConnectIssuer(database, {
-        userId: made.maker.id,
-        grantId: made.grant.id,
-        issuerId: removed,
-      }),
-    ).toBe(true);
+    const issuerId = made.grant.issuers.find((issuer) => issuer.issuer === ISSUER)?.id ?? "";
+    expect(await removeAutoConnectIssuer(database, { ...made.own, issuerId })).toBe(true);
     expect(await findOAuthAccess(database, first.accessHash, minutes(1))).toBeUndefined();
     expect(await findOAuthAccess(database, second.accessHash, minutes(1))).toBeDefined();
 
-    await deleteAutoConnectGrant(database, { userId: made.maker.id, grantId: made.grant.id });
+    await deleteAutoConnectGrant(database, made.own);
     expect(await findOAuthAccess(database, second.accessHash, minutes(1))).toBeUndefined();
   });
 
   it("neither count towards the maker's apps nor end them", async () => {
     const made = await grantOf();
     const app = await client();
-    const pair = (id: number) => ({
-      accessHash: `own-access-${id}`,
-      accessExpiresAt: minutes(60),
-      refreshHash: `own-refresh-${id}`,
-      refreshExpiresAt: minutes(600),
-    });
-    const own = unique();
-    await createOAuthGrant(
-      database,
-      {
-        userId: made.maker.id,
-        oauthClientId: app.id,
-        address: made.address,
-        resource: `https://skills.example${made.address}`,
-        scope: "read",
-      },
-      pair(own),
-      { grantsPerUser: 1 },
-    );
+    /** Allows the app on the consent page, where one grant is all a person may have. */
+    const allow = async () => {
+      const id = unique();
+      await createOAuthGrant(
+        database,
+        {
+          userId: made.maker.id,
+          oauthClientId: app.id,
+          address: made.address,
+          resource: `https://skills.example${made.address}`,
+          scope: "read",
+        },
+        {
+          accessHash: `own-access-${id}`,
+          accessExpiresAt: minutes(60),
+          refreshHash: `own-refresh-${id}`,
+          refreshExpiresAt: minutes(600),
+        },
+        { grantsPerUser: 1 },
+      );
+      return `own-access-${id}`;
+    };
+    const before = await allow();
     const member = await issued(made);
-    const next = unique();
-    await createOAuthGrant(
-      database,
-      {
-        userId: made.maker.id,
-        oauthClientId: app.id,
-        address: made.address,
-        resource: `https://skills.example${made.address}`,
-        scope: "read",
-      },
-      pair(next),
-      { grantsPerUser: 1 },
-    );
+    const next = await allow();
     // The app grant before is ended by the bound; the member's token is not.
-    expect(await findOAuthAccess(database, `own-access-${own}`, minutes(1))).toBeUndefined();
-    expect(await findOAuthAccess(database, `own-access-${next}`, minutes(1))).toBeDefined();
+    expect(await findOAuthAccess(database, before, minutes(1))).toBeUndefined();
+    expect(await findOAuthAccess(database, next, minutes(1))).toBeDefined();
     expect(await findOAuthAccess(database, member.accessHash, minutes(1))).toBeDefined();
   });
 
@@ -535,47 +391,21 @@ describe("tokens issued under auto-connect", () => {
 describe("express setup", () => {
   it("makes a grant that trusts the issuer alone, turned on", async () => {
     const maker = await person();
-    const { repo, address } = await repository();
+    const place = await repository();
     const tenant = `t-${unique()}`;
-    const outcome = await setUpAutoConnect(
-      database,
-      { userId: maker.id, repoId: repo.id, address, issuer: ISSUER, tenant, now: T0 },
-      20,
-    );
-    expect(outcome).toMatchObject({
+    expect(await setUp(maker.id, place, ISSUER, { tenant })).toMatchObject({
       status: "set",
-      grant: { address, tenant, enabled: true, issuers: [{ issuer: ISSUER }] },
+      grant: { address: place.address, tenant, enabled: true, issuers: [{ issuer: ISSUER }] },
     });
   });
 
   it("replaces the issuers a grant trusted, ending their tokens, and keeps one it trusts again", async () => {
     const made = await grantOf([ISSUER, OTHER_ISSUER]);
-    await setAutoConnectEnabled(database, {
-      userId: made.maker.id,
-      grantId: made.grant.id,
-      enabled: false,
-      now: T0,
-    });
-    await setAutoConnectEnabled(database, {
-      userId: made.maker.id,
-      grantId: made.grant.id,
-      enabled: true,
-      now: T0,
-    });
+    await turn(made.own, false);
+    await turn(made.own, true);
     const kept = await issued(made, ISSUER);
     const ended = await issued(made, OTHER_ISSUER);
-    const outcome = await setUpAutoConnect(
-      database,
-      {
-        userId: made.maker.id,
-        repoId: made.repo.id,
-        address: made.address,
-        issuer: ISSUER,
-        tenant: "unused",
-        now: minutes(1),
-      },
-      20,
-    );
+    const outcome = await setUp(made.maker.id, made, ISSUER, { now: minutes(1) });
     expect(outcome).toMatchObject({
       status: "set",
       grant: { id: made.grant.id, tenant: made.grant.tenant, issuers: [{ issuer: ISSUER }] },
@@ -584,18 +414,7 @@ describe("express setup", () => {
     expect(await findOAuthAccess(database, ended.accessHash, minutes(2))).toBeUndefined();
 
     const third = "https://identity.example/issuers/three";
-    const replaced = await setUpAutoConnect(
-      database,
-      {
-        userId: made.maker.id,
-        repoId: made.repo.id,
-        address: made.address,
-        issuer: third,
-        tenant: "unused",
-        now: minutes(2),
-      },
-      20,
-    );
+    const replaced = await setUp(made.maker.id, made, third, { now: minutes(2) });
     expect(replaced).toMatchObject({ status: "set", grant: { issuers: [{ issuer: third }] } });
     expect(await findOAuthAccess(database, kept.accessHash, minutes(3))).toBeUndefined();
   });
@@ -603,58 +422,28 @@ describe("express setup", () => {
   it("changes nothing for an issuer another maker's grant of the repository trusts", async () => {
     const made = await grantOf([ISSUER]);
     const colleague = await person();
-    expect(
-      await setUpAutoConnect(
-        database,
-        {
-          userId: colleague.id,
-          repoId: made.repo.id,
-          address: made.address,
-          issuer: ISSUER,
-          tenant: `t-${unique()}`,
-          now: T0,
-        },
-        20,
-      ),
-    ).toEqual({ status: "in_use" });
+    expect(await setUp(colleague.id, made, ISSUER)).toEqual({ status: "in_use" });
     expect(await listAutoConnectGrants(database, colleague.id)).toEqual([]);
   });
 
   it("changes nothing at the bound", async () => {
     const maker = await person();
-    const { repo, address } = await repository();
-    expect(
-      await setUpAutoConnect(
-        database,
-        { userId: maker.id, repoId: repo.id, address, issuer: ISSUER, tenant: "x", now: T0 },
-        0,
-      ),
-    ).toEqual({ status: "limit" });
+    expect(await setUp(maker.id, await repository(), ISSUER, { limit: 0 })).toEqual({
+      status: "limit",
+    });
   });
 
   it("tokens are good once, and not after their time", async () => {
     const maker = await person();
     const app = await client();
-    await createAutoConnectSetup(database, {
-      tokenHash: "setup-1",
-      userId: maker.id,
-      oauthClientId: app.id,
-      address: "/gh/acme/skills",
-      expiresAt: minutes(5),
-    });
+    await setupToken("setup-1", maker.id, app.id, minutes(5));
     expect(await takeAutoConnectSetup(database, "setup-1", minutes(1))).toEqual({
       user: maker,
       oauthClientId: app.id,
       address: "/gh/acme/skills",
     });
     expect(await takeAutoConnectSetup(database, "setup-1", minutes(1))).toBeUndefined();
-    await createAutoConnectSetup(database, {
-      tokenHash: "setup-2",
-      userId: maker.id,
-      oauthClientId: app.id,
-      address: "/gh/acme/skills",
-      expiresAt: minutes(5),
-    });
+    await setupToken("setup-2", maker.id, app.id, minutes(5));
     expect(await takeAutoConnectSetup(database, "setup-2", minutes(5))).toBeUndefined();
   });
 });
@@ -666,13 +455,7 @@ describe("assertions", () => {
     expect(await noteAssertion(database, { key, expiresAt: minutes(2) })).toBe(false);
     const maker = await person();
     const app = await client();
-    await createAutoConnectSetup(database, {
-      tokenHash: `setup-${unique()}`,
-      userId: maker.id,
-      oauthClientId: app.id,
-      address: "/gh/acme/skills",
-      expiresAt: minutes(1),
-    });
+    await setupToken(`setup-${unique()}`, maker.id, app.id, minutes(1));
     const removed = await deleteExpiredAutoConnect(database, minutes(3));
     expect(removed.assertions).toBeGreaterThanOrEqual(1);
     expect(removed.setups).toBeGreaterThanOrEqual(1);

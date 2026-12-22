@@ -1,13 +1,10 @@
-import { type HostRepository, type IndexEntry, NO_LICENSE } from "@skillcdn/core";
+import type { IndexEntry } from "@skillcdn/core";
 import { count, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { drizzleOf } from "./client.js";
 import {
   blobsWithoutVectors,
-  claimSnapshot,
-  createBlobStore,
   type Database,
-  ensureSnapshot,
   findCachedRef,
   getSnapshot,
   listKeptRepositories,
@@ -16,13 +13,18 @@ import {
   type RepoScope,
   type SnapshotScope,
   saveCachedRef,
-  saveRepository,
   supportsSectionVectors,
-  type VectorKey,
   writeSectionVectors,
-  writeSnapshotIndex,
 } from "./index.js";
 import { blobs, indexEntries, snapshots } from "./schema.js";
+import {
+  entry,
+  indexCommit,
+  KEY,
+  savedRepository,
+  sectionVector,
+  unique,
+} from "./testing/fixtures.js";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "./testing.js";
 
 // How the indexes nothing keeps are removed (ADR-0086, ADR-0139): each in a transaction of its
@@ -47,28 +49,19 @@ afterAll(async () => {
   await testDatabase?.drop();
 });
 
-const KEY: VectorKey = { model: "retention-model", dimensions: 4, sectioningVersion: 1 };
-
-let nextHostId = 7000;
-
-/** A repository of its own, public unless said. */
-async function repository(visibility: "public" | "private" = "public"): Promise<RepoScope> {
-  nextHostId += 1;
-  const host: HostRepository = {
-    hostRepoId: String(nextHostId),
-    name: "docs",
-    defaultBranch: "main",
-    description: undefined,
-    visibility,
-    owner: { hostAccountId: `7${nextHostId}`, login: `owner${nextHostId}`, kind: "organization" },
-  };
-  const saved = await saveRepository(
+/** A repository of its own, public unless said, whose host spells its owner as its address does. */
+function repository(visibility: "public" | "private" = "public") {
+  const owner = `owner${unique()}`;
+  return savedRepository(
     database,
-    { host: "gh", owner: `owner${nextHostId}`, repo: "docs" },
-    host,
+    { owner, repo: "docs" },
+    {
+      name: "docs",
+      visibility,
+      owner: { hostAccountId: owner, login: owner, kind: "organization" },
+    },
     new Date(),
   );
-  return { accountId: saved.accountId, repoId: saved.id };
 }
 
 /**
@@ -83,37 +76,11 @@ async function snapshotOf(
   unreadSince: Date,
   kinds: Readonly<Record<string, IndexEntry["kind"]>> = {},
 ): Promise<SnapshotScope> {
-  const now = new Date();
-  const snapshot = await ensureSnapshot(database, repo, commit, 1, now);
-  const scope: SnapshotScope = { accountId: repo.accountId, snapshotId: snapshot.id };
-  expect(await claimSnapshot(database, scope, "builder", now, 60_000)).toBeDefined();
-  const store = createBlobStore(database);
-  const entries: IndexEntry[] = [];
-  for (const [path, blobSha] of Object.entries(files)) {
-    await store.write(blobSha, new TextEncoder().encode(`# ${blobSha}\n`));
-    entries.push({
-      path,
-      kind: kinds[path] ?? "markdown",
-      size: 10,
-      blobSha,
-      skillDir: undefined,
-      name: undefined,
-      title: undefined,
-      description: undefined,
-      frontMatter: undefined,
-      searchable: true,
-      visible: true,
-    });
-  }
-  const index = {
-    entries,
-    truncated: false,
-    indexedBytes: 0,
-    diagnostics: [],
-    license: NO_LICENSE,
-    version: 1,
-  };
-  expect(await writeSnapshotIndex(database, scope, "builder", index, now)).toBe(true);
+  const entries = Object.entries(files).map(([path, blobSha]) =>
+    entry({ path, blobSha, kind: kinds[path] ?? "markdown" }),
+  );
+  const bodies = Object.fromEntries(Object.values(files).map((sha) => [sha, `# ${sha}\n`]));
+  const scope = await indexCommit(database, repo, commit, entries, { bodies, now: new Date() });
   await drizzleOf(database)
     .update(snapshots)
     .set({ readAt: unreadSince, updatedAt: unreadSince })
@@ -166,16 +133,7 @@ describe("removing the indexes nothing keeps", () => {
     const vectors = await supportsSectionVectors(database);
     if (vectors) {
       for (const sha of ["ret1-own-0", "ret1-shared"]) {
-        await writeSectionVectors(database, KEY, [
-          {
-            blobSha: sha,
-            section: 0,
-            heading: [],
-            offset: 0,
-            length: 10,
-            vector: Float32Array.from([1, 0, 0, 0]),
-          },
-        ]);
+        await writeSectionVectors(database, KEY, [sectionVector(sha, 0, [1, 0, 0, 0])]);
       }
     }
 
@@ -368,7 +326,6 @@ describe("removing the indexes nothing keeps", () => {
       } = {},
     ) => {
       const repo = await repository(more.visibility);
-      const owner = `owner${nextHostId}`;
       const scope = await snapshotOf(
         repo,
         commitOf(n),
@@ -377,7 +334,7 @@ describe("removing the indexes nothing keeps", () => {
         more.kinds,
       );
       await saveCachedRef(database, repo, "", commitOf(n), new Date());
-      return { repo, owner, scope };
+      return { repo, scope };
     };
     // No pack, and nobody read it for the time; the same, read since.
     const idle = await served(51, "idle");
@@ -397,7 +354,7 @@ describe("removing the indexes nothing keeps", () => {
       pruneSnapshots(database, { now: new Date(), before, limit: 50, listed: names });
 
     // The operator's list names it as a git host would, whatever the case.
-    const first = await pass([`/gh/${listed.owner.toUpperCase()}/docs`]);
+    const first = await pass([`/gh/${listed.repo.alias.owner.toUpperCase()}/docs`]);
     expect(first.failures).toEqual([]);
     expect(await getSnapshot(database, idle.scope)).toBeUndefined();
     expect(await storedOf(["ret5-idle"])).toEqual([]);
@@ -422,13 +379,12 @@ describe("removing the indexes nothing keeps", () => {
     // which nobody who can see it has said since.
     const closed = async (n: number, name: string) => {
       const repo = await repository();
-      const owner = `owner${nextHostId}`;
       const scope = await snapshotOf(repo, commitOf(n), { "skills/a/SKILL.md": name }, unread, {
         "skills/a/SKILL.md": "skill",
       });
       await saveCachedRef(database, repo, "", commitOf(n), new Date());
       await markRepositoryNotPublic(database, repo, new Date());
-      return { repo, owner, scope };
+      return { repo, scope };
     };
     const skilled = await closed(61, "ret6-skilled");
     const listed = await closed(62, "ret6-listed");
@@ -442,10 +398,10 @@ describe("removing the indexes nothing keeps", () => {
     );
     await saveCachedRef(database, secret, "", commitOf(63), new Date());
 
-    const names = [`/gh/${listed.owner}/docs`];
+    const names = [`/gh/${listed.repo.alias.owner}/docs`];
     const kept = await listKeptRepositories(database, { listed: names, limit: 500 });
-    for (const { owner } of [skilled, listed]) {
-      expect(kept.find((row) => row.owner === owner)).toMatchObject({
+    for (const { repo } of [skilled, listed]) {
+      expect(kept.find((row) => row.owner === repo.alias.owner)).toMatchObject({
         visibility: "withdrawn",
         tier: "other",
         held: 1,
@@ -475,7 +431,6 @@ describe("the repositories a deployment keeps indexes of", () => {
     // No pack: three commits read, two of them where its default branch is and was, and a
     // second branch at the same commit; the pinned commit's ref is not one that moves.
     const plain = await repository();
-    const plainOwner = `owner${nextHostId}`;
     await snapshotOf(plain, commitOf(41), files("kept1"), unread);
     await snapshotOf(plain, commitOf(42), files("kept2"), new Date("2020-09-03T00:00:00Z"));
     await snapshotOf(plain, commitOf(43), files("kept3"), unread);
@@ -485,28 +440,25 @@ describe("the repositories a deployment keeps indexes of", () => {
     await saveCachedRef(database, plain, `commit:${commitOf(43)}`, commitOf(43), new Date());
     // A pack by its skill, one by its manifest, and a repository the operator lists.
     const skilled = await repository();
-    const skilledOwner = `owner${nextHostId}`;
     await snapshotOf(skilled, commitOf(44), { "skills/a/SKILL.md": "kept4" }, unread, {
       "skills/a/SKILL.md": "skill",
     });
     const declared = await repository();
-    const declaredOwner = `owner${nextHostId}`;
     await snapshotOf(declared, commitOf(45), { "SKILLCDN.md": "kept5" }, unread, {
       "SKILLCDN.md": "manifest",
     });
     const listed = await repository();
-    const listedOwner = `owner${nextHostId}`;
     await snapshotOf(listed, commitOf(46), { "README.md": "kept6" }, unread);
 
     const rows = await listKeptRepositories(database, {
-      listed: [`/gh/${listedOwner.toUpperCase()}/docs`],
+      listed: [`/gh/${listed.alias.owner.toUpperCase()}/docs`],
       limit: 500,
     });
-    const at = (owner: string) => rows.findIndex((row) => row.owner === owner);
+    const at = (repo: typeof plain) => rows.findIndex((row) => row.owner === repo.alias.owner);
 
-    expect(rows[at(plainOwner)]).toEqual({
+    expect(rows[at(plain)]).toEqual({
       host: "gh",
-      owner: plainOwner,
+      owner: plain.alias.owner,
       name: "docs",
       visibility: "public",
       tier: "other",
@@ -517,15 +469,15 @@ describe("the repositories a deployment keeps indexes of", () => {
       refs: 2,
       lastReadAt: new Date("2020-09-03T00:00:00Z"),
     });
-    expect(rows[at(skilledOwner)]).toMatchObject({
+    expect(rows[at(skilled)]).toMatchObject({
       tier: "skills",
       snapshots: 1,
       held: 0,
       refs: 0,
     });
-    expect(rows[at(declaredOwner)]).toMatchObject({ tier: "declared", entries: 1 });
-    expect(rows[at(listedOwner)]).toMatchObject({ tier: "listed", entries: 1 });
-    expect(at(plainOwner)).toBeLessThan(at(skilledOwner));
+    expect(rows[at(declared)]).toMatchObject({ tier: "declared", entries: 1 });
+    expect(rows[at(listed)]).toMatchObject({ tier: "listed", entries: 1 });
+    expect(at(plain)).toBeLessThan(at(skilled));
     // Cut at its limit, the most entries first.
     const [first] = await listKeptRepositories(database, { listed: [], limit: 1 });
     expect(first?.entries).toBe(Math.max(...rows.map((row) => row.entries)));

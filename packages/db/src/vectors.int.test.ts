@@ -1,21 +1,12 @@
-import {
-  HEAD_SECTION,
-  type HostRepository,
-  type IndexEntry,
-  NO_LICENSE,
-  SECTIONING_VERSION,
-  sectionsOf,
-} from "@skillcdn/core";
+import { HEAD_SECTION, type IndexEntry, sectionsOf } from "@skillcdn/core";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { drizzleOf } from "./client.js";
 import {
   blobsWithoutVectors,
-  claimSnapshot,
   countSkillBodiesWithoutHead,
   createIndexStore,
   type Database,
-  ensureSnapshot,
   entriesStillToEmbed,
   fillPartVectors,
   HEAD_PART,
@@ -26,16 +17,23 @@ import {
   type SectionVector,
   type SnapshotScope,
   saveCachedRef,
-  saveRepository,
   searchSectionVectors,
   skillBodiesWithoutHead,
   supportsSectionVectors,
-  type VectorKey,
   vectorsOfTexts,
   writeSectionVectors,
-  writeSnapshotIndex,
 } from "./index.js";
-import { partVectors, sectionHalves, snapshots, unfinishedBodies } from "./schema.js";
+import { partVectors, sectionHalves, unfinishedBodies } from "./schema.js";
+import {
+  entry,
+  fillAllParts,
+  headVector,
+  indexCommit,
+  KEY,
+  savedRepository,
+  sectionVector,
+  T0,
+} from "./testing/fixtures.js";
 import {
   createTestDatabase,
   DEV_DATABASE_URL,
@@ -59,12 +57,10 @@ afterAll(async () => {
   await testDatabase?.drop();
 });
 
-const T0 = new Date("2026-01-01T00:00:00Z");
-const KEY: VectorKey = {
-  model: "test-model",
-  dimensions: 4,
-  sectioningVersion: SECTIONING_VERSION,
-};
+/** What another model says is another key: nothing made under {@link KEY} is its own. */
+const OTHER_KEY = { ...KEY, model: "other-model" };
+/** The commit every snapshot here is of, each in a repository of its own. */
+const COMMIT = "a".repeat(40);
 
 const BILLING = [
   "# Billing",
@@ -104,65 +100,19 @@ const TOUR_VECTORS = vectorsOf("blob-tour", TOUR, [
   [0.6, 0.8, 0, 0],
 ]);
 
-let nextHostId = 5000;
-function hostRepository(): HostRepository {
-  nextHostId += 1;
-  return {
-    hostRepoId: String(nextHostId),
-    name: "Skills",
-    defaultBranch: "main",
-    description: undefined,
-    visibility: "public",
-    owner: { hostAccountId: `9${nextHostId}`, login: "Acme", kind: "organization" },
-  };
-}
-
-function entry(patch: Partial<IndexEntry> & Pick<IndexEntry, "path" | "blobSha">): IndexEntry {
-  return {
-    kind: "markdown",
-    size: 10,
-    skillDir: undefined,
-    name: undefined,
-    title: undefined,
-    description: undefined,
-    frontMatter: undefined,
-    searchable: true,
-    visible: true,
-    ...patch,
-  };
-}
-
 /** A ready snapshot of a repository of its own, with these entries; their bodies are not needed here. */
-async function readySnapshot(entries: IndexEntry[]): Promise<SnapshotScope> {
-  const alias = { host: "gh" as const, owner: `owner${nextHostId}`, repo: "skills" };
-  const repo = await saveRepository(database, alias, hostRepository(), T0);
-  const snapshot = await ensureSnapshot(
+const readySnapshot = async (entries: IndexEntry[]) =>
+  indexCommit(database, await savedRepository(database), COMMIT, entries);
+
+/** Notes a slice of the embedding of a snapshot: its last one when `completed`. */
+const embedded = (scope: SnapshotScope, completed: boolean) =>
+  recordSnapshotEmbedding(
     database,
-    { accountId: repo.accountId, repoId: repo.id },
-    "a".repeat(40),
-    1,
+    scope,
+    KEY,
+    { bodies: 1, sections: 2, tokens: 0, bytes: 10, completed },
     T0,
   );
-  const scope: SnapshotScope = { accountId: repo.accountId, snapshotId: snapshot.id };
-  expect(await claimSnapshot(database, scope, "builder", T0, 60_000)).toBeDefined();
-  expect(
-    await writeSnapshotIndex(
-      database,
-      scope,
-      "builder",
-      {
-        entries,
-        truncated: false,
-        indexedBytes: 0,
-        diagnostics: [],
-        license: NO_LICENSE,
-        version: 1,
-      },
-      T0,
-    ),
-  ).toBe(true);
-  return scope;
-}
 
 /** The part vectors of a body under the key, by part: how many sections each stands for, and its vector. */
 async function partsOf(
@@ -219,9 +169,9 @@ describe("section vectors", () => {
       new Set(["blob-tour"]),
     );
     // Another model, other rules: nothing of this is theirs.
-    expect(
-      await blobsWithoutVectors(database, { ...KEY, model: "other" }, ["blob-billing"]),
-    ).toEqual(new Set(["blob-billing"]));
+    expect(await blobsWithoutVectors(database, OTHER_KEY, ["blob-billing"])).toEqual(
+      new Set(["blob-billing"]),
+    );
     expect(
       await blobsWithoutVectors(database, { ...KEY, sectioningVersion: 99 }, ["blob-billing"]),
     ).toEqual(new Set(["blob-billing"]));
@@ -283,7 +233,7 @@ describe("section vectors", () => {
         database,
         scope,
         "",
-        { ...KEY, model: "other" },
+        OTHER_KEY,
         Float32Array.from([1, 0, 0, 0]),
         10,
       ),
@@ -334,25 +284,13 @@ describe("section vectors", () => {
         [0, 1, 0, 0],
       ]),
     );
-    await recordSnapshotEmbedding(
-      database,
-      scope,
-      KEY,
-      { bodies: 1, sections: 2, tokens: 0, bytes: 10, completed: false },
-      T0,
-    );
+    await embedded(scope, false);
     expect(await store.embeddingProgress?.()).toEqual({
       status: "in_progress",
       embedded: 1,
       total: 2,
     });
-    await recordSnapshotEmbedding(
-      database,
-      scope,
-      KEY,
-      { bodies: 1, sections: 2, tokens: 0, bytes: 10, completed: true },
-      T0,
-    );
+    await embedded(scope, true);
     expect(await store.embeddingProgress?.()).toEqual({ status: "complete" });
   });
 
@@ -366,13 +304,7 @@ describe("section vectors", () => {
       entry({ path: "own.md", blobSha: "blob-own" }),
       entry({ path: "shared.md", blobSha: "blob-billing" }),
     ]);
-    const [repoId] = await drizzleOf(database)
-      .select({ repoId: snapshots.repoId })
-      .from(snapshots)
-      .where(eq(snapshots.id, scope.snapshotId))
-      .then((rows) => rows.map((row) => row.repoId));
-    expect(repoId).toBeDefined();
-    expect(await purgeRepositoryIndex(database, repoId ?? "")).toMatchObject({ snapshots: 1 });
+    expect(await purgeRepositoryIndex(database, scope.repoId)).toMatchObject({ snapshots: 1 });
     expect(await blobsWithoutVectors(database, KEY, ["blob-own", "blob-billing"])).toEqual(
       new Set(["blob-own"]),
     );
@@ -380,24 +312,8 @@ describe("section vectors", () => {
 
   it("are found again by the hash of the text they were made from, under the model that made them (ADR-0093)", async () => {
     const hashed: SectionVector[] = [
-      {
-        blobSha: "blob-hashed",
-        section: 0,
-        heading: ["One"],
-        offset: 0,
-        length: 10,
-        vector: Float32Array.from([0, 0, 1, 0]),
-        textHash: "hash-of-one",
-      },
-      {
-        blobSha: "blob-hashed",
-        section: 1,
-        heading: ["Two"],
-        offset: 10,
-        length: 10,
-        vector: Float32Array.from([0, 0, 0, 1]),
-        textHash: "hash-of-two",
-      },
+      sectionVector("blob-hashed", 0, [0, 0, 1, 0], { textHash: "hash-of-one" }),
+      sectionVector("blob-hashed", 1, [0, 0, 0, 1], { textHash: "hash-of-two" }),
     ];
     expect(await writeSectionVectors(database, KEY, hashed)).toBe(2);
     const found = await vectorsOfTexts(database, KEY, [
@@ -412,9 +328,7 @@ describe("section vectors", () => {
     // and another model reads it otherwise.
     const cutOtherwise = { ...KEY, sectioningVersion: KEY.sectioningVersion + 1 };
     expect((await vectorsOfTexts(database, cutOtherwise, ["hash-of-one"])).size).toBe(1);
-    expect(
-      (await vectorsOfTexts(database, { ...KEY, model: "another-model" }, ["hash-of-one"])).size,
-    ).toBe(0);
+    expect((await vectorsOfTexts(database, OTHER_KEY, ["hash-of-one"])).size).toBe(0);
     // The vectors written without a hash, as every one before this was, are found by none.
     expect((await vectorsOfTexts(database, KEY, [])).size).toBe(0);
     expect(await blobsWithoutVectors(database, KEY, ["blob-hashed", "blob-billing"])).toEqual(
@@ -441,8 +355,7 @@ describe("section vectors", () => {
       { part: 0, sections: 2, vector: [0.5, 0.5, 0, 0] },
     ]);
     // Under another key it is nothing at all, as it was.
-    const other = { ...KEY, model: "other-model" };
-    expect(await blobsWithoutVectors(database, other, ["blob-edited"])).toEqual(
+    expect(await blobsWithoutVectors(database, OTHER_KEY, ["blob-edited"])).toEqual(
       new Set(["blob-edited"]),
     );
     // The worker writes the body whole, and it is done, with its part made of all three.
@@ -462,12 +375,7 @@ describe("section vectors", () => {
       }),
     ).toBe(1);
     const scope = await readySnapshot([entry({ path: "orphan.md", blobSha: "blob-orphan" })]);
-    const [repoId] = await drizzleOf(database)
-      .select({ repoId: snapshots.repoId })
-      .from(snapshots)
-      .where(eq(snapshots.id, scope.snapshotId))
-      .then((rows) => rows.map((row) => row.repoId));
-    await purgeRepositoryIndex(database, repoId ?? "");
+    await purgeRepositoryIndex(database, scope.repoId);
     expect(
       await drizzleOf(database)
         .select({ blobSha: unfinishedBodies.blobSha })
@@ -513,13 +421,7 @@ describe("section vectors", () => {
     expect(await pathsOf()).toEqual([]);
     // The embedding of one is under way: a body with its vectors is reached, one with some of
     // them is not, the notes a manifest keeps to the words and the JSON file wait for nothing.
-    await recordSnapshotEmbedding(
-      database,
-      going,
-      KEY,
-      { bodies: 0, sections: 0, tokens: 0, bytes: 0, completed: false },
-      T0,
-    );
+    await embedded(going, false);
     await writeSectionVectors(
       database,
       KEY,
@@ -545,17 +447,9 @@ describe("section vectors", () => {
     ).toEqual(new Set(["blob-wait-going-b", "blob-wait-going-c"]));
     expect(createIndexStore(database, going).unembedded).toBeUndefined();
     // Under another key nothing is under way.
-    expect(await entriesStillToEmbed(database, { ...KEY, model: "other-model" }, asked)).toEqual(
-      [],
-    );
+    expect(await entriesStillToEmbed(database, OTHER_KEY, asked)).toEqual([]);
     // Complete, with a body it could not read left without vectors: nothing waits.
-    await recordSnapshotEmbedding(
-      database,
-      going,
-      KEY,
-      { bodies: 1, sections: 2, tokens: 0, bytes: 10, completed: true },
-      T0,
-    );
+    await embedded(going, true);
     expect(await pathsOf()).toEqual([]);
   });
 
@@ -565,14 +459,9 @@ describe("section vectors", () => {
       { part: 0, sections: 3, vector: [0.333, 0.333, 0.333, 0] },
     ]);
     // A body of more sections than a part holds has a part for each run of them.
-    const long: SectionVector[] = Array.from({ length: PART_SECTIONS + 2 }, (_, section) => ({
-      blobSha: "blob-long",
-      section,
-      heading: [`Section ${section}`],
-      offset: section * 10,
-      length: 10,
-      vector: Float32Array.from(section < PART_SECTIONS ? [1, 0, 0, 0] : [0, 0, 0, 1]),
-    }));
+    const long = Array.from({ length: PART_SECTIONS + 2 }, (_, section) =>
+      sectionVector("blob-long", section, section < PART_SECTIONS ? [1, 0, 0, 0] : [0, 0, 0, 1]),
+    );
     expect(await writeSectionVectors(database, KEY, long)).toBe(PART_SECTIONS + 2);
     expect(await partsOf("blob-long")).toEqual([
       { part: 0, sections: PART_SECTIONS, vector: [1, 0, 0, 0] },
@@ -591,20 +480,14 @@ describe("section vectors", () => {
     await drizzleOf(database).delete(partVectors);
     expect(await partsOf("blob-billing")).toEqual([]);
     // In steps of as many bodies as it is asked for, until none is left.
-    const first = await fillPartVectors(database, KEY, 1);
-    expect(first).toBe(1);
-    let filled = first;
-    for (let step = await fillPartVectors(database, KEY, 2); step > 0; ) {
-      filled += step;
-      step = await fillPartVectors(database, KEY, 2);
-    }
-    expect(filled).toBeGreaterThanOrEqual(3);
+    expect(await fillPartVectors(database, KEY, 1)).toBe(1);
+    expect(await fillAllParts(database, 2)).toBeGreaterThanOrEqual(2);
     expect(await partsOf("blob-billing")).toEqual([
       { part: 0, sections: 3, vector: [0.333, 0.333, 0.333, 0] },
     ]);
     expect((await partsOf("blob-long")).map((part) => part.sections)).toEqual([PART_SECTIONS, 2]);
     // Another key's sections are not this key's to fill.
-    expect(await fillPartVectors(database, { ...KEY, model: "another-model" }, 100)).toBe(0);
+    expect(await fillPartVectors(database, OTHER_KEY, 100)).toBe(0);
   });
 
   it("fills the sections at half precision of bodies whose parts were made before there were any (ADR-0103)", async () => {
@@ -612,12 +495,7 @@ describe("section vectors", () => {
     expect(await dropSectionHalves(database)).toBeGreaterThan(0);
     const parts = await partsOf("blob-long");
     expect(await halvesOf("blob-long")).toEqual([]);
-    let filled = 0;
-    for (let step = await fillPartVectors(database, KEY, 2); step > 0; ) {
-      filled += step;
-      step = await fillPartVectors(database, KEY, 2);
-    }
-    expect(filled).toBeGreaterThanOrEqual(3);
+    expect(await fillAllParts(database, 2)).toBeGreaterThanOrEqual(3);
     expect((await halvesOf("blob-long")).map((half) => half.section)).toEqual(
       Array.from({ length: PART_SECTIONS + 2 }, (_, section) => section),
     );
@@ -638,13 +516,8 @@ describe("section vectors", () => {
     expect(await writeSectionVectors(database, KEY, gone)).toBe(2);
     expect(await partsOf("blob-gone")).toHaveLength(1);
     const scope = await readySnapshot([entry({ path: "gone.md", blobSha: "blob-gone" })]);
-    const [repoId] = await drizzleOf(database)
-      .select({ repoId: snapshots.repoId })
-      .from(snapshots)
-      .where(eq(snapshots.id, scope.snapshotId))
-      .then((rows) => rows.map((row) => row.repoId));
     expect(await halvesOf("blob-gone")).toHaveLength(2);
-    expect(await purgeRepositoryIndex(database, repoId ?? "")).toMatchObject({ snapshots: 1 });
+    expect(await purgeRepositoryIndex(database, scope.repoId)).toMatchObject({ snapshots: 1 });
     expect(await partsOf("blob-gone")).toEqual([]);
     expect(await halvesOf("blob-gone")).toEqual([]);
     // A body another repository still holds keeps them all.
@@ -653,16 +526,8 @@ describe("section vectors", () => {
   });
 
   it("keep a skill's head before its sections, a part of its own, compared for the skill alone (ADR-0094)", async () => {
-    const head = (blobSha: string, vector: number[]): SectionVector => ({
-      blobSha,
-      section: HEAD_SECTION,
-      heading: [],
-      offset: 0,
-      length: 0,
-      vector: Float32Array.from(vector),
-    });
     const skill = [
-      head("blob-skill", [1, 0, 0, 0]),
+      headVector("blob-skill", [1, 0, 0, 0]),
       ...vectorsOf("blob-skill", TOUR, [
         [0, 0, 0, 1],
         [0, 0, 1, 0],
@@ -741,10 +606,8 @@ describe("section vectors", () => {
       { blobSha: "blob-old-skill", name: "old", description: "Was here before." },
     ]);
     expect(await countSkillBodiesWithoutHead(database, KEY)).toBe(1);
-    expect(await skillBodiesWithoutHead(database, { ...KEY, model: "another-model" }, 10)).toEqual(
-      [],
-    );
-    expect(await countSkillBodiesWithoutHead(database, { ...KEY, model: "another-model" })).toBe(0);
+    expect(await skillBodiesWithoutHead(database, OTHER_KEY, 10)).toEqual([]);
+    expect(await countSkillBodiesWithoutHead(database, OTHER_KEY)).toBe(0);
     // A skill of the commit a ref is served from is what a search reads now: it comes before
     // the skill of a commit kept from before, whatever their hashes.
     const read = vectorsOf("blob-z-read-now", TOUR, [
@@ -752,7 +615,7 @@ describe("section vectors", () => {
       [0, 0, 1, 0],
     ]);
     expect(await writeSectionVectors(database, KEY, read)).toBe(2);
-    const servedScope = await readySnapshot([
+    const served = await readySnapshot([
       entry({
         path: "skills/read/SKILL.md",
         blobSha: "blob-z-read-now",
@@ -762,17 +625,7 @@ describe("section vectors", () => {
         description: "Read by a search now.",
       }),
     ]);
-    const [served] = await drizzleOf(database)
-      .select({ repoId: snapshots.repoId, commitSha: snapshots.commitSha })
-      .from(snapshots)
-      .where(eq(snapshots.id, servedScope.snapshotId));
-    await saveCachedRef(
-      database,
-      { accountId: servedScope.accountId, repoId: served?.repoId ?? "" },
-      "",
-      served?.commitSha ?? "",
-      T0,
-    );
+    await saveCachedRef(database, served, "", COMMIT, T0);
     expect(await skillBodiesWithoutHead(database, KEY, 10)).toEqual([
       { blobSha: "blob-z-read-now", name: "read", description: "Read by a search now." },
       { blobSha: "blob-old-skill", name: "old", description: "Was here before." },
@@ -782,29 +635,11 @@ describe("section vectors", () => {
     ]);
     expect(await countSkillBodiesWithoutHead(database, KEY)).toBe(2);
     expect(
-      await writeSectionVectors(database, KEY, [
-        {
-          blobSha: "blob-z-read-now",
-          section: HEAD_SECTION,
-          heading: [],
-          offset: 0,
-          length: 0,
-          vector: Float32Array.from([1, 0, 0, 0]),
-        },
-      ]),
+      await writeSectionVectors(database, KEY, [headVector("blob-z-read-now", [1, 0, 0, 0])]),
     ).toBe(1);
     // The head written, its part is made beside the part of the sections, and it is named no more.
     expect(
-      await writeSectionVectors(database, KEY, [
-        {
-          blobSha: "blob-old-skill",
-          section: HEAD_SECTION,
-          heading: [],
-          offset: 0,
-          length: 0,
-          vector: Float32Array.from([0, 0, 0, 1]),
-        },
-      ]),
+      await writeSectionVectors(database, KEY, [headVector("blob-old-skill", [0, 0, 0, 1])]),
     ).toBe(1);
     expect(await partsOf("blob-old-skill")).toEqual([
       { part: HEAD_PART, sections: 1, vector: [0, 0, 0, 1] },

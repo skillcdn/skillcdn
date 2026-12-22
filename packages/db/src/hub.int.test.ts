@@ -1,40 +1,40 @@
 import {
   HEAD_SECTION,
-  type HostRepository,
   type IndexEntry,
   NO_LICENSE,
   queryLexemes,
   queryWeights,
-  SECTIONING_VERSION,
-  searchFieldsOf,
-  searchVectorOf,
-  serializeSearchVector,
 } from "@skillcdn/core";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { type Database, drizzleOf } from "./client.js";
 import {
-  claimSnapshot,
   countHubLexemes,
-  createBlobStore,
   dropHubEntries,
-  ensureSnapshot,
   fillPartVectors,
   isStatementTimeout,
   listSearchablePacks,
   PART_SECTIONS,
   type RepoScope,
   saveCachedRef,
-  saveRepository,
   searchHubEntries,
   searchHubSectionVectors,
   supportsSectionVectors,
   syncHubEntries,
-  type VectorKey,
   writeSectionVectors,
-  writeSnapshotIndex,
 } from "./index.js";
+import {
+  entry,
+  fillAllParts,
+  headVector,
+  indexCommit,
+  KEY,
+  minutes,
+  savedRepository,
+  sectionVector,
+  T0,
+} from "./testing/fixtures.js";
 import {
   createTestDatabase,
   DEV_DATABASE_URL,
@@ -59,42 +59,6 @@ afterAll(async () => {
   await testDatabase?.drop();
 });
 
-const T0 = new Date("2026-01-01T00:00:00Z");
-const KEY: VectorKey = {
-  model: "test-model",
-  dimensions: 4,
-  sectioningVersion: SECTIONING_VERSION,
-};
-
-let nextHostId = 5000;
-function hostRepository(name: string, visibility: "public" | "private" = "public"): HostRepository {
-  nextHostId += 1;
-  return {
-    hostRepoId: String(nextHostId),
-    name,
-    defaultBranch: "main",
-    description: undefined,
-    visibility,
-    owner: { hostAccountId: "9001", login: "Acme", kind: "organization" },
-  };
-}
-
-function entry(patch: Partial<IndexEntry> & Pick<IndexEntry, "path">): IndexEntry {
-  return {
-    kind: "markdown",
-    size: 10,
-    blobSha: `sha-${patch.path}`,
-    skillDir: undefined,
-    name: undefined,
-    title: undefined,
-    description: undefined,
-    frontMatter: undefined,
-    searchable: true,
-    visible: true,
-    ...patch,
-  };
-}
-
 /** A repository whose default branch is at `commit`, with that commit indexed when `entries` are given. */
 async function repository(
   name: string,
@@ -103,66 +67,24 @@ async function repository(
   bodies: Record<string, string> = {},
   visibility: "public" | "private" = "public",
 ): Promise<RepoScope> {
-  const repo = await saveRepository(
-    database,
-    { host: "gh", owner: "acme", repo: name },
-    hostRepository(name, visibility),
-    T0,
-  );
-  const scope = { accountId: repo.accountId, repoId: repo.id };
+  const scope = await savedRepository(database, { repo: name }, { name, visibility });
   await saveCachedRef(database, scope, "", commit, T0);
   if (entries !== undefined) {
-    await index(scope, commit, entries, bodies);
+    await indexCommit(database, scope, commit, entries, { bodies });
   }
   return scope;
 }
 
-/** Indexes `commit`, under the reading rules of `version`: a later one indexes it again. */
-async function index(
-  scope: RepoScope,
-  commit: string,
-  entries: IndexEntry[],
-  bodies: Record<string, string>,
-  {
-    version = 1,
-    now = T0,
-    hub,
-  }: { readonly version?: number; readonly now?: Date; readonly hub?: boolean } = {},
-): Promise<string> {
-  const snapshot = await ensureSnapshot(database, scope, commit, version, now);
-  const at = { accountId: scope.accountId, snapshotId: snapshot.id };
-  const store = createBlobStore(database);
-  for (const [sha, content] of Object.entries(bodies)) {
-    await store.write(sha, new TextEncoder().encode(content));
-  }
-  expect(await claimSnapshot(database, at, "builder", now, 60_000)).toBeDefined();
-  const vectorized = entries.map((item) =>
-    item.searchable && item.search === undefined
-      ? {
-          ...item,
-          search: serializeSearchVector(searchVectorOf(searchFieldsOf(item, bodies[item.blobSha]))),
-        }
-      : item,
-  );
-  expect(
-    await writeSnapshotIndex(
-      database,
-      at,
-      "builder",
-      {
-        entries: vectorized,
-        truncated: false,
-        indexedBytes: 0,
-        diagnostics: [],
-        license: NO_LICENSE,
-        version,
-      },
-      now,
-      hub === undefined ? {} : { hub },
-    ),
-  ).toBe(true);
-  return snapshot.id;
+/** The snapshots of these repositories the search across packs covers, in the order it lists them. */
+async function searchedOf(...scopes: readonly RepoScope[]): Promise<string[]> {
+  return (await listSearchablePacks(database))
+    .filter((pack) => scopes.some((scope) => scope.repoId === pack.repoId))
+    .map((pack) => pack.snapshotId);
 }
+
+/** The sections of these snapshots nearest a query, through as many parts as said; 0 compares every one. */
+const nearest = (ids: readonly string[], query: readonly number[], parts: number, limit = 30) =>
+  searchHubSectionVectors(database, ids, KEY, Float32Array.from(query), limit, 5000, parts);
 
 /** The snapshots whose entries are copied for the search across packs, and the paths copied. */
 async function copies(): Promise<Map<string, string[]>> {
@@ -209,7 +131,7 @@ describe("the packs a search across every pack covers", () => {
     const moved = await repository("moved", commit("f"), [
       entry({ path: "docs/moved.md", blobSha: "hub-moved", title: "Moved" }),
     ]);
-    await saveCachedRef(database, moved, "", commit("0"), new Date(T0.getTime() + 60_000));
+    await saveCachedRef(database, moved, "", commit("0"), minutes(1));
 
     const packs = await listSearchablePacks(database);
     expect(packs.map((pack) => `${pack.owner}/${pack.name}`)).toEqual([
@@ -252,11 +174,9 @@ describe("the words and the meaning across every pack", () => {
       ],
       { "hub-two": "4205 standard list", "hub-x": "" },
     );
-    const packs = await listSearchablePacks(database);
-    const ids = packs
-      .filter((pack) => pack.repoId === one.repoId || pack.repoId === two.repoId)
-      .map((pack) => pack.snapshotId);
+    const ids = await searchedOf(one, two);
     expect(ids).toHaveLength(2);
+    const packs = await listSearchablePacks(database);
     expect(packs.find((pack) => pack.repoId === two.repoId)?.skillCount).toBe(1);
 
     const lexemes = queryLexemes("VDS 4205");
@@ -313,37 +233,13 @@ describe("the words and the meaning across every pack", () => {
       { "hub-far": "# Far\n\nFar away.\n" },
     );
     await writeSectionVectors(database, KEY, [
-      {
-        blobSha: "hub-near",
-        section: 0,
-        heading: ["Near"],
-        offset: 0,
-        length: 20,
-        vector: Float32Array.from([1, 0, 0, 0]),
-      },
-      {
-        blobSha: "hub-far",
-        section: 0,
-        heading: ["Far"],
-        offset: 0,
-        length: 18,
-        vector: Float32Array.from([0, 1, 0, 0]),
-      },
+      sectionVector("hub-near", 0, [1, 0, 0, 0], { heading: ["Near"] }),
+      sectionVector("hub-far", 0, [0, 1, 0, 0], { heading: ["Far"] }),
     ]);
-    const ids = (await listSearchablePacks(database))
-      .filter((pack) => pack.repoId === near.repoId || pack.repoId === far.repoId)
-      .map((pack) => pack.snapshotId);
+    const ids = await searchedOf(near, far);
     // Through the parts picked first, and with every section compared: the same answer here.
     for (const parts of [10, 0]) {
-      const found = await searchHubSectionVectors(
-        database,
-        ids,
-        KEY,
-        Float32Array.from([1, 0, 0, 0]),
-        10,
-        5000,
-        parts,
-      );
+      const found = await nearest(ids, [1, 0, 0, 0], parts);
       expect(
         found.map((match) => [match.path, match.title, match.heading, match.similarity]),
       ).toEqual([
@@ -352,21 +248,11 @@ describe("the words and the meaning across every pack", () => {
       ]);
       expect(found[0]?.snapshotId).toBe(ids.find((id) => id !== found[1]?.snapshotId));
     }
-    await expect(
-      searchHubSectionVectors(database, ids, KEY, Float32Array.from([1, 0]), 10, 5000, 10),
-    ).rejects.toThrow(RangeError);
+    await expect(nearest(ids, [1, 0], 10)).rejects.toThrow(RangeError);
     // No part made yet, as after an update that brought the parts: every section is compared,
     // where the answer used to be nothing, said to be by meaning.
     expect(await dropPartVectors(database)).toBeGreaterThan(0);
-    const unparted = await searchHubSectionVectors(
-      database,
-      ids,
-      KEY,
-      Float32Array.from([1, 0, 0, 0]),
-      10,
-      5000,
-      10,
-    );
+    const unparted = await nearest(ids, [1, 0, 0, 0], 10);
     expect(unparted.map((match) => match.path)).toEqual(["docs/near.md", "docs/far.md"]);
     expect(await fillPartVectors(database, KEY, 100)).toBeGreaterThan(0);
   });
@@ -400,38 +286,14 @@ describe("the words and the meaning across every pack", () => {
           ? [0, 0, 1, 0]
           : [0, 0, 0, 1];
     await writeSectionVectors(database, KEY, [
-      ...Array.from({ length: 2 * PART_SECTIONS + 1 }, (_, section) => ({
-        blobSha: "hub-long",
-        section,
-        heading: [`Section ${section}`],
-        offset: section * 10,
-        length: 10,
-        vector: Float32Array.from(directionOf(section)),
-      })),
-      {
-        blobSha: "hub-short",
-        section: 0,
-        heading: ["Short"],
-        offset: 0,
-        length: 10,
-        vector: Float32Array.from([0, 0, 0.6, 0.8]),
-      },
+      ...Array.from({ length: 2 * PART_SECTIONS + 1 }, (_, section) =>
+        sectionVector("hub-long", section, directionOf(section)),
+      ),
+      sectionVector("hub-short", 0, [0, 0, 0.6, 0.8]),
     ]);
-    const ids = (await listSearchablePacks(database))
-      .filter((pack) => [long.repoId, short.repoId, copy.repoId].includes(pack.repoId))
-      .map((pack) => pack.snapshotId);
+    const ids = await searchedOf(long, short, copy);
     const ask = async (parts: number) =>
-      (
-        await searchHubSectionVectors(
-          database,
-          ids,
-          KEY,
-          Float32Array.from([0, 0, 0, 1]),
-          30,
-          5000,
-          parts,
-        )
-      ).map((match) => `${match.path} ${match.section}`);
+      (await nearest(ids, [0, 0, 0, 1], parts)).map((match) => `${match.path} ${match.section}`);
     // One part: the last of the long document, whose one section is what was asked for.
     expect(await ask(1)).toEqual([`docs/long.md ${2 * PART_SECTIONS}`]);
     // Two: the short body as well, once for each pack that holds it, and still nothing of the
@@ -461,38 +323,17 @@ describe("the words and the meaning across every pack", () => {
         [1, 0, 0, 0],
         [0.5, 0.5, 0, 0],
         [0, 1, 0, 0],
-      ].map((numbers, section) => ({
-        blobSha: "hub-halves",
-        section,
-        heading: ["Halves", `Part ${section}`],
-        offset: section * 10,
-        length: 10,
-        vector: Float32Array.from(numbers),
-      })),
-      {
-        blobSha: "hub-halves-beside",
-        section: 0,
+      ].map((numbers, section) =>
+        sectionVector("hub-halves", section, numbers, { heading: ["Halves", `Part ${section}`] }),
+      ),
+      sectionVector("hub-halves-beside", 0, [0.75, 0, 0.25, 0], {
         heading: ["Beside"],
-        offset: 0,
         length: 12,
-        vector: Float32Array.from([0.75, 0, 0.25, 0]),
-      },
+      }),
     ]);
-    const ids = (await listSearchablePacks(database))
-      .filter((found) => found.repoId === pack.repoId)
-      .map((found) => found.snapshotId);
+    const ids = await searchedOf(pack);
     const ask = async (parts: number) =>
-      (
-        await searchHubSectionVectors(
-          database,
-          ids,
-          KEY,
-          Float32Array.from([1, 0, 0, 0]),
-          10,
-          5000,
-          parts,
-        )
-      ).map((match) => [
+      (await nearest(ids, [1, 0, 0, 0], parts)).map((match) => [
         match.path,
         match.section,
         match.heading,
@@ -518,12 +359,7 @@ describe("the words and the meaning across every pack", () => {
     expect(await dropSectionHalves(database)).toBeGreaterThan(0);
     expect(await ask(10)).toEqual(exact);
     // The sweep makes them again, for this body and every other the earlier tests wrote.
-    let filled = 0;
-    for (let step = await fillPartVectors(database, KEY, 100); step > 0; ) {
-      filled += step;
-      step = await fillPartVectors(database, KEY, 100);
-    }
-    expect(filled).toBeGreaterThan(0);
+    expect(await fillAllParts(database, 100)).toBeGreaterThan(0);
     expect(await ask(10)).toEqual(exact);
   });
 
@@ -557,46 +393,13 @@ describe("the words and the meaning across every pack", () => {
       { "hub-skill": "# Deck\n\nRead the outline.\n\n## Slides\n\nOne idea a slide.\n" },
     );
     await writeSectionVectors(database, KEY, [
-      {
-        blobSha: "hub-skill",
-        section: HEAD_SECTION,
-        heading: [],
-        offset: 0,
-        length: 0,
-        vector: Float32Array.from([1, 0, 0, 0]),
-      },
-      ...[0, 1].map((section) => ({
-        blobSha: "hub-skill",
-        section,
-        heading: ["Deck"],
-        offset: section * 20,
-        length: 20,
-        vector: Float32Array.from([0, 1, 0, 0]),
-      })),
-      {
-        blobSha: "hub-other",
-        section: 0,
-        heading: ["Other"],
-        offset: 0,
-        length: 10,
-        vector: Float32Array.from([0.6, 0, 0.8, 0]),
-      },
+      headVector("hub-skill", [1, 0, 0, 0]),
+      ...[0, 1].map((section) => sectionVector("hub-skill", section, [0, 1, 0, 0])),
+      sectionVector("hub-other", 0, [0.6, 0, 0.8, 0]),
     ]);
-    const ids = (await listSearchablePacks(database))
-      .filter((found) => [pack.repoId, copy.repoId].includes(found.repoId))
-      .map((found) => found.snapshotId);
+    const ids = await searchedOf(pack, copy);
     const ask = async (parts: number) =>
-      (
-        await searchHubSectionVectors(
-          database,
-          ids,
-          KEY,
-          Float32Array.from([1, 0, 0, 0]),
-          30,
-          5000,
-          parts,
-        )
-      ).map((match) => `${match.path} ${match.section}`);
+      (await nearest(ids, [1, 0, 0, 0], parts)).map((match) => `${match.path} ${match.section}`);
     // One part: the head, for the skill and not for the document that holds the same bytes.
     expect(await ask(1)).toEqual([`skills/deck/SKILL.md ${HEAD_SECTION}`]);
     // Two: the other document as well, and nothing of the sections the head stands before.
@@ -625,14 +428,10 @@ describe("the words and the meaning across every pack", () => {
       sql`insert into section_vectors (blob_sha, model, dimensions, sectioning_version, section, heading, "offset", length, vector)
         values ('hub-early', ${KEY.model}, ${KEY.dimensions}, ${KEY.sectioningVersion}, 0, '["Early"]', 0, 10, '[0.8,0,0,0.6]')`,
     );
-    const packs = await listSearchablePacks(database);
-    const ids = packs.filter((pack) => pack.repoId === early.repoId).map((pack) => pack.snapshotId);
-    const all = packs.map((pack) => pack.snapshotId);
-    const query = Float32Array.from([1, 0, 0, 0]);
+    const ids = await searchedOf(early);
+    const all = (await listSearchablePacks(database)).map((pack) => pack.snapshotId);
     const pathsOf = async (snapshotIds: readonly string[]): Promise<string[]> =>
-      (await searchHubSectionVectors(database, snapshotIds, KEY, query, 50, 5000, 10)).map(
-        (match) => match.path,
-      );
+      (await nearest(snapshotIds, [1, 0, 0, 0], 10, 50)).map((match) => match.path);
     // Beside bodies that have their parts, a body without is not among the parts picked.
     const beside = await pathsOf(all);
     expect(beside.length).toBeGreaterThan(0);
@@ -663,22 +462,22 @@ describe("the words and the meaning across every pack", () => {
       [entry({ path: "docs/beside.md", blobSha: "hub-beside" })],
       { "hub-beside": "quokka" },
     );
-    const packs = await listSearchablePacks(database);
-    const idOf = (scope: RepoScope): string =>
-      packs.find((pack) => pack.repoId === scope.repoId)?.snapshotId ?? "";
+    const alone = await searchedOf(counted);
     const lexemes = queryLexemes("quokka marsupial wombat");
     expect(lexemes).toHaveLength(3);
 
     // A word nothing holds counts nothing, and the pack beside is not counted unless searched.
-    expect(await countHubLexemes(database, [idOf(counted)], lexemes, 5000)).toEqual({
+    expect(await countHubLexemes(database, alone, lexemes, 5000)).toEqual({
       total: 1,
       counts: [1, 1, 0],
     });
-    expect(await countHubLexemes(database, [idOf(counted), idOf(beside)], lexemes, 5000)).toEqual({
+    expect(
+      await countHubLexemes(database, await searchedOf(counted, beside), lexemes, 5000),
+    ).toEqual({
       total: 2,
       counts: [2, 1, 0],
     });
-    expect(await countHubLexemes(database, [idOf(counted)], [], 5000)).toEqual({
+    expect(await countHubLexemes(database, alone, [], 5000)).toEqual({
       total: 1,
       counts: [],
     });
@@ -712,20 +511,11 @@ describe("the words and the meaning across every pack", () => {
     await writeSectionVectors(
       database,
       KEY,
-      documents.map((document) => ({
-        blobSha: document.blobSha,
-        section: 0,
-        heading: [],
-        offset: 0,
-        length: 10,
-        vector: Float32Array.from([0, 0, 1, 0]),
-      })),
+      documents.map((document) => sectionVector(document.blobSha, 0, [0, 0, 1, 0])),
     );
     // What the planner knows of the table is what autovacuum tells it on a deployment.
     await drizzleOf(database).execute(sql`analyze index_entries`);
-    const ids = (await listSearchablePacks(database))
-      .filter((pack) => pack.repoId === large.repoId)
-      .map((pack) => pack.snapshotId);
+    const ids = await searchedOf(large);
     const lexemes = queryLexemes("numbat termite");
     const counted = await countHubLexemes(database, ids, lexemes, 5000);
     expect(counted).toEqual({ total: 20, counts: [1, 20] });
@@ -798,7 +588,8 @@ describe("the words and the meaning across every pack", () => {
 describe("the copy of the entries the search across packs reads its words in (ADR-0104)", () => {
   it("copies the findable entries of a snapshot the search covers as its index is written, and nothing else", async () => {
     const served = await repository("copy-served", commit("1"), undefined);
-    const servedId = await index(
+    const { snapshotId: servedId } = await indexCommit(
+      database,
       served,
       commit("1"),
       [
@@ -807,64 +598,56 @@ describe("the copy of the entries the search across packs reads its words in (AD
         entry({ path: "notes/hidden.md", blobSha: "copy-hidden", visible: false }),
         entry({ path: "src/tool.ts", blobSha: "copy-tool", kind: "other", searchable: false }),
       ],
-      { "copy-kept": "axolotl gills", "copy-hidden": "axolotl" },
+      { bodies: { "copy-kept": "axolotl gills", "copy-hidden": "axolotl" } },
     );
     // A commit kept beside the one served, a private repository and one its manifest keeps out
     // are searched by nothing, and copied for nothing.
-    const kept = await index(
-      served,
-      commit("2"),
-      [entry({ path: "docs/old.md", blobSha: "copy-old" })],
-      { "copy-old": "axolotl" },
-    );
-    const secret = await repository("copy-secret", commit("3"), undefined, {}, "private");
-    const secretId = await index(
-      secret,
-      commit("3"),
-      [entry({ path: "docs/secret.md", blobSha: "copy-secret" })],
-      { "copy-secret": "axolotl" },
-    );
-    const quiet = await repository("copy-quiet", commit("4"), undefined);
-    const quietId = await index(
-      quiet,
-      commit("4"),
-      [
-        entry({
-          path: "SKILLCDN.md",
-          blobSha: "copy-quiet-manifest",
-          kind: "manifest",
-          searchable: false,
-          frontMatter: { metadata: {}, warnings: [], search: { meaning: true, hub: false } },
-        }),
-        entry({ path: "docs/quiet.md", blobSha: "copy-quiet" }),
-      ],
-      { "copy-quiet": "axolotl" },
-    );
+    const uncopied = [
+      await indexCommit(database, served, commit("2"), [entry({ path: "docs/old.md" })]),
+      await indexCommit(
+        database,
+        await repository("copy-secret", commit("3"), undefined, {}, "private"),
+        commit("3"),
+        [entry({ path: "docs/secret.md" })],
+      ),
+      await indexCommit(
+        database,
+        await repository("copy-quiet", commit("4"), undefined),
+        commit("4"),
+        [
+          entry({
+            path: "SKILLCDN.md",
+            kind: "manifest",
+            searchable: false,
+            frontMatter: { metadata: {}, warnings: [], search: { meaning: true, hub: false } },
+          }),
+          entry({ path: "docs/quiet.md" }),
+        ],
+      ),
+    ].map((made) => made.snapshotId);
 
     const copied = await copies();
     expect(copied.get(servedId)).toEqual(["docs/kept.md"]);
-    for (const id of [kept, secretId, quietId]) {
-      expect(copied.has(id)).toBe(false);
-    }
+    expect(uncopied.filter((id) => copied.has(id))).toEqual([]);
     // Nothing is left for the worker's pass to do for these.
     await syncHubEntries(database);
     const synced = await copies();
     expect(synced.get(servedId)).toEqual(["docs/kept.md"]);
-    expect([kept, secretId, quietId].filter((id) => synced.has(id))).toEqual([]);
+    expect(uncopied.filter((id) => synced.has(id))).toEqual([]);
     expect(await countHubLexemes(database, [servedId], queryLexemes("axolotl"), 5000)).toEqual({
       total: 1,
       counts: [1],
     });
     // A deployment that does not search across its packs keeps no copy.
     const unsearched = await repository("copy-unsearched", commit("5"), undefined);
-    const unsearchedId = await index(
+    const plain = await indexCommit(
+      database,
       unsearched,
       commit("5"),
-      [entry({ path: "docs/plain.md", blobSha: "copy-plain" })],
-      { "copy-plain": "axolotl" },
+      [entry({ path: "docs/plain.md" })],
       { hub: false },
     );
-    expect((await copies()).has(unsearchedId)).toBe(false);
+    expect((await copies()).has(plain.snapshotId)).toBe(false);
   });
 
   it("answers from the copy as from the entries, and from a part of each", async () => {
@@ -895,9 +678,7 @@ describe("the copy of the entries the search across packs reads its words in (AD
         { "copy-same-c": "wallow", "copy-same-w": "" },
       ),
     ];
-    const ids = (await listSearchablePacks(database))
-      .filter((pack) => scopes.some((scope) => scope.repoId === pack.repoId))
-      .map((pack) => pack.snapshotId);
+    const ids = await searchedOf(...scopes);
     expect(ids).toHaveLength(2);
     const lexemes = queryLexemes("capybara wallow");
     const answer = async () => {
@@ -940,22 +721,16 @@ describe("the copy of the entries the search across packs reads its words in (AD
     const scope = await repository("copy-moving", commit("7"), [
       entry({ path: "docs/first.md", blobSha: "copy-first" }),
     ]);
-    const idOf = async (): Promise<string> =>
-      (await listSearchablePacks(database)).find((pack) => pack.repoId === scope.repoId)
-        ?.snapshotId ?? "";
+    const idOf = async (): Promise<string> => (await searchedOf(scope))[0] ?? "";
     const one = await idOf();
     expect((await copies()).get(one)).toEqual(["docs/first.md"]);
 
     // The branch moves on: the commit before is served, and copied, while the newer is indexed.
-    const later = new Date(T0.getTime() + 60_000);
-    await saveCachedRef(database, scope, "", commit("8"), later);
+    await saveCachedRef(database, scope, "", commit("8"), minutes(1));
     expect(await idOf()).toBe(one);
-    const two = await index(
-      scope,
-      commit("8"),
-      [entry({ path: "docs/second.md", blobSha: "copy-second" })],
-      {},
-    );
+    const { snapshotId: two } = await indexCommit(database, scope, commit("8"), [
+      entry({ path: "docs/second.md" }),
+    ]);
     expect(await idOf()).toBe(two);
     // The newer is copied as it is written; the one before, searched no longer, goes at the pass.
     expect((await copies()).get(two)).toEqual(["docs/second.md"]);
@@ -965,7 +740,7 @@ describe("the copy of the entries the search across packs reads its words in (AD
 
     // Back to a commit indexed before: nothing is written, and it is searched from its entries
     // until the pass copies it.
-    await saveCachedRef(database, scope, "", commit("7"), new Date(later.getTime() + 60_000));
+    await saveCachedRef(database, scope, "", commit("7"), minutes(2));
     expect(await idOf()).toBe(one);
     const firstWord = queryLexemes("first");
     expect(await countHubLexemes(database, [one], firstWord, 5000)).toEqual({
@@ -977,16 +752,10 @@ describe("the copy of the entries the search across packs reads its words in (AD
     expect((await copies()).has(two)).toBe(false);
 
     // Indexed again under later rules, its copy is of the new index.
-    await index(
-      scope,
-      commit("7"),
-      [entry({ path: "docs/again.md", blobSha: "copy-again" })],
-      {},
-      {
-        version: 2,
-        now: new Date(later.getTime() + 120_000),
-      },
-    );
+    await indexCommit(database, scope, commit("7"), [entry({ path: "docs/again.md" })], {
+      version: 2,
+      now: minutes(3),
+    });
     expect((await copies()).get(one)).toEqual(["docs/again.md"]);
 
     // Written by a build before this one, which knows no copy: the copy says it is of the index
