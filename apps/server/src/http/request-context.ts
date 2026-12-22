@@ -44,6 +44,17 @@ export interface RequestContextOptions {
 const UNLOGGED_PATHS = new Set(["/healthz", "/readyz"]);
 const MAX_LOGGED_USER_AGENT = 200;
 
+/** The page of a search across the packs has the term it searched for in its path (ADR-0075). */
+const SEARCH_PAGES = "/search/";
+
+/**
+ * The path of a request as the access log holds it: as it was asked for, but for the page of a
+ * search, which is written without its term. Nothing is kept of what a visitor typed.
+ */
+function loggedPath(path: string): string {
+  return path.startsWith(SEARCH_PAGES) ? SEARCH_PAGES : path;
+}
+
 /** The address of the peer on the socket. Absent when the app is called without a socket (tests). */
 function peerAddressOf(env: unknown): string | undefined {
   if (typeof env !== "object" || env === null || !("incoming" in env)) {
@@ -108,7 +119,7 @@ export function requestContext(options: RequestContextOptions) {
           requestId,
           method: c.req.method,
           // Without the query string: it is the one part of a URL that tends to grow secrets.
-          path,
+          path: loggedPath(path),
           status: c.res.status,
           durationMs: Math.round(now() - started),
           clientAddress,

@@ -160,6 +160,19 @@ describe("behind a reverse proxy", () => {
     expect(logs.filter((line) => line.msg === "request")).toHaveLength(1);
   });
 
+  it("logs the page of a search without the term that was searched for", async () => {
+    const { app, logs } = harness();
+    await app.request("/search/quarterly%20figures", {}, from("203.0.113.9"));
+    await app.request("/search/quarterly figures/more", {}, from("203.0.113.9"));
+    expect(JSON.stringify(logs)).not.toContain("quarterly");
+    expect(logs.filter((line) => line.msg === "request" && line.path === "/search/")).toHaveLength(
+      2,
+    );
+    // The page of the box has no term, and is logged as it was asked for.
+    await app.request("/search", {}, from("203.0.113.9"));
+    expect(accessLine(logs, "/search")).toBeDefined();
+  });
+
   it("gives MCP responses a request id too", async () => {
     // A commit of its own: the first test to index the default one counts the host's calls.
     const { request } = harness({ host: createFixtureHost("request-id") });
