@@ -1,7 +1,7 @@
 import { parseAddress, type RestMount, type RestSkill } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
 import { ApiError, type ClientOptions, createClient, type SkillCdnClient } from "./client.js";
-import { skillPages, whenIndexed } from "./reads.js";
+import { MAX_SKILL_PAGES, skillPages, whenIndexed } from "./reads.js";
 
 function address(input: string) {
   const parsed = parseAddress(input);
@@ -221,6 +221,70 @@ describe("createClient", () => {
     });
   });
 
+  it("reads nothing of an answer that says it is longer than what is read", async () => {
+    let read = 0;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          read += 1;
+          controller.enqueue(new Uint8Array(8));
+          controller.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const { client } = clientOver(
+      () => new Response(body, { headers: { "content-length": "17" } }),
+      { maxBodyBytes: 16 },
+    );
+    await expect(client.mount(address("/gh/acme/skills"))).rejects.toMatchObject({
+      code: "invalid_response",
+      message: "The server answered more than is read.",
+    });
+    expect(read).toBe(0);
+  });
+
+  it("says a server that goes away halfway through its answer stopped answering", async () => {
+    const { client } = clientOver(
+      () =>
+        new Response(
+          new ReadableStream({
+            pull: (controller) => controller.error(new TypeError("terminated")),
+          }),
+        ),
+    );
+    await expect(client.mount(address("/gh/acme/skills"))).rejects.toMatchObject({
+      status: 0,
+      code: "network",
+      message: "The server stopped answering.",
+    });
+  });
+
+  it("ends as its caller ended it, and as no failure of the network", async () => {
+    const at = address("/gh/acme/skills");
+    // Before the server answers, and while its answer is read.
+    for (const answer of [
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        }),
+      (_url: string, init: RequestInit) =>
+        new Response(
+          new ReadableStream({
+            start: (controller) => {
+              init.signal?.addEventListener("abort", () => controller.error(init.signal?.reason));
+            },
+          }),
+        ),
+    ]) {
+      const { client } = clientOver(answer);
+      const leaving = new AbortController();
+      const left = client.mount(at, leaving.signal);
+      setTimeout(() => leaving.abort(new Error("the person went to another page")), 5);
+      await expect(left).rejects.toThrow("the person went to another page");
+    }
+  });
+
   it("gives up a request that takes too long", async () => {
     const { client } = clientOver(
       (_url, init) =>
@@ -257,36 +321,54 @@ describe("whenIndexed and skillPages", () => {
     });
   });
 
+  /** One page of a skill, the last where no other follows it. */
+  const page = (body: string, nextCursor: string | null): RestSkill => ({
+    status: "ready",
+    commit: COMMIT,
+    skill: {
+      path: "ads/SKILL.md",
+      name: "ads",
+      directory: "ads",
+      description: "Ads.",
+      license: null,
+      compatibility: null,
+      allowedTools: null,
+      metadata: {},
+      body,
+      files: [],
+      filesTruncated: false,
+      included: [],
+      warnings: [],
+      translations: {},
+      rules: null,
+      complete: nextCursor === null,
+      nextCursor,
+    },
+  });
+
   it("reads a skill page after page until it is complete", async () => {
-    const page = (body: string, nextCursor: string | null): RestSkill => ({
-      status: "ready",
-      commit: COMMIT,
-      skill: {
-        path: "ads/SKILL.md",
-        name: "ads",
-        directory: "ads",
-        description: "Ads.",
-        license: null,
-        compatibility: null,
-        allowedTools: null,
-        metadata: {},
-        body,
-        files: [],
-        filesTruncated: false,
-        included: [],
-        warnings: [],
-        translations: {},
-        rules: null,
-        complete: nextCursor === null,
-        nextCursor,
-      },
-    });
     const { client, calls } = clientOver((url) =>
       json(url.includes("cursor=") ? page(" two", null) : page("one", "c2")),
     );
     const pages = await skillPages(client, address("/gh/acme/skills"), "ads/SKILL.md");
     expect(pages.map((item) => item.skill.body)).toEqual(["one", " two"]);
     expect(calls[1]?.url).toContain("cursor=c2");
+  });
+
+  it("gives no part of a skill for the whole: not without its index, nor without an end", async () => {
+    const at = address("/gh/acme/skills");
+    for (const [state, code] of [
+      [{ status: "indexing" }, "index.indexing"],
+      [{ status: "failed", errorCode: "boom" }, "index.failed"],
+    ] as const) {
+      const lost = clientOver((url) => json(url.includes("cursor=") ? state : page("one", "c2")));
+      await expect(skillPages(lost.client, at, "ads/SKILL.md")).rejects.toMatchObject({ code });
+    }
+    const endless = clientOver(() => json(page("again", "c2")));
+    await expect(skillPages(endless.client, at, "ads/SKILL.md")).rejects.toMatchObject({
+      code: "invalid_response",
+    });
+    expect(endless.calls).toHaveLength(MAX_SKILL_PAGES);
   });
 });
 
@@ -412,6 +494,48 @@ describe("the sessions of whoever is signed in", () => {
       ["GET", "/api/v1/me/sessions"],
       ["DELETE", `/api/v1/me/sessions/${session.id}`],
       ["DELETE", "/api/v1/me/sessions/others"],
+    ]);
+  });
+});
+
+describe("what an account lets others read for it", () => {
+  const id = "66666666-6666-4666-8666-666666666666";
+  const token = {
+    id,
+    address: "/gh/acme/skills",
+    label: "the nightly job",
+    createdAt: "2026-12-01T00:00:00.000Z",
+    expiresAt: null,
+    lastUsedAt: null,
+  };
+  const grant = {
+    id,
+    client: { name: "An agent", uri: null },
+    address: "/gh/acme/skills",
+    createdAt: "2026-12-01T00:00:00.000Z",
+    lastUsedAt: null,
+  };
+
+  it("lists, makes and ends repository tokens, and ends what a client was let read, at the routes of the API", async () => {
+    const { client, calls } = clientOver((url, init) => {
+      if (init.method === "DELETE") return new Response(null, { status: 204 });
+      if (init.method === "POST") return json({ token: "scdn_repo_new", item: token }, 201);
+      return url.endsWith("/grants")
+        ? json({ items: [grant] })
+        : json({ items: [token], limit: 50 });
+    });
+    const request = { address: "/gh/acme/skills", label: "the nightly job", expiresInDays: null };
+    expect((await client.myTokens()).items).toEqual([token]);
+    expect(await client.makeToken(request)).toEqual({ token: "scdn_repo_new", item: token });
+    await client.removeToken(id);
+    expect((await client.myGrants()).items).toEqual([grant]);
+    await client.removeGrant(id);
+    expect(asked(calls)).toEqual([
+      ["GET", "/api/v1/me/tokens"],
+      ["POST", "/api/v1/me/tokens", request],
+      ["DELETE", `/api/v1/me/tokens/${id}`],
+      ["GET", "/api/v1/me/grants"],
+      ["DELETE", `/api/v1/me/grants/${id}`],
     ]);
   });
 });
