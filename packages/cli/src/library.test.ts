@@ -12,7 +12,7 @@ import {
   wroteLine,
 } from "./index.js";
 import * as line from "./line.js";
-import { type Files, MANIFEST, openPack, repository, skill } from "./testing/pack.js";
+import { type Files, linkedSkill, MANIFEST, openPack, repository, skill } from "./testing/pack.js";
 import { run } from "./testing/run.js";
 
 // The reads as a library (ADR-0110): what another program with commands of its own prints of a
@@ -40,19 +40,6 @@ async function printed(args: readonly string[]): Promise<string> {
 }
 
 const packOf = async (files: Files): Promise<Pack> => openPack(await repository(files));
-
-/**
- * A skill of seven linked files: more than its first page resolves, so that the rest are named
- * with what lists the folder they are in.
- */
-function linkedSkill(folder: string): Files {
-  const names = Array.from({ length: 7 }, (_, at) => `file-${at}`);
-  const links = names.map((name) => `- [${name}](references/${name}.md)\n`).join("");
-  return {
-    [`${folder}/SKILL.md`]: skill("linked", "A skill of linked files.", `# Linked\n\n${links}`),
-    ...Object.fromEntries(names.map((name) => [`${folder}/references/${name}.md`, `# ${name}\n`])),
-  };
-}
 
 /** Fifty-one bytes a paragraph: nine hundred are a little under three pages of 16 KiB. */
 const LONG_SKILL = skill(

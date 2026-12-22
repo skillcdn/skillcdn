@@ -147,7 +147,10 @@ describe("skillcdn serve and the bytes of a file (ADR-0077)", () => {
         seen.refused = await (
           await fetch(`${url}/api/v1/files${address}?path=docs%2Fimages%2Fa.png`)
         ).json();
-        const sent = await fetch(`${url}/api/v1/raw${address}?path=docs%2Fimages%2Fa.png`);
+        // Without a connection kept open: the server waits for it when it is stopped, three seconds.
+        const sent = await fetch(`${url}/api/v1/raw${address}?path=docs%2Fimages%2Fa.png`, {
+          headers: { connection: "close" },
+        });
         seen.status = sent.status;
         seen.type = sent.headers.get("content-type") ?? "";
         seen.bytes = new Uint8Array(await sent.arrayBuffer());

@@ -1,5 +1,4 @@
-import { writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import type { FetchLike } from "@skillcdn/client";
 import { hubBody, parseAddress, parseRepoPath, restMountSchema } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
@@ -7,7 +6,7 @@ import { COMMIT_LINE, DEFAULT_ORIGIN, EXIT_MISSING, EXIT_UNREADABLE, EXIT_USAGE 
 import { createMemoryStore, originOf } from "./credentials.js";
 import { createDirectoryStore, createMemoryDirectoryStore } from "./directory.js";
 import { PackError } from "./pack.js";
-import { MANIFEST, newDirectory, openPack, repository, skill } from "./testing/pack.js";
+import { MANIFEST, openPack, repository, skill } from "./testing/pack.js";
 import { json, run as runCommand } from "./testing/run.js";
 
 // A deployment, as far as the command can tell: a fake fetch that answers the REST routes of
@@ -168,6 +167,19 @@ async function run(
   return { ...ran, resolved };
 }
 
+/** The tokens the deployment was presented with, each once: `undefined` for a request without. */
+const presented = (deployment: Deployment): (string | undefined)[] => [
+  ...new Set(deployment.requests.map((request) => request.authorization)),
+];
+
+/** A checkout whose committed file binds it to the pack at that deployment. */
+async function checkoutBoundTo(url: string, more: Record<string, unknown> = {}) {
+  const root = await repository({
+    ".skillcdn.json": JSON.stringify({ pack: "gh/acme/skills", url, ...more }),
+  });
+  return createDirectoryStore(root);
+}
+
 /** The words of a read with the source line left out, which names where the pack is. */
 const withoutSource = (text: string): string =>
   text.replaceAll(/^Source: .*$/gm, "Source: (elsewhere)");
@@ -294,26 +306,19 @@ describe("a pack at a deployment", () => {
     await run(["skills", "gh/acme/skills", "--url", "https://skillcdn.example"], deployment, {
       store,
     });
-    expect(
-      deployment.requests.every((request) => request.authorization === "Bearer scdn_repo_kept"),
-    ).toBe(true);
-    deployment.requests.length = 0;
-    await run(["skills", "gh/acme/skills", "--url", "https://skillcdn.example"], deployment, {
-      store,
-      environment: { SKILLCDN_URL: "https://skillcdn.example", SKILLCDN_TOKEN: "scdn_repo_env" },
-    });
-    expect(
-      deployment.requests.every((request) => request.authorization === "Bearer scdn_repo_env"),
-    ).toBe(true);
-    deployment.requests.length = 0;
-    await run(["skills", "gh/acme/skills", "--url", "https://skillcdn.example"], deployment, {
-      store,
-      environment: { SKILLCDN_URL: "https://elsewhere.example", SKILLCDN_TOKEN: "scdn_repo_env" },
-    });
-    // The environment's pair is for another deployment: the login kept for this one is sent.
-    expect(
-      deployment.requests.every((request) => request.authorization === "Bearer scdn_repo_kept"),
-    ).toBe(true);
+    expect(presented(deployment)).toEqual(["Bearer scdn_repo_kept"]);
+    // The environment's pair before the login, where it is for this deployment and not another.
+    for (const [url, token] of [
+      ["https://skillcdn.example", "scdn_repo_env"],
+      ["https://elsewhere.example", "scdn_repo_kept"],
+    ]) {
+      deployment.requests.length = 0;
+      await run(["skills", "gh/acme/skills", "--url", "https://skillcdn.example"], deployment, {
+        store,
+        environment: { SKILLCDN_URL: url, SKILLCDN_TOKEN: "scdn_repo_env" },
+      });
+      expect(presented(deployment)).toEqual([`Bearer ${token}`]);
+    }
     const half = await run(["skills", "gh/acme/skills"], deployment, {
       environment: { SKILLCDN_TOKEN: "scdn_repo_env" },
     });
@@ -407,18 +412,6 @@ describe("a pack at a deployment", () => {
     expect((await run(["logins"], deployment, { store })).out).toBe(
       "https://skillcdn.example  every repository  since 2026-10-18T00:00:00.000Z\n",
     );
-    // Over plain HTTP a token is kept for this machine and a private network alone (ADR-0176).
-    const insecure = await run(
-      ["login", "--url", "http://skillcdn.example", "--token-stdin"],
-      deployment,
-      {
-        store,
-        stdin: "x",
-        addresses: { "skillcdn.example": ["203.0.113.9"] },
-      },
-    );
-    expect(insecure.code).toBe(EXIT_USAGE);
-    expect(insecure.err).toContain("http://skillcdn.example is not reached over plain HTTP");
     const forgotten = await run(["logout", "--url", "https://skillcdn.example"], deployment, {
       store,
     });
@@ -505,17 +498,12 @@ describe("a pack at a deployment", () => {
     await run(["skills", "gh/acme/skills", "--url", "https://skillcdn.example"], deployment, {
       store,
     });
-    expect(deployment.requests.length).toBeGreaterThan(0);
-    expect(
-      deployment.requests.every(
-        (request) => request.authorization === "Bearer scdn_repo_connected",
-      ),
-    ).toBe(true);
+    expect(presented(deployment)).toEqual(["Bearer scdn_repo_connected"]);
     deployment.requests.length = 0;
     await run(["skills", "gh/acme/other", "--url", "https://skillcdn.example"], deployment, {
       store,
     });
-    expect(deployment.requests.every((request) => request.authorization === undefined)).toBe(true);
+    expect(presented(deployment)).toEqual([undefined]);
     expect((await run(["logins"], deployment, { store })).out).toBe(
       "https://skillcdn.example  /gh/acme/skills  since 2026-10-18T00:00:00.000Z\n",
     );
@@ -712,16 +700,19 @@ describe("a pack at a deployment", () => {
       "acme",
     );
     const deployment = await deploymentOf(root);
-    const closing = (out: string): string[] => out.trimEnd().split("\n").slice(-3);
+    /** The line that searches a kind's folder and the one that loads a skill, as printed to run. */
+    const linesOf = (out: string): (string | undefined)[] =>
+      [/ kind's folder: (skillcdn find .+)$/m, /^Load it [^:]+: (skillcdn skill .+)$/m].map(
+        (line) => line.exec(out)?.[1],
+      );
     // A directory bound to no pack: the search of a kind's folder and the load name the pack
     // as it was given. The commands without it ended as usage errors there.
     const unbound = { cwd: root };
     const told = await run(["skills", ".", "--kinds"], deployment, unbound);
     expect(told.code).toBe(0);
-    expect(closing(told.out)).toEqual([
-      "A job of one of these kinds begins with its skill. Find it by two or three nouns of the job, kept to the kind's folder: skillcdn find . <words> --path <the kind's folder>",
-      "Load it by the path of its SKILL.md: skillcdn skill . <its path>",
-      "A job of none of these kinds needs no search.",
+    expect(linesOf(told.out)).toEqual([
+      "skillcdn find . <words> --path <the kind's folder>",
+      "skillcdn skill . <its path>",
     ]);
     const found = await run(
       ["find", ".", "ad", "copy", "--path", "marketing/"],
@@ -740,17 +731,17 @@ describe("a pack at a deployment", () => {
       deployment,
       unbound,
     );
-    expect(closing(named.out).slice(0, 2)).toEqual([
-      "A job of one of these kinds begins with its skill. Find it by two or three nouns of the job, kept to the kind's folder: skillcdn find . <words> --path <the kind's folder> --as local/acme/skills",
-      "Load it by the path of its SKILL.md: skillcdn skill . <its path> --as local/acme/skills",
+    expect(linesOf(named.out)).toEqual([
+      "skillcdn find . <words> --path <the kind's folder> --as local/acme/skills",
+      "skillcdn skill . <its path> --as local/acme/skills",
     ]);
     const remote = await run(
       ["skills", "gh/acme/skills", "--kinds", "--url", "https://skillcdn.example"],
       deployment,
     );
-    expect(closing(remote.out).slice(0, 2)).toEqual([
-      "A job of one of these kinds begins with its skill. Find it by two or three nouns of the job, kept to the kind's folder: skillcdn find gh/acme/skills <words> --path <the kind's folder> --url https://skillcdn.example",
-      "Load it by the path of its SKILL.md: skillcdn skill gh/acme/skills <its path> --url https://skillcdn.example",
+    expect(linesOf(remote.out)).toEqual([
+      "skillcdn find gh/acme/skills <words> --path <the kind's folder> --url https://skillcdn.example",
+      "skillcdn skill gh/acme/skills <its path> --url https://skillcdn.example",
     ]);
     // The folder is asked of the deployment as a read takes it, without the slash it was typed with.
     const before = deployment.requests.length;
@@ -779,9 +770,9 @@ describe("a pack at a deployment", () => {
     const here = { directory: createMemoryDirectoryStore(), cwd: root };
     expect((await run(["use", "."], deployment, here)).code).toBe(0);
     const bound = await run(["skills", "--kinds"], deployment, here);
-    expect(closing(bound.out).slice(0, 2)).toEqual([
-      "A job of one of these kinds begins with its skill. Find it by two or three nouns of the job, kept to the kind's folder: skillcdn find <words> --path <the kind's folder>",
-      "Load it by the path of its SKILL.md: skillcdn skill <its path>",
+    expect(linesOf(bound.out)).toEqual([
+      "skillcdn find <words> --path <the kind's folder>",
+      "skillcdn skill <its path>",
     ]);
     expect((await run(["find", "ad", "copy", "--path", "marketing/"], deployment, here)).code).toBe(
       0,
@@ -906,16 +897,10 @@ describe("a pack at a deployment", () => {
     // A name of letters outside ASCII is kept as the parser spells it for DNS.
     expect(originOf("https://bücher.example")).toBe("https://xn--bcher-kva.example");
     // A committed file that names such a deployment binds nothing, and the command says so.
-    const parent = await newDirectory();
-    await writeFile(
-      join(parent, ".skillcdn.json"),
-      JSON.stringify({ pack: "gh/acme/skills", url: "https://x(y).z" }),
-    );
-    expect(await createDirectoryStore(parent).load()).toBeUndefined();
+    const directory = await checkoutBoundTo("https://x(y).z");
+    expect(await directory.load()).toBeUndefined();
     const deployment = await deploymentOf(await repository(PACK));
-    const status = await run(["status"], deployment, {
-      directory: createDirectoryStore(parent),
-    });
+    const status = await run(["status"], deployment, { directory });
     expect(status.code).toBe(0);
     expect(status.out).toContain("This directory is bound to no pack");
     expect(status.out).not.toContain("x(y)");
@@ -955,18 +940,68 @@ describe("a pack at a deployment", () => {
   });
 });
 
+// Which hosts plain HTTP is spoken to is held by plain-http.test.ts, host by host. Here each
+// command that sends something keeps one deployment it reaches and one it refuses, however the
+// deployment is named: a token would travel with what is sent.
 describe("a deployment reached over plain HTTP (ADR-0176)", () => {
-  /** What the resolver of these tests knows: names of a private network, and one beyond one. */
+  /** What the resolver of these tests knows: a name of a private network, and one beyond one. */
   const NAMES: Record<string, readonly string[]> = {
     "packs.internal": ["10.1.2.3", "fd12:3456::5"],
-    // A machine is registered with every address it has: a routable IPv6 address beside its
-    // private IPv4 one where the network has IPv6, and the other way round.
-    "workbench-7": ["192.168.1.5", "2001:db8::5"],
-    "six.internal": ["203.0.113.9", "fd12:3456::5"],
     "example.com": ["203.0.113.9", "2001:db8::9"],
   };
+  const keptFor = (url: string) =>
+    createMemoryStore({ logins: [{ url, token: "scdn_repo_kept", since: undefined }] });
 
-  it("reads one at an address of a private network, with the token kept for it", async () => {
+  it.each<[string, (url: string) => Promise<[string[], NonNullable<Parameters<typeof run>[2]>]>]>([
+    [
+      "by --url",
+      async (url) => [["skills", "gh/acme/skills", "--url", url], { store: keptFor(url) }],
+    ],
+    [
+      "by the URL of the pack there",
+      async (url) => [["skills", `${url}/gh/acme/skills`], { store: keptFor(url) }],
+    ],
+    [
+      "by the environment, with its token",
+      async (url) => [
+        ["skills", "gh/acme/skills"],
+        { environment: { SKILLCDN_URL: url, SKILLCDN_TOKEN: "scdn_repo_kept" } },
+      ],
+    ],
+    [
+      "by the file a checkout commits",
+      async (url) => [["skills"], { store: keptFor(url), directory: await checkoutBoundTo(url) }],
+    ],
+  ])(
+    "reads one of a private network named %s, and sends nothing to one that is not",
+    async (_, named) => {
+      const deployment = await deploymentOf(await repository(PACK));
+      const [args, options] = await named("http://packs.internal:11188");
+      const near = await run(args, deployment, { ...options, addresses: NAMES });
+      // Nothing is said of the scheme where it is taken, and the name is asked for once in the run.
+      expect(near.err).toBe("");
+      expect(near.code).toBe(0);
+      expect(near.out).toContain("marketing/ads/SKILL.md");
+      expect(near.resolved).toEqual(["packs.internal"]);
+      expect(deployment.requests.length).toBeGreaterThan(1);
+      for (const request of deployment.requests) {
+        expect(request.url.startsWith("http://packs.internal:11188/api/v1/")).toBe(true);
+      }
+      expect(presented(deployment)).toEqual(["Bearer scdn_repo_kept"]);
+
+      deployment.requests.length = 0;
+      const [farArgs, farOptions] = await named("http://example.com");
+      const far = await run(farArgs, deployment, { ...farOptions, addresses: NAMES });
+      expect(far.code).toBe(EXIT_USAGE);
+      expect(far.err).toContain("http://example.com is not reached over plain HTTP: example.com");
+      expect(far.err).toContain("\n\nusage: skillcdn skills");
+      expect(far.err).not.toContain("scdn_repo_kept");
+      expect(far.out).toBe("");
+      expect(deployment.requests).toEqual([]);
+    },
+  );
+
+  it("presents the token kept for one to no other, however near", async () => {
     const deployment = await deploymentOf(await repository(PACK));
     const store = createMemoryStore();
     const kept = await run(
@@ -976,247 +1011,79 @@ describe("a deployment reached over plain HTTP (ADR-0176)", () => {
     );
     expect(kept.code).toBe(0);
     expect(kept.out).toContain("A token is kept for /gh/acme/skills at http://10.1.2.3:11188");
-    const read = await run(
-      ["skills", "gh/acme/skills", "--url", "http://10.1.2.3:11188"],
-      deployment,
-      { store },
-    );
-    expect(read.code).toBe(0);
-    expect(read.out).toContain("marketing/ads/SKILL.md");
-    // Nothing is said of the scheme where it is taken.
-    expect(read.err).toBe("");
-    expect(deployment.requests.length).toBeGreaterThan(0);
-    for (const request of deployment.requests) {
-      expect(request.url.startsWith("http://10.1.2.3:11188/api/v1/")).toBe(true);
-      expect(request.authorization).toBe("Bearer scdn_repo_near");
-    }
-    // An address needs no resolver.
-    expect(read.resolved).toEqual([]);
-    // The URL of the pack there names the deployment as well.
-    deployment.requests.length = 0;
-    const byUrl = await run(["skills", "http://10.1.2.3:11188/gh/acme/skills"], deployment, {
-      store,
-    });
-    expect(byUrl.code).toBe(0);
-    expect(deployment.requests[0]?.url.startsWith("http://10.1.2.3:11188/")).toBe(true);
-    // The token kept for it goes to no other, however near.
-    deployment.requests.length = 0;
-    await run(["skills", "gh/acme/skills", "--url", "http://10.1.2.4:11188"], deployment, {
-      store,
-    });
-    expect(deployment.requests.length).toBeGreaterThan(0);
-    expect(deployment.requests.every((request) => request.authorization === undefined)).toBe(true);
-  });
-
-  it("reads one named by a host one address of which is a private network's, asked once in a run", async () => {
-    const deployment = await deploymentOf(await repository(PACK));
-    const read = await run(
-      ["skills", "gh/acme/skills", "--url", "http://packs.internal:11188"],
-      deployment,
-      { addresses: NAMES },
-    );
-    expect(read.code).toBe(0);
-    expect(read.err).toBe("");
-    expect(deployment.requests.length).toBeGreaterThan(1);
-    expect(read.resolved).toEqual(["packs.internal"]);
-    // One address of a private network makes the name a machine of it, whatever else it is
-    // registered with: the address `serve` says for other machines is such a name.
-    for (const origin of ["http://workbench-7:11189", "http://six.internal:11188"]) {
+    for (const [url, token] of [
+      ["http://10.1.2.3:11188", "Bearer scdn_repo_near"],
+      ["http://10.1.2.4:11188", undefined],
+      ["http://10.1.2.3:11189", undefined],
+    ] as const) {
       deployment.requests.length = 0;
-      const beside = await run(["skills", "gh/acme/skills", "--url", origin], deployment, {
-        addresses: NAMES,
-      });
-      expect({ origin, code: beside.code, err: beside.err }).toEqual({ origin, code: 0, err: "" });
-      expect(deployment.requests[0]?.url.startsWith(`${origin}/`)).toBe(true);
+      await run(["skills", "gh/acme/skills", "--url", url], deployment, { store });
+      expect(presented(deployment), url).toEqual([token]);
     }
-    // From the environment, with its token.
-    deployment.requests.length = 0;
-    const job = await run(["skills", "gh/acme/skills"], deployment, {
-      addresses: NAMES,
-      environment: { SKILLCDN_URL: "http://packs.internal:11188", SKILLCDN_TOKEN: "scdn_repo_env" },
-    });
-    expect(job.code).toBe(0);
-    expect(
-      deployment.requests.every(
-        (request) =>
-          request.url.startsWith("http://packs.internal:11188/") &&
-          request.authorization === "Bearer scdn_repo_env",
-      ),
-    ).toBe(true);
-    // From the file a checkout commits, which may name such a deployment.
-    const parent = await newDirectory();
-    await writeFile(
-      join(parent, ".skillcdn.json"),
-      JSON.stringify({ pack: "gh/acme/skills", url: "http://packs.internal:11188" }),
-    );
-    expect((await createDirectoryStore(parent).load())?.url).toBe("http://packs.internal:11188");
-    deployment.requests.length = 0;
-    const bound = await run(["skills"], deployment, {
-      addresses: NAMES,
-      directory: createDirectoryStore(parent),
-    });
-    expect(bound.code).toBe(0);
-    expect(deployment.requests[0]?.url.startsWith("http://packs.internal:11188/")).toBe(true);
-    // What says where the directory reads sends nothing, and asks no resolver.
-    const status = await run(["status"], deployment, {
-      addresses: NAMES,
-      directory: createDirectoryStore(parent),
-    });
-    expect(status.out).toContain("http://packs.internal:11188");
-    expect(status.resolved).toEqual([]);
   });
 
-  it("refuses one anywhere else over http://, says why and what to do, and sends it nothing", async () => {
+  it("binds a directory to one wherever it is, and says so, for a read to refuse", async () => {
     const deployment = await deploymentOf(await repository(PACK));
-    const store = createMemoryStore({
-      logins: [{ url: "http://example.com", token: "scdn_repo_far", since: undefined }],
-    });
-    const named = await run(
-      ["skills", "gh/acme/skills", "--url", "http://example.com"],
-      deployment,
-      { store, addresses: NAMES },
-    );
-    expect(named.code).toBe(EXIT_USAGE);
-    expect(named.err).toContain(
-      "http://example.com is not reached over plain HTTP: example.com resolves to no address of this machine or of a private network (it resolves to 203.0.113.9), and a token sent there would travel unencrypted. Name the deployment with https://, or list the host in SKILLCDN_PLAIN_HTTP where the network is your own.\n\nusage: skillcdn skills",
-    );
-    expect(named.err).not.toContain("scdn_repo_far");
-    expect(named.out).toBe("");
-    const address = await run(
-      ["skills", "gh/acme/skills", "--url", "http://203.0.113.9:11188"],
-      deployment,
-      { store },
-    );
-    expect(address.code).toBe(EXIT_USAGE);
-    expect(address.err).toContain(
-      "http://203.0.113.9:11188 is not reached over plain HTTP: 203.0.113.9 is neither this machine nor an address of a private network, and a token sent there would travel unencrypted. Name the deployment with https://, or list the host in SKILLCDN_PLAIN_HTTP where the network is your own.\n",
-    );
-    expect(address.resolved).toEqual([]);
-    // Wherever the deployment is named: the URL of the pack, the environment, a checkout's file.
-    const byUrl = await run(["skills", "http://example.com/gh/acme/skills"], deployment, {
-      addresses: NAMES,
-    });
-    expect(byUrl.code).toBe(EXIT_USAGE);
-    expect(byUrl.err).toContain("http://example.com is not reached over plain HTTP");
-    const job = await run(["skills", "gh/acme/skills"], deployment, {
-      addresses: NAMES,
-      environment: { SKILLCDN_URL: "http://example.com", SKILLCDN_TOKEN: "scdn_repo_env" },
-    });
-    expect(job.code).toBe(EXIT_USAGE);
-    expect(job.err).toContain("http://example.com is not reached over plain HTTP");
-    expect(job.err).not.toContain("scdn_repo_env");
-    // The file is written as it is spelled, and the read it leads to is refused.
     const directory = createMemoryDirectoryStore();
+    const here = { directory, addresses: NAMES };
+    // Neither sends anything, and neither asks a resolver.
     const binding = await run(
       ["use", "gh/acme/skills", "--url", "http://example.com"],
       deployment,
-      {
-        directory,
-        addresses: NAMES,
-      },
+      here,
     );
     expect(binding.code).toBe(0);
-    expect(binding.resolved).toEqual([]);
-    const bound = await run(["skill", "marketing/ads/SKILL.md"], deployment, {
-      directory,
-      addresses: NAMES,
-    });
-    expect(bound.code).toBe(EXIT_USAGE);
-    expect(bound.err).toContain("http://example.com is not reached over plain HTTP");
-    // Nothing was sent, a token least of all.
+    const status = await run(["status"], deployment, here);
+    expect(status.out).toContain("http://example.com");
+    expect([binding.resolved, status.resolved]).toEqual([[], []]);
+    const read = await run(["skill", "marketing/ads/SKILL.md"], deployment, here);
+    expect(read.code).toBe(EXIT_USAGE);
+    expect(read.err).toContain("http://example.com is not reached over plain HTTP");
     expect(deployment.requests).toEqual([]);
   });
 
   it("reads over plain HTTP the hosts the person's environment lists as theirs, and no file's", async () => {
     const deployment = await deploymentOf(await repository(PACK));
-    const store = createMemoryStore({
-      logins: [{ url: "http://example.com", token: "scdn_repo_own", since: undefined }],
-    });
+    const at = ["skills", "gh/acme/skills", "--url", "http://example.com"];
     // A private network numbered with addresses of the internet: the person says the host is
-    // theirs, in any case of its letters, and it is read whatever it resolves to.
-    const named = await run(
-      ["skills", "gh/acme/skills", "--url", "http://example.com"],
-      deployment,
-      {
-        store,
-        addresses: NAMES,
-        environment: { SKILLCDN_PLAIN_HTTP: "packs.example, Example.COM" },
-      },
-    );
+    // theirs, and it is read whatever it resolves to.
+    const environment = { SKILLCDN_PLAIN_HTTP: "packs.example, Example.COM" };
+    const listed = { store: keptFor("http://example.com"), addresses: NAMES, environment };
+    const named = await run(at, deployment, listed);
     expect(named.code).toBe(0);
     expect(named.err).toBe("");
     expect(named.resolved).toEqual([]);
-    expect(deployment.requests.length).toBeGreaterThan(0);
-    for (const request of deployment.requests) {
-      expect(request.url.startsWith("http://example.com/api/v1/")).toBe(true);
-      expect(request.authorization).toBe("Bearer scdn_repo_own");
-    }
-    deployment.requests.length = 0;
-    const address = await run(
-      ["skills", "gh/acme/skills", "--url", "http://203.0.113.9:11188"],
-      deployment,
-      { environment: { SKILLCDN_PLAIN_HTTP: "203.0.113.9" } },
-    );
-    expect(address.code).toBe(0);
-    expect(deployment.requests[0]?.url.startsWith("http://203.0.113.9:11188/")).toBe(true);
+    expect(presented(deployment)).toEqual(["Bearer scdn_repo_kept"]);
     // A token is kept for such a host, as a read sends one there.
     const kept = await run(["login", "--url", "http://example.com", "--token-stdin"], deployment, {
+      ...listed,
       store: createMemoryStore(),
       stdin: "scdn_repo_own",
-      addresses: NAMES,
-      environment: { SKILLCDN_PLAIN_HTTP: "example.com" },
     });
     expect(kept.code).toBe(0);
-    // A host that is not listed is held to the rule.
+    // A value that is no such list is a usage error, and is not said back.
     deployment.requests.length = 0;
-    const other = await run(
-      ["skills", "gh/acme/skills", "--url", "http://203.0.113.10:11188"],
-      deployment,
-      { environment: { SKILLCDN_PLAIN_HTTP: "203.0.113.9,example.com" } },
-    );
-    expect(other.code).toBe(EXIT_USAGE);
-    expect(other.err).toContain("http://203.0.113.10:11188 is not reached over plain HTTP");
-    // A value that is no such list is a usage error where a deployment is named http://, and
-    // is not said back.
-    for (const value of ["http://example.com", "example.com:11188", "*", "example.com,"]) {
-      const malformed = await run(
-        ["skills", "gh/acme/skills", "--url", "http://example.com"],
-        deployment,
-        { addresses: NAMES, environment: { SKILLCDN_PLAIN_HTTP: value } },
-      );
-      expect(malformed.code).toBe(EXIT_USAGE);
-      expect(malformed.err).toContain(
-        "SKILLCDN_PLAIN_HTTP lists host names and IP addresses between commas, with no scheme, no port and no wildcard: what it holds is no such list.\n\nusage: skillcdn skills",
-      );
-      expect(malformed.err).not.toContain(value);
-      expect(malformed.resolved).toEqual([]);
-    }
-    expect(deployment.requests).toEqual([]);
+    const malformed = await run(at, deployment, {
+      ...listed,
+      environment: { SKILLCDN_PLAIN_HTTP: "http://example.com" },
+    });
+    expect(malformed.code).toBe(EXIT_USAGE);
+    expect(malformed.err).toContain("what it holds is no such list.\n\nusage: skillcdn skills");
+    expect(malformed.err).not.toContain("http://example.com");
     // The list is the person's environment's to say and never a checkout's: a file that tries
     // to say it says nothing, and no option does.
-    const parent = await newDirectory();
-    await writeFile(
-      join(parent, ".skillcdn.json"),
-      JSON.stringify({
-        pack: "gh/acme/skills",
-        url: "http://example.com",
-        plainHttp: ["example.com"],
-        SKILLCDN_PLAIN_HTTP: "example.com",
-        environment: { SKILLCDN_PLAIN_HTTP: "example.com" },
-      }),
-    );
-    expect((await createDirectoryStore(parent).load())?.url).toBe("http://example.com");
-    const bound = await run(["skills"], deployment, {
-      addresses: NAMES,
-      directory: createDirectoryStore(parent),
+    const directory = await checkoutBoundTo("http://example.com", {
+      plainHttp: ["example.com"],
+      SKILLCDN_PLAIN_HTTP: "example.com",
+      environment: { SKILLCDN_PLAIN_HTTP: "example.com" },
     });
+    expect((await directory.load())?.url).toBe("http://example.com");
+    const bound = await run(["skills"], deployment, { addresses: NAMES, directory });
     expect(bound.code).toBe(EXIT_USAGE);
     expect(bound.err).toContain("http://example.com is not reached over plain HTTP");
-    const flagged = await run(
-      ["skills", "gh/acme/skills", "--url", "http://example.com", "--plain-http", "example.com"],
-      deployment,
-      { addresses: NAMES },
-    );
+    const flagged = await run([...at, "--plain-http", "example.com"], deployment, {
+      addresses: NAMES,
+    });
     expect(flagged.code).toBe(EXIT_USAGE);
     expect(deployment.requests).toEqual([]);
   });

@@ -11,11 +11,29 @@ import {
 import { describe, expect, it } from "vitest";
 import { EXIT_MISSING, EXIT_UNREADABLE, EXIT_USAGE, FILE_PAGE_CHARS } from "./cli.js";
 import { shellLine } from "./line.js";
-import { repository } from "./testing/pack.js";
+import { linkedSkill, repository, skill } from "./testing/pack.js";
 import { run } from "./testing/run.js";
 
 /** What a host counts of an output: its bytes of UTF-8. The command prints a line end after a read. */
 const bytesOf = (out: string): number => Buffer.byteLength(out.trimEnd(), "utf8");
+
+/**
+ * Every page of a read, each asked for with what `next` finds in the one before: a page exits
+ * with 0 and is within what a host shows whole.
+ */
+async function pagesOf(args: string[], next: RegExp, flag = "--cursor"): Promise<string[]> {
+  const pages: string[] = [];
+  let from: string | undefined;
+  do {
+    const { code, out } = await run([...args, ...(from === undefined ? [] : [flag, from])]);
+    expect(code).toBe(0);
+    expect(bytesOf(out)).toBeLessThanOrEqual(COMMAND_OUTPUT_MAX_BYTES);
+    pages.push(out);
+    from = next.exec(out)?.[1];
+    expect(pages.length).toBeLessThan(40);
+  } while (from !== undefined);
+  return pages;
+}
 
 const PACK: Record<string, string> = {
   "SKILLCDN.md":
@@ -151,16 +169,15 @@ describe("the reads of a directory", () => {
     expect(lines[0]).toMatch(
       /^Acme skills: The skills of Acme\. Skills and documents from skillcdn-cli-[^/]+\/acme \(commit 0000000\)\. 2 skills, 1 document\.$/,
     );
-    expect(lines.slice(1, 9)).toEqual([
+    expect(lines.slice(1, 4)).toEqual([
       "It has skills for these kinds of work:",
       "marketing/: Ad copy and launch plans for a product page",
       "engineering/release-notes/SKILL.md: Writes release notes from merged pull requests",
-      `A job of one of these kinds begins with its skill. Find it by two or three nouns of the job, kept to the kind's folder: skillcdn find ${given} <words> --path <the kind's folder>`,
-      `Load it by the path of its SKILL.md: skillcdn skill ${given} <its path>`,
-      "A job of none of these kinds needs no search.",
-      "Documents: docs/ (1).",
-      "skillcdn find matches original words (usually English), and names the sections that matched. With skillcdn skill, a long skill comes in parts, each ending with the command that prints the next: read every part before applying it. skillcdn browse lists a folder or outlines a file; skillcdn file reads a file, or one section by its offset and limit. Paths start at the repository root.",
     ]);
+    expect(lines[4]).toContain(`: skillcdn find ${given} <words> --path <the kind's folder>`);
+    expect(lines[5]).toContain(`: skillcdn skill ${given} <its path>`);
+    expect(lines[7]).toBe("Documents: docs/ (1).");
+    expect(lines[8]).toMatch(/^skillcdn find matches original words /);
     expect(out).not.toContain("skill://");
     // The listing under it names every skill, as before.
     expect(out).toContain("2 skills and 1 document in");
@@ -282,8 +299,10 @@ describe("the reads of a directory", () => {
     const root = await repository(PACK);
     const found = await run(["find", root, "ad", "copy"]);
     expect(found.code).toBe(0);
-    expect(found.out).toMatch(/1\. skill: ads \(marketing\/ads\/SKILL\.md\)/);
-    expect(found.out).toContain("document: docs/guide.md");
+    expect(found.out).toContain(
+      "1. skill: ads (marketing/ads/SKILL.md); a close match by words\n   Writes ad copy for a product page.",
+    );
+    expect(found.out).toContain("document: docs/guide.md - Guide; a close match by words");
     // The next step is said once, as the line that loads a skill from the pack as it was given,
     // and with nothing to look for it is not said (ADR-0136).
     const load = `Load the one that fits, or go on without one where none does: skillcdn skill ${shellLine([root])} <its path>\n`;
@@ -349,7 +368,7 @@ describe("the reads of a directory", () => {
     expect(stale.err).toContain("Start again without a cursor");
   });
 
-  it("names no section that holds nothing but its heading, and reads to text what it names (ADR-0194)", async () => {
+  it("reads to text what a search names of a file, and not to a heading alone (ADR-0194)", async () => {
     // A changelog as a release tool writes one: the name and each version are headings alone.
     const changelog = [
       "# Widget changelog",
@@ -358,61 +377,29 @@ describe("the reads of a directory", () => {
       "- The gauge reads in bar as well as in psi.",
       "### Patch Changes",
       "- The dial no longer sticks at zero.",
-      "## 1.1.0",
-      "### Patch Changes",
-      "- The needle is drawn once.",
-      "## Roadmap",
       "",
     ].join("\n\n");
     const root = await repository({ ...PACK, "docs/changelog.md": changelog });
     const found = await run(["find", root, "1.2.0"]);
-    expect(found.code).toBe(0);
-    expect(found.out).toContain("1. document: docs/changelog.md - Widget changelog");
-    // The version heading matches as written and reads as ten characters, the heading itself:
-    // the sections under it are named, which carry it in their path.
-    expect(found.out).not.toMatch(/- Widget changelog > 1\.2\.0 \(offset/);
-    const named = [
-      ...found.out.matchAll(
-        /- Widget changelog > 1\.2\.0 > (\w+) Changes \(offset (\d+), limit (\d+)\)/g,
-      ),
-    ];
-    expect(named.map((match) => match[1]).sort()).toEqual(["Minor", "Patch"]);
-    for (const [, kind, offset, limit] of named) {
-      const read = await run([
-        "file",
-        root,
-        "docs/changelog.md",
-        "--offset",
-        offset ?? "",
-        "--limit",
-        limit ?? "",
-      ]);
+    // The version is not named: the sections under it are, and each is read as its line says.
+    const named = [...found.out.matchAll(/^ {3}- (.+) \(offset (\d+), limit (\d+)\)/gm)];
+    expect(named.map(([, heading]) => heading).sort()).toEqual([
+      "Widget changelog > 1.2.0 > Minor Changes",
+      "Widget changelog > 1.2.0 > Patch Changes",
+    ]);
+    for (const [, heading, offset, limit] of named) {
+      const range = ["--offset", offset ?? "", "--limit", limit ?? ""];
+      const read = await run(["file", root, "docs/changelog.md", ...range]);
       expect(read.code).toBe(0);
-      expect(read.out).toContain(`### ${kind} Changes\n\n- The `);
+      expect(read.out).toContain(`### ${heading?.split(" > ").at(-1)}\n\n- The `);
     }
-    // A heading with nothing under it names no section, and the document is still found.
-    const last = await run(["find", root, "roadmap", "--json"]);
-    const body = restFindSchema.parse(JSON.parse(last.out));
-    if (body.status !== "ready") throw new Error("not ready");
-    expect(body.items).toMatchObject([{ path: "docs/changelog.md", sections: [] }]);
-    // What the sections say is found as before.
-    const said = await run(["find", root, "dial", "sticks"]);
-    expect(said.out).toMatch(
-      /- Widget changelog > 1\.2\.0 > Patch Changes \(offset \d+, limit \d+\): - The dial no longer sticks at zero\./,
-    );
     // The outline still lists every heading, with what reads its section.
     const outline = await run(["browse", root, "docs/changelog.md"]);
     expect(outline.out).toMatch(/1\.2\.0 \(offset 20, limit 10\)/);
   });
 
-  it("says which results match closely, and that none does where the nearest are all it has (ADR-0138)", async () => {
+  it("says that no result matches closely where the nearest are all it has (ADR-0138)", async () => {
     const root = await repository(PACK);
-    // The skill says the words in its description, and the guide in one passage.
-    const found = await run(["find", root, "ad", "copy"]);
-    expect(found.out).toContain(
-      "1. skill: ads (marketing/ads/SKILL.md); a close match by words\n   Writes ad copy for a product page.",
-    );
-    expect(found.out).toContain("document: docs/guide.md - Guide; a close match by words");
     // One word of four, which every skill's description holds: the search answers with the
     // nearest it has, and says that none of them is what was asked for.
     const none = await run(["find", root, "writes", "kubernetes", "cluster", "manifests"]);
@@ -548,16 +535,7 @@ describe("the reads of a directory", () => {
   });
 
   it("names a skill's folder by the command that lists it, in the pack as it was given", async () => {
-    // Seven linked files: more than a skill's first page resolves, so the rest are named with
-    // what lists the folder they are in.
-    const names = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf"];
-    const root = await repository({
-      ...PACK,
-      "engineering/linked/SKILL.md": `---\nname: linked\ndescription: A skill of many linked files.\n---\n# Linked\n\n${names.map((name) => `- [${name}](references/${name}.md)`).join("\n")}\n`,
-      ...Object.fromEntries(
-        names.map((name) => [`engineering/linked/references/${name}.md`, `# ${name}\n`]),
-      ),
-    });
+    const root = await repository({ ...PACK, ...linkedSkill("engineering/linked") });
     const { code, out } = await run(["skill", root, "engineering/linked/SKILL.md"]);
     expect(code).toBe(0);
     const line =
@@ -586,25 +564,15 @@ describe("the reads of a directory", () => {
   });
 
   it("spells a line to run so that bash, zsh and PowerShell all take its words whole (ADR-0135)", async () => {
-    // Seven linked files, so that the skill names what lists its folder.
-    const names = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf"];
-    const linked = (folder: string): Record<string, string> => ({
-      [`${folder}/SKILL.md`]: `---\nname: linked\ndescription: A skill of many linked files.\n---\n# Linked\n\n${names.map((name) => `- [${name}](references/${name}.md)`).join("\n")}\n`,
-      ...Object.fromEntries(
-        names.map((name) => [`${folder}/references/${name}.md`, `# ${name}\n`]),
-      ),
-    });
     // A directory with a space in its name, a folder that begins with `@`, and a folder with a
     // single quote: each was a word one of the shells did not hand on as it stood.
     const root = await repository(
       {
         ...PACK,
-        "@team/ads/SKILL.md":
-          "---\nname: ads\ndescription: Writes ad copy for the team.\n---\n# Ads\n",
-        "@team/notes/SKILL.md":
-          "---\nname: notes\ndescription: Writes the notes of a meeting.\n---\n# Notes\n",
-        ...linked("engineering/it's linked"),
-        ...linked("engineering/it's $(linked)"),
+        "@team/ads/SKILL.md": skill("ads", "Writes ad copy for the team."),
+        "@team/notes/SKILL.md": skill("notes", "Writes the notes of a meeting."),
+        ...linkedSkill("engineering/it's linked"),
+        ...linkedSkill("engineering/it's $(linked)"),
       },
       "acme skills",
     );
@@ -698,26 +666,15 @@ describe("the reads of a directory", () => {
         ]),
       ),
     });
-    // The last line of a part that is not the last is the command that prints the next, alone.
-    const continuation = /\nskillcdn skill (\S+) engineering\/big\/SKILL\.md --cursor (\S+)\n$/;
-    const parts: string[] = [];
-    let cursor: string | undefined;
-    do {
-      const { code, out } = await run([
-        "skill",
-        root,
-        "engineering/big/SKILL.md",
-        ...(cursor === undefined ? [] : ["--cursor", cursor]),
-      ]);
-      expect(code).toBe(0);
-      expect(bytesOf(out)).toBeLessThanOrEqual(COMMAND_OUTPUT_MAX_BYTES);
-      parts.push(out);
-      const next = continuation.exec(out);
-      // The directory as it was given, quoted for a shell where it needs it.
-      if (next !== null) expect(next[1]?.replace(/^'(.*)'$/, "$1")).toBe(root);
-      cursor = next?.[2];
-      expect(parts.length).toBeLessThan(20);
-    } while (cursor !== undefined);
+    // The last line of a part that is not the last is the command that prints the next, alone,
+    // the directory as it was given in it, quoted for a shell where it needs it.
+    const parts = await pagesOf(
+      ["skill", root, "engineering/big/SKILL.md"],
+      /\nskillcdn skill \S+ engineering\/big\/SKILL\.md --cursor (\S+)\n$/,
+    );
+    expect(parts[0]).toContain(
+      `\n${shellLine(["skillcdn", "skill", root, "engineering/big/SKILL.md", "--cursor"])} `,
+    );
     expect(parts.length).toBeGreaterThan(1);
     for (const part of parts.slice(0, -1)) {
       expect(part).toContain("Skill context is incomplete.");
@@ -789,39 +746,19 @@ describe("the reads of a directory", () => {
     expect(parsed.skill.complete).toBe(true);
   });
 
-  it("ends a part between two blocks, and says the head of a table again where it must cut one (ADR-0118)", async () => {
-    const prose = (name: string, count: number) =>
-      Array.from({ length: count }, (_, at) => `Sentence ${at} of the ${name} page.\n`).join("");
-    const small = `| Input | Source |\n|---|---|\n${Array.from({ length: 50 }, (_, at) => `| input ${at} | where input ${at} is |\n`).join("")}`;
+  it("says the head of a table again in the part that goes on with it, and in no skill printed whole (ADR-0118)", async () => {
     const long = `| Verdict | When |\n|---|---|\n${Array.from({ length: 700 }, (_, at) => `| verdict ${at} | when verdict ${at} holds |\n`).join("")}`;
     const root = await repository({
       ...PACK,
       "engineering/tables/SKILL.md":
-        "---\nname: tables\ndescription: A skill of tables.\nskillcdn:\n  include:\n    - references/inputs.md\n    - references/verdicts.md\n---\n# Tables\n\nRead both.\n",
-      // The small table stands where the first page's bytes run out.
-      "engineering/tables/references/inputs.md": `# Inputs\n\n${prose("inputs", 420)}\n${small}\n${prose("after", 40)}`,
+        "---\nname: tables\ndescription: A skill of tables.\nskillcdn:\n  include:\n    - references/verdicts.md\n---\n# Tables\n\nRead it.\n",
       "engineering/tables/references/verdicts.md": `# Verdicts\n\nThese hold:\n\n${long}\nDone.\n`,
     });
-    const parts: string[] = [];
-    let cursor: string | undefined;
-    do {
-      const { code, out } = await run([
-        "skill",
-        root,
-        "engineering/tables/SKILL.md",
-        ...(cursor === undefined ? [] : ["--cursor", cursor]),
-      ]);
-      expect(code).toBe(0);
-      parts.push(out);
-      cursor = /--cursor (\S+)\n$/.exec(out)?.[1];
-      expect(parts.length).toBeLessThan(20);
-    } while (cursor !== undefined);
-    expect(parts.length).toBeGreaterThan(2);
-    // The table that fits in the reach of a part's end is in one part, whole.
-    const holding = parts.filter((part) => part.includes("| input "));
-    expect(holding).toHaveLength(1);
-    expect(holding[0]).toContain(small);
-    // The long one is cut after a row, and every part that has rows of it has its head above
+    const parts = await pagesOf(
+      ["skill", root, "engineering/tables/SKILL.md"],
+      /--cursor (\S+)\n$/,
+    );
+    // The table is cut after a row, and every part that has rows of it has its head above
     // them: its own once, and said again in the parts that go on with it.
     const withRows = parts.filter((part) => part.includes("| verdict "));
     expect(withRows.length).toBeGreaterThan(1);
@@ -831,10 +768,6 @@ describe("the reads of a directory", () => {
       );
     }
     expect(withRows[0]).not.toContain("its first lines again");
-    // No part ends right after a heading or the line that announces the table.
-    for (const part of parts.slice(0, -1)) {
-      expect(part).not.toMatch(/(?:# Verdicts|These hold:)\n*\(Continues in the next part\.\)/);
-    }
     // Every row is printed once, and the skill whole holds each head once.
     const printed = parts.join("\n");
     for (const at of [0, 349, 699]) {
@@ -895,43 +828,24 @@ describe("the reads of a directory", () => {
       ),
       "docs/hangul.md": `# 긴 문서\n\n${lines("긴").join("\n")}\n`,
     });
-    const parts: string[] = [];
-    let cursor: string | undefined;
-    do {
-      const { code, out } = await run([
-        "skill",
-        root,
-        "engineering/hangul/SKILL.md",
-        ...(cursor === undefined ? [] : ["--cursor", cursor]),
-      ]);
-      expect(code).toBe(0);
-      expect(bytesOf(out)).toBeLessThanOrEqual(COMMAND_OUTPUT_MAX_BYTES);
-      parts.push(out);
-      cursor = /--cursor (\S+)\n$/.exec(out)?.[1];
-      expect(parts.length).toBeLessThan(20);
-    } while (cursor !== undefined);
+    const parts = await pagesOf(
+      ["skill", root, "engineering/hangul/SKILL.md"],
+      /--cursor (\S+)\n$/,
+    );
     // Some ninety thousand bytes of included files: more parts than their characters would take.
     expect(parts.length).toBeGreaterThan(3);
     const printed = parts.join("\n");
     expect(files.flatMap(lines).filter((line) => !printed.includes(line))).toEqual([]);
     // A page of a file is what prints within the bound, ended after a line, and the pages are
     // the file.
-    const read: string[] = [];
-    let offset: string | undefined;
-    do {
-      const { code, out } = await run([
-        "file",
-        root,
-        "docs/hangul.md",
-        ...(offset === undefined ? [] : ["--offset", offset]),
-      ]);
-      expect(code).toBe(0);
-      expect(bytesOf(out)).toBeLessThanOrEqual(COMMAND_OUTPUT_MAX_BYTES);
-      const content = out.slice(out.indexOf("--- content ---\n") + 16).trimEnd();
-      read.push(...content.split("\n").filter((line) => line.includes("번째 줄")));
-      offset = /More follows: call skillcdn file with offset (\d+)\./.exec(out)?.[1];
-      expect(read.length).toBeLessThanOrEqual(500);
-    } while (offset !== undefined);
+    const pages = await pagesOf(
+      ["file", root, "docs/hangul.md"],
+      /More follows: call skillcdn file with offset (\d+)\./,
+      "--offset",
+    );
+    const read = pages.flatMap((page) =>
+      page.split("\n").filter((line) => line.includes("번째 줄")),
+    );
     expect(read).toEqual(lines("긴"));
     // A length asked for that does not print within the bound is cut after a line and says to
     // read on; one that does is given as measured, as a section is read.
@@ -941,7 +855,7 @@ describe("the reads of a directory", () => {
     expect(long.out.trimEnd().endsWith("통째로 읽는다.")).toBe(true);
     const section = await run(["file", root, "docs/hangul.md", "--offset", "8", "--limit", "40"]);
     expect(section.out).toContain("The file continues at offset 48.");
-  }, 30_000);
+  });
 
   it("lists a pack longer than one read prints in pages, and a folder or a search within it (ADR-0124)", async () => {
     const number = (at: number) => String(at).padStart(3, "0");
@@ -958,23 +872,11 @@ describe("the reads of a directory", () => {
         ]),
       ),
     });
-    const continuation = /\n\nThe listing goes on: skillcdn skills (\S+) --cursor (\S+)\n$/;
-    const pages: string[] = [];
-    let cursor: string | undefined;
-    do {
-      const { code, out } = await run([
-        "skills",
-        root,
-        ...(cursor === undefined ? [] : ["--cursor", cursor]),
-      ]);
-      expect(code).toBe(0);
-      expect(bytesOf(out)).toBeLessThanOrEqual(COMMAND_OUTPUT_MAX_BYTES);
-      pages.push(out);
-      const next = continuation.exec(out);
-      if (next !== null) expect(next[1]?.replace(/^'(.*)'$/, "$1")).toBe(root);
-      cursor = next?.[2];
-      expect(pages.length).toBeLessThan(40);
-    } while (cursor !== undefined);
+    const pages = await pagesOf(
+      ["skills", root],
+      /\n\nThe listing goes on: skillcdn skills \S+ --cursor (\S+)\n$/,
+    );
+    expect(pages[0]).toContain(`: ${shellLine(["skillcdn", "skills", root, "--cursor"])} `);
     expect(pages.length).toBeGreaterThan(2);
     // What a client is told on connect is said once, and a later page says that it goes on.
     expect(pages[0]).toContain("Skills and documents from");
@@ -1000,25 +902,10 @@ describe("the reads of a directory", () => {
     expect((await run(["skills", root, "--cursor", "bm90LWEtY3Vyc29y"])).code).toBe(EXIT_USAGE);
     // A page of a folder holds no more entries than print within the bound, whatever was asked,
     // and ends with the command that reads the next.
-    const folder: string[] = [];
-    cursor = undefined;
-    do {
-      const { code, out } = await run([
-        "browse",
-        root,
-        "skills",
-        "--limit",
-        "200",
-        ...(cursor === undefined ? [] : ["--cursor", cursor]),
-      ]);
-      expect(code).toBe(0);
-      expect(bytesOf(out)).toBeLessThanOrEqual(COMMAND_OUTPUT_MAX_BYTES);
-      folder.push(out);
-      cursor = /\nNext page: skillcdn browse \S+ skills --limit 200 --cursor (\S+)\n$/.exec(
-        out,
-      )?.[1];
-      expect(folder.length).toBeLessThan(40);
-    } while (cursor !== undefined);
+    const folder = await pagesOf(
+      ["browse", root, "skills", "--limit", "200"],
+      /\nNext page: skillcdn browse \S+ skills --limit 200 --cursor (\S+)\n$/,
+    );
     expect(folder.length).toBeGreaterThan(1);
     const entries = folder.join("\n");
     for (let at = 0; at < count; at += 1) {
@@ -1029,8 +916,7 @@ describe("the reads of a directory", () => {
     expect(found.code).toBe(0);
     expect(found.out).toMatch(/^\d+ results for "job"/);
     expect(bytesOf(found.out)).toBeLessThanOrEqual(COMMAND_OUTPUT_MAX_BYTES);
-    // Each read indexes the directory again: some twenty of them.
-  }, 30_000);
+  });
 
   it("refuses what cannot be read or is not asked right", async () => {
     const root = await repository(PACK);

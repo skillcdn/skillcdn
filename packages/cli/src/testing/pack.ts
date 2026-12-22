@@ -15,6 +15,19 @@ export const MANIFEST =
 export const skill = (name: string, description: string, body = `# ${name}\n`): string =>
   `---\nname: ${name}\ndescription: ${description}\n---\n${body}`;
 
+/**
+ * A skill of seven linked files: more than its first page resolves, so that the rest are named
+ * with what lists the folder they are in.
+ */
+export function linkedSkill(folder: string): Files {
+  const names = Array.from({ length: 7 }, (_, at) => `file-${at}`);
+  const links = names.map((name) => `- [${name}](references/${name}.md)\n`).join("");
+  return {
+    [`${folder}/SKILL.md`]: skill("linked", "A skill of linked files.", `# Linked\n\n${links}`),
+    ...Object.fromEntries(names.map((name) => [`${folder}/references/${name}.md`, `# ${name}\n`])),
+  };
+}
+
 /** A new directory of the machine's temporary ones. */
 export const newDirectory = (): Promise<string> => mkdtemp(join(tmpdir(), "skillcdn-cli-"));
 
