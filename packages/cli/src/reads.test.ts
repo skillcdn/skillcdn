@@ -342,6 +342,62 @@ describe("the reads of a directory", () => {
     expect(stale.err).toContain("Start again without a cursor");
   });
 
+  it("names no section that holds nothing but its heading, and reads to text what it names (ADR-0194)", async () => {
+    // A changelog as a release tool writes one: the name and each version are headings alone.
+    const changelog = [
+      "# Widget changelog",
+      "## 1.2.0",
+      "### Minor Changes",
+      "- The gauge reads in bar as well as in psi.",
+      "### Patch Changes",
+      "- The dial no longer sticks at zero.",
+      "## 1.1.0",
+      "### Patch Changes",
+      "- The needle is drawn once.",
+      "## Roadmap",
+      "",
+    ].join("\n\n");
+    const root = await repository({ ...PACK, "docs/changelog.md": changelog });
+    const found = await run(["find", root, "1.2.0"]);
+    expect(found.code).toBe(0);
+    expect(found.out).toContain("1. document: docs/changelog.md - Widget changelog");
+    // The version heading matches as written and reads as ten characters, the heading itself:
+    // the sections under it are named, which carry it in their path.
+    expect(found.out).not.toMatch(/- Widget changelog > 1\.2\.0 \(offset/);
+    const named = [
+      ...found.out.matchAll(
+        /- Widget changelog > 1\.2\.0 > (\w+) Changes \(offset (\d+), limit (\d+)\)/g,
+      ),
+    ];
+    expect(named.map((match) => match[1]).sort()).toEqual(["Minor", "Patch"]);
+    for (const [, kind, offset, limit] of named) {
+      const read = await run([
+        "file",
+        root,
+        "docs/changelog.md",
+        "--offset",
+        offset ?? "",
+        "--limit",
+        limit ?? "",
+      ]);
+      expect(read.code).toBe(0);
+      expect(read.out).toContain(`### ${kind} Changes\n\n- The `);
+    }
+    // A heading with nothing under it names no section, and the document is still found.
+    const last = await run(["find", root, "roadmap", "--json"]);
+    const body = restFindSchema.parse(JSON.parse(last.out));
+    if (body.status !== "ready") throw new Error("not ready");
+    expect(body.items).toMatchObject([{ path: "docs/changelog.md", sections: [] }]);
+    // What the sections say is found as before.
+    const said = await run(["find", root, "dial", "sticks"]);
+    expect(said.out).toMatch(
+      /- Widget changelog > 1\.2\.0 > Patch Changes \(offset \d+, limit \d+\): - The dial no longer sticks at zero\./,
+    );
+    // The outline still lists every heading, with what reads its section.
+    const outline = await run(["browse", root, "docs/changelog.md"]);
+    expect(outline.out).toMatch(/1\.2\.0 \(offset 20, limit 10\)/);
+  });
+
   it("says which results match closely, and that none does where the nearest are all it has (ADR-0138)", async () => {
     const root = await repository(PACK);
     // The skill says the words in its description, and the guide in one passage.

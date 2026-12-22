@@ -17,6 +17,7 @@ import {
   type MatchEvidence,
   matchOf,
   NO_LICENSE,
+  outlineMarkdown,
   parseAddress,
   parseRepoPath,
   queryIdentifiers,
@@ -28,6 +29,7 @@ import {
   saidShare,
   sectionExcerpt,
   sectionsMatching,
+  sectionsNamedFor,
   servesInFull,
   writtenIn,
 } from "@skillcdn/core";
@@ -644,7 +646,8 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
   /**
    * One result from an entry: a skill by its name and description, a document by its title and
    * summary with the sections that matched, read from its body where the license lets the
-   * deployment pass it on (ADR-0026). An entry whose paths are not ones is left out. Beside it
+   * deployment pass it on (ADR-0026), none of them a section that holds nothing but its heading,
+   * as inside a mount (ADR-0194). An entry whose paths are not ones is left out. Beside it
    * the share of the query's weight its words hold, where they were read (ADR-0141): a skill's
    * name and description, in the original or a translation; a document's best section.
    */
@@ -711,12 +714,15 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
     if (text === undefined) {
       return { item: plain, words: undefined };
     }
+    const outline = outlineMarkdown(text);
     const { sections: byWords, share } = sectionsMatching(text, context.lexemes, {
       weights: context.weights,
       limit: SECTION_CANDIDATES,
+      outline,
     });
+    const byMeaning = sectionsNamedFor(text, context.nearest, outline);
     const offsets = fuseRanks(
-      [byWords.map((section) => section.offset), context.nearest.map((match) => match.offset)],
+      [byWords.map((section) => section.offset), byMeaning.map((match) => match.offset)],
       { compare: (a, b) => a - b },
     );
     const sections = offsets.slice(0, MAX_MATCHED_SECTIONS).flatMap((offset): FindSection[] => {
@@ -724,7 +730,7 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
       if (matched !== undefined) {
         return [matched];
       }
-      const near = context.nearest.find((match) => match.offset === offset);
+      const near = byMeaning.find((match) => match.offset === offset);
       return near === undefined
         ? []
         : [

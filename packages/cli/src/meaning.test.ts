@@ -222,6 +222,24 @@ describe("skillcdn find, by meaning", () => {
       "Loose match, with what counts against it:\n2. document: docs/guide.md - Guide; far in meaning",
     );
   });
+
+  it("names the first section that holds text under a heading alone the meaning found (ADR-0194)", async () => {
+    // The chapter's heading is the nearest to the question and holds nothing but itself: what
+    // the chapter says stands under the headings beneath it.
+    const root = await repository({
+      "SKILLCDN.md": FILES["SKILLCDN.md"],
+      "docs/tariff.md":
+        "# Tariff\n\nWhat a customer pays.\n\n## Late fee\n\n### Amount\n\nThe sum added is fixed.\n\n### Waiver\n\nA clerk may drop it once a year.\n",
+    });
+    const h = harness({ environment: ENVIRONMENT, fetch: pretendServer().fetch });
+    // The words know neither word of the question.
+    expect(await runCli(["find", root, "overdue", "penalty"], h.io)).toBe(0);
+    expect(h.out()).toContain("Ranked by words and meaning.");
+    expect(h.out()).toMatch(
+      /Sections:\n {3}- Tariff > Late fee > Amount \(offset \d+, limit \d+\): The sum added is fixed\.\n {3}- Tariff > Late fee > Waiver \(/,
+    );
+    expect(h.out()).not.toMatch(/- Tariff > Late fee \(offset/);
+  });
 });
 
 describe("skillcdn serve, by meaning", () => {

@@ -43,8 +43,8 @@ export const MAX_OUTLINE_HEADINGS = 1000;
 const MAX_HEADING_TEXT_LENGTH = 200;
 
 /** A line of `=` under a paragraph makes it a level-one heading; a line of `-`, a level-two one. */
-const SETEXT_ONE = /^ {0,3}=+[ \t]*$/;
-const SETEXT_TWO = /^ {0,3}-+[ \t]*$/;
+export const SETEXT_ONE = /^ {0,3}=+[ \t]*$/;
+export const SETEXT_TWO = /^ {0,3}-+[ \t]*$/;
 /** Lines that are not paragraph text, so an underline after them is not a heading. */
 const NOT_PARAGRAPH = /^ {0,3}(?:[>|]|[-*+][ \t]|\d{1,9}[.)][ \t]|(?:[-*_][ \t]*){3,}$)/;
 

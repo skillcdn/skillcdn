@@ -6,6 +6,7 @@ import {
   type Embedder,
   type MatchScales,
   type Reranker,
+  restFileSchema,
   restFindSchema,
   restMountSchema,
   restSearchSchema,
@@ -52,6 +53,10 @@ const SYNONYMS: Readonly<Record<string, string>> = {
   penalties: "fee",
   penalty: "fee",
   fees: "fee",
+  // The words of a question about the changelog of the last tests, none of which the pack holds.
+  gizmo: "widget",
+  annals: "changelog",
+  itinerary: "roadmap",
 };
 
 const tokensOf = (text: string): string[] =>
@@ -781,5 +786,189 @@ describe("a search while a commit just pushed waits to be embedded (ADR-0126)", 
     const after = await inPack("venture-deep-dive");
     expect(after.ranking).toEqual({ meaning: true, reranked: false });
     expect(after.items[0]).toMatchObject({ path: VENTURE });
+  });
+});
+
+describe("a section that holds nothing but its heading, in a deployment's search (ADR-0194)", () => {
+  const PACK = "/gh/acme/document-pack";
+  const PATH = "docs/widget-changelog.md";
+  const TITLE = "Widget changelog";
+  // A changelog as a release tool writes one, a version whose first heading holds nothing
+  // either, and a heading at the end with nothing under it.
+  const CHANGELOG = [
+    "# Widget changelog",
+    "## 1.2.0",
+    "### Minor Changes",
+    "- The gauge reads in bar as well as in psi.",
+    "### Patch Changes",
+    "- The dial no longer sticks at zero.",
+    "## 1.1.0",
+    "### Patch Changes",
+    "#### Housing",
+    "- The casing is sealed against dust.",
+    "## Roadmap",
+    "",
+  ].join("\n\n");
+  const MINOR = [TITLE, "1.2.0", "Minor Changes"];
+  const PATCH = [TITLE, "1.2.0", "Patch Changes"];
+  const HOUSING = [TITLE, "1.1.0", "Patch Changes", "Housing"];
+
+  let served: Harness;
+  beforeAll(async () => {
+    // A host of its own, whose commit nobody else has indexed, with the changelog in its packs.
+    const changed = createFixtureHost("heading-only");
+    changed.addFile(PATH, new TextEncoder().encode(CHANGELOG));
+    served = createHarness(testDatabase, {
+      host: changed,
+      ttlMs: 0,
+      hub: { ...HUB_DEFAULTS, cacheMs: 0 },
+      meaning: {
+        embedder: embed.embedder,
+        reranker: rerank.reranker,
+        rerankCandidates: 10,
+        key: KEY,
+      },
+    });
+    // The api indexes the commit as its address is first asked for.
+    const deadline = Date.now() + 15_000;
+    for (;;) {
+      const response = await served.request(`/api/v1/mounts${PACK}`);
+      const body = restMountSchema.parse(await response.json());
+      if (
+        body.index.status === "ready" &&
+        body.newest === null &&
+        body.commit === fixtureCommits("heading-only").main
+      ) {
+        break;
+      }
+      if (Date.now() > deadline) throw new Error("the commit with the changelog was not served");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    await served.snapshots.idle();
+    const known = await findRepoByAlias(testDatabase.database, {
+      host: "gh",
+      owner: "acme",
+      repo: "document-pack",
+    });
+    if (known === undefined) throw new Error("the pack was not resolved");
+    const snapshot = await ensureSnapshot(
+      testDatabase.database,
+      { accountId: known.accountId, repoId: known.id },
+      fixtureCommits("heading-only").main,
+      INDEX_VERSION,
+      new Date(),
+    );
+    const embedded = await embedSnapshotSlice(
+      {
+        database: testDatabase.database,
+        blobs: createBlobStore(testDatabase.database),
+        embedder: embed.embedder,
+        policy: { scope: "all", entitlements: allowEverything },
+        lists: served.lists,
+        usage: discardUsage,
+        clock: { now: () => new Date() },
+        logger: pino({ level: "silent" }),
+      },
+      {
+        accountId: known.accountId,
+        snapshotId: snapshot.id,
+        repoId: known.id,
+        commitSha: fixtureCommits("heading-only").main,
+        key: KEY,
+        reason: "indexed",
+      },
+    );
+    expect(embedded).toMatchObject({ status: "embedded", next: undefined });
+  });
+
+  /** The sections a search inside the pack names of the changelog. */
+  const inPack = async (query: string) => {
+    const body = await find(query, served);
+    const item = body.items.find((found) => found.path === PATH);
+    if (item?.kind !== "document") throw new Error(`the changelog was not found for ${query}`);
+    return { ranking: body.ranking, sections: item.sections ?? [] };
+  };
+  /** The sections a search across the packs names of it. */
+  const across = async (query: string) => {
+    const response = await served.request(
+      `/api/v1/search?query=${encodeURIComponent(query)}&limit=20`,
+    );
+    const body = restSearchSchema.parse(await response.json());
+    const found = body.items.find((item) => item.address === PACK && item.item.path === PATH);
+    if (found?.item.kind !== "document")
+      throw new Error(`the changelog was not found for ${query}`);
+    return { ranking: body.ranking, sections: found.item.sections ?? [] };
+  };
+  /** What reading a section as a result names it returns. */
+  const read = async (section: { readonly offset: number; readonly length: number }) => {
+    const response = await served.request(
+      `/api/v1/files${PACK}?path=${encodeURIComponent(PATH)}&offset=${section.offset}&limit=${section.length}`,
+    );
+    const body = restFileSchema.parse(await response.json());
+    if (body.kind !== "file") throw new Error(`not a file: ${body.kind}`);
+    return body.content;
+  };
+  const headingsOf = (sections: readonly { readonly heading: readonly string[] }[]) =>
+    sections.map((section) => section.heading);
+
+  it.each([
+    ["inside the pack", inPack],
+    ["across the packs", across],
+  ])("names the sections under it for the words of its heading, %s", async (_, search) => {
+    const version = await search("1.2.0");
+    // A number alone is ranked by its words, and the version heading matches it as written.
+    expect(version.ranking).toEqual({ meaning: false, reranked: false, identifiers: true });
+    expect(headingsOf(version.sections).sort()).toEqual([MINOR, PATCH]);
+    for (const section of version.sections) {
+      expect(await read(section)).toMatch(/^### (Minor|Patch) Changes\n\n- The /);
+    }
+    // Through a first heading that holds nothing either.
+    expect(headingsOf((await search("1.1.0")).sections)).toEqual([HOUSING]);
+    // What the sections say is found as before.
+    expect(headingsOf((await search("dial sticks zero")).sections)[0]).toEqual(PATCH);
+  });
+
+  it.each([
+    ["inside the pack", inPack],
+    ["across the packs", across],
+  ])(
+    "names the first section under it that holds text where the meaning found it, %s",
+    async (_, search) => {
+      // None of these words is in the pack, and the embedder holds them to mean the title's: the
+      // title and the versions, headings alone, are the nearest sections of all.
+      const found = await search("gizmo annals");
+      expect(found.ranking).toMatchObject({ meaning: true });
+      expect(headingsOf(found.sections)[0]).toEqual(MINOR);
+      expect(found.sections[0]?.excerpt).toBe("- The gauge reads in bar as well as in psi.");
+      for (const section of found.sections) {
+        expect((await read(section)).trim().split("\n").length).toBeGreaterThan(1);
+      }
+      // The nearest of all is the heading at the end of the file, with nothing under it to
+      // stand in: it is left out, and the next nearest are named.
+      const last = await search("gizmo annals itinerary");
+      expect(last.ranking).toMatchObject({ meaning: true });
+      expect(headingsOf(last.sections)).not.toContainEqual([TITLE, "Roadmap"]);
+      expect(headingsOf(last.sections)[0]).toEqual(MINOR);
+    },
+  );
+
+  it("tells a model the same over MCP, and still outlines every heading", async () => {
+    const client = await served.connect(PACK);
+    try {
+      const text = textOf(
+        await client.callTool({ name: "search_repo", arguments: { query: "1.2.0" } }),
+      );
+      expect(text).toMatch(
+        / {3}- Widget changelog > 1\.2\.0 > Minor Changes \(offset 30, limit \d+\)/,
+      );
+      expect(text).not.toMatch(/ {3}- Widget changelog > 1\.2\.0 \(offset/);
+      // The outline states the section as it is: the definition of a section stays.
+      const outline = textOf(
+        await client.callTool({ name: "browse_repo", arguments: { path: PATH } }),
+      );
+      expect(outline).toMatch(/## 1\.2\.0 \(offset 20, limit 10\)/);
+    } finally {
+      await client.close();
+    }
   });
 });

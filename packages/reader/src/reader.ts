@@ -110,6 +110,7 @@ import {
   saidShare,
   sectionExcerpt,
   sectionsMatching,
+  sectionsNamedFor,
   servesInFull,
   skillDocumentInput,
   skillUriPrefix,
@@ -1162,10 +1163,12 @@ export class Reader<M extends MountContext = MountContext> {
   /**
    * A result with the sections that matched (ADR-0063), from the document's text: the sections
    * the words rank and the sections the meaning found, fused into one order, the first two of
-   * them named; and the text the reranker scores the result by, its best section. A document
-   * that is not Markdown, one this mount describes without serving, since its offsets could not
-   * be read here, and one whose body is not at hand name no sections and are scored by what the
-   * result says of them.
+   * them named; and the text the reranker scores the result by, its best section. A section that
+   * holds nothing but its heading is never one of them (ADR-0194): the words leave it to the
+   * sections under it, and where the meaning found it, the first of those that holds text is
+   * named in its place. A document that is not Markdown, one this mount describes without
+   * serving, since its offsets could not be read here, and one whose body is not at hand name no
+   * sections and are scored by what the result says of them.
    */
   async #sectionsOf(
     mount: M,
@@ -1201,12 +1204,18 @@ export class Reader<M extends MountContext = MountContext> {
     if (text === undefined) {
       return plain;
     }
+    const outline = outlineMarkdown(text);
     const { sections: byWords, share: words } = sectionsMatching(text, context.lexemes, {
       language: context.language,
       weights: context.weights,
       limit: SECTION_CANDIDATES,
+      outline,
     });
-    const byMeaning = (context.meaning.nearest ?? []).filter((match) => match.path === item.path);
+    const byMeaning = sectionsNamedFor(
+      text,
+      (context.meaning.nearest ?? []).filter((match) => match.path === item.path),
+      outline,
+    );
     const offsets = fuseRanks(
       [byWords.map((section) => section.offset), byMeaning.map((match) => match.offset)],
       { compare: (a, b) => a - b },

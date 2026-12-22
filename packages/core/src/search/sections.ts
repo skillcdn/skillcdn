@@ -1,8 +1,22 @@
-import { BLANK, consumeBlockLine, HEADING, openBlocks, plainText } from "../markdown-blocks.js";
+import {
+  BLANK,
+  consumeBlockLine,
+  EMPTY_HEADING,
+  HEADING,
+  MAX_HEADING_LINE_LENGTH,
+  openBlocks,
+  plainText,
+} from "../markdown-blocks.js";
 import { cutWhole, hasForbiddenCodePoint } from "../text-safety.js";
 import { searchLexemes } from "./lexemes.js";
 import { heldShare } from "./match.js";
-import { headingPaths, type MarkdownOutline, outlineMarkdown } from "./outline.js";
+import {
+  headingPaths,
+  type MarkdownOutline,
+  outlineMarkdown,
+  SETEXT_ONE,
+  SETEXT_TWO,
+} from "./outline.js";
 import { queryWeights, rankSearchVector, searchVectorOf } from "./vector.js";
 
 // The sections of a document that a search matched, named so that one `read_repo_file` call
@@ -66,6 +80,135 @@ export function sectionsOf(text: string, outline?: MarkdownOutline): DocumentSec
     sections.push({ heading: paths[index] ?? [], offset: heading.offset, length: heading.length });
   });
   return sections;
+}
+
+/**
+ * Whether the section a heading opens holds nothing but the heading (ADR-0194): the heading's
+ * own lines, one for `## Title` and the paragraph with the line under it for an underlined
+ * heading, and nothing but blank lines after them. `section` is the text of the section, from
+ * the start of the heading's line. The heading is told as the outline tells it, so a line right
+ * under the marks of a heading without text is text.
+ */
+function holdsHeadingAlone(section: string): boolean {
+  const firstBreak = section.indexOf("\n");
+  if (firstBreak < 0) {
+    return true;
+  }
+  const first = section.slice(0, firstBreak).trimEnd();
+  let rest = firstBreak + 1;
+  if (
+    first.length > MAX_HEADING_LINE_LENGTH ||
+    !(HEADING.test(first) || EMPTY_HEADING.test(first))
+  ) {
+    // An underlined heading: its paragraph runs to the first line that underlines it.
+    let underlined = false;
+    while (!underlined && rest < section.length) {
+      const lineBreak = section.indexOf("\n", rest);
+      const end = lineBreak < 0 ? section.length : lineBreak;
+      const line = cutWhole(section.slice(rest, end).trimEnd(), MAX_HEADING_LINE_LENGTH);
+      underlined = SETEXT_ONE.test(line) || SETEXT_TWO.test(line);
+      rest = end + 1;
+    }
+    if (!underlined) {
+      // Not a heading this reads: nothing is known of what it holds, and it is left as it is.
+      return false;
+    }
+  }
+  return section.slice(rest).trim().length === 0;
+}
+
+/** Where a section stands in its document, and whether a search may name it. */
+interface SectionStanding {
+  /** The level of its heading, 1 to 6; 0 for the text before the first heading. */
+  readonly level: number;
+  /** Whether it holds nothing but its heading. */
+  readonly alone: boolean;
+}
+
+/**
+ * The standing of each of the sections `sectionsOf` lists of a text, in the same order: the
+ * text before the first heading, where it is a section, then one for each heading of the outline.
+ */
+function standingsOf(
+  text: string,
+  outline: MarkdownOutline,
+  sections: readonly DocumentSection[],
+): SectionStanding[] {
+  const before = sections.length - outline.headings.length;
+  return sections.map((section, at): SectionStanding => {
+    const heading = outline.headings[at - before];
+    return heading === undefined
+      ? { level: 0, alone: false }
+      : {
+          level: heading.level,
+          alone: holdsHeadingAlone(text.slice(section.offset, section.offset + section.length)),
+        };
+  });
+}
+
+/**
+ * The first section under the section at `at` that holds more than its heading, by its place:
+ * the sections that follow, as far as the next heading of its level or above. `undefined` when
+ * none does, as under a heading at the end of a file.
+ */
+function firstSayingUnder(standings: readonly SectionStanding[], at: number): number | undefined {
+  const level = standings[at]?.level ?? 0;
+  for (let next = at + 1; next < standings.length; next += 1) {
+    const standing = standings[next];
+    if (standing === undefined || standing.level <= level) {
+      return undefined;
+    }
+    if (!standing.alone) {
+      return next;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The sections a search result names for the sections a search found (ADR-0194), in the order
+ * given and each once. A section that holds text is named as it was found. A section that holds
+ * nothing but its heading, a chapter's heading right above a section's or the version of a
+ * changelog, is never named, since reading it returns the heading alone: the first section under
+ * it that holds text is named in its place, and nothing where there is none. A section that is
+ * none of this text's is named as it was given. The outline is computed when the caller has
+ * none.
+ *
+ * This is for the sections found by other means than their words, such as their meaning
+ * (ADR-0064): {@link sectionsMatching} leaves such a section out by itself, and the sections
+ * under it match by its heading, which is in their path.
+ */
+export function sectionsNamedFor(
+  text: string,
+  found: readonly DocumentSection[],
+  outline?: MarkdownOutline,
+): DocumentSection[] {
+  if (found.length === 0) {
+    return [];
+  }
+  const headings = outline ?? outlineMarkdown(text);
+  const sections = sectionsOf(text, headings);
+  const standings = standingsOf(text, headings, sections);
+  const places = new Map(sections.map((section, at) => [section.offset, at]));
+  const named: DocumentSection[] = [];
+  const offsets = new Set<number>();
+  for (const section of found) {
+    const at = places.get(section.offset);
+    let name: DocumentSection | undefined = section;
+    if (
+      at !== undefined &&
+      sections[at]?.length === section.length &&
+      standings[at]?.alone === true
+    ) {
+      const under = firstSayingUnder(standings, at);
+      name = under === undefined ? undefined : sections[under];
+    }
+    if (name !== undefined && !offsets.has(name.offset)) {
+      offsets.add(name.offset);
+      named.push(name);
+    }
+  }
+  return named;
 }
 
 /** A line as an excerpt shows it: plain, on one line, and safe to display. */
@@ -180,6 +323,10 @@ export function sectionExcerpt(
  * heading is a section of its own when it holds prose; a document without headings is one
  * section. Empty when nothing matches.
  *
+ * A section that holds nothing but its heading is never among them (ADR-0194): reading it
+ * returns the heading alone, and the sections under it match by its heading, which is in their
+ * path. Its words still count where the words of the document are weighed and judged.
+ *
  * Each word counts by its rarity among the sections of this document (ADR-0100), as a word
  * counts by its rarity among the documents of a mount where the documents are ranked
  * (ADR-0069): the word every section of a long table holds says nothing of which section is
@@ -222,12 +369,14 @@ export function sectionsMatching(
   if (lexemes.length === 0) {
     return { sections: [], share: 0 };
   }
-  const sections = sectionsOf(text, options.outline);
+  const outline = options.outline ?? outlineMarkdown(text);
+  const sections = sectionsOf(text, outline);
+  const standings = standingsOf(text, outline, sections);
   const matched = matcherOf(lexemes, options.language);
   // A section is ranked like a document: its own heading as the name, the headings above it as
   // the words of a path, and its text as the body, so that a section does not outrank its parent
   // on the parent's heading alone.
-  const read = sections.map((section) => {
+  const read = sections.map((section, at) => {
     const body = text.slice(section.offset, section.offset + section.length);
     const vector = searchVectorOf(
       [
@@ -237,13 +386,16 @@ export function sectionsMatching(
       ],
       options.language,
     );
-    return { section, body, vector };
+    return { section, body, vector, alone: standings[at]?.alone === true };
   });
   const weights = queryWeights(
     read.length,
     lexemes.map((lexeme) => read.filter((item) => item.vector.has(lexeme)).length),
   );
+  // A section that holds nothing but its heading is not a passage to name (ADR-0194): the
+  // sections under it carry its heading in their path, and are ranked in its place.
   const ranked = read
+    .filter((item) => !item.alone)
     .map(({ section, body, vector }) => ({
       section,
       body,

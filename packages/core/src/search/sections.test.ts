@@ -10,6 +10,7 @@ import {
   SECTIONING_VERSION,
   sectionBody,
   sectionsMatching,
+  sectionsNamedFor,
   sectionsOf,
 } from "./sections.js";
 
@@ -329,6 +330,231 @@ describe("matchSections", () => {
   });
 });
 
+// A changelog as a release tool writes one: the package's name and each version are headings
+// with nothing under them but the next heading, and what changed stands two levels down.
+const CHANGELOG = [
+  "# @acme/widget",
+  "",
+  "## 1.2.0",
+  "",
+  "### Minor Changes",
+  "",
+  "- The gauge reads in bar as well as in psi.",
+  "",
+  "### Patch Changes",
+  "",
+  "- The dial no longer sticks at zero.",
+  "",
+  "## 1.1.0",
+  "",
+  "### Patch Changes",
+  "",
+  "- The needle is drawn once.",
+  "",
+].join("\n");
+
+/** The section of a text under a heading path, as the outline states it. */
+function sectionAt(text: string, ...heading: string[]) {
+  const section = sectionsOf(text).find(
+    (candidate) =>
+      candidate.heading.length === heading.length &&
+      candidate.heading.every((part, at) => part === heading[at]),
+  );
+  if (section === undefined) throw new Error(`no section ${heading.join(" > ")}`);
+  return section;
+}
+
+describe("a section that holds nothing but its heading (ADR-0194)", () => {
+  it("is never named by a search: the sections under it are found by its heading", () => {
+    const sections = matchSections(CHANGELOG, queryLexemes("1.2.0"));
+    // The version heading matches exactly and holds ten characters, the heading itself: what
+    // changed in the release is under the two headings beneath it, which carry the version in
+    // their path.
+    expect(sections.map((section) => section.heading).sort()).toEqual([
+      ["@acme/widget", "1.2.0", "Minor Changes"],
+      ["@acme/widget", "1.2.0", "Patch Changes"],
+    ]);
+    for (const section of sections) {
+      expect(sectionBody(CHANGELOG, section).trim()).not.toBe("");
+      expect(section.excerpt).toMatch(/^- The (gauge|dial) /);
+    }
+    // The two together are the whole release.
+    const read = [...sections].sort((a, b) => a.offset - b.offset);
+    expect(read[0]?.offset).toBe(CHANGELOG.indexOf("### Minor Changes"));
+    expect((read[1]?.offset ?? 0) + (read[1]?.length ?? 0)).toBe(CHANGELOG.indexOf("## 1.1.0"));
+    // However many are asked for, none of them is a heading alone.
+    const all = matchSections(CHANGELOG, queryLexemes("1.2.0 widget changes"), { limit: 10 });
+    expect(all.map((section) => section.heading)).toEqual(
+      expect.not.arrayContaining([["@acme/widget"], ["@acme/widget", "1.2.0"]]),
+    );
+    expect(all).toHaveLength(3);
+  });
+
+  it("finds through a heading whose first section holds nothing either", () => {
+    const text = [
+      "# Notes",
+      "",
+      "## 2.0.0",
+      "",
+      "### Breaking",
+      "",
+      "#### Removed",
+      "",
+      "- The lever is gone.",
+      "",
+      "## 1.9.0",
+      "",
+      "- Small things.",
+      "",
+    ].join("\n");
+    expect(matchSections(text, queryLexemes("2.0.0"))).toEqual([
+      {
+        heading: ["Notes", "2.0.0", "Breaking", "Removed"],
+        offset: text.indexOf("#### Removed"),
+        length: text.indexOf("## 1.9.0") - text.indexOf("#### Removed"),
+        excerpt: "- The lever is gone.",
+      },
+    ]);
+    expect(matchSections(text, queryLexemes("breaking")).map((section) => section.heading)).toEqual(
+      [["Notes", "2.0.0", "Breaking", "Removed"]],
+    );
+  });
+
+  it("leaves out one with nothing under it, at the end of a file or before a heading of its level", () => {
+    for (const text of [
+      "# Notes\n\nSmall things.\n\n## Unreleased\n",
+      "# Notes\n\nSmall things.\n\n## Unreleased",
+      "# Notes\n\nSmall things.\n\n## Unreleased\n\n \n\t\n",
+      "# Notes\n\nSmall things.\n\n## Unreleased\n\n## 1.0.0\n\n- The first release.\n",
+      "# Notes\n\nSmall things.\n\n### Unreleased\n\n## 1.0.0\n\n- The first release.\n",
+    ]) {
+      expect(matchSections(text, queryLexemes("unreleased")), JSON.stringify(text)).toEqual([]);
+      // The words of its heading still count for the document, as they did.
+      expect(sectionsMatching(text, queryLexemes("unreleased")).share).toBe(1);
+    }
+  });
+
+  it("leaves a query that matches what the sections say as it was", () => {
+    expect(matchSections(CHANGELOG, queryLexemes("dial sticks"))).toEqual([
+      {
+        heading: ["@acme/widget", "1.2.0", "Patch Changes"],
+        offset: CHANGELOG.indexOf("### Patch Changes"),
+        length: CHANGELOG.indexOf("## 1.1.0") - CHANGELOG.indexOf("### Patch Changes"),
+        excerpt: "- The dial no longer sticks at zero.",
+      },
+    ]);
+    expect(matchSections(CHANGELOG, queryLexemes("needle"))[0]?.heading).toEqual([
+      "@acme/widget",
+      "1.1.0",
+      "Patch Changes",
+    ]);
+    // How much of a query one section holds is counted as before.
+    expect(sectionsMatching(CHANGELOG, queryLexemes("1.2.0")).share).toBe(1);
+    expect(sectionsMatching(CHANGELOG, queryLexemes("1.2.0 zeppelin")).share).toBeCloseTo(0.5);
+  });
+
+  it("is still a section of the outline, read and embedded as before", () => {
+    const version = sectionAt(CHANGELOG, "@acme/widget", "1.2.0");
+    expect(version).toEqual({
+      heading: ["@acme/widget", "1.2.0"],
+      offset: CHANGELOG.indexOf("## 1.2.0"),
+      length: "## 1.2.0\n\n".length,
+    });
+    expect(
+      embeddedTextsOf({ kind: "markdown", title: "@acme/widget" }, CHANGELOG).map(
+        (item) => item.text,
+      ),
+    ).toEqual([
+      "@acme/widget",
+      "@acme/widget > 1.2.0",
+      "@acme/widget > 1.2.0 > Minor Changes: - The gauge reads in bar as well as in psi.",
+      "@acme/widget > 1.2.0 > Patch Changes: - The dial no longer sticks at zero.",
+      "@acme/widget > 1.1.0",
+      "@acme/widget > 1.1.0 > Patch Changes: - The needle is drawn once.",
+    ]);
+  });
+});
+
+describe("sectionsNamedFor", () => {
+  const minor = sectionAt(CHANGELOG, "@acme/widget", "1.2.0", "Minor Changes");
+  const patch = sectionAt(CHANGELOG, "@acme/widget", "1.2.0", "Patch Changes");
+
+  it("names a section that holds text as it was found", () => {
+    const found = { ...patch, similarity: 0.5 };
+    expect(sectionsNamedFor(CHANGELOG, [found])).toEqual([found]);
+    expect(sectionsNamedFor(CHANGELOG, [found])[0]).toBe(found);
+    expect(sectionsNamedFor(CHANGELOG, [])).toEqual([]);
+    // The text before the first heading is a section that holds text.
+    const text = "Intro.\n\n# Title\n\n## Part\n\nBody.\n";
+    const [preamble] = sectionsOf(text);
+    expect(sectionsNamedFor(text, preamble === undefined ? [] : [preamble])).toEqual([
+      { heading: [], offset: 0, length: "Intro.\n\n".length },
+    ]);
+  });
+
+  it("names the first section under a heading alone that holds text, in its place", () => {
+    const version = sectionAt(CHANGELOG, "@acme/widget", "1.2.0");
+    expect(sectionsNamedFor(CHANGELOG, [version])).toEqual([minor]);
+    // The package's name is a heading alone, and so is the first heading under it.
+    const title = sectionAt(CHANGELOG, "@acme/widget");
+    expect(sectionsNamedFor(CHANGELOG, [title])).toEqual([minor]);
+    const older = sectionAt(CHANGELOG, "@acme/widget", "1.1.0");
+    expect(sectionsNamedFor(CHANGELOG, [older])).toEqual([
+      sectionAt(CHANGELOG, "@acme/widget", "1.1.0", "Patch Changes"),
+    ]);
+  });
+
+  it("keeps the order it was given, and names a section once", () => {
+    const version = sectionAt(CHANGELOG, "@acme/widget", "1.2.0");
+    const title = sectionAt(CHANGELOG, "@acme/widget");
+    expect(sectionsNamedFor(CHANGELOG, [patch, version, title, minor])).toEqual([patch, minor]);
+    expect(sectionsNamedFor(CHANGELOG, [version, patch, minor])).toEqual([minor, patch]);
+  });
+
+  it("names nothing for a heading alone that has nothing under it", () => {
+    const text = "# Notes\n\n## Unreleased\n\n## 1.0.0\n\n- The first release.\n\n## Older\n";
+    expect(sectionsNamedFor(text, [sectionAt(text, "Notes", "Unreleased")])).toEqual([]);
+    expect(sectionsNamedFor(text, [sectionAt(text, "Notes", "Older")])).toEqual([]);
+    // The title has the first release under it, past the heading alone before it.
+    expect(sectionsNamedFor(text, [sectionAt(text, "Notes")])).toEqual([
+      sectionAt(text, "Notes", "1.0.0"),
+    ]);
+  });
+
+  it("tells a heading alone by what is under its own lines, however the heading is written", () => {
+    const named = (text: string, ...heading: string[]) =>
+      sectionsNamedFor(text, [sectionAt(text, ...heading)]).map((section) => section.heading);
+    // A setext heading takes its paragraph and the line under it.
+    const setext = "Title\n=====\n\nPart\n----\n\nBody.\n";
+    expect(named(setext, "Title")).toEqual([["Title", "Part"]]);
+    expect(named(setext, "Title", "Part")).toEqual([["Title", "Part"]]);
+    const long = "Title on\ntwo lines\n=====\n\n## Part\n\nBody.\n";
+    expect(named(long, "Title on two lines")).toEqual([["Title on two lines", "Part"]]);
+    expect(named("Title on\ntwo lines\n=====\nBody.\n", "Title on two lines")).toEqual([
+      ["Title on two lines"],
+    ]);
+    // A closing run of marks, and blanks after the heading, are the heading's.
+    expect(named("# Title #\n \n\t\n## Part ##\nBody.\n", "Title")).toEqual([["Title", "Part"]]);
+    // A line right under the marks of a heading without text is text.
+    const unnamed = "# Title\n\n##\nBody of a heading without text.\n";
+    expect(sectionsNamedFor(unnamed, sectionsOf(unnamed).slice(1))).toEqual(
+      sectionsOf(unnamed).slice(1),
+    );
+    // Code and a comment are something to read.
+    expect(named("# Title\n\n" + "```\ncode\n```\n\n## Part\n\nBody.\n", "Title")).toEqual([
+      ["Title"],
+    ]);
+    expect(named("# Title\n<!-- a note -->\n## Part\n\nBody.\n", "Title")).toEqual([["Title"]]);
+  });
+
+  it("names a section it does not know as it was given", () => {
+    // Not a section of this text: nothing is known of it, and it is not taken away.
+    const stale = { heading: ["Elsewhere"], offset: 3, length: 7 };
+    const cut = { ...sectionAt(CHANGELOG, "@acme/widget", "1.2.0"), length: 4 };
+    expect(sectionsNamedFor(CHANGELOG, [stale, cut])).toEqual([stale, cut]);
+  });
+});
+
 describe("sections of hostile input", () => {
   it.each([
     ["a run of underscores between two letters", `alpha a${"_".repeat(LONG)}a`],
@@ -341,6 +567,28 @@ describe("sections of hostile input", () => {
     // excerpt of such a line took minutes when every bracket and underscore was read again.
     expect(ms).toBeLessThan(2000);
     expect(value.sections[0]?.excerpt).toBe("alpha…");
+  });
+
+  it.each([
+    ["blank lines without end under a heading", `# Guide\n${"\n".repeat(LONG)}## Part\n\nalpha\n`],
+    ["blanks without end under a heading", `# Guide\n${" ".repeat(LONG)}\n## Part\n\nalpha\n`],
+    [
+      "a paragraph without end that a line underlines",
+      `${"x".repeat(LONG)}\n===\n\n## Part\n\nalpha\n`,
+    ],
+    [
+      "a thousand headings one under another",
+      `${"# a\n## b\n### c\n#### d\n##### e\n###### f\n".repeat(166)}###### Part\n\nalpha\n`,
+    ],
+  ])("tells a heading alone fast under %s", (_, text) => {
+    const { value, ms } = timed(() => ({
+      matched: sectionsMatching(text, queryLexemes("alpha")).sections,
+      named: sectionsNamedFor(text, sectionsOf(text)),
+    }));
+    expect(ms).toBeLessThan(2000);
+    expect(value.matched.map((section) => section.excerpt)).toEqual(["alpha"]);
+    // Every heading alone has the one section that holds text under it, or nothing.
+    expect(value.named.map((section) => sectionBody(text, section).trim())).toEqual(["alpha"]);
   });
 
   it("finds where a setext heading ends fast, whatever its first line holds", () => {

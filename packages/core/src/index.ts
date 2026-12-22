@@ -732,6 +732,7 @@ export {
   sectionBody,
   sectionExcerpt,
   sectionsMatching,
+  sectionsNamedFor,
   sectionsOf,
 } from "./search/sections.js";
 export { ENGLISH_STOP_WORDS } from "./search/stop-words.js";
