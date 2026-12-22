@@ -761,10 +761,14 @@ describe("the pages of a deployment where people sign in", () => {
     // A public repository's page is the same for everyone, signed in or not, and may be kept.
     const open = await h.request("/gh/acme/multi-skill", { headers: { ...BROWSER, cookie } });
     expect(open.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
-    // There is no preview, no badge and no icon of what is not public: all are asked for by nobody.
-    expect((await h.request(`/social${SECRET}`)).status).toBe(404);
-    expect((await h.request(`/badge${SECRET}`)).status).toBe(404);
-    expect((await h.request(`/icon${SECRET}`)).status).toBe(404);
+    // There is no preview, no badge and no icon of what is not public, whoever asks: each is an
+    // answer for everyone, which a cache on the way keeps.
+    for (const route of ["social", "badge", "icon"]) {
+      for (const headers of [{}, { cookie }]) {
+        const picture = await h.request(`/${route}${SECRET}`, { headers });
+        expect(picture.status, route).toBe(404);
+      }
+    }
     // To a crawler, a private repository somebody opened is a name never read, page and all.
     const crawled = await h.request(SECRET, { headers: CRAWLER });
     const never = await h.request("/gh/acme/no-such-repo", { headers: CRAWLER });

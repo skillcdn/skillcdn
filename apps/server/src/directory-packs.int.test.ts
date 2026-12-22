@@ -2,15 +2,25 @@ import { cpSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ICON_ROUTE, restErrorSchema, restFeaturedSchema, restSearchSchema } from "@skillcdn/core";
+import {
+  formatAddress,
+  ICON_ROUTE,
+  restErrorSchema,
+  restFeaturedSchema,
+  restSearchSchema,
+} from "@skillcdn/core";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadWebBundle, type WebBundle } from "./http/web.js";
+import { indexRepositoryJob } from "./jobs/index-repository.js";
+import { createWorker } from "./jobs/worker.js";
 import { standingClock } from "./testing/clock.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
+import { recordingQueue, workerConfig } from "./testing/jobs.js";
 import { writePack } from "./testing/local-packs.js";
-import { answerOf, browseIn, indexed, mountOf } from "./testing/mounts.js";
+import { recordingLogger } from "./testing/logs.js";
+import { addressOf, answerOf, browseIn, indexed, mountOf } from "./testing/mounts.js";
 import { BROWSER, inputOf } from "./testing/requests.js";
 import { call } from "./testing/tool-text.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
@@ -236,5 +246,52 @@ describe("a deployment with a directory of packs", () => {
     expect(found).toBeDefined();
     // Vouched for by whoever put it there, in a result as on its page (ADR-0168).
     expect(found?.pack?.verified).toBe(true);
+  });
+
+  it("is found by that search no longer once its directory is gone, a day on at the latest", async () => {
+    const clock = standingClock("2026-04-01T00:00:00Z");
+    const h = harness({ clock });
+    const found = async (word: string) =>
+      (await answerOf(h, restSearchSchema, `/api/v1/search?query=${word}`)).items.map(
+        (item) => item.address,
+      );
+    writePack(root, "acme", "samovars", {
+      "SKILLCDN.md": "---\ndescription: How to keep a samovar.\ndocuments:\n  - docs\n---\n",
+      "docs/samovar.md": "# The samovar\n\nDescale it monthly.\n",
+    });
+    await indexed(h, "/local/acme/samovars");
+    await indexed(h, HANDBOOK);
+    clock.advance(90_000);
+    expect(await found("samovar")).toEqual(["/local/acme/samovars"]);
+
+    // Nothing announces it, and nobody asks for the address: what was read of it is still there.
+    rmSync(join(root, "acme", "samovars"), { recursive: true });
+    clock.advance(86_400_000);
+    expect(await found("samovar")).toEqual([]);
+    expect(await found("invoicing")).toContain(HANDBOOK);
+  });
+});
+
+describe("the worker of a deployment that reads its packs with a token", () => {
+  it("indexes a private pack it is asked to, which is nothing to everyone", async () => {
+    const address = addressOf("/local/acme/ledgers");
+    writePack(root, "acme", "ledgers", { "docs/README.md": "# Ledgers\n\nKept in ink.\n" });
+    const clock = standingClock("2026-04-02T00:00:00Z");
+    const { logger } = recordingLogger();
+    const { jobs } = recordingQueue();
+    const { mounts, snapshots } = createWorker(workerConfig({ packs: { root, access: "token" } }), {
+      database: testDatabase.database,
+      jobs,
+      gitHost: undefined,
+      embedder: undefined,
+      clock,
+      logger,
+    });
+    await expect(mounts.resolve(address)).rejects.toMatchObject({ reason: "repo_not_found" });
+    const job = { address: formatAddress(address) };
+    await indexRepositoryJob({ mounts, snapshots, jobs, key: undefined, clock, logger }, job);
+    const mount = await mounts.resolveGranted(address);
+    expect(mount.repo.repository.visibility).toBe("private");
+    expect((await snapshots.ready(mount, 0)).status).toBe("ready");
   });
 });

@@ -3,6 +3,7 @@ import {
   findMissingRepo,
   findRepoByAlias,
   markRepositoryNotPublic,
+  type RepoAliasRecord,
   saveLogin,
   type UserRecord,
 } from "@skillcdn/db";
@@ -177,6 +178,59 @@ describe("what another process wrote down about a name", () => {
     const after = host.asked.filter((call) => call.method === "getRepository");
     expect(after.length).toBe(before + 1);
     expect(after.at(-1)?.credential).toBe("installation");
+  });
+});
+
+describe("a private repository, to someone the git host lets see it", () => {
+  const SECRET = addressOf("/gh/acme/other-secrets");
+
+  it("is nothing where the app finds another repository under the name than they do", async () => {
+    const host = createFixtureHost("resolution-private-renamed");
+    const remembered: boolean[] = [];
+    const permissions: RepoPermissions = {
+      ...seesNothing,
+      visibleRepository: async () => fixtureRepoId("other-secrets"),
+      remember: async (_user, _repo, allowed) => {
+        remembered.push(allowed);
+      },
+    };
+    // Between the question asked as them and the one asked as the app, the name went to another
+    // private repository: one nobody asked about whether they may see it.
+    host.replace("other-secrets");
+    await expect(
+      mountsOf(host, { permissions }).resolve(SECRET, async () => person),
+    ).rejects.toMatchObject({ reason: "repo_not_found" });
+    expect(host.asked.at(-1)).toMatchObject({ credential: "installation" });
+    expect(remembered).toEqual([false]);
+  });
+
+  it("stands in while the app cannot ask, no longer than the grace and only while the name is still its own", async () => {
+    // Ahead of what the tests before wrote down of the repository.
+    const clock = standingClock(Date.now() + 86_400_000);
+    const host = createFixtureHost("resolution-private-outage");
+    let visible = fixtureRepoId("other-secrets");
+    let known: RepoAliasRecord | undefined;
+    const mounts = mountsOf(host, {
+      clock,
+      permissions: {
+        ...seesNothing,
+        readable: async () => (known === undefined ? undefined : { repo: known, fresh: false }),
+        visibleRepository: async () => visible,
+      },
+    });
+    const ask = () => mounts.resolve(SECRET, async () => person);
+    await ask();
+    known = await repoOf(testDatabase.database, "other-secrets");
+
+    // The host still says as them which repository the name is, and nothing to the app.
+    host.fail("getRepository");
+    clock.advance(60_000 + 60_000 - 1);
+    expect((await ask()).repo.id).toBe(known.id);
+    visible = "the repository that has the name now";
+    await expect(ask()).rejects.toMatchObject({ reason: "unavailable" });
+    visible = fixtureRepoId("other-secrets");
+    clock.advance(1);
+    await expect(ask()).rejects.toMatchObject({ reason: "unavailable" });
   });
 });
 
