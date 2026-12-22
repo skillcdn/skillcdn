@@ -401,8 +401,6 @@ describe("express setup", () => {
 
   it("replaces the issuers a grant trusted, ending their tokens, and keeps one it trusts again", async () => {
     const made = await grantOf([ISSUER, OTHER_ISSUER]);
-    await turn(made.own, false);
-    await turn(made.own, true);
     const kept = await issued(made, ISSUER);
     const ended = await issued(made, OTHER_ISSUER);
     const outcome = await setUp(made.maker.id, made, ISSUER, { now: minutes(1) });

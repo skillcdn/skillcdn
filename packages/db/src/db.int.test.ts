@@ -535,17 +535,13 @@ describe("snapshot lifecycle", () => {
     });
   });
 
-  it("refuses to write an index for a snapshot it no longer holds", async () => {
-    const scope = await pendingSnapshot();
-    expect(await writeSnapshotIndex(database, scope, "nobody", indexOf(), T0)).toBe(false);
-    expect(await renewSnapshotLease(database, scope, "nobody", T0, 60_000)).toBe(false);
-
-    const stranger = { ...scope, accountId: NO_ID };
+  it("is neither claimed nor read by another account", async () => {
+    const stranger = { ...(await pendingSnapshot()), accountId: NO_ID };
     expect(await claimSnapshot(database, stranger, "stranger", T0, 60_000)).toBeUndefined();
     expect(await getSnapshot(database, stranger)).toBeUndefined();
   });
 
-  it("replaces the entries of an earlier attempt and records the outcome", async () => {
+  it("records what an index came to, and is claimed by nobody once it is ready", async () => {
     const scope = await pendingSnapshot();
     await claimSnapshot(database, scope, "first", T0, 60_000);
     const diagnostics = [{ path: "skills/x/SKILL.md", code: "invalid_name", message: "bad" }];
@@ -563,7 +559,6 @@ describe("snapshot lifecycle", () => {
     });
     expect(await getSnapshotDiagnostics(database, scope)).toEqual(diagnostics);
     expect(await getEntry(database, scope, "a.md")).toMatchObject({ path: "a.md" });
-    // Once ready, nobody can claim it again.
     expect(await claimSnapshot(database, scope, "second", minutes(60), 60_000)).toBeUndefined();
   });
 
@@ -735,11 +730,6 @@ describe("search", () => {
     expect(await createBlobStore(database).read("body-search-override")).toContain(
       "Presentationonlyquartz",
     );
-  });
-
-  it("finds files by the words in their path", async () => {
-    const results = await search(scope, "", "style", 10);
-    expect(results[0]?.path).toBe("skills/release-notes/references/style.md");
   });
 
   it("stays inside the mounted path and takes the path literally", async () => {

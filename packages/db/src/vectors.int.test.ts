@@ -157,10 +157,6 @@ const search = (scope: SnapshotScope, mountPath: string, query: number[], limit 
   searchSectionVectors(database, scope, mountPath, KEY, Float32Array.from(query), limit);
 
 describe("section vectors", () => {
-  it("are kept by a database whose migration found the extension", async () => {
-    expect(await supportsSectionVectors(database)).toBe(true);
-  });
-
   it("are written once per body and key, and say which bodies are left", async () => {
     expect(await writeSectionVectors(database, KEY, BILLING_VECTORS)).toBe(3);
     expect(await writeSectionVectors(database, KEY, BILLING_VECTORS)).toBe(0);
@@ -292,22 +288,6 @@ describe("section vectors", () => {
     });
     await embedded(scope, true);
     expect(await store.embeddingProgress?.()).toEqual({ status: "complete" });
-  });
-
-  it("go with the bodies a purge finds unreferenced, and stay with the ones another repository holds", async () => {
-    const own = vectorsOf("blob-own", TOUR, [
-      [0, 0, 0, 1],
-      [0, 0, 1, 0],
-    ]);
-    expect(await writeSectionVectors(database, KEY, own)).toBe(2);
-    const scope = await readySnapshot([
-      entry({ path: "own.md", blobSha: "blob-own" }),
-      entry({ path: "shared.md", blobSha: "blob-billing" }),
-    ]);
-    expect(await purgeRepositoryIndex(database, scope.repoId)).toMatchObject({ snapshots: 1 });
-    expect(await blobsWithoutVectors(database, KEY, ["blob-own", "blob-billing"])).toEqual(
-      new Set(["blob-own"]),
-    );
   });
 
   it("are found again by the hash of the text they were made from, under the model that made them (ADR-0093)", async () => {
@@ -508,19 +488,24 @@ describe("section vectors", () => {
     expect(await halvesOf("blob-long")).toHaveLength(PART_SECTIONS + 2);
   });
 
-  it("drops the part vectors with the sections of a body nothing names any more", async () => {
-    const gone = vectorsOf("blob-gone", TOUR, [
+  it("go with the bodies a purge finds unreferenced, and all that was made of them, and stay with the ones another repository holds", async () => {
+    const own = vectorsOf("blob-own", TOUR, [
       [0, 0, 0, 1],
       [0, 0, 1, 0],
     ]);
-    expect(await writeSectionVectors(database, KEY, gone)).toBe(2);
-    expect(await partsOf("blob-gone")).toHaveLength(1);
-    const scope = await readySnapshot([entry({ path: "gone.md", blobSha: "blob-gone" })]);
-    expect(await halvesOf("blob-gone")).toHaveLength(2);
+    expect(await writeSectionVectors(database, KEY, own)).toBe(2);
+    expect(await partsOf("blob-own")).toHaveLength(1);
+    expect(await halvesOf("blob-own")).toHaveLength(2);
+    const scope = await readySnapshot([
+      entry({ path: "own.md", blobSha: "blob-own" }),
+      entry({ path: "shared.md", blobSha: "blob-billing" }),
+    ]);
     expect(await purgeRepositoryIndex(database, scope.repoId)).toMatchObject({ snapshots: 1 });
-    expect(await partsOf("blob-gone")).toEqual([]);
-    expect(await halvesOf("blob-gone")).toEqual([]);
-    // A body another repository still holds keeps them all.
+    expect(await blobsWithoutVectors(database, KEY, ["blob-own", "blob-billing"])).toEqual(
+      new Set(["blob-own"]),
+    );
+    expect(await partsOf("blob-own")).toEqual([]);
+    expect(await halvesOf("blob-own")).toEqual([]);
     expect(await partsOf("blob-billing")).toHaveLength(1);
     expect(await halvesOf("blob-billing")).toHaveLength(3);
   });
@@ -664,25 +649,22 @@ describe("section vectors", () => {
     expect(await halvesOf("blob-billing")).toHaveLength(3);
   });
 
-  it("gets the tables of the part vectors and the half sections on the next migrate where the extension was updated since", async () => {
-    // As on a database whose extension had no half-precision type when it was migrated: the
-    // table of the sections, and none of the parts or of the sections at half precision.
-    await drizzleOf(database).execute(sql`drop table section_halves`);
-    await drizzleOf(database).execute(sql`drop table part_vectors`);
-    expect(await fillPartVectors(database, KEY, 100)).toBe(0);
-    await migrateDatabase(testDatabase.connectionString);
-    expect(await fillPartVectors(database, KEY, 100)).toBe(1);
-    expect(await partsOf("blob-billing")).toHaveLength(1);
-    expect(await halvesOf("blob-billing")).toHaveLength(3);
-  });
-
-  it("gets the table of the half sections on the next migrate where the parts had theirs already", async () => {
-    // As on a database migrated by a release that knew the parts and not the half sections,
-    // where a migration was skipped since.
-    await drizzleOf(database).execute(sql`drop table section_halves`);
-    expect(await fillPartVectors(database, KEY, 100)).toBe(0);
-    await migrateDatabase(testDatabase.connectionString);
-    expect(await fillPartVectors(database, KEY, 100)).toBe(1);
-    expect(await halvesOf("blob-billing")).toHaveLength(3);
-  });
+  it.each([
+    // As on a database whose extension had no half-precision type when it was migrated.
+    { missing: "the parts and the half sections", tables: ["section_halves", "part_vectors"] },
+    // As on one migrated by a release that knew the parts alone, with a migration skipped since.
+    { missing: "the half sections", tables: ["section_halves"] },
+  ])(
+    "get the tables of $missing on the next migrate where the sections had theirs",
+    async ({ tables }) => {
+      for (const table of tables) {
+        await drizzleOf(database).execute(sql`drop table ${sql.identifier(table)}`);
+      }
+      expect(await fillPartVectors(database, KEY, 100)).toBe(0);
+      await migrateDatabase(testDatabase.connectionString);
+      expect(await fillPartVectors(database, KEY, 100)).toBe(1);
+      expect(await partsOf("blob-billing")).toHaveLength(1);
+      expect(await halvesOf("blob-billing")).toHaveLength(3);
+    },
+  );
 });

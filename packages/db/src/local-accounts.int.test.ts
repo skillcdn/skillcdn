@@ -163,28 +163,10 @@ describe("an account of the installation", () => {
     await expect(attempt("Upper@example.test")).rejects.toThrow();
   });
 
-  it("lists the accounts by email, each with its grants", async () => {
-    const zoe = await make("zoe@example.test", {
-      grants: [{ owner: null, pack: null, may: "read" }],
-    });
-    await make("abe@example.test");
-    const listed = await pageLocalAccounts(database, { limit: LIMIT });
-    const emails = listed.map((account) => account.email);
-    expect(emails).toEqual([...emails].sort());
-    expect(listed.find((account) => account.email === "zoe@example.test")?.grants).toMatchObject([
-      { owner: null, pack: null, may: "read" },
-    ]);
-    expect(listed.find((account) => account.email === "abe@example.test")?.grants).toEqual([]);
-    expect(await findListedLocalAccount(database, zoe.user.id)).toMatchObject({
-      email: "zoe@example.test",
-      grants: [{ owner: null, pack: null }],
-    });
-  });
-
   it("are a page at a time by email, after the email a page ended at, as a filter holds them", async () => {
     const prefix = "paged";
     const ada = await make(`${prefix}-ada@example.test`, { role: "admin" });
-    await make(`${prefix}-ben@example.test`, {
+    const ben = await make(`${prefix}-ben@example.test`, {
       grants: [{ owner: "acme", pack: null, may: "read" }],
     });
     const cora = await make(`${prefix}-cora@example.test`);
@@ -201,7 +183,12 @@ describe("an account of the installation", () => {
       `${prefix}-ada@example.test`,
       `${prefix}-ben@example.test`,
     ]);
-    expect(first[1]?.grants).toMatchObject([{ owner: "acme", pack: null, may: "read" }]);
+    // Each with its grants, as the account alone is answered.
+    expect(first.map((account) => account.grants)).toMatchObject([
+      [],
+      [{ owner: "acme", pack: null, may: "read" }],
+    ]);
+    expect(await findListedLocalAccount(database, ben.user.id)).toEqual(first[1]);
     expect(await emailsOf({ after: first.at(-1)?.email, limit: 2 })).toEqual([
       `${prefix}-cora@example.test`,
       `${prefix}-dan_x@example.test`,
@@ -404,17 +391,16 @@ describe("grants", () => {
     }
     expect(again.grant.id).toBe(made.grant.id);
 
-    await grant(account.user.id, { owner: null, pack: null, may: "read" });
+    const everything: GrantScope = { owner: null, pack: null, may: "read" };
+    await grant(account.user.id, everything);
     expect(await grant(account.user.id, { owner: "acme", pack: "handbook", may: "read" })).toEqual({
       status: "limit",
     });
     expect(await grant(NO_ID, scope)).toEqual({ status: "not_found" });
 
-    expect(await findLocalAccess(database, account.user.id)).toMatchObject({
-      role: "member",
-      disabled: false,
-    });
-    expect((await findLocalAccess(database, account.user.id))?.grants).toHaveLength(2);
+    const access = await findLocalAccess(database, account.user.id);
+    expect(access).toMatchObject({ role: "member", disabled: false });
+    expect(new Set(access?.grants)).toEqual(new Set([scope, everything]));
 
     expect(
       await removeAccountGrant(database, { userId: other.user.id, grantId: made.grant.id }),
