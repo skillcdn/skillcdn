@@ -28,7 +28,7 @@ Spec: [skill-repo.md](../specs/skill-repo.md), "What the skills extension serves
 
 ## ADR-0117: Nothing in the document a skill is served as moves with the commit
 
-The document names the files it was assembled from and no commit, and names a file left out for its size by the address of the file's git object at the host, which no commit moves; a pack read from a directory names the file itself.
+The document a skill is served as (ADR-0025) names the files it was assembled from and no commit, and names a file left out for its size by the address of the file's git object at the host, which no commit moves; a pack read from a directory names the file itself.
 A tool and the REST API, whose results are not digested and already name their commit, name the same file in the commit read.
 An index written while the document named its commit is served as it was digested.
 Why: the digest is computed over the document's bytes, so a line that names the commit gives every skill of a repository a new digest at every push, and a host that verifies skills asks its user again for each of them.
@@ -37,7 +37,7 @@ Spec: [skill-repo.md](../specs/skill-repo.md), "What the skills extension serves
 
 ## ADR-0033: A file over the read limit is left out of its skill and named with where its bytes are
 
-A skill is served without its files over the read limit (`READ_MAX_FILE_BYTES`, configuration): the extension lists it without them, and its document names each with its size and where its bytes are.
+A skill is served without its files over the read limit (`READ_MAX_FILE_BYTES`, configuration): the extension lists it without them, and its document (ADR-0025) names each with its size and where its bytes are.
 A refused read of such a file, by a tool or over REST, says where the bytes are.
 What is left out is decided and recorded when the commit is indexed, so that a read matches the listed digest whatever the limit is later.
 Neither per-file limit makes an index partial: a file over the indexing limit stays listed and readable, and is not searched.

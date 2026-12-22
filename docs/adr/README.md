@@ -37,8 +37,12 @@ Behaviour is not a decision: what a tool answers, a limit, a default, a wording.
 It is written once, in the specification ([docs/README.md](../README.md) says which document that is), and the commit that changes it says why.
 Where the next editor would otherwise undo it, a comment at the code says why as well.
 
-When in doubt, ask whether the entry would have to be edited when the behaviour is tuned.
-If so, it is behaviour.
+A change of behaviour gets an entry all the same when you turned down an alternative the next person would try: the way that looks simpler, or the one a reader of the code reaches for first.
+The entry is then what was chosen and its `Rejected:` line, which saves that attempt.
+
+When in doubt, ask two things.
+Would the entry have to be edited whenever the behaviour is tuned? Then it is behaviour.
+Did you choose against an alternative that someone will propose again? Then it is a decision, however small the behaviour.
 
 ## Writing an entry
 
@@ -63,7 +67,7 @@ Spec: [tools.md](../specs/tools.md), "<section>".
   `pnpm check` warns above 1,400 and fails above 2,000, and it holds a page under 24 KiB: split the area before that.
 - Records that changed one rule after another are one entry, whose heading carries every number: `## ADR-0118, ADR-0122, ADR-0123: ...`.
 - One sentence per line.
-  Cite another decision as plain `ADR-NNNN`.
+  Cite another decision as plain `ADR-NNNN`, and cite the one an entry rests on even where the two stand on one page: a page is split when it grows.
   Link a specification by its path and name the section in quotes.
 - From another document, link the page: `[ADR-0118](../adr/results.md)`.
   In code, the number alone, after the sentence that says what the code does: `(ADR-0118)`.
