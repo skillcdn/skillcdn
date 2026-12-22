@@ -1,19 +1,15 @@
-import {
-  allowEverything,
-  parseAddress,
-  restIndexNowSchema,
-  restMyIndexSchema,
-} from "@skillcdn/core";
-import { createJobQueue, findRepoByAlias, type JobQueue } from "@skillcdn/db";
+import { restIndexNowSchema, restMyIndexSchema } from "@skillcdn/core";
+import { createJobQueue, type JobQueue } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { indexRepositoryJob } from "./jobs/index-repository.js";
 import { ensureJobQueues } from "./jobs/queues.js";
-import { MountError, MountService } from "./mounts/mount-service.js";
+import { MountError } from "./mounts/mount-service.js";
 import { fixtureCommits } from "./testing/fixture-host.js";
 import { createFixtureLogin, type FixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
+import { addressOf, mountService, repoOf } from "./testing/mounts.js";
 
 // What an administrator of a repository asks of its index (ADR-0064): the page learns whether the
 // person signed in administers the repository at the host, and only such a person has it indexed
@@ -72,21 +68,17 @@ describe("what a person may ask of a repository's index", () => {
     const reader = await h.signIn(newcomer(h.login, ["secret-skills"]));
     const stranger = await h.signIn(newcomer(h.login, []));
     expect((await read(h, SECRET)).status).toBe(401);
-    expect(restMyIndexSchema.parse(await (await read(h, SECRET, admin)).json())).toEqual({
-      administers: true,
-    });
-    expect(restMyIndexSchema.parse(await (await read(h, SECRET, reader)).json())).toEqual({
-      administers: false,
-    });
+    const administers = async (address: string, cookie: string) =>
+      restMyIndexSchema.parse(await (await read(h, address, cookie)).json());
+    expect(await administers(SECRET, admin)).toEqual({ administers: true });
+    expect(await administers(SECRET, reader)).toEqual({ administers: false });
     // A stranger is answered as for a name that is nothing.
     const hidden = await read(h, SECRET, stranger);
     expect(hidden.status).toBe(404);
     expect(await hidden.json()).toMatchObject({ error: { code: "mount.repo_not_found" } });
     // A public repository is anyone's to read, and this person's to administer only if the
     // host says so, which it does not.
-    expect(
-      restMyIndexSchema.parse(await (await read(h, "/gh/acme/multi-skill", stranger)).json()),
-    ).toEqual({ administers: false });
+    expect(await administers("/gh/acme/multi-skill", stranger)).toEqual({ administers: false });
     // A repository is indexed whole: a path is refused before anything is asked.
     const withPath = await read(h, `${SECRET}/marketing`, admin);
     expect(withPath.status).toBe(400);
@@ -115,26 +107,9 @@ describe("what a person may ask of a repository's index", () => {
     expect(JSON.stringify(h.logs)).toContain("repository designated for indexing");
 
     // The worker resolves the repository by its row, where the name is nothing to everyone.
-    const known = await findRepoByAlias(testDatabase.database, {
-      host: "gh",
-      owner: "acme",
-      repo: "secret-skills",
-    });
-    if (known === undefined) throw new Error("the repository was not resolved");
-    const mounts = new MountService({
-      database: testDatabase.database,
-      gitHost: h.host,
-      clock: { now: () => new Date() },
-      entitlements: allowEverything,
-      repoTtlMs: 60_000,
-      refTtlMs: 60_000,
-      staleGraceMs: 60_000,
-      isVerified: async () => false,
-      imageOf: async () => undefined,
-    });
-    const address = parseAddress(SECRET);
-    if (!address.ok) throw new Error("the address of the test is not one");
-    await expect(mounts.resolve(address.value)).rejects.toBeInstanceOf(MountError);
+    const known = await repoOf(testDatabase.database, "secret-skills");
+    const mounts = mountService(testDatabase.database, h.host);
+    await expect(mounts.resolve(addressOf(SECRET))).rejects.toBeInstanceOf(MountError);
     const outcome = await indexRepositoryJob(
       {
         mounts,

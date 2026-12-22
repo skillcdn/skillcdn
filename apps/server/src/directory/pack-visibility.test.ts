@@ -1,6 +1,7 @@
 import type { Database } from "@skillcdn/db";
-import { pino } from "pino";
 import { describe, expect, it } from "vitest";
+import { standingClock } from "../testing/clock.js";
+import { recordingLogger } from "../testing/logs.js";
 import { PackVisibility, viewOf } from "./pack-visibility.js";
 
 // Who reads a pack of the directory (ADR-0180), as one request reads the settings: the pack's
@@ -68,7 +69,7 @@ describe("the settings of who reads the packs", () => {
   });
 
   it("make every pack private where they cannot be read, and say so in the log", async () => {
-    const lines: unknown[] = [];
+    const { logger, lines } = recordingLogger();
     const away = new Proxy(
       {},
       {
@@ -79,8 +80,8 @@ describe("the settings of who reads the packs", () => {
     ) as unknown as Database;
     const visibility = new PackVisibility({
       database: away,
-      clock: { now: () => new Date(0) },
-      logger: pino({ level: "warn" }, { write: (line: string) => lines.push(JSON.parse(line)) }),
+      clock: standingClock(0),
+      logger,
       fallback: "public",
     });
     expect(await visibility.of(ledger)).toBe("private");
@@ -99,11 +100,11 @@ describe("the settings of who reads the packs", () => {
 
   it("are read once for a request, however many packs it decides", async () => {
     // Each reading fails here, and says so once: the lines count the readings.
-    let reads = 0;
+    const { logger, lines: reads } = recordingLogger();
     const visibility = new PackVisibility({
       database: {} as unknown as Database,
-      clock: { now: () => new Date(0) },
-      logger: pino({ level: "warn" }, { write: () => (reads += 1) }),
+      clock: standingClock(0),
+      logger,
       fallback: "public",
     });
     await visibility.run(async () => {
@@ -111,9 +112,9 @@ describe("the settings of who reads the packs", () => {
       await visibility.of(handbook);
       await visibility.view();
     });
-    expect(reads).toBe(1);
+    expect(reads).toHaveLength(1);
     // Another request reads them anew.
     await visibility.run(() => visibility.of(ledger));
-    expect(reads).toBe(2);
+    expect(reads).toHaveLength(2);
   });
 });

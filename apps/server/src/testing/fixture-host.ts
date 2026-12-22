@@ -123,7 +123,7 @@ export interface FixtureHost extends GitHost, GitHostDirectory {
    * A file every repository has from now on, for cases the committed fixtures do not cover: in
    * the place of the fixture's own at the same path, as one tree has one entry a path.
    */
-  addFile(path: string, bytes: Uint8Array): void;
+  addFile(path: string, body: string | Uint8Array): void;
   /**
    * Makes a public repository stop being one, as its owner making it private does: the host's
    * public list no longer names it, and the name is nothing to the deployment's credential.
@@ -283,7 +283,8 @@ export function createFixtureHost(
       });
       return release;
     },
-    addFile(path, bytes) {
+    addFile(path, body) {
+      const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body;
       const parsed = parseRepoPath(path);
       if (!parsed.ok) {
         throw new Error(`invalid fixture path ${path}`);

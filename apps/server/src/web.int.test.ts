@@ -5,10 +5,10 @@ import { loadWebBundle, type WebBundle } from "./http/web.js";
 import { createFixtureHost, fixtureCommits } from "./testing/fixture-host.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, SIGN_IN_URL } from "./testing/harness.js";
-import { BROWSER, inputOf } from "./testing/requests.js";
+import { indexed } from "./testing/mounts.js";
+import { BROWSER, inputOf, rpc } from "./testing/requests.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
-const MCP = { accept: "application/json, text/event-stream", "content-type": "application/json" };
 /** A crawler that walks pages, and one that draws the preview of a shared link (ADR-0074). */
 const CRAWLER = {
   ...BROWSER,
@@ -30,6 +30,15 @@ afterAll(async () => {
   build?.remove();
   await testDatabase?.drop();
 });
+
+/** The size of the PNG a route answers, as its header declares it. */
+async function pngSizeOf(card: Response): Promise<readonly [width: number, height: number]> {
+  expect(card.status).toBe(200);
+  expect(card.headers.get("content-type")).toBe("image/png");
+  const bytes = Buffer.from(await card.arrayBuffer());
+  expect(bytes.subarray(0, 8).toString("latin1")).toBe("\x89PNG\r\n\x1a\n");
+  return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+}
 
 describe("a server with a web build", () => {
   it("serves its pages, in the language the URL asks for", async () => {
@@ -103,11 +112,7 @@ describe("a server with a web build", () => {
       skill: { error: { status: 404, code: "skill.not_found" } },
     });
 
-    const ping = await h.request(address, {
-      method: "POST",
-      headers: MCP,
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
-    });
+    const ping = await rpc(h, address, { jsonrpc: "2.0", id: 1, method: "ping" });
     expect(ping.status).toBe(200);
     expect(ping.headers.get("content-type")).not.toContain("text/html");
 
@@ -340,14 +345,9 @@ describe("a server with a web build", () => {
     await h.snapshots.idle();
 
     const card = await h.request(`/social${address}?lang=ko`);
-    expect(card.status).toBe(200);
-    expect(card.headers.get("content-type")).toBe("image/png");
+    expect(await pngSizeOf(card)).toEqual([1200, 630]);
     expect(card.headers.get("cache-control")).toBe("public, max-age=3600");
     expect(card.headers.get("vary")).toBeNull();
-    const bytes = new Uint8Array(await card.arrayBuffer());
-    expect([...bytes.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    expect([view.getUint32(16), view.getUint32(20)]).toEqual([1200, 630]);
 
     // The same card is kept and answered as unchanged; without a language in the URL the card
     // follows the request, and says so.
@@ -434,14 +434,9 @@ describe("a server with a web build", () => {
   it("draws the social preview of a page of the documentation, with nothing to fetch for it", async () => {
     const h = createHarness(testDatabase, { web });
     const card = await h.request("/social/docs/format?lang=ko");
-    expect(card.status).toBe(200);
-    expect(card.headers.get("content-type")).toBe("image/png");
+    expect(await pngSizeOf(card)).toEqual([1200, 630]);
     expect(card.headers.get("cache-control")).toBe("public, max-age=3600");
     expect(card.headers.get("vary")).toBeNull();
-    const bytes = new Uint8Array(await card.arrayBuffer());
-    expect([...bytes.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    expect([view.getUint32(16), view.getUint32(20)]).toEqual([1200, 630]);
     expect(
       (
         await h.request("/social/docs/format?lang=ko", {
@@ -461,6 +456,7 @@ describe("a server with a web build", () => {
 
   it("answers the badge of an address with how many skills it serves", async () => {
     const host = createFixtureHost("web-badge");
+    const release = host.holdTrees();
     const h = createHarness(testDatabase, { web, host });
     const address = `/gh/acme/multi-skill@${fixtureCommits("web-badge").main}`;
 
@@ -468,32 +464,20 @@ describe("a server with a web build", () => {
     const early = await h.request(`/badge${address}`);
     expect(early.status).toBe(200);
     expect(early.headers.get("content-type")).toBe("image/svg+xml; charset=utf-8");
-    // The first look books the indexing, and a look right after it can find nothing to wait
-    // for yet (the `indexed` helper of rest.int.test.ts): ask until the index is ready.
-    const mountOf = async () =>
-      (await (await h.request(`/api/v1/mounts${address}`)).json()) as {
-        readonly index: { readonly status: string; readonly skillCount?: number };
-      };
-    const deadline = Date.now() + 20_000;
-    let mount = await mountOf();
-    while (mount.index.status !== "ready" && Date.now() < deadline) {
-      await h.snapshots.idle();
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      mount = await mountOf();
-    }
-    expect(mount.index.status).toBe("ready");
+    expect(early.headers.get("cache-control")).toBe("public, max-age=60");
+    expect(await early.text()).toContain(">indexing</text>");
+    release();
+    const { index } = await indexed(h, address);
+    if (index.status !== "ready") throw new Error(index.status);
 
     const badge = await h.request(`/badge${address}`);
     expect(badge.status).toBe(200);
     expect(badge.headers.get("content-type")).toBe("image/svg+xml; charset=utf-8");
     expect(badge.headers.get("cache-control")).toBe("public, max-age=3600");
     const svg = await badge.text();
-    expect(svg).toContain(`>${mount.index.skillCount} skills</text>`);
-    expect(svg).toContain(`aria-label="SkillCDN: ${mount.index.skillCount} skills"`);
+    expect(svg).toContain(`>${index.skillCount} skills</text>`);
+    expect(svg).toContain(`aria-label="SkillCDN: ${index.skillCount} skills"`);
     expect(svg).toContain(">SkillCDN</text>");
-    if (early.headers.get("cache-control") === "public, max-age=60") {
-      expect(await early.text()).toContain(">indexing</text>");
-    }
 
     // The same badge is answered as unchanged; an address that is nothing has none.
     const again = await h.request(`/badge${address}`, {
@@ -673,18 +657,7 @@ describe("a server with a web build", () => {
     const first = fixtureCommits("web-crawler").main;
     await h.request(address, { headers: BROWSER });
     expect(host.calls.getRepository).toBe(1);
-    const statusOf = async () =>
-      (
-        (await (await h.request(`/api/v1/mounts${address}`)).json()) as {
-          readonly index: { readonly status: string };
-        }
-      ).index.status;
-    const deadline = Date.now() + 20_000;
-    while ((await statusOf()) !== "ready" && Date.now() < deadline) {
-      await h.snapshots.idle();
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    expect(await statusOf()).toBe("ready");
+    await indexed(h, address);
     const trees = host.calls.getTree;
 
     // Read now: the crawler gets the page of what it serves, its card and its badge.
@@ -829,8 +802,6 @@ describe("the pages of a deployment where people sign in", () => {
 });
 
 describe("the analytics of a deployment whose proxy names the visitor's region", () => {
-  /** What the Node adapter hands to the app: the socket the request arrived on. */
-  const from = (remoteAddress: string) => ({ incoming: { socket: { remoteAddress } } });
   const consentOf = async (page: Response): Promise<string | undefined> =>
     /<meta name="skillcdn-analytics" content="(\w+)">/.exec(await page.text())?.[1];
 
@@ -845,10 +816,10 @@ describe("the analytics of a deployment whose proxy names the visitor's region",
       clientCountryHeader: "x-country",
     });
     const ask = (country: string | undefined, peer: string) =>
-      h.app.request(
+      h.request(
         "/",
         { headers: { ...BROWSER, ...(country === undefined ? {} : { "x-country": country }) } },
-        from(peer),
+        { peer },
       );
     expect(await consentOf(await ask("kr", "10.1.2.3"))).toBe("run");
     expect(await consentOf(await ask("DE", "10.1.2.3"))).toBe("ask");
@@ -860,10 +831,10 @@ describe("the analytics of a deployment whose proxy names the visitor's region",
     expect(await consentOf(await ask("KR", "203.0.113.9"))).toBe("ask");
     // Without a header configured, nobody is placed.
     const unplaced = createHarness(testDatabase, { web: tagged, trustedProxies: ["10.0.0.0/8"] });
-    const page = await unplaced.app.request(
+    const page = await unplaced.request(
       "/",
       { headers: { ...BROWSER, "x-country": "KR" } },
-      from("10.1.2.3"),
+      { peer: "10.1.2.3" },
     );
     expect(await consentOf(page)).toBe("ask");
   });

@@ -1,9 +1,11 @@
-import { restErrorSchema, restOwnerSchema } from "@skillcdn/core";
+import { restOwnerSchema } from "@skillcdn/core";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createFixtureHost } from "./testing/fixture-host.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
-import { createHarness } from "./testing/harness.js";
+import { createHarness, type Harness } from "./testing/harness.js";
+import { answerOf } from "./testing/mounts.js";
+import { codeOf } from "./testing/requests.js";
 
 let testDatabase: TestDatabase;
 
@@ -16,6 +18,13 @@ afterAll(async () => {
 });
 
 const OWNER = "/api/v1/owners/gh/acme";
+
+const pageOf = (h: Pick<Harness, "request">, page = 1, init?: RequestInit) =>
+  answerOf(h, restOwnerSchema, `${OWNER}?page=${page}`, init);
+
+/** The addresses of the repositories that lead the page. */
+const cardsOf = async (h: Pick<Harness, "request">): Promise<string[]> =>
+  (await pageOf(h)).indexed.map((card) => card.address);
 
 // The tests share one database and run in order: nothing is indexed until one of them asks.
 describe("the page of an account", () => {
@@ -60,7 +69,7 @@ describe("the page of an account", () => {
     ]);
     expect(first.nextPage).toBe(2);
 
-    const last = restOwnerSchema.parse(await (await h.request(`${OWNER}?page=4`)).json());
+    const last = await pageOf(h, 4);
     expect(last.repositories.map((repository) => repository.name)).toEqual([
       "specification-pack",
       "with-manifest",
@@ -88,7 +97,7 @@ describe("the page of an account", () => {
 
     const pages = [];
     for (const page of [1, 2, 3, 4]) {
-      pages.push(restOwnerSchema.parse(await (await h.request(`${OWNER}?page=${page}`)).json()));
+      pages.push(await pageOf(h, page));
     }
     const [first] = pages;
     expect(first?.indexed.map((card) => card.address).sort()).toEqual([
@@ -140,9 +149,7 @@ describe("the page of an account", () => {
     await h.lists.add("blocked", "/gh/acme/licensed");
 
     // Asked by the very person who can see the private repository: the page is what everyone sees.
-    const page = restOwnerSchema.parse(
-      await (await h.request(OWNER, { headers: { cookie } })).json(),
-    );
+    const page = await pageOf(h, 1, { headers: { cookie } });
     const everything = JSON.stringify(page);
     expect(everything).not.toContain("secret-skills");
     expect(everything).not.toContain("multi-skill");
@@ -152,9 +159,8 @@ describe("the page of an account", () => {
     await h.lists.remove("blocked", "/gh/acme/multi-skill");
     await h.lists.remove("blocked", "/gh/acme/licensed");
     await h.lists.add("verified", "/gh/acme/multi-skill");
-    const vouched = restOwnerSchema.parse(await (await h.request(OWNER)).json());
-    expect(vouched.indexed.find((card) => card.address === "/gh/acme/multi-skill")?.verified).toBe(
-      true,
+    expect((await pageOf(h)).indexed).toContainEqual(
+      expect.objectContaining({ address: "/gh/acme/multi-skill", verified: true }),
     );
     await h.lists.remove("verified", "/gh/acme/multi-skill");
   });
@@ -171,10 +177,10 @@ describe("the page of an account", () => {
     ] as const) {
       const response = await h.request(path);
       expect(response.status, path).toBe(status);
-      expect(restErrorSchema.parse(await response.json()).error.code, path).toBe(code);
+      expect(await codeOf(response), path).toBe(code);
     }
     // Past the end of the host's list there is simply nothing more.
-    const beyond = restOwnerSchema.parse(await (await h.request(`${OWNER}?page=9`)).json());
+    const beyond = await pageOf(h, 9);
     expect(beyond.repositories).toEqual([]);
     expect(beyond.nextPage).toBeNull();
   });
@@ -185,16 +191,12 @@ describe("the page of an account", () => {
     const h = createHarness(testDatabase, { host, ttlMs: 0 });
     expect((await h.request("/api/v1/mounts/gh/acme/single-skill")).status).toBe(200);
     await h.snapshots.idle();
-    const pageOf = async (page: number) =>
-      restOwnerSchema.parse(await (await h.request(`${OWNER}?page=${page}`)).json());
-    expect((await pageOf(1)).indexed.map((card) => card.address)).toContain(
-      "/gh/acme/single-skill",
-    );
+    expect(await cardsOf(h)).toContain("/gh/acme/single-skill");
 
     // Its owner makes it private. Nobody has asked for its address since, so the index still
     // has it as it was: public, with its skills.
     host.hide("single-skill");
-    const pages = [await pageOf(1), await pageOf(2), await pageOf(3)];
+    const pages = [await pageOf(h, 1), await pageOf(h, 2), await pageOf(h, 3)];
     expect(JSON.stringify(pages)).not.toContain("single-skill");
     // The other indexed repositories are still there, and still lead the first page only.
     expect(pages[0]?.indexed.map((card) => card.address)).toContain("/gh/acme/multi-skill");
@@ -203,8 +205,7 @@ describe("the page of an account", () => {
     const unreachable = createFixtureHost("owners");
     const cautious = createHarness(testDatabase, { host: unreachable, ttlMs: 0 });
     unreachable.fail("getRepository");
-    const guarded = restOwnerSchema.parse(await (await cautious.request(OWNER)).json());
-    expect(guarded.indexed).toEqual([]);
+    expect(await cardsOf(cautious)).toEqual([]);
   });
 
   it("shows no card of a repository whose name the git host has given to another", async () => {
@@ -212,15 +213,11 @@ describe("the page of an account", () => {
     const h = createHarness(testDatabase, { host, ttlMs: 0 });
     expect((await h.request("/api/v1/mounts/gh/acme/multi-skill")).status).toBe(200);
     await h.snapshots.idle();
-    const indexedCards = async () =>
-      restOwnerSchema
-        .parse(await (await h.request(OWNER)).json())
-        .indexed.map((card) => card.address);
-    expect(await indexedCards()).toContain("/gh/acme/multi-skill");
+    expect(await cardsOf(h)).toContain("/gh/acme/multi-skill");
 
     // Deleted, and a new repository made under the name: the host's list names the new one, and
     // the name is public, but the repository the index holds is not it.
     host.replace("multi-skill");
-    expect(await indexedCards()).not.toContain("/gh/acme/multi-skill");
+    expect(await cardsOf(h)).not.toContain("/gh/acme/multi-skill");
   });
 });

@@ -52,6 +52,19 @@ export const initialize = (
     body: INITIALIZE,
   });
 
+/** Any message of an MCP client to an address, as the protocol without a session has it. */
+export const rpc = (h: Pick<Harness, "request">, address: string, message: unknown) =>
+  h.request(address, { method: "POST", headers: MCP_HEADERS, body: JSON.stringify(message) });
+
+/** What such a message was answered, as JSON or as the one event of a stream: either is allowed. */
+export async function rpcResultOf(response: Response): Promise<Record<string, unknown>> {
+  const body = await response.text();
+  const payload = response.headers.get("content-type")?.includes("text/event-stream")
+    ? (/^data: (.*)$/m.exec(body)?.[1] ?? "")
+    : body;
+  return (JSON.parse(payload) as { result: Record<string, unknown> }).result;
+}
+
 /** The code of an error the REST API answers with. */
 export const codeOf = async (response: Response): Promise<string> =>
   restErrorSchema.parse(await response.json()).error.code;

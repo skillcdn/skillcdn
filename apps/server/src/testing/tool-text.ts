@@ -1,7 +1,22 @@
+import type { Client } from "@modelcontextprotocol/client";
+import { expect } from "vitest";
+
 /**
  * Readers of the text a tool returns, for tests. A tool result is one text block laid out as
  * docs/specs/tools.md says (ADR-0034), so a test takes what it checks from that layout.
  */
+
+/** What a tool answers a client: the text, and whether it is an error. */
+export async function call(
+  client: Client,
+  name: string,
+  args: Record<string, unknown> = {},
+): Promise<{ readonly text: string; readonly isError: boolean }> {
+  const result = await client.callTool({ name, arguments: args });
+  // One representation, the text (ADR-0034).
+  expect(result.structuredContent).toBeUndefined();
+  return { text: textOf(result), isError: result.isError === true };
+}
 
 /** The text blocks of a tool result, joined. */
 export function textOf(result: { readonly content?: unknown }): string {

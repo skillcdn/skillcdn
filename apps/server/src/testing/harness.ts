@@ -9,7 +9,6 @@ import {
 } from "@skillcdn/core";
 import type { TestDatabase } from "@skillcdn/db/testing";
 import type { Hono } from "hono";
-import { pino } from "pino";
 import type { Audit } from "../audit/audit.js";
 import type { LocalAccounts } from "../auth/local-accounts.js";
 import type { DocumentFetcher } from "../auth/oauth/document-fetch.js";
@@ -30,6 +29,7 @@ import { type ApiPorts, createApi } from "../roles/api.js";
 import type { UsageStats } from "../stats/usage-recorder.js";
 import { createFixtureHost, type FixtureHost } from "./fixture-host.js";
 import type { FixtureLogin } from "./fixture-login.js";
+import { recordingLogger } from "./logs.js";
 
 // Test support: the `api` role wired to a fixture git host and a test database.
 
@@ -228,7 +228,7 @@ function cookieOf(response: Response, name: string): string {
 export function createHarness(testDatabase: TestDatabase, options: HarnessOptions = {}): Harness {
   const host = options.host ?? createFixtureHost();
   const usage: UsageEvent[] = [];
-  const logs: Record<string, unknown>[] = [];
+  const { logger, lines: logs } = recordingLogger();
   const signsIn = options.login !== undefined || options.localAccounts === true;
   const origin = signsIn ? SIGN_IN_URL : BASE_URL;
   const ttlMs = options.ttlMs ?? 60_000;
@@ -335,10 +335,7 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
         clock: options.clock ?? { now: () => new Date() },
         entitlements: options.entitlements ?? allowEverything,
         usage: { record: (event) => usage.push(event) },
-        logger: pino(
-          { level: "info" },
-          { write: (line: string) => logs.push(JSON.parse(line) as Record<string, unknown>) },
-        ),
+        logger,
         isShuttingDown: () => false,
         web: options.web,
         stats: options.stats,

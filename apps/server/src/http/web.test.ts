@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { BROWSER, inputOf } from "../testing/requests.js";
 import { createWebBuild, WEB_BUILD_MANIFEST, type WebBuildFixture } from "../testing/web-build.js";
 import {
   loadWebBundle,
@@ -148,10 +149,10 @@ describe("the page of an address", () => {
     expect(page.headers.get("content-security-policy")).toContain("script-src 'self'");
     // The same URL answers MCP clients with something else entirely.
     expect(page.headers.get("vary")).toBe("accept");
+    const input = await inputOf(page.clone());
     const html = await page.text();
     expect(html).toContain('<html lang="ko">');
     expect(html).toContain("<title>Rendered /gh/acme/skills</title>");
-    const input = JSON.parse(/<pre id="input">(.*?)<\/pre>/s.exec(html)?.[1] ?? "{}");
     expect(input).toEqual({
       language: "ko",
       origin: "https://skills.example",
@@ -174,10 +175,8 @@ describe("the page of an address", () => {
     );
     expect(page.headers.get("content-language")).toBe("ko");
     expect(page.headers.get("vary")).toBe("accept, accept-language");
-    const html = await page.text();
-    expect(html).toContain('<html lang="ko">');
-    const input = JSON.parse(/<pre id="input">(.*?)<\/pre>/s.exec(html)?.[1] ?? "{}");
-    expect(input).toMatchObject({ language: "ko", search: "" });
+    expect(await inputOf(page.clone())).toMatchObject({ language: "ko", search: "" });
+    expect(await page.text()).toContain('<html lang="ko">');
   });
 
   it("carries the status the server gives it, and nothing when there is nothing to know", async () => {
@@ -337,8 +336,7 @@ describe("what crawlers ask for", () => {
   it("answers a page of the documentation with its Markdown where the request prefers that (ADR-0189)", async () => {
     // A browser, a crawler and a program that names nothing get the page, which says where its
     // Markdown is and that the answer depends on what was asked for.
-    const browser = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
-    for (const accept of [browser, "*/*", undefined]) {
+    for (const accept of [BROWSER.accept, "*/*", undefined]) {
       const page = answer("/docs/format", accept === undefined ? {} : { headers: { accept } });
       expect(page.headers.get("content-type"), accept).toBe("text/html; charset=utf-8");
       expect(page.headers.get("vary"), accept).toBe("accept, accept-language");
@@ -385,7 +383,7 @@ describe("what crawlers ask for", () => {
     expect(crossed.status).toBe(200);
     expect(crossed.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
     expect(
-      answer("/docs/format", { headers: { accept: browser, "if-none-match": markdownTag } }).status,
+      answer("/docs/format", { headers: { ...BROWSER, "if-none-match": markdownTag } }).status,
     ).toBe(200);
     expect(
       answer("/docs/format", {
@@ -566,7 +564,9 @@ describe("the tags an operator configures", () => {
       },
     });
     const explore = tagged.respond(request("/explore?lang=ko"));
-    const html = (await explore?.text()) ?? "";
+    if (explore === undefined) throw new Error("no page");
+    const input = await inputOf(explore.clone());
+    const html = await explore.text();
     // The tags are in the head, and a page that depends on them is rendered rather than served
     // as the build prerendered it, in the language asked.
     expect(html).toContain('<meta name="skillcdn-landing" content="packs,faq">');
@@ -577,8 +577,7 @@ describe("the tags an operator configures", () => {
     );
     expect(html).toContain("<title>Rendered site page /explore</title>");
     expect(html).toContain('<html lang="ko">');
-    expect(explore?.headers.get("content-language")).toBe("ko");
-    const input = JSON.parse(/<pre id="input">(.*?)<\/pre>/s.exec(html)?.[1] ?? "{}");
+    expect(explore.headers.get("content-language")).toBe("ko");
     expect(input).toEqual({
       language: "ko",
       origin: "https://skills.example",
@@ -597,12 +596,12 @@ describe("the tags an operator configures", () => {
       "image/svg+xml",
     );
     // Every render carries the features: the front page and a search page too.
-    const front = JSON.parse(
-      /<pre id="input">(.*?)<\/pre>/s.exec(
-        (await tagged.landing(request("/"), undefined)?.text()) ?? "",
-      )?.[1] ?? "{}",
-    );
-    expect(front).toMatchObject({ features: { landingSections: ["packs", "faq"] }, data: {} });
+    const front = tagged.landing(request("/"), undefined);
+    if (front === undefined) throw new Error("no front page");
+    expect(await inputOf(front)).toMatchObject({
+      features: { landingSections: ["packs", "faq"] },
+      data: {},
+    });
     const searched = tagged.search(
       request("/search/decks"),
       { results: { ready: { status: "ready", query: "decks", packs: 1, items: [] } } },
@@ -633,100 +632,93 @@ describe("the tags an operator configures", () => {
 });
 
 describe("loadWebBundle", () => {
+  /** What a build is refused with. */
+  const refusalOf = async (
+    manifest?: Parameters<typeof createWebBuild>[0],
+    options?: Parameters<typeof createWebBuild>[1],
+    change: (made: WebBuildFixture) => void = () => {},
+  ): Promise<unknown> => {
+    const made = createWebBuild(manifest, options);
+    try {
+      change(made);
+      return await loadWebBundle(made.root, { publicUrl: undefined }).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    } finally {
+      made.remove();
+    }
+  };
+
   it("refuses a directory that is not a web build", async () => {
-    const empty = createWebBuild("not a manifest");
-    await expect(loadWebBundle(empty.root, { publicUrl: undefined })).rejects.toBeInstanceOf(
-      WebBundleError,
-    );
-    empty.remove();
+    expect(await refusalOf("not a manifest")).toBeInstanceOf(WebBundleError);
     await expect(
       loadWebBundle("/this/directory/does/not/exist", { publicUrl: undefined }),
     ).rejects.toBeInstanceOf(WebBundleError);
   });
 
   it("refuses a page listed in a language it has no file for", async () => {
-    const listed = createWebBuild({
-      ...WEB_BUILD_MANIFEST,
-      routes: [
-        ...WEB_BUILD_MANIFEST.routes,
-        { path: "/docs/more", files: { en: "index.html" }, indexable: true, alternates: ["fr"] },
-      ],
+    const listed = {
+      path: "/docs/more",
+      files: { en: "index.html" },
+      indexable: true,
+      alternates: ["fr"],
+    };
+    expect(
+      await refusalOf({
+        ...WEB_BUILD_MANIFEST,
+        routes: [...WEB_BUILD_MANIFEST.routes, listed],
+      }),
+    ).toMatchObject({
+      message: expect.stringMatching(/\/docs\/more is listed in a language it has no file for/),
     });
-    await expect(loadWebBundle(listed.root, { publicUrl: undefined })).rejects.toThrow(
-      /\/docs\/more is listed in a language it has no file for/,
-    );
-    listed.remove();
   });
 
   it("refuses a page that names a Markdown form, or a page, the manifest does not have", async () => {
     const [front, ...rest] = WEB_BUILD_MANIFEST.routes;
-    for (const [field, message] of [
-      ["markdown", /\/ names \/docs\/nothing\.md, which is no route of the manifest/],
-      ["canonical", /\/ names \/docs\/nothing\.md, which is no route of the manifest/],
-    ] as const) {
-      const named = createWebBuild({
-        ...WEB_BUILD_MANIFEST,
-        routes: [{ ...front, [field]: "/docs/nothing.md" }, ...rest],
+    const named = (names: Record<string, string>) =>
+      refusalOf({ ...WEB_BUILD_MANIFEST, routes: [{ ...front, ...names }, ...rest] });
+    for (const field of ["markdown", "canonical"]) {
+      expect(await named({ [field]: "/docs/nothing.md" }), field).toMatchObject({
+        message: expect.stringMatching(
+          /\/ names \/docs\/nothing\.md, which is no route of the manifest/,
+        ),
       });
-      await expect(loadWebBundle(named.root, { publicUrl: undefined }), field).rejects.toThrow(
-        message,
-      );
-      named.remove();
     }
     // What it names is a path of the site, never a file or another site.
     for (const path of ["docs/format.md", "//other.example/x", "https://other.example/x", "/a b"]) {
-      const hostile = createWebBuild({
-        ...WEB_BUILD_MANIFEST,
-        routes: [{ ...front, markdown: path }, ...rest],
-      });
-      await expect(
-        loadWebBundle(hostile.root, { publicUrl: undefined }),
-        path,
-      ).rejects.toBeInstanceOf(WebBundleError);
-      hostile.remove();
+      expect(await named({ markdown: path }), path).toBeInstanceOf(WebBundleError);
     }
   });
 
   it("refuses a render module that cannot be loaded, or one without a template", async () => {
-    const broken = createWebBuild();
-    broken.write("render/entry-server.js", "export const nothing = 1;\n");
-    await expect(loadWebBundle(broken.root, { publicUrl: undefined })).rejects.toThrow(
-      /renderAddressPage/,
-    );
-    broken.remove();
-    const halved = createWebBuild(
-      { ...WEB_BUILD_MANIFEST, render: "render/entry-server.js" },
-      {
-        render: false,
-      },
-    );
-    await expect(loadWebBundle(halved.root, { publicUrl: undefined })).rejects.toBeInstanceOf(
-      WebBundleError,
-    );
-    halved.remove();
+    expect(
+      await refusalOf(undefined, undefined, (made) =>
+        made.write("render/entry-server.js", "export const nothing = 1;\n"),
+      ),
+    ).toMatchObject({ message: expect.stringMatching(/renderAddressPage/) });
+    expect(
+      await refusalOf(
+        { ...WEB_BUILD_MANIFEST, render: "render/entry-server.js" },
+        { render: false },
+      ),
+    ).toBeInstanceOf(WebBundleError);
   });
 
   it("refuses a manifest that points outside the directory or at nothing", async () => {
     for (const file of ["../secret.html", "/etc/passwd", "C:\\secret.html", "missing.html"]) {
-      const hostile = createWebBuild({
-        ...WEB_BUILD_MANIFEST,
-        shell: { en: file },
-      });
-      await expect(
-        loadWebBundle(hostile.root, { publicUrl: undefined }),
-        file,
-      ).rejects.toBeInstanceOf(WebBundleError);
-      hostile.remove();
+      expect(await refusalOf({ ...WEB_BUILD_MANIFEST, shell: { en: file } }), file).toBeInstanceOf(
+        WebBundleError,
+      );
     }
   });
 });
 
 describe("wantsHtml", () => {
   it("tells a browser asking for a page from a client of the protocol", () => {
-    const browser = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
-    expect(wantsHtml(request("/", { headers: { accept: browser } }))).toBe(true);
-    expect(wantsHtml(request("/", { method: "HEAD", headers: { accept: browser } }))).toBe(true);
-    expect(wantsHtml(request("/", { method: "POST", headers: { accept: browser } }))).toBe(false);
+    expect(wantsHtml(request("/", { headers: BROWSER }))).toBe(true);
+    expect(wantsHtml(request("/", { method: "HEAD", headers: BROWSER }))).toBe(true);
+    expect(wantsHtml(request("/", { method: "POST", headers: BROWSER }))).toBe(false);
     expect(
       wantsHtml(request("/", { headers: { accept: "application/json, text/event-stream" } })),
     ).toBe(false);
@@ -759,9 +751,7 @@ describe("prefersMarkdown", () => {
     expect(prefersMarkdown("*/*")).toBe(false);
     expect(prefersMarkdown("text/*")).toBe(false);
     expect(prefersMarkdown("text/plain")).toBe(false);
-    expect(prefersMarkdown("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")).toBe(
-      false,
-    );
+    expect(prefersMarkdown(BROWSER.accept)).toBe(false);
     expect(prefersMarkdown("text/html, text/markdown;q=0.9")).toBe(false);
     expect(prefersMarkdown("application/xhtml+xml, text/markdown;q=0.5")).toBe(false);
     // A weight of nothing, or one that is no weight, asks for nothing.

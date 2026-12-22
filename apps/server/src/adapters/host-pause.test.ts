@@ -7,6 +7,7 @@ import type {
 } from "@skillcdn/core";
 import { GitHostError } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
+import { standingClock } from "../testing/clock.js";
 import {
   LeftAlone,
   MAX_RATE_LIMIT_PAUSE_MS,
@@ -44,11 +45,6 @@ function limitingHost(retryAfterSeconds?: number) {
   return { host, state, limit: (c: RepoCoordinates) => state.limited.add(key(c)) };
 }
 
-function clockAt(start = 0) {
-  let now = start;
-  return { clock: { now: () => new Date(now) }, pass: (ms: number) => (now += ms) };
-}
-
 async function kindOf(promise: Promise<unknown>): Promise<string | undefined> {
   try {
     await promise;
@@ -60,7 +56,7 @@ async function kindOf(promise: Promise<unknown>): Promise<string | undefined> {
 
 describe("pauseOnRateLimit", () => {
   it("asks nothing more with a credential the host limited until the time it named", async () => {
-    const { clock, pass } = clockAt();
+    const clock = standingClock(0);
     const { host, state, limit } = limitingHost(120);
     const paused = pauseOnRateLimit(host, new LeftAlone(clock));
 
@@ -69,7 +65,7 @@ describe("pauseOnRateLimit", () => {
     expect(state.asked).toBe(1);
 
     // Every question with that credential is answered in the host's place, with the time left.
-    pass(30_000);
+    clock.advance(30_000);
     const error = await paused.resolveRef(deployment, undefined).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(GitHostError);
     expect((error as GitHostError).kind).toBe("rate_limited");
@@ -78,14 +74,14 @@ describe("pauseOnRateLimit", () => {
     expect(await kindOf(paused.readBlob(deployment, "b".repeat(40), 10))).toBe("rate_limited");
     expect(state.asked).toBe(1);
 
-    pass(90_000);
+    clock.advance(90_000);
     state.limited.clear();
     expect(await kindOf(paused.getRepository(deployment))).toBeUndefined();
     expect(state.asked).toBe(2);
   });
 
   it("keeps the deployment's credential apart from an installation's, and installations apart", async () => {
-    const { clock } = clockAt();
+    const clock = standingClock(0);
     const { host, state, limit } = limitingHost(120);
     const paused = pauseOnRateLimit(host, new LeftAlone(clock));
 
@@ -101,15 +97,15 @@ describe("pauseOnRateLimit", () => {
   });
 
   it("pauses for a short while when the host names no time, and never longer than the cap", async () => {
-    const { clock, pass } = clockAt();
+    const clock = standingClock(0);
     const unnamed = limitingHost();
     const shortly = pauseOnRateLimit(unnamed.host, new LeftAlone(clock));
     unnamed.limit(deployment);
     await kindOf(shortly.getRepository(deployment));
-    pass(RATE_LIMIT_PAUSE_MS - 1);
+    clock.advance(RATE_LIMIT_PAUSE_MS - 1);
     expect(await kindOf(shortly.getRepository(deployment))).toBe("rate_limited");
     expect(unnamed.state.asked).toBe(1);
-    pass(1);
+    clock.advance(1);
     await kindOf(shortly.getRepository(deployment));
     expect(unnamed.state.asked).toBe(2);
 
@@ -117,14 +113,14 @@ describe("pauseOnRateLimit", () => {
     const capped = pauseOnRateLimit(far.host, new LeftAlone(clock));
     far.limit(deployment);
     await kindOf(capped.getRepository(deployment));
-    pass(MAX_RATE_LIMIT_PAUSE_MS);
+    clock.advance(MAX_RATE_LIMIT_PAUSE_MS);
     far.state.limited.clear();
     expect(await kindOf(capped.getRepository(deployment))).toBeUndefined();
     expect(far.state.asked).toBe(2);
   });
 
   it("leaves a credential alone for what an archive read met, and reads none meanwhile", async () => {
-    const { clock } = clockAt();
+    const clock = standingClock(0);
     const { host, state, limit } = limitingHost(60);
     const paused = pauseOnRateLimit(host, new LeftAlone(clock));
     const drain = async () => {
@@ -141,7 +137,7 @@ describe("pauseOnRateLimit", () => {
   });
 
   it("passes other answers through and leaves nothing alone for them", async () => {
-    const { clock } = clockAt();
+    const clock = standingClock(0);
     const host: GitHost = {
       ...limitingHost().host,
       getRepository: async () => {
@@ -156,7 +152,7 @@ describe("pauseOnRateLimit", () => {
 
 describe("pauseDirectoryOnRateLimit", () => {
   it("shares the deployment's pause with the repositories it reads", async () => {
-    const { clock } = clockAt();
+    const clock = standingClock(0);
     const { host, state, limit } = limitingHost(60);
     const left = new LeftAlone(clock);
     const paused = pauseOnRateLimit(host, left);
@@ -204,7 +200,7 @@ describe("pauseDirectoryOnRateLimit", () => {
 
 describe("LeftAlone", () => {
   it("forgets the key left alone longest ago once it holds more than it may", () => {
-    const { clock } = clockAt();
+    const clock = standingClock(0);
     const left = new LeftAlone(clock, 2);
     left.leave("a", 1000);
     left.leave("b", 1000);

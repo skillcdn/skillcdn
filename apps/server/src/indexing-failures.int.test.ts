@@ -1,26 +1,19 @@
 import { randomUUID } from "node:crypto";
-import { allowEverything, type GitHost, GitHostError, parseAddress } from "@skillcdn/core";
+import { type GitHost, GitHostError } from "@skillcdn/core";
 import { createBlobStore } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SnapshotService } from "./indexer/snapshot-service.js";
-import { MountService } from "./mounts/mount-service.js";
+import { standingClock } from "./testing/clock.js";
 import { createFixtureHost, type FixtureHost, fixtureCommits } from "./testing/fixture-host.js";
+import { INDEX_LIMITS } from "./testing/jobs.js";
+import { addressOf, mountService } from "./testing/mounts.js";
 
 // What indexing does when it fails (ADR-0158): a failure no retry mends is not tried again for
 // the same commit under the same reading rules, however long after; one that passes with time
 // is tried again when its backoff is up; and one that runs past its time is ended, its slot
 // given back, and tried again as one that may pass with time.
-
-const LIMITS = {
-  maxTreeEntries: 1000,
-  maxIndexedFiles: 100,
-  maxIndexedFileBytes: 262_144,
-  maxIndexedTotalBytes: 1_048_576,
-  maxReadableFileBytes: 262_144,
-  maxArchiveBytes: 10_000_000,
-};
 
 let testDatabase: TestDatabase;
 
@@ -34,20 +27,9 @@ afterAll(async () => {
 
 /** Mounts and indexing over `gitHost`, on a clock the test moves. */
 function setup(gitHost: GitHost, options: { readonly timeoutMs?: number } = {}) {
-  let now = Date.now();
-  const clock = { now: () => new Date(now) };
+  const clock = standingClock();
   const { database } = testDatabase;
-  const mounts = new MountService({
-    database,
-    gitHost,
-    clock,
-    entitlements: allowEverything,
-    repoTtlMs: 60_000,
-    refTtlMs: 60_000,
-    staleGraceMs: 60_000,
-    isVerified: async () => false,
-    imageOf: async () => undefined,
-  });
+  const mounts = mountService(database, gitHost, { clock });
   const snapshots = new SnapshotService({
     database,
     gitHost,
@@ -55,24 +37,17 @@ function setup(gitHost: GitHost, options: { readonly timeoutMs?: number } = {}) 
     clock,
     usage: { record: () => {} },
     logger: pino({ level: "silent" }),
-    limits: LIMITS,
+    limits: INDEX_LIMITS,
     concurrency: 1,
     leaseMs: 60_000,
     newLeaseOwner: randomUUID,
     pollMs: 20,
     timeoutMs: options.timeoutMs,
   });
-  const mountOf = async (text: string) => {
-    const parsed = parseAddress(text);
-    if (!parsed.ok) throw new Error(`not an address: ${text}`);
-    return mounts.resolve(parsed.value);
-  };
   return {
     snapshots,
-    mountOf,
-    later(ms: number) {
-      now += ms;
-    },
+    mountOf: (address: string) => mounts.resolve(addressOf(address)),
+    later: clock.advance,
   };
 }
 

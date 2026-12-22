@@ -1,11 +1,4 @@
-import {
-  type Address,
-  allowEverything,
-  type GitHost,
-  GitHostError,
-  type HostRepository,
-  parseAddress,
-} from "@skillcdn/core";
+import { type GitHost, GitHostError, type HostRepository } from "@skillcdn/core";
 import {
   findMissingRepo,
   findRepoByAlias,
@@ -16,12 +9,10 @@ import {
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { HostEvents } from "./events/host-events.js";
-import {
-  MountService,
-  type MountServiceOptions,
-  type RepoPermissions,
-} from "./mounts/mount-service.js";
+import type { MountServiceOptions, RepoPermissions } from "./mounts/mount-service.js";
+import { standingClock } from "./testing/clock.js";
 import { createFixtureHost, fixtureRepoId } from "./testing/fixture-host.js";
+import { addressOf, mountService, repoOf } from "./testing/mounts.js";
 
 // How the mount service answers a name (docs/specs/permissions.md), seen from inside: what one
 // question leaves behind for the next, which questions share one answer, and what it believes
@@ -43,14 +34,6 @@ afterAll(async () => {
   await testDatabase?.drop();
 });
 
-function addressOf(path: string): Address {
-  const parsed = parseAddress(path);
-  if (!parsed.ok) {
-    throw new Error(`not an address: ${path}`);
-  }
-  return parsed.value;
-}
-
 /** Someone the git host shows nothing that is not public. */
 const seesNothing: RepoPermissions = {
   missed: () => false,
@@ -60,50 +43,31 @@ const seesNothing: RepoPermissions = {
   remember: async () => {},
 };
 
-function mountService(gitHost: GitHost, options: Partial<MountServiceOptions> = {}) {
-  return new MountService({
-    database: testDatabase.database,
-    gitHost,
-    clock: { now: () => new Date() },
-    entitlements: allowEverything,
-    repoTtlMs: 60_000,
-    refTtlMs: 60_000,
-    staleGraceMs: 60_000,
-    isVerified: async () => false,
-    imageOf: async () => undefined,
-    permissions: seesNothing,
-    ...options,
-  });
-}
+const mountsOf = (gitHost: GitHost, options: Partial<MountServiceOptions> = {}) =>
+  mountService(testDatabase.database, gitHost, { permissions: seesNothing, ...options });
 
 /** A git host whose answers about repositories wait until the test lets them through. */
 function heldHost(variant: string) {
   const fixture = createFixtureHost(variant);
-  let release = (): void => {};
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let noteAsked = (): void => {};
-  const asked = new Promise<void>((resolve) => {
-    noteAsked = resolve;
-  });
+  const held = Promise.withResolvers<void>();
+  const asked = Promise.withResolvers<void>();
   let questions = 0;
   const host: GitHost = {
     ...fixture,
     async getRepository(coordinates) {
       questions += 1;
-      noteAsked();
-      await held;
+      asked.resolve();
+      await held.promise;
       return fixture.getRepository(coordinates);
     },
   };
-  return { host, release, asked, questions: () => questions };
+  return { host, release: held.resolve, asked: asked.promise, questions: () => questions };
 }
 
 describe("a question from nobody in particular", () => {
   it("finds out for itself that a name is nothing, even while a person's question about it is out", async () => {
     const { host, release, asked, questions } = heldHost("resolution-shared-flight");
-    const mounts = mountService(host);
+    const mounts = mountsOf(host);
     const name = { host: "gh", owner: "acme", repo: "nothing-asked-together" } as const;
     const address = addressOf("/gh/acme/nothing-asked-together");
 
@@ -130,8 +94,8 @@ describe("what another process wrote down about a name", () => {
     const address = addressOf("/gh/acme/single-skill");
     // A replica whose clock runs an hour ahead writes that the repository is public, an hour
     // from now as this process tells time.
-    const ahead = mountService(host, { clock: { now: () => new Date(Date.now() + 3_600_000) } });
-    const here = mountService(host);
+    const ahead = mountsOf(host, { clock: { now: () => new Date(Date.now() + 3_600_000) } });
+    const here = mountsOf(host);
     await ahead.resolve(address);
 
     // Nobody in particular asks here: the fact is as good as one written now, no better, and
@@ -167,8 +131,8 @@ describe("what another process wrote down about a name", () => {
       },
     };
     const address = addressOf("/gh/acme/multi-skill@release/1.2:");
-    const ahead = mountService(host, { clock: { now: () => new Date(Date.now() + 3_600_000) } });
-    const here = mountService(host);
+    const ahead = mountsOf(host, { clock: { now: () => new Date(Date.now() + 3_600_000) } });
+    const here = mountsOf(host);
     await ahead.resolve(address);
 
     // Where the ref points was written an hour from now: here its age is unknown, so the host
@@ -186,24 +150,23 @@ describe("what another process wrote down about a name", () => {
 
   it("asks the host as the person again when what they were let read is from a clock ahead", async () => {
     const host = createFixtureHost("resolution-person-clock-ahead");
-    const name = { host: "gh", owner: "acme", repo: "secret-skills" } as const;
     // What a replica an hour ahead wrote down: the person read this repository, an hour from
     // now as this process tells time, and the answer about them is as fresh as can be.
     const ahead = new Date(Date.now() + 3_600_000);
-    const theirs = mountService(host, {
+    const theirs = mountsOf(host, {
       clock: { now: () => ahead },
-      permissions: { ...seesNothing, visibleRepository: async () => fixtureRepoId(name.repo) },
+      permissions: {
+        ...seesNothing,
+        visibleRepository: async () => fixtureRepoId("secret-skills"),
+      },
     });
     await theirs.resolve(addressOf("/gh/acme/secret-skills"), async () => person);
-    const known = await findRepoByAlias(testDatabase.database, name);
-    if (known === undefined) {
-      throw new Error("the repository was not written down");
-    }
-    const here = mountService(host, {
+    const known = await repoOf(testDatabase.database, "secret-skills");
+    const here = mountsOf(host, {
       permissions: {
         ...seesNothing,
         readable: async () => ({ repo: known, fresh: true }),
-        visibleRepository: async () => fixtureRepoId(name.repo),
+        visibleRepository: async () => fixtureRepoId("secret-skills"),
       },
     });
 
@@ -219,7 +182,7 @@ describe("what another process wrote down about a name", () => {
 
 describe("a public repository while the git host cannot be asked", () => {
   it("stands in as it was, unless it has since been written down as public no longer", async () => {
-    let now = Date.now();
+    const clock = standingClock();
     const fixture = createFixtureHost("resolution-closed-meanwhile");
     let unreachable = false;
     let closedMeanwhile = false;
@@ -234,7 +197,7 @@ describe("a public repository while the git host cannot be asked", () => {
             await markRepositoryNotPublic(
               testDatabase.database,
               { accountId: known.accountId, repoId: known.id },
-              new Date(now),
+              clock.now(),
             );
           }
         }
@@ -244,12 +207,12 @@ describe("a public repository while the git host cannot be asked", () => {
         return fixture.getRepository(coordinates);
       },
     };
-    const mounts = mountService(host, { clock: { now: () => new Date(now) } });
+    const mounts = mountsOf(host, { clock });
     const address = addressOf("/gh/acme/licensed");
     expect((await mounts.resolve(address)).repo.repository.visibility).toBe("public");
 
     // Older than it is believed for, and young enough to stand in while the host cannot say.
-    now += 61_000;
+    clock.advance(61_000);
     unreachable = true;
     expect((await mounts.resolve(address)).repo.repository.visibility).toBe("public");
 
@@ -261,56 +224,46 @@ describe("a public repository while the git host cannot be asked", () => {
 
 describe("an answer of the git host that lands after a newer word", () => {
   it("does not write a repository down as public again once it was closed meanwhile", async () => {
-    let now = Date.now();
+    const clock = standingClock();
     const fixture = createFixtureHost("resolution-late-answer");
     let holding = false;
-    let release = (): void => {};
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let noteAsked = (): void => {};
-    const asked = new Promise<void>((resolve) => {
-      noteAsked = resolve;
-    });
+    const held = Promise.withResolvers<void>();
+    const asked = Promise.withResolvers<void>();
     const host: GitHost = {
       ...fixture,
       async getRepository(coordinates) {
         // What the host says is what it said when it was asked, however late it arrives.
         const answer = await fixture.getRepository(coordinates);
         if (holding) {
-          noteAsked();
-          await held;
+          asked.resolve();
+          await held.promise;
         }
         return answer;
       },
     };
-    const mounts = mountService(host, { clock: { now: () => new Date(now) } });
-    const name = { host: "gh", owner: "acme", repo: "with-manifest" } as const;
+    const mounts = mountsOf(host, { clock });
     const address = addressOf("/gh/acme/with-manifest");
     await mounts.resolve(address);
 
     // Its time is up, and nobody in particular asks: the host says public, and the answer is
     // on its way when the repository is closed, as an event of the host closes it.
-    now += 61_000;
+    clock.advance(61_000);
     holding = true;
     const late = mounts.resolve(address);
-    await asked;
-    now += 1_000;
-    const known = await findRepoByAlias(testDatabase.database, name);
-    if (known === undefined) {
-      throw new Error("the repository was not written down");
-    }
+    await asked.promise;
+    clock.advance(1_000);
+    const known = await repoOf(testDatabase.database, "with-manifest");
     await markRepositoryNotPublic(
       testDatabase.database,
       { accountId: known.accountId, repoId: known.id },
-      new Date(now),
+      clock.now(),
     );
-    release();
+    held.resolve();
 
     // The answer was asked before the word that closed it, and is the older of the two.
     await expect(late).rejects.toMatchObject({ reason: "repo_not_found" });
-    const after = await findRepoByAlias(testDatabase.database, name);
-    expect(after?.repository.visibility).not.toBe("public");
+    const after = await repoOf(testDatabase.database, "with-manifest");
+    expect(after.repository.visibility).not.toBe("public");
   });
 });
 
@@ -318,14 +271,8 @@ describe("where a ref points", () => {
   it("is asked with the credential each mount reads with, and one never answers the other", async () => {
     const fixture = createFixtureHost("resolution-ref-credential");
     let visibility: HostRepository["visibility"] = "private";
-    let release = (): void => {};
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let noteAsked = (): void => {};
-    const asked = new Promise<void>((resolve) => {
-      noteAsked = resolve;
-    });
+    const held = Promise.withResolvers<void>();
+    const asked = Promise.withResolvers<void>();
     const refAsked: (string | undefined)[] = [];
     const host: GitHost = {
       ...fixture,
@@ -341,12 +288,12 @@ describe("where a ref points", () => {
       },
       async resolveRef(coordinates) {
         refAsked.push(coordinates.credential);
-        noteAsked();
-        await held;
+        asked.resolve();
+        await held.promise;
         return "a".repeat(40);
       },
     };
-    const mounts = mountService(host, {
+    const mounts = mountsOf(host, {
       permissions: { ...seesNothing, visibleRepository: async () => "resolution-turning" },
     });
     const address = addressOf("/gh/acme/turning-skills");
@@ -355,12 +302,12 @@ describe("where a ref points", () => {
     // branch points. Before it answers, the owner makes the repository public, and nobody in
     // particular asks: that is asked as the public asks, not answered from the app's question.
     const theirs = mounts.resolve(address, async () => person);
-    await asked;
+    await asked.promise;
     visibility = "public";
     const anyones = mounts.resolve(address);
     // Both questions are out before either is answered.
     await expect.poll(() => refAsked.length).toBe(2);
-    release();
+    held.resolve();
     expect((await theirs).coordinates.credential).toBe("installation");
     expect((await anyones).coordinates.credential).toBeUndefined();
     expect(refAsked).toEqual(["installation", undefined]);
@@ -369,11 +316,10 @@ describe("where a ref points", () => {
 
 describe("a ref or a commit that is nothing", () => {
   it("is nothing again without asking the host, in any process, for as long as a ref is believed", async () => {
-    let now = Date.now();
+    const clock = standingClock();
     const host = createFixtureHost("resolution-ref-missing");
-    const clock = { now: () => new Date(now) };
-    const mounts = mountService(host, { clock });
-    const elsewhere = mountService(host, { clock });
+    const mounts = mountsOf(host, { clock });
+    const elsewhere = mountsOf(host, { clock });
     const branch = addressOf("/gh/acme/document-pack@no-such-branch");
     const commit = addressOf(`/gh/acme/document-pack@${"e".repeat(40)}`);
     for (const address of [branch, commit]) {
@@ -390,14 +336,14 @@ describe("a ref or a commit that is nothing", () => {
     expect(host.calls.resolveRef).toBe(asked);
 
     // Once a ref's time is up, the host is asked again.
-    now += 61_000;
+    clock.advance(61_000);
     await expect(mounts.resolve(branch)).rejects.toMatchObject({ reason: "ref_not_found" });
     expect(host.calls.resolveRef).toBe(asked + 1);
   });
 
   it("is asked about again as soon as the host announces that the refs moved", async () => {
     const host = createFixtureHost("resolution-ref-announced");
-    const mounts = mountService(host);
+    const mounts = mountsOf(host);
     const branch = addressOf("/gh/acme/specification-pack@no-such-branch");
     await expect(mounts.resolve(branch)).rejects.toMatchObject({ reason: "ref_not_found" });
     const events = new HostEvents({

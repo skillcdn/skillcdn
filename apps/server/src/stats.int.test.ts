@@ -1,19 +1,16 @@
 import { ROOT_PATH } from "@skillcdn/core";
-import {
-  createDatabase,
-  findRepoByAlias,
-  getRepoUsage,
-  getServiceUsage,
-  listTopRepositories,
-} from "@skillcdn/db";
+import { createDatabase, getRepoUsage, getServiceUsage, listTopRepositories } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
-import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as z from "zod";
 import type { Mount } from "./mounts/mount-service.js";
 import { OTHER_APP, UsageRecorder } from "./stats/usage-recorder.js";
+import { standingClock } from "./testing/clock.js";
 import { createFixtureHost, fixtureCommits } from "./testing/fixture-host.js";
 import { createHarness } from "./testing/harness.js";
+import { recordingLogger } from "./testing/logs.js";
+import { repoOf } from "./testing/mounts.js";
+import { call } from "./testing/tool-text.js";
 
 let testDatabase: TestDatabase;
 
@@ -26,20 +23,50 @@ afterAll(async () => {
 });
 
 const DAY = "2026-07-04";
-const clock = { now: () => new Date(`${DAY}T12:00:00Z`) };
+const noonOf = (day: string): string => `${day}T12:00:00Z`;
 
-function recorder(options: { maxBuffered?: number } = {}) {
-  const logs: Record<string, unknown>[] = [];
-  const stats = new UsageRecorder({
-    database: testDatabase.database,
-    clock,
-    logger: pino(
-      { level: "info" },
-      { write: (line: string) => logs.push(JSON.parse(line) as Record<string, unknown>) },
-    ),
-    ...options,
-  });
-  return { stats, logs };
+/** What counts for a deployment, on a clock that stands at noon of `day` until a test moves it. */
+function recorder(day = DAY, options: { maxBuffered?: number } = {}) {
+  const { logger, lines } = recordingLogger();
+  const clock = standingClock(noonOf(day));
+  const { database } = testDatabase;
+  const stats = new UsageRecorder({ database, clock, logger, ...options });
+  return { stats, logs: lines, nextDay: () => clock.advance(86_400_000) };
+}
+
+/** What the deployment counted on a day, of these metrics or of all. */
+const serviceUsage = async (day: string, ...metrics: string[]) =>
+  (await getServiceUsage(testDatabase.database, { from: day, to: day })).filter(
+    (total) => metrics.length === 0 || metrics.includes(total.metric),
+  );
+
+/** What a repository of `acme` was counted for on a day, of these metrics or of all. */
+async function repoUsage(name: string, day: string, ...metrics: string[]) {
+  const repo = await repoOf(testDatabase.database, name);
+  const scope = { accountId: repo.accountId, repoId: repo.id };
+  const totals = await getRepoUsage(testDatabase.database, scope, { from: day, to: day });
+  return totals.filter((total) => metrics.length === 0 || metrics.includes(total.metric));
+}
+
+/** A mount of `single-skill`, which an earlier test of this file has had written down. */
+async function mountOfSingleSkill(): Promise<Mount> {
+  const repo = await repoOf(testDatabase.database, "single-skill");
+  return {
+    address: { host: "gh", owner: "acme", repo: "single-skill", ref: undefined, path: ROOT_PATH },
+    coordinates: { host: "gh", owner: "acme", repo: "single-skill" },
+    repo,
+    commit: "c".repeat(40),
+    previousCommit: undefined,
+    limits: {},
+    verified: false,
+    image: undefined,
+    trustedUntil: undefined,
+    visibility: "public",
+    repository: "acme/single-skill",
+    description: undefined,
+    sourceUrl: (path) => `https://github.com/acme/single-skill/blob/main/${path}`,
+    rawUrl: (path) => `https://raw.githubusercontent.com/acme/single-skill/main/${path}`,
+  };
 }
 
 describe("usage statistics", () => {
@@ -50,28 +77,17 @@ describe("usage statistics", () => {
 
     const client = await h.connect(`/gh/acme/multi-skill@${commit}/skills`);
     await client.listTools();
-    await client.callTool({ name: "browse_repo", arguments: {} });
-    await client.callTool({ name: "search_repo", arguments: { query: "release" } });
-    await client.callTool({
-      name: "load_skill",
-      arguments: { path: "skills/release-notes/SKILL.md" },
-    });
-    await client.callTool({
-      name: "load_skill",
-      arguments: { path: "skills/no-such-skill/SKILL.md" },
-    });
-    await client.callTool({
-      name: "read_repo_file",
-      arguments: { path: "skills/release-notes/SKILL.md" },
-    });
-    await client.callTool({
-      name: "read_repo_file",
-      arguments: { path: "skills/release-notes/references/style.md" },
-    });
+    await call(client, "browse_repo", {});
+    await call(client, "search_repo", { query: "release" });
+    await call(client, "load_skill", { path: "skills/release-notes/SKILL.md" });
+    await call(client, "load_skill", { path: "skills/no-such-skill/SKILL.md" });
+    await call(client, "read_repo_file", { path: "skills/release-notes/SKILL.md" });
+    await call(client, "read_repo_file", { path: "skills/release-notes/references/style.md" });
     // The next page of a file is the same read.
-    await client.callTool({
-      name: "read_repo_file",
-      arguments: { path: "skills/release-notes/references/style.md", offset: 10, limit: 20 },
+    await call(client, "read_repo_file", {
+      path: "skills/release-notes/references/style.md",
+      offset: 10,
+      limit: 20,
     });
     // The skills extension reads from the same index and counts the same way: a skill's
     // document is a load of the skill, whichever way it is asked for, and any other file a
@@ -94,15 +110,6 @@ describe("usage statistics", () => {
     await h.snapshots.idle();
     await stats.flush();
 
-    const repo = await findRepoByAlias(testDatabase.database, {
-      host: "gh",
-      owner: "acme",
-      repo: "multi-skill",
-    });
-    if (repo === undefined) {
-      throw new Error("the repository was not saved");
-    }
-    const scope = { accountId: repo.accountId, repoId: repo.id };
     const calls = [
       { metric: "tool_call", subject: "browse_repo", count: 1 },
       { metric: "tool_call", subject: "load_skill", count: 2 },
@@ -112,7 +119,7 @@ describe("usage statistics", () => {
       { metric: "tool_call", subject: "search_repo", count: 1 },
       { metric: "tool_call", subject: "skills/get", count: 1 },
     ];
-    expect(await getRepoUsage(testDatabase.database, scope, { from: DAY, to: DAY })).toEqual([
+    expect(await repoUsage("multi-skill", DAY)).toEqual([
       { metric: "connection", subject: "", count: 2 },
       // By where the file and the skill live in the repository, not by how they were mounted.
       { metric: "file_read", subject: "skills/release-notes/references/style.md", count: 2 },
@@ -120,7 +127,7 @@ describe("usage statistics", () => {
       ...calls,
     ]);
     // The deployment's totals: the same, without a path, which would name the repository.
-    expect(await getServiceUsage(testDatabase.database, { from: DAY, to: DAY })).toEqual([
+    expect(await serviceUsage(DAY)).toEqual([
       { day: DAY, metric: "connection", subject: "", count: 2 },
       { day: DAY, metric: "file_read", subject: "", count: 2 },
       { day: DAY, metric: "skill_load", subject: "", count: 4 },
@@ -142,19 +149,12 @@ describe("usage statistics", () => {
   });
 
   it("count reads through the REST API as tool calls, by route, with the app the user agent names", async () => {
-    let day = "2026-09-14";
-    const movingClock = { now: () => new Date(`${day}T12:00:00Z`) };
-    const stats = new UsageRecorder({
-      database: testDatabase.database,
-      clock: movingClock,
-      logger: pino({ level: "silent" }),
-    });
+    const day = "2026-09-14";
+    const { stats, nextDay } = recorder(day);
     const commit = fixtureCommits("stats-rest").main;
     const h = createHarness(testDatabase, { host: createFixtureHost("stats-rest"), stats });
     const read = (path: string, agent: string, peer = "203.0.113.9") =>
-      h.app.fetch(new Request(`${h.origin}${path}`, { headers: { "user-agent": agent } }), {
-        incoming: { socket: { remoteAddress: peer } },
-      });
+      h.request(path, { headers: { "user-agent": agent } }, { peer });
     const at = `/gh/acme/multi-skill@${commit}`;
     const cli = "skillcdn-cli/0.2.0 (node 24.0.0; linux)";
     await read(`/api/v1/mounts${at}`, cli);
@@ -179,16 +179,7 @@ describe("usage statistics", () => {
     await read(`/api/v1/mounts${at}`, "curl/8.5.0", "203.0.113.11");
     await stats.flush();
 
-    const repo = await findRepoByAlias(testDatabase.database, {
-      host: "gh",
-      owner: "acme",
-      repo: "multi-skill",
-    });
-    if (repo === undefined) {
-      throw new Error("the repository was not saved");
-    }
-    const scope = { accountId: repo.accountId, repoId: repo.id };
-    expect(await getRepoUsage(testDatabase.database, scope, { from: day, to: day })).toEqual([
+    expect(await repoUsage("multi-skill", day)).toEqual([
       { metric: "file_read", subject: "skills/release-notes/references/style.md", count: 1 },
       { metric: "skill_load", subject: "skills/release-notes", count: 2 },
       { metric: "tool_call", subject: "rest/browse", count: 1 },
@@ -199,34 +190,20 @@ describe("usage statistics", () => {
     ]);
 
     // The next day, the clients of the first are a count, by the app each named.
-    const firstDay = day;
-    day = "2026-09-15";
+    nextDay();
     await read(`/api/v1/mounts${at}`, cli);
     await stats.close();
-    expect(
-      (await getServiceUsage(testDatabase.database, { from: firstDay, to: firstDay })).filter(
-        (total) => total.metric === "client" || total.metric === "client_app",
-      ),
-    ).toEqual([
-      { day: firstDay, metric: "client", subject: "", count: 3 },
-      { day: firstDay, metric: "client_app", subject: "browser", count: 1 },
-      { day: firstDay, metric: "client_app", subject: "curl", count: 1 },
-      { day: firstDay, metric: "client_app", subject: "skillcdn-cli", count: 1 },
+    expect(await serviceUsage(day, "client", "client_app")).toEqual([
+      { day, metric: "client", subject: "", count: 3 },
+      { day, metric: "client_app", subject: "browser", count: 1 },
+      { day, metric: "client_app", subject: "curl", count: 1 },
+      { day, metric: "client_app", subject: "skillcdn-cli", count: 1 },
     ]);
   });
 
   it("count distinct clients by a keyed hash of their address, folded when the day is over", async () => {
-    let day = "2026-07-10";
-    const movingClock = { now: () => new Date(`${day}T12:00:00Z`) };
-    const logs: Record<string, unknown>[] = [];
-    const stats = new UsageRecorder({
-      database: testDatabase.database,
-      clock: movingClock,
-      logger: pino(
-        { level: "info" },
-        { write: (line: string) => logs.push(JSON.parse(line) as Record<string, unknown>) },
-      ),
-    });
+    const [day, next] = ["2026-07-10", "2026-07-11"];
+    const { stats, logs, nextDay } = recorder(day);
     const commit = fixtureCommits("stats-clients").main;
     const h = createHarness(testDatabase, { host: createFixtureHost("stats-clients"), stats });
     const address = `/gh/acme/multi-skill@${commit}/skills`;
@@ -234,63 +211,44 @@ describe("usage statistics", () => {
     // Two clients at one address, one of them twice; a client that says nothing about itself.
     for (const peer of ["203.0.113.7", "203.0.113.7", "2001:db8::1", undefined]) {
       const client = await h.connect(address, peer === undefined ? {} : { peer });
-      await client.callTool({ name: "browse_repo", arguments: {} });
+      await call(client, "browse_repo", {});
       await client.close();
     }
     // A client of the current revision, which has no handshake and names its app in every
     // request instead.
     const modern = await h.connect(address, { peer: "198.51.100.5", revision: "current" });
-    await modern.callTool({ name: "browse_repo", arguments: {} });
+    await call(modern, "browse_repo", {});
     await modern.close();
     await h.snapshots.idle();
     await stats.flush();
 
-    const repo = await findRepoByAlias(testDatabase.database, {
-      host: "gh",
-      owner: "acme",
-      repo: "multi-skill",
-    });
-    if (repo === undefined) {
-      throw new Error("the repository was not saved");
-    }
-    const scope = { accountId: repo.accountId, repoId: repo.id };
-    const clientsOn = async (from: string, to: string) =>
-      (await getRepoUsage(testDatabase.database, scope, { from, to })).filter(
-        (total) => total.metric === "client",
-      );
+    const clientsOn = (on: string) => repoUsage("multi-skill", on, "client");
     // Today is still being counted: nothing to show yet, and nothing stored that names a client.
-    expect(await clientsOn(day, day)).toEqual([]);
+    expect(await clientsOn(day)).toEqual([]);
     expect(JSON.stringify(logs)).not.toContain("203.0.113.7");
 
     // The next day, the first write folds the day before into a count.
-    const firstDay = day;
-    day = "2026-07-11";
+    nextDay();
     const again = await h.connect(address, { peer: "203.0.113.7" });
     await again.close();
     await stats.close();
-    expect(await clientsOn(firstDay, firstDay)).toEqual([
-      { metric: "client", subject: "", count: 3 },
-    ]);
-    expect(await clientsOn(day, day)).toEqual([]);
+    expect(await clientsOn(day)).toEqual([{ metric: "client", subject: "", count: 3 }]);
+    expect(await clientsOn(next)).toEqual([]);
     // The deployment counts the same clients once each, whatever they used, by the app they
     // named: the one in the handshake and the one in the request alike.
-    expect(
-      (await getServiceUsage(testDatabase.database, { from: firstDay, to: firstDay })).filter(
-        (total) => total.metric === "client" || total.metric === "client_app",
-      ),
-    ).toEqual([
-      { day: firstDay, metric: "client", subject: "", count: 3 },
-      { day: firstDay, metric: "client_app", subject: "skillcdn-test", count: 3 },
+    expect(await serviceUsage(day, "client", "client_app")).toEqual([
+      { day, metric: "client", subject: "", count: 3 },
+      { day, metric: "client_app", subject: "skillcdn-test", count: 3 },
     ]);
     expect(logs.filter((line) => line.level === 40)).toEqual([]);
   });
 
   it("writes early when many counters pile up, and survives a database that refuses", async () => {
-    const { stats, logs } = recorder({ maxBuffered: 2 });
+    const { stats, logs } = recorder(DAY, { maxBuffered: 2 });
     const h = createHarness(testDatabase, { host: createFixtureHost("stats-early"), stats });
     const client = await h.connect(`/gh/acme/single-skill@${fixtureCommits("stats-early").main}`);
-    await client.callTool({ name: "browse_repo", arguments: {} });
-    await client.callTool({ name: "read_repo_file", arguments: { path: "SKILL.md" } });
+    await call(client, "browse_repo", {});
+    await call(client, "read_repo_file", { path: "SKILL.md" });
     await client.close();
     await h.snapshots.idle();
     await stats.flush();
@@ -302,109 +260,49 @@ describe("usage statistics", () => {
       maxConnections: 1,
       applicationName: "skillcdn-test",
     });
+    const { logger, lines } = recordingLogger();
     const lost = new UsageRecorder({
       database: unreachable,
-      clock,
-      logger: pino(
-        { level: "info" },
-        { write: (line: string) => logs.push(JSON.parse(line) as Record<string, unknown>) },
-      ),
+      clock: standingClock(noonOf(DAY)),
+      logger,
     });
-    const repo = await findRepoByAlias(testDatabase.database, {
-      host: "gh",
-      owner: "acme",
-      repo: "single-skill",
-    });
-    if (repo === undefined) {
-      throw new Error("the repository was not saved");
-    }
-    const mount: Mount = {
-      address: { host: "gh", owner: "acme", repo: "single-skill", ref: undefined, path: ROOT_PATH },
-      coordinates: { host: "gh", owner: "acme", repo: "single-skill" },
-      repo,
-      commit: "c".repeat(40),
-      previousCommit: undefined,
-      limits: {},
-      verified: false,
-      image: undefined,
-      trustedUntil: undefined,
-      visibility: "public",
-      repository: "acme/single-skill",
-      description: undefined,
-      sourceUrl: (path) => `https://github.com/acme/single-skill/blob/main/${path}`,
-      rawUrl: (path) => `https://raw.githubusercontent.com/acme/single-skill/main/${path}`,
-    };
+    const mount = await mountOfSingleSkill();
     lost.count(mount, "connection");
     await expect(lost.close()).resolves.toBeUndefined();
-    expect(logs.filter((line) => line.msg === "usage counts were not written")).toHaveLength(1);
+    expect(lines.map((line) => line.msg)).toEqual(["usage counts were not written"]);
     await unreachable.close();
 
     // What is not public is not counted for the public; it counts for the deployment, whose
     // totals name no repository.
-    const serviceConnections = async () =>
-      (await getServiceUsage(testDatabase.database, { from: DAY, to: DAY })).find(
-        (total) => total.metric === "connection",
-      )?.count ?? 0;
+    const serviceConnections = async () => (await serviceUsage(DAY, "connection"))[0]?.count ?? 0;
     const before = await serviceConnections();
     const { stats: careful } = recorder();
+    const { repository } = mount.repo;
     careful.count(
-      { ...mount, repo: { ...repo, repository: { ...repo.repository, visibility: "private" } } },
+      { ...mount, repo: { ...mount.repo, repository: { ...repository, visibility: "private" } } },
       "connection",
     );
     await careful.close();
-    const scope = { accountId: repo.accountId, repoId: repo.id };
-    expect(
-      (await getRepoUsage(testDatabase.database, scope, { from: DAY, to: DAY })).filter(
-        (total) => total.metric === "connection",
-      ),
-    ).toEqual([{ metric: "connection", subject: "", count: 1 }]);
+    expect(await repoUsage("single-skill", DAY, "connection")).toEqual([
+      { metric: "connection", subject: "", count: 1 },
+    ]);
     expect(await serviceConnections()).toBe(before + 1);
   });
 
   it("writes down the names of client apps, as many as the bound allows, and the rest as other", async () => {
-    let day = "2026-07-20";
-    const movingClock = { now: () => new Date(`${day}T12:00:00Z`) };
-    const stats = new UsageRecorder({
-      database: testDatabase.database,
-      clock: movingClock,
-      logger: pino({ level: "silent" }),
-    });
-    const repo = await findRepoByAlias(testDatabase.database, {
-      host: "gh",
-      owner: "acme",
-      repo: "single-skill",
-    });
-    if (repo === undefined) {
-      throw new Error("the repository was not saved");
-    }
-    const mount: Mount = {
-      address: { host: "gh", owner: "acme", repo: "single-skill", ref: undefined, path: ROOT_PATH },
-      coordinates: { host: "gh", owner: "acme", repo: "single-skill" },
-      repo,
-      commit: "d".repeat(40),
-      previousCommit: undefined,
-      limits: {},
-      verified: false,
-      image: undefined,
-      trustedUntil: undefined,
-      visibility: "public",
-      repository: "acme/single-skill",
-      description: undefined,
-      sourceUrl: (path) => `https://github.com/acme/single-skill/blob/main/${path}`,
-      rawUrl: (path) => `https://raw.githubusercontent.com/acme/single-skill/main/${path}`,
-    };
+    const day = "2026-07-20";
+    const { stats, nextDay } = recorder(day);
+    const mount = await mountOfSingleSkill();
     // 203 clients at addresses of their own: 201 apps with names of their own, of which the
     // last is past the bound; one that names nothing; one that names the first app again.
     for (let index = 0; index < 203; index += 1) {
       const app = index === 201 ? undefined : index === 202 ? "App 0" : `App ${index}`;
       stats.client(mount, `10.0.${Math.floor(index / 256)}.${index % 256}`, app);
     }
-    day = "2026-07-21";
+    nextDay();
     await stats.close();
 
-    const apps = (
-      await getServiceUsage(testDatabase.database, { from: "2026-07-20", to: "2026-07-20" })
-    ).filter((total) => total.metric === "client_app");
+    const apps = await serviceUsage(day, "client_app");
     expect(apps).toHaveLength(202);
     expect(apps.reduce((sum, total) => sum + total.count, 0)).toBe(203);
     expect(apps.find((total) => total.subject === "app 0")?.count).toBe(2);
