@@ -1,40 +1,20 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import process from "node:process";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { long, nav } from "../testing/documentation.js";
+import { temporaryTree } from "../testing/tree.js";
 import {
   descriptionOf,
   documentationRef,
   documentationRoot,
   leadOf,
   loadDocs,
-  MIN_PART_LENGTH,
   NAV_FILE,
   PACKAGED_DOCUMENTATION,
   REPOSITORY_ROOT,
 } from "./docs.js";
-
-// A small repository to read the documentation from, written per test.
-let root: string | undefined;
-
-function repository(files: Readonly<Record<string, string>>): string {
-  root = mkdtempSync(join(tmpdir(), "skillcdn-docs-"));
-  for (const [file, content] of Object.entries(files)) {
-    const target = join(root, ...file.split("/"));
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, content);
-  }
-  return root;
-}
-
-afterEach(() => {
-  if (root !== undefined) rmSync(root, { recursive: true, force: true });
-  root = undefined;
-});
-
-const nav = (sections: unknown) => JSON.stringify({ sections });
 
 const GUIDE = [
   "# Use skills",
@@ -74,12 +54,6 @@ const FORMAT = [
   "Back to [the guide](../guide/use.md#connect).",
   "",
 ].join("\n");
-
-/** A sentence repeated until it is long enough to be a page of its own. */
-const long = (sentence: string): string =>
-  Array.from({ length: Math.ceil(MIN_PART_LENGTH / sentence.length) + 1 }, () => sentence).join(
-    " ",
-  );
 
 // A page that is split: one short section, and two long ones that each hold a heading of one name.
 const CONTRACT = [
@@ -154,7 +128,7 @@ const SPLIT_FILES = {
 
 describe("loadDocs", () => {
   it("reads the pages the navigation names, with their titles, descriptions and outlines", () => {
-    const docs = loadDocs(repository(FILES));
+    const docs = loadDocs(temporaryTree(FILES));
     expect(docs.catalog.sections.map((section) => section.id)).toEqual(["guides", "reference"]);
     const [guide, format] = docs.catalog.sections.flatMap((section) => section.pages);
     expect(guide).toMatchObject({
@@ -181,7 +155,7 @@ describe("loadDocs", () => {
   });
 
   it("resolves every link: pages to the site, the rest to the source, and keeps the Markdown whole for agents", () => {
-    const docs = loadDocs(repository(FILES));
+    const docs = loadDocs(temporaryTree(FILES));
     const guide = docs.content.use;
     if (guide === undefined) throw new Error("the guide was not read");
     // The page sets its title; the body starts with the first paragraph.
@@ -221,7 +195,7 @@ describe("loadDocs", () => {
 
   it("reads what is not a page at the ref it is given, and a page as a page", () => {
     // The published package builds its pages at the tag of its release (ADR-0190).
-    const docs = loadDocs(repository(FILES), { ref: "@skillcdn/web@1.2.3" });
+    const docs = loadDocs(temporaryTree(FILES), { ref: "@skillcdn/web@1.2.3" });
     const body = docs.content.use?.body ?? "";
     expect(body).toContain(
       "[the decision](https://github.com/skillcdn/skillcdn/blob/@skillcdn/web@1.2.3/docs/adr/0001-first.md)",
@@ -241,7 +215,7 @@ describe("loadDocs", () => {
 
   it("names the slug after the file, or after the directory of a README", () => {
     const docs = loadDocs(
-      repository({
+      temporaryTree({
         [NAV_FILE]: nav([
           {
             id: "operate",
@@ -261,7 +235,7 @@ describe("loadDocs", () => {
   it("refuses a link that leads nowhere, naming the file and the line", () => {
     expect(() =>
       loadDocs(
-        repository({
+        temporaryTree({
           ...FILES,
           "docs/guide/use.md": [
             "# Use",
@@ -283,7 +257,7 @@ describe("loadDocs", () => {
   it("resolves what a partial copy does not have to the host, and checks the rest", () => {
     // The image is built from a copy that carries only the published files: a link to a file
     // it does not have is read as written, a trailing slash naming a directory.
-    const partial = repository({
+    const partial = temporaryTree({
       ...FILES,
       "docs/guide/use.md": [
         "# Use",
@@ -314,7 +288,7 @@ describe("loadDocs", () => {
     );
     expect(() =>
       loadDocs(
-        repository({
+        temporaryTree({
           ...FILES,
           "docs/guide/use.md": "# Use\n\nSee [x](../specs/format.md#nope).\n",
         }),
@@ -323,7 +297,7 @@ describe("loadDocs", () => {
   });
 
   it("publishes a split page as its outline and a page for each long section (ADR-0188)", () => {
-    const docs = loadDocs(repository(SPLIT_FILES));
+    const docs = loadDocs(temporaryTree(SPLIT_FILES));
     const page = docs.catalog.sections[1]?.pages[0];
     // The short section stays on the page; the two long ones are pages under its path, each
     // named by the id its heading has on the file whole.
@@ -420,25 +394,23 @@ describe("loadDocs", () => {
   it("refuses a split page with nothing to split, or a section no path can name", () => {
     expect(() =>
       loadDocs(
-        repository({
+        temporaryTree({
           ...SPLIT_FILES,
           "docs/specs/contract.md": "# The contract\n\nShort.\n\n## One\n\nAlso short.\n",
         }),
       ),
     ).toThrow(/contract\.md is marked "split" and has no second-level section of 1000 characters/);
-    rmSync(root ?? "", { recursive: true, force: true });
     expect(() =>
       loadDocs(
-        repository({
+        temporaryTree({
           ...SPLIT_FILES,
           "docs/specs/contract.md": `# The contract\n\nShort.\n\n## 끝점\n\n${long("An endpoint answers.")}\n`,
         }),
       ),
     ).toThrow(/the heading "끝점" of a split page makes the path "끝점"/);
-    rmSync(root ?? "", { recursive: true, force: true });
     expect(() =>
       loadDocs(
-        repository({
+        temporaryTree({
           ...SPLIT_FILES,
           [NAV_FILE]: nav([{ id: "a", pages: [{ file: "docs/specs/contract.md", split: "yes" }] }]),
         }),
@@ -478,40 +450,21 @@ describe("loadDocs", () => {
     ];
     for (const [sections, message] of cases) {
       expect(() =>
-        loadDocs(repository({ ...FILES, [NAV_FILE]: JSON.stringify(sections) })),
+        loadDocs(temporaryTree({ ...FILES, [NAV_FILE]: JSON.stringify(sections) })),
       ).toThrow(message);
-      rmSync(root ?? "", { recursive: true, force: true });
-      root = undefined;
     }
   });
 
-  it("refuses a page without a title, with front matter, or with nothing to describe it", () => {
-    expect(() =>
-      loadDocs(
-        repository({
-          [NAV_FILE]: nav([{ id: "a", pages: [{ file: "docs/one.md" }] }]),
-          "docs/one.md": "Just a paragraph.\n",
-        }),
-      ),
-    ).toThrow(/no level-one heading/);
-    rmSync(root ?? "", { recursive: true, force: true });
-    expect(() =>
-      loadDocs(
-        repository({
-          [NAV_FILE]: nav([{ id: "a", pages: [{ file: "docs/one.md" }] }]),
-          "docs/one.md": "---\ntitle: One\n---\n# One\n\nText.\n",
-        }),
-      ),
-    ).toThrow(/starts with front matter/);
-    rmSync(root ?? "", { recursive: true, force: true });
-    expect(() =>
-      loadDocs(
-        repository({
-          [NAV_FILE]: nav([{ id: "a", pages: [{ file: "docs/one.md" }] }]),
-          "docs/one.md": "# One\n\n- only a list\n",
-        }),
-      ),
-    ).toThrow(/no paragraph to describe it by/);
+  it.each([
+    ["without a title", "Just a paragraph.\n", /no level-one heading/],
+    ["with front matter", "---\ntitle: One\n---\n# One\n\nText.\n", /starts with front matter/],
+    ["with nothing to describe it", "# One\n\n- only a list\n", /no paragraph to describe it by/],
+  ])("refuses a page %s", (_, page, message) => {
+    const root = temporaryTree({
+      [NAV_FILE]: nav([{ id: "a", pages: [{ file: "docs/one.md" }] }]),
+      "docs/one.md": page,
+    });
+    expect(() => loadDocs(root)).toThrow(message);
   });
 
   it("reads the documentation of this repository, every link of it resolving", () => {
@@ -623,7 +576,7 @@ function turboInputs(task: string): readonly RegExp[] {
 describe("a file that opens with an HTML header", () => {
   it("is published without it: the page has its title, and the Markdown gets one in its place", () => {
     const docs = loadDocs(
-      repository({
+      temporaryTree({
         ...FILES,
         [NAV_FILE]: nav([
           {
@@ -709,7 +662,7 @@ describe("what describes a page", () => {
 
   it("describes a part that opens with a list by the list, and one that opens with a heading by its headings", () => {
     const docs = loadDocs(
-      repository({
+      temporaryTree({
         ...SPLIT_FILES,
         "docs/specs/contract.md": [
           "# Spec: the contract",
@@ -788,23 +741,20 @@ describe("the files the navigation publishes", () => {
     expect(documentationRef()).toBe("main");
     const tag = documentationRef(PACKAGED_DOCUMENTATION);
     expect(tag).toMatch(/^@skillcdn\/web@\d+\.\d+\.\d+$/);
-    root = mkdtempSync(join(tmpdir(), "skillcdn-packaged-docs-"));
+    const copy = temporaryTree();
     execFileSync(process.execPath, [
       join(REPOSITORY_ROOT, "apps", "web", "scripts", "pack-files.mjs"),
       "documentation",
-      root,
+      copy,
     ]);
-    expect(
-      published().filter((file) => !existsSync(join(root as string, ...file.split("/")))),
-    ).toEqual([]);
+    expect(published().filter((file) => !existsSync(join(copy, ...file.split("/"))))).toEqual([]);
     // The format's own license goes with its specification.
-    expect(existsSync(join(root, "docs", "specs", "LICENSE"))).toBe(true);
+    expect(existsSync(join(copy, "docs", "specs", "LICENSE"))).toBe(true);
     // No file of the copy links into the repository at the default branch: a README that is a
     // page is written with whole links, and they are packed at the tag like the package's own.
     const atBranch =
       /https:\/\/(?:github\.com\/skillcdn\/skillcdn\/(?:blob|tree)|raw\.githubusercontent\.com\/skillcdn\/skillcdn)\/main\//;
     const everyAtBranch = new RegExp(atBranch.source, "g");
-    const copy = root;
     const pages = published().filter((file) => file.endsWith(".md"));
     expect(
       pages.filter((file) => atBranch.test(readFileSync(join(copy, ...file.split("/")), "utf8"))),
@@ -818,7 +768,7 @@ describe("the files the navigation publishes", () => {
           (link) => `${link.slice(0, -"main/".length)}${tag}/`,
         ),
       ) as T;
-    const packaged = loadDocs(root, { complete: false, ref: tag });
+    const packaged = loadDocs(copy, { complete: false, ref: tag });
     expect(packaged.catalog).toEqual(checkout().catalog);
     expect(packaged.content).toEqual(atTag(checkout().content));
     expect(packaged.sources).toEqual(atTag(checkout().sources));

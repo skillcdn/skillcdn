@@ -1,59 +1,26 @@
 import { spawnSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import process from "node:process";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { long, nav } from "../testing/documentation.js";
+import { temporaryTree } from "../testing/tree.js";
 import { loadDocs, MIN_PART_LENGTH, NAV_FILE, REPOSITORY_ROOT } from "./docs.js";
 import { type PackageDocsOptions, packageDocs, pagesNamedIn } from "./package-docs.js";
-
-// A small repository to read the documentation from, written per test.
-let root: string | undefined;
-
-function repository(files: Readonly<Record<string, string>>): string {
-  root = mkdtempSync(join(tmpdir(), "skillcdn-package-docs-"));
-  for (const [file, content] of Object.entries(files)) {
-    const target = join(root, ...file.split("/"));
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, content);
-  }
-  return root;
-}
-
-afterEach(() => {
-  if (root !== undefined) rmSync(root, { recursive: true, force: true });
-  root = undefined;
-});
-
-/** A sentence repeated until it is long enough to be a page of its own. */
-const long = (sentence: string): string =>
-  Array.from({ length: Math.ceil(MIN_PART_LENGTH / sentence.length) + 1 }, () => sentence).join(
-    " ",
-  );
 
 // Three pages that link to one another: a guide, a page that stays whole, and a page that is
 // split into a map and two sections.
 const FILES = {
-  [NAV_FILE]: JSON.stringify({
-    sections: [
-      { id: "guides", pages: [{ file: "docs/guide/use.md" }] },
-      {
-        id: "reference",
-        pages: [
-          { file: "docs/specs/format.md", slug: "format", title: "The format" },
-          { file: "docs/specs/contract.md", slug: "contract", title: "The contract", split: true },
-        ],
-      },
-    ],
-  }),
+  [NAV_FILE]: nav([
+    { id: "guides", pages: [{ file: "docs/guide/use.md" }] },
+    {
+      id: "reference",
+      pages: [
+        { file: "docs/specs/format.md", slug: "format", title: "The format" },
+        { file: "docs/specs/contract.md", slug: "contract", title: "The contract", split: true },
+      ],
+    },
+  ]),
   "docs/guide/use.md": ["# Use skills", "", "How a skill is used.", "", "## Connect", ""].join(
     "\n",
   ),
@@ -108,7 +75,7 @@ describe("pagesNamedIn", () => {
 
 describe("packageDocs", () => {
   it("carries a page as it is published: whole, or as a map and a file for each section", () => {
-    const files = packageDocs(loadDocs(repository(FILES)), OPTIONS);
+    const files = packageDocs(loadDocs(temporaryTree(FILES)), OPTIONS);
     expect([...files.keys()].sort()).toEqual([
       "README.md",
       "contract.md",
@@ -128,7 +95,7 @@ describe("packageDocs", () => {
   });
 
   it("leads a link between two carried pages to the file, and any other to the site", () => {
-    const files = packageDocs(loadDocs(repository(FILES)), OPTIONS);
+    const files = packageDocs(loadDocs(temporaryTree(FILES)), OPTIONS);
     // From a page at the top of docs/ to a section of another, and to that page's map.
     expect(files.get("format.md")).toContain("[the limits](contract/limits.md)");
     expect(files.get("format.md")).toContain("[the contract](contract.md)");
@@ -147,7 +114,7 @@ describe("packageDocs", () => {
   });
 
   it("carries a page alone with its links to the pages left out leading to the site", () => {
-    const files = packageDocs(loadDocs(repository(FILES)), { ...OPTIONS, pages: ["format"] });
+    const files = packageDocs(loadDocs(temporaryTree(FILES)), { ...OPTIONS, pages: ["format"] });
     expect([...files.keys()].sort()).toEqual(["README.md", "format.md"]);
     expect(files.get("format.md")).toContain(
       "[the limits](https://docs.example/docs/contract/limits.md)",
@@ -155,7 +122,7 @@ describe("packageDocs", () => {
   });
 
   it("opens with an index that says what each file is and how long", () => {
-    const files = packageDocs(loadDocs(repository(FILES)), OPTIONS);
+    const files = packageDocs(loadDocs(temporaryTree(FILES)), OPTIONS);
     const index = files.get("README.md") ?? "";
     expect(index.startsWith("# The documentation of @example/reader 1.2.3\n")).toBe(true);
     expect(index).toContain("- [The format](format.md): How a repository is read.");
@@ -170,7 +137,7 @@ describe("packageDocs", () => {
   });
 
   it("refuses a page the documentation does not publish, naming it", () => {
-    const docs = loadDocs(repository(FILES));
+    const docs = loadDocs(temporaryTree(FILES));
     expect(() =>
       packageDocs(docs, { ...OPTIONS, pages: ["format", "tools", "use/connect"] }),
     ).toThrow(
@@ -184,10 +151,11 @@ describe("scripts/package-documentation.mjs", () => {
   const script = join(REPOSITORY_ROOT, "apps", "web", "scripts", "package-documentation.mjs");
   const run = (directory: string, action: string) =>
     spawnSync(process.execPath, [script, action], { cwd: directory, encoding: "utf8" });
+  const manifest = JSON.stringify({ name: "@example/reader", version: "1.2.3" });
 
   it("writes the pages a README names beside it, and takes them out again", () => {
-    const directory = repository({
-      "package.json": JSON.stringify({ name: "@example/reader", version: "1.2.3" }),
+    const directory = temporaryTree({
+      "package.json": manifest,
       "README.md": "Carries `docs/addresses.md`.\n",
       "docs/stale.md": "Left by a pack that was interrupted.\n",
     });
@@ -207,35 +175,29 @@ describe("scripts/package-documentation.mjs", () => {
 
   it("fails where the README names no page, or one the documentation does not publish", () => {
     const none = run(
-      repository({
-        "package.json": JSON.stringify({ name: "@example/reader", version: "1.2.3" }),
-        "README.md": "Carries nothing.\n",
-      }),
+      temporaryTree({ "package.json": manifest, "README.md": "Carries nothing.\n" }),
       "copy",
     );
     expect(none.status).toBe(1);
     expect(none.stderr).toContain("the README of @example/reader names no page it carries");
-    if (root !== undefined) rmSync(root, { recursive: true, force: true });
-    const unknown = run(
-      repository({
-        "package.json": JSON.stringify({ name: "@example/reader", version: "1.2.3" }),
-        "README.md": "Carries `docs/no-such-page.md`.\n",
-      }),
-      "copy",
-    );
+    const directory = temporaryTree({
+      "package.json": manifest,
+      "README.md": "Carries `docs/no-such-page.md`.\n",
+    });
+    const unknown = run(directory, "copy");
     expect(unknown.status).toBe(1);
     expect(unknown.stderr).toContain(
       "docs/no-such-page.md, and the documentation has no such page",
     );
-    expect(existsSync(join(root ?? "", "docs"))).toBe(false);
+    expect(existsSync(join(directory, "docs"))).toBe(false);
   }, 60_000);
 
   // The root of a checkout has a package.json and a README.md too, and its docs/ is not a copy.
   it("refuses a directory whose docs/ is the documentation itself, and takes nothing out", () => {
-    const directory = repository({
+    const directory = temporaryTree({
       "package.json": JSON.stringify({ name: "example", version: "1.2.3" }),
       "README.md": "Carries `docs/format.md`.\n",
-      [NAV_FILE]: JSON.stringify({ sections: [] }),
+      [NAV_FILE]: nav([]),
       "docs/specs/format.md": "# The format\n",
     });
     for (const action of ["remove", "copy"]) {

@@ -1,34 +1,15 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { temporaryTree } from "../testing/tree.js";
 import { bundledPackages, noticeOf } from "./licenses.js";
 
 // What the notice of the pages lists: the packages the modules of the bundle are files of, read
 // from where the build found them, whichever way the packages were laid out.
 
-let root: string | undefined;
-
-function tree(files: Readonly<Record<string, string>>): string {
-  root = mkdtempSync(join(tmpdir(), "skillcdn-licenses-"));
-  for (const [file, content] of Object.entries(files)) {
-    const target = join(root, ...file.split("/"));
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, content);
-  }
-  return root.replaceAll("\\", "/");
-}
-
-afterEach(() => {
-  if (root !== undefined) rmSync(root, { recursive: true, force: true });
-  root = undefined;
-});
-
 const manifest = (fields: Record<string, unknown>) => JSON.stringify(fields);
 
 describe("the packages of a bundle", () => {
   it("names each package a module is a file of once, with its license and the text it ships", () => {
-    const at = tree({
+    const root = temporaryTree({
       "node_modules/plain/package.json": manifest({
         name: "plain",
         version: "1.0.0",
@@ -64,6 +45,8 @@ describe("the packages of a bundle", () => {
       "node_modules/@skillcdn/core/dist/index.js": "",
       "src/app.tsx": "",
     });
+    // A module is named with `/`, on every system.
+    const at = root.replaceAll("\\", "/");
     const packages = bundledPackages([
       `${at}/node_modules/plain/index.js`,
       `${at}/node_modules/plain/lib/more.js?commonjs-exports`,
