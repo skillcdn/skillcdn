@@ -18,6 +18,7 @@ import {
   MAX_ISSUERS_PER_AUTO_CONNECT_GRANT,
 } from "./auth/auto-connect.js";
 import type { FetchedDocument } from "./auth/oauth/document-fetch.js";
+import { movableClock } from "./testing/clock.js";
 import { createFixtureLogin, type FixtureLogin } from "./testing/fixture-login.js";
 import {
   createHarness,
@@ -25,6 +26,7 @@ import {
   type HarnessOptions,
   SIGN_IN_URL,
 } from "./testing/harness.js";
+import { mcp } from "./testing/requests.js";
 
 // Auto-connect (docs/specs/permissions.md#auto-connect, ADR-0153), end to end: the grants a
 // person makes on their pages and by express setup, and the identity assertions an app exchanges
@@ -41,16 +43,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await testDatabase?.drop();
 });
-
-function movableClock() {
-  let offset = 0;
-  return {
-    now: () => new Date(Date.now() + offset),
-    advance(milliseconds: number) {
-      offset += milliseconds;
-    },
-  };
-}
 
 const SECRET = "/gh/acme/secret-skills";
 const OTHER = "/gh/acme/other-secrets";
@@ -277,19 +269,6 @@ const NOT_HERE = {
   error: "invalid_grant",
   description: "The assertion is not valid here.",
 };
-
-const MCP_HEADERS = {
-  accept: "application/json, text/event-stream",
-  "content-type": "application/json",
-};
-const LIST_TOOLS = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
-
-const mcp = (h: Pick<Harness, "request">, address: string, token: string) =>
-  h.request(address, {
-    method: "POST",
-    headers: { ...MCP_HEADERS, authorization: `Bearer ${token}` },
-    body: LIST_TOOLS,
-  });
 
 /** What the person's own pages send: from the deployment's origin, with the session. */
 const own = (

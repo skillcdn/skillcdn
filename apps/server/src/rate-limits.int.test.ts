@@ -3,9 +3,11 @@ import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillc
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadWebBundle, type WebBundle } from "./http/web.js";
 import { parseRateLimits, RATE_LIMIT_DEFAULTS, type RateLimits } from "./limits/limits.js";
+import { movableClock } from "./testing/clock.js";
 import { createFixtureHost } from "./testing/fixture-host.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
+import { BROWSER, inputOf, LIST_TOOLS, MCP_HEADERS } from "./testing/requests.js";
 import { textOf } from "./testing/tool-text.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
@@ -36,17 +38,6 @@ function limits(text: string): RateLimits {
   return parsed.value;
 }
 
-/** A clock a test can move forward. */
-function movableClock() {
-  let offset = 0;
-  return {
-    now: () => new Date(Date.now() + offset),
-    advance(milliseconds: number) {
-      offset += milliseconds;
-    },
-  };
-}
-
 /** A deployment where people sign in, with the limits a test names. */
 function harness(text: string, options: HarnessOptions = {}) {
   const login = options.login ?? createFixtureLogin();
@@ -58,12 +49,6 @@ const HERE = "203.0.113.7";
 const THERE = "203.0.113.8";
 const ELSEWHERE = "198.51.100.9";
 
-const BROWSER = { accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" };
-const MCP_HEADERS = {
-  accept: "application/json, text/event-stream",
-  "content-type": "application/json",
-};
-const LIST_TOOLS = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
 const SENTENCE = /^Too many requests\. Try again in \d+ seconds?\.$/;
 const INDEXED_WITHIN = { timeout: 15_000, interval: 50 };
 
@@ -83,16 +68,6 @@ async function expectLimited(response: Response, within: number): Promise<void> 
   expect(await response.json()).toEqual({
     error: { code: "request.limited", message: expect.stringMatching(SENTENCE) },
   });
-}
-
-/** What the fake render module was given, read back from the page. */
-async function inputOf(page: Response): Promise<{ data: Record<string, unknown> }> {
-  const html = await page.text();
-  const match = /<pre id="input">(.*?)<\/pre>/s.exec(html);
-  if (match?.[1] === undefined) {
-    throw new Error(`not a rendered page: ${html.slice(0, 200)}`);
-  }
-  return JSON.parse(match[1]) as { data: Record<string, unknown> };
 }
 
 const mountOf = (h: Pick<Harness, "request">, name: string, peer?: string, cookie?: string) =>

@@ -14,6 +14,7 @@ import { createWorker, type Worker } from "./jobs/worker.js";
 import { MountError } from "./mounts/mount-service.js";
 import { createFixtureHost, type FixtureHost } from "./testing/fixture-host.js";
 import { createHarness, type Harness } from "./testing/harness.js";
+import { BROWSER, initialize, inputOf } from "./testing/requests.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
 // A deployment without a git host (`GIT_HOSTS=none`, ADR-0168): the packs of its own directory
@@ -21,23 +22,12 @@ import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 // over MCP, over REST and on the pages, and nothing is asked of a git host for any reason: the
 // tests hand the deployment no host at all, and see on the fixture host that it was left alone.
 
-const BROWSER = { accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" };
 /** A repository the fixture host has, and one it has not. */
 const THERE = "/gh/acme/single-skill";
 const NOWHERE = "/gh/acme/no-such-repo";
 const ALMANAC = "/local/orchard/almanac";
 /** A pack of a directory only the worker reads, which nobody asked for. */
 const CELLAR = "/local/orchard/cellar";
-const INITIALIZE = JSON.stringify({
-  jsonrpc: "2.0",
-  id: 1,
-  method: "initialize",
-  params: {
-    protocolVersion: "2025-06-18",
-    capabilities: {},
-    clientInfo: { name: "a-test", version: "1" },
-  },
-});
 
 let testDatabase: TestDatabase;
 let root: string;
@@ -95,21 +85,6 @@ function hostless(): { readonly h: Harness; readonly host: FixtureHost } {
   return { h, host };
 }
 
-const mcp = (h: Harness, address: string) =>
-  h.request(address, {
-    method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
-    body: INITIALIZE,
-  });
-
-async function inputOf(page: Response): Promise<{ readonly data: unknown }> {
-  const match = /<pre id="input">(.*?)<\/pre>/s.exec(await page.text());
-  if (match?.[1] === undefined) {
-    throw new Error("not a rendered page");
-  }
-  return JSON.parse(match[1]) as { readonly data: unknown };
-}
-
 describe("a deployment without a git host", () => {
   it("answers an address of a git host as a repository nobody has, and asks no host", async () => {
     const { h, host } = hostless();
@@ -129,8 +104,8 @@ describe("a deployment without a git host", () => {
       expect(await refused.json(), path).toEqual(await unknown.json());
     }
 
-    const connected = await mcp(h, THERE);
-    const unknown = await mcp(usual, NOWHERE);
+    const connected = await initialize(h, THERE);
+    const unknown = await initialize(usual, NOWHERE);
     expect(connected.status).toBe(404);
     expect(connected.status).toBe(unknown.status);
     expect(await connected.json()).toEqual(await unknown.json());
@@ -173,7 +148,7 @@ describe("a deployment without a git host", () => {
     const { h, host } = hostless();
     const mount = restMountSchema.parse(await (await h.request(`/api/v1/mounts${ALMANAC}`)).json());
     expect(mount.repository).toMatchObject({ host: "local", owner: "orchard", name: "almanac" });
-    expect((await mcp(h, ALMANAC)).status).toBe(200);
+    expect((await initialize(h, ALMANAC)).status).toBe(200);
 
     const front = await h.request("/", { headers: BROWSER });
     expect(front.status).toBe(200);

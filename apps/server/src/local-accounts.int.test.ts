@@ -6,14 +6,10 @@ import {
   restMeSchema,
   restSessionsSchema,
 } from "@skillcdn/core";
-import {
-  type AuditEventRecord,
-  deleteAuditEventsBefore,
-  findLocalCredential,
-  listAuditEvents,
-} from "@skillcdn/db";
+import { findLocalCredential, listAuditEvents } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { ADMIN, forgetRecord, operatorHeaders, passwordOf, recorded } from "./testing/accounts.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 
@@ -34,11 +30,9 @@ afterAll(async () => {
 });
 // The tests of this file share a database: each starts with an empty audit record.
 beforeEach(async () => {
-  await deleteAuditEventsBefore(testDatabase.database, new Date("2200-01-01T00:00:00Z"));
+  await forgetRecord(testDatabase);
 });
 
-const ADMIN = "an-admin-token-of-at-least-thirty-two-characters";
-const operator = { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" };
 const ACCOUNTS = "/admin/v1/accounts";
 const ONE_TIME = /^[2-9A-HJ-NP-Z]{5}(-[2-9A-HJ-NP-Z]{5}){3}$/;
 /** Client addresses of a network reserved for documentation: nobody's. */
@@ -47,11 +41,6 @@ const ELSEWHERE = "203.0.113.51";
 
 function harness(options: HarnessOptions = {}): Harness {
   return createHarness(testDatabase, { localAccounts: true, adminToken: ADMIN, ...options });
-}
-
-/** The whole audit record, oldest first. */
-async function recorded(): Promise<AuditEventRecord[]> {
-  return (await listAuditEvents(testDatabase.database, { limit: 1000 })).reverse();
 }
 
 interface Made {
@@ -69,7 +58,7 @@ async function make(
 ): Promise<Made> {
   const response = await h.request(ACCOUNTS, {
     method: "POST",
-    headers: operator,
+    headers: operatorHeaders,
     body: JSON.stringify({ email, role: more.role ?? "member", name: more.name }),
   });
   expect(response.status).toBe(201);
@@ -115,8 +104,6 @@ function cookieOf(response: Response): string | undefined {
     .find((pair) => pair.split("=")[0]?.endsWith("skillcdn_session") === true);
 }
 
-const passwordOf = (email: string): string => `a password of ${email}`;
-
 /** An account that has set its own password, {@link passwordOf}, and the session that did. */
 async function ready(
   h: Harness,
@@ -153,7 +140,7 @@ describe("an account of the installation", () => {
 
     // The password is in that one answer: not in a log line, an event or the database.
     expect(JSON.stringify(h.logs)).not.toContain(made.password);
-    const events = await recorded();
+    const events = await recorded(testDatabase);
     expect(JSON.stringify(events)).not.toContain(made.password);
     expect(events).toMatchObject([
       {
@@ -167,7 +154,7 @@ describe("an account of the installation", () => {
     const kept = await findLocalCredential(testDatabase.database, "mina@example.test");
     expect(kept?.passwordHash.startsWith("$scrypt$")).toBe(true);
     expect(kept?.passwordHash).not.toContain(made.password);
-    const listed = (await (await h.request(ACCOUNTS, { headers: operator })).json()) as {
+    const listed = (await (await h.request(ACCOUNTS, { headers: operatorHeaders })).json()) as {
       items: Record<string, unknown>[];
     };
     const item = listed.items.find((account) => account.id === made.id);
@@ -232,7 +219,7 @@ describe("an account of the installation", () => {
     expect(await own.json()).toEqual({ status: "signed_in" });
     expect(cookieOf(own)).toBeDefined();
     expect(JSON.stringify(h.logs)).not.toContain("one of her own making");
-    expect(JSON.stringify(await recorded())).not.toContain("one of her own making");
+    expect(JSON.stringify(await recorded(testDatabase))).not.toContain("one of her own making");
   });
 
   it("is told what its email and its password may be", async () => {
@@ -248,7 +235,7 @@ describe("an account of the installation", () => {
     ]) {
       const response = await h.request(ACCOUNTS, {
         method: "POST",
-        headers: operator,
+        headers: operatorHeaders,
         body: JSON.stringify(body),
       });
       expect(response.status).toBe(400);
@@ -257,7 +244,7 @@ describe("an account of the installation", () => {
     const made = await make(h, "rules@example.test");
     const twice = await h.request(ACCOUNTS, {
       method: "POST",
-      headers: operator,
+      headers: operatorHeaders,
       body: JSON.stringify({ email: "RULES@example.test", role: "admin" }),
     });
     expect(twice.status).toBe(409);
@@ -326,7 +313,9 @@ describe("a sign-in", () => {
 
     // The record says which it was to whoever reads it, and keeps nothing of an email that is
     // no account's.
-    const events = (await recorded()).filter((event) => event.action === "account.sign_in_refused");
+    const events = (await recorded(testDatabase)).filter(
+      (event) => event.action === "account.sign_in_refused",
+    );
     expect(events).toMatchObject([
       { target: "known@example.test", outcome: "refused", actorKind: "nobody" },
       { target: null, outcome: "refused", details: { reason: "credentials", known: false } },
@@ -341,10 +330,10 @@ describe("a sign-in", () => {
   it("is recorded when it succeeds, with who signed in and from where", async () => {
     const h = harness();
     const account = await ready(h, "recorded@example.test");
-    await deleteAuditEventsBefore(testDatabase.database, new Date("2200-01-01T00:00:00Z"));
+    await forgetRecord(testDatabase);
     const done = await signIn(h, account.email, passwordOf(account.email), HERE);
     expect(done.status).toBe(200);
-    expect(await recorded()).toMatchObject([
+    expect(await recorded(testDatabase)).toMatchObject([
       {
         action: "account.signed_in",
         actorKind: "account",
@@ -360,7 +349,7 @@ describe("a sign-in", () => {
   it("counts wrong passwords for the client address, and never for the account", async () => {
     const h = harness();
     const account = await ready(h, "counted@example.test");
-    await deleteAuditEventsBefore(testDatabase.database, new Date("2200-01-01T00:00:00Z"));
+    await forgetRecord(testDatabase);
     for (let attempt = 0; attempt < 10; attempt += 1) {
       const wrong = await signIn(h, account.email, `guess ${attempt}`, HERE);
       expect(wrong.status).toBe(401);
@@ -385,7 +374,7 @@ describe("a sign-in", () => {
     expect(await elsewhere.json()).toEqual({ status: "signed_in" });
 
     // What was refused for the count is neither an event nor a line: both are bounded by it.
-    const refused = (await recorded()).filter(
+    const refused = (await recorded(testDatabase)).filter(
       (event) => event.action === "account.sign_in_refused",
     );
     expect(refused).toHaveLength(10);
@@ -462,7 +451,7 @@ describe("the password of an account", () => {
     const account = await ready(h, "change@example.test");
     const other = cookieOf(await signIn(h, account.email, passwordOf(account.email)));
     expect(await me(h, other)).not.toBeNull();
-    await deleteAuditEventsBefore(testDatabase.database, new Date("2200-01-01T00:00:00Z"));
+    await forgetRecord(testDatabase);
 
     const wrong = await post(
       h,
@@ -498,7 +487,7 @@ describe("the password of an account", () => {
       (await signIn(h, "bystander@example.test", passwordOf("bystander@example.test"))).status,
     ).toBe(200);
 
-    const events = (await recorded()).filter(
+    const events = (await recorded(testDatabase)).filter(
       (event) => event.action === "account.password_changed" && event.actorId === account.id,
     );
     expect(events).toMatchObject([
@@ -529,10 +518,10 @@ describe("the password of an account", () => {
   it("is made anew by whoever manages the accounts, which ends every session", async () => {
     const h = harness();
     const account = await ready(h, "reset@example.test");
-    await deleteAuditEventsBefore(testDatabase.database, new Date("2200-01-01T00:00:00Z"));
+    await forgetRecord(testDatabase);
     const reset = await h.request(`${ACCOUNTS}/${account.id}/password`, {
       method: "POST",
-      headers: operator,
+      headers: operatorHeaders,
     });
     expect(reset.status).toBe(200);
     const body = (await reset.json()) as { password: string; item: Record<string, unknown> };
@@ -544,7 +533,7 @@ describe("the password of an account", () => {
     expect(await (await signIn(h, account.email, body.password)).json()).toEqual({
       status: "password_change_required",
     });
-    const events = await recorded();
+    const events = await recorded(testDatabase);
     expect(events[0]).toMatchObject({
       action: "account.password_reset",
       actorKind: "operator",
@@ -557,12 +546,16 @@ describe("the password of an account", () => {
 
     const nobody = await h.request(`${ACCOUNTS}/0198a1b2-0000-7000-8000-000000000001/password`, {
       method: "POST",
-      headers: operator,
+      headers: operatorHeaders,
     });
     expect(nobody.status).toBe(404);
     expect(
-      (await h.request(`${ACCOUNTS}/not-an-id/password`, { method: "POST", headers: operator }))
-        .status,
+      (
+        await h.request(`${ACCOUNTS}/not-an-id/password`, {
+          method: "POST",
+          headers: operatorHeaders,
+        })
+      ).status,
     ).toBe(404);
   });
 });
@@ -575,7 +568,7 @@ describe("managing the accounts", () => {
     const patch = (body: unknown) =>
       h.request(`${ACCOUNTS}/${account.id}`, {
         method: "PATCH",
-        headers: operator,
+        headers: operatorHeaders,
         body: JSON.stringify(body),
       });
     const renamed = await patch({ name: " After ", role: "admin" });
@@ -590,7 +583,7 @@ describe("managing the accounts", () => {
       expect((await patch(body)).status).toBe(400);
     }
     expect(
-      (await recorded())
+      (await recorded(testDatabase))
         .filter((event) => event.action === "account.changed" && event.outcome === "done")
         .at(-1),
     ).toMatchObject({
@@ -605,7 +598,7 @@ describe("managing the accounts", () => {
     const account = await ready(h, "disabled@example.test");
     const second = cookieOf(await signIn(h, account.email, passwordOf(account.email)));
     const act = (verb: "disable" | "enable") =>
-      h.request(`${ACCOUNTS}/${account.id}/${verb}`, { method: "POST", headers: operator });
+      h.request(`${ACCOUNTS}/${account.id}/${verb}`, { method: "POST", headers: operatorHeaders });
 
     const disabled = await act("disable");
     expect(disabled.status).toBe(200);
@@ -636,7 +629,7 @@ describe("managing the accounts", () => {
     // The sessions that ended stay ended.
     expect(await me(h, account.cookie)).toBeNull();
 
-    const events = await recorded();
+    const events = await recorded(testDatabase);
     expect(
       events
         .filter((event) => event.action.startsWith("account.") && event.actorKind === "operator")
@@ -658,10 +651,10 @@ describe("managing the accounts", () => {
 
   it("is not there on a deployment that keeps no accounts", async () => {
     const h = createHarness(testDatabase, { adminToken: ADMIN });
-    expect((await h.request(ACCOUNTS, { headers: operator })).status).toBe(404);
+    expect((await h.request(ACCOUNTS, { headers: operatorHeaders })).status).toBe(404);
     const made = await h.request(ACCOUNTS, {
       method: "POST",
-      headers: operator,
+      headers: operatorHeaders,
       body: JSON.stringify({ email: "nobody@example.test", role: "admin" }),
     });
     expect(made.status).toBe(404);
@@ -686,11 +679,11 @@ describe("the last enabled administrator", () => {
     const first = await make(h, "first-admin@example.test", { role: "admin" });
     await make(h, "a-member@example.test");
     const act = (id: string, verb: "disable" | "enable") =>
-      h.request(`${ACCOUNTS}/${id}/${verb}`, { method: "POST", headers: operator });
+      h.request(`${ACCOUNTS}/${id}/${verb}`, { method: "POST", headers: operatorHeaders });
     const demote = (id: string) =>
       h.request(`${ACCOUNTS}/${id}`, {
         method: "PATCH",
-        headers: operator,
+        headers: operatorHeaders,
         body: JSON.stringify({ role: "member" }),
       });
 

@@ -5,9 +5,11 @@ import { findRepoByAlias } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadWebBundle, type WebBundle } from "./http/web.js";
+import { ADMIN } from "./testing/accounts.js";
 import { createFixtureHost } from "./testing/fixture-host.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
+import { BROWSER, LIST_TOOLS } from "./testing/requests.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
 // What a browser may be used for (ADR-0177). A deployment with a git host serves what anyone
@@ -17,7 +19,6 @@ import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 // answers only under a name of its own, so that a page whose host name is made to resolve to
 // it is not answered as a page of its own.
 
-const BROWSER = { accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" };
 /** A page somewhere else, open in a browser on the installation's network. */
 const ELSEWHERE = "https://pages.example";
 /** A browser client of another origin that the installation lets read. */
@@ -33,7 +34,6 @@ const CORS_HEADERS = [
   "access-control-expose-headers",
   "access-control-max-age",
 ];
-const LIST_TOOLS = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
 
 let testDatabase: TestDatabase;
 let root: string;
@@ -167,7 +167,6 @@ describe("a deployment with a git host", () => {
   });
 
   it("says nothing of CORS on the operator's API, whatever the origins it lets read", async () => {
-    const ADMIN = "an-admin-token-of-at-least-thirty-two-characters";
     const h = createHarness(testDatabase, {
       host: createFixtureHost("browser-rules"),
       adminToken: ADMIN,

@@ -13,6 +13,7 @@ import { PROVENANCE_NOTICE, restAuthorizationSchema, restGrantsSchema } from "@s
 import { countUnusedOAuthClients } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { movableClock } from "./testing/clock.js";
 import { createFixtureHost } from "./testing/fixture-host.js";
 import { createFixtureLogin, FIXTURE_INSTALL_URL } from "./testing/fixture-login.js";
 import {
@@ -21,6 +22,7 @@ import {
   type HarnessOptions,
   SIGN_IN_URL,
 } from "./testing/harness.js";
+import { LIST_TOOLS, MCP_HEADERS, mcp } from "./testing/requests.js";
 import { textOf } from "./testing/tool-text.js";
 
 let testDatabase: TestDatabase;
@@ -33,16 +35,6 @@ afterAll(async () => {
   await testDatabase?.drop();
 });
 
-function movableClock() {
-  let offset = 0;
-  return {
-    now: () => new Date(Date.now() + offset),
-    advance(milliseconds: number) {
-      offset += milliseconds;
-    },
-  };
-}
-
 function harness(options: HarnessOptions = {}) {
   const login = options.login ?? createFixtureLogin();
   return { login, ...createHarness(testDatabase, { login, ...options }) };
@@ -52,11 +44,6 @@ const SECRET = "/gh/acme/secret-skills";
 /** Who issues the tokens: the deployment, under a path of its own. */
 const ISSUER = `${SIGN_IN_URL}/oauth`;
 const REDIRECT = "http://127.0.0.1:43110/callback";
-const MCP_HEADERS = {
-  accept: "application/json, text/event-stream",
-  "content-type": "application/json",
-};
-const LIST_TOOLS = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
 
 const form = (fields: Record<string, string>): RequestInit => ({
   method: "POST",
@@ -147,16 +134,6 @@ async function authorize(h: Harness, person: string, address = SECRET) {
   };
   return { clientId: client.client_id ?? "", tokens };
 }
-
-const mcp = (h: Harness, address: string, token?: string) =>
-  h.request(address, {
-    method: "POST",
-    headers: {
-      ...MCP_HEADERS,
-      ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
-    },
-    body: LIST_TOOLS,
-  });
 
 describe("what a client is told about asking for access", () => {
   it("publishes the authorization server's metadata where its issuer says, and not at the root", async () => {

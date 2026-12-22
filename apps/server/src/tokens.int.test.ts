@@ -17,6 +17,7 @@ import { SURFACE_TTL_MS } from "@skillcdn/serve";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as z from "zod";
 import { MAX_REPO_TOKENS_PER_USER } from "./auth/repo-tokens.js";
+import { movableClock } from "./testing/clock.js";
 import { createFixtureLogin, type FixtureLogin } from "./testing/fixture-login.js";
 import {
   CURRENT_REVISION,
@@ -24,6 +25,7 @@ import {
   type Harness,
   type HarnessOptions,
 } from "./testing/harness.js";
+import { mcp } from "./testing/requests.js";
 
 let testDatabase: TestDatabase;
 
@@ -34,17 +36,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await testDatabase?.drop();
 });
-
-/** A clock a test can move forward. */
-function movableClock() {
-  let offset = 0;
-  return {
-    now: () => new Date(Date.now() + offset),
-    advance(milliseconds: number) {
-      offset += milliseconds;
-    },
-  };
-}
 
 function harness(options: HarnessOptions = {}) {
   const login = options.login ?? createFixtureLogin();
@@ -69,22 +60,6 @@ function newcomer(login: FixtureLogin, sees = ["secret-skills", "other-secrets"]
 const TOKENS = "/api/v1/me/tokens";
 const SECRET = "/gh/acme/secret-skills";
 const DAY_MS = 86_400_000;
-const MCP_HEADERS = {
-  accept: "application/json, text/event-stream",
-  "content-type": "application/json",
-};
-const LIST_TOOLS = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
-
-/** A request an agent makes to an address, with the token it was given when it was given one. */
-const mcp = (h: Pick<Harness, "request">, address: string, token?: string) =>
-  h.request(address, {
-    method: "POST",
-    headers: {
-      ...MCP_HEADERS,
-      ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
-    },
-    body: LIST_TOOLS,
-  });
 
 /** What the pages send to make a token: from the deployment's own origin, with the session. */
 const make = (

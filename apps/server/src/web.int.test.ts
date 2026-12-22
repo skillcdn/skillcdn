@@ -5,9 +5,9 @@ import { loadWebBundle, type WebBundle } from "./http/web.js";
 import { createFixtureHost, fixtureCommits } from "./testing/fixture-host.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, SIGN_IN_URL } from "./testing/harness.js";
+import { BROWSER, inputOf } from "./testing/requests.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
-const BROWSER = { accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" };
 const MCP = { accept: "application/json, text/event-stream", "content-type": "application/json" };
 /** A crawler that walks pages, and one that draws the preview of a shared link (ADR-0074). */
 const CRAWLER = {
@@ -30,16 +30,6 @@ afterAll(async () => {
   build?.remove();
   await testDatabase?.drop();
 });
-
-/** What the fake render module was given, read back from the page. */
-async function inputOf(page: Response): Promise<Record<string, unknown>> {
-  const html = await page.text();
-  const match = /<pre id="input">(.*?)<\/pre>/s.exec(html);
-  if (match?.[1] === undefined) {
-    throw new Error(`not a rendered address page: ${html.slice(0, 200)}`);
-  }
-  return JSON.parse(match[1]) as Record<string, unknown>;
-}
 
 describe("a server with a web build", () => {
   it("serves its pages, in the language the URL asks for", async () => {

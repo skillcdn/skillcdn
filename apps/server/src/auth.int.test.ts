@@ -10,6 +10,7 @@ import { deleteStaleMissingRepos, getUserCredentials } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MountService, type RepoPermissions } from "./mounts/mount-service.js";
+import { movableClock } from "./testing/clock.js";
 import { createFixtureHost } from "./testing/fixture-host.js";
 import { createFixtureLogin, FIXTURE_INSTALL_URL } from "./testing/fixture-login.js";
 import {
@@ -28,17 +29,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await testDatabase?.drop();
 });
-
-/** A clock a test can move forward. */
-function movableClock() {
-  let offset = 0;
-  return {
-    now: () => new Date(Date.now() + offset),
-    advance(milliseconds: number) {
-      offset += milliseconds;
-    },
-  };
-}
 
 function harness(options: HarnessOptions = {}) {
   const login = options.login ?? createFixtureLogin();

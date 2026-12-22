@@ -3,6 +3,7 @@ import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillc
 import pino from "pino";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Janitor } from "./janitor.js";
+import { movableClock } from "./testing/clock.js";
 import { createFixtureLogin, type FixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 
@@ -18,17 +19,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await testDatabase?.drop();
 });
-
-/** A clock a test can move forward. */
-function movableClock() {
-  let offset = 0;
-  return {
-    now: () => new Date(Date.now() + offset),
-    advance(milliseconds: number) {
-      offset += milliseconds;
-    },
-  };
-}
 
 /** The proxy in front, and the headers it names the visitor's place in. */
 const PROXY = "10.1.2.3";

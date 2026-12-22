@@ -6,6 +6,7 @@ import { loadConfig } from "./config/config.js";
 import { loadWebBundle, type WebBundle } from "./http/web.js";
 import { parseRateLimits, type RateLimits } from "./limits/limits.js";
 import { startApi } from "./roles/api.js";
+import { movableClock } from "./testing/clock.js";
 import { createHarness } from "./testing/harness.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
@@ -44,17 +45,6 @@ function limits(text: string): RateLimits {
     throw new Error(parsed.error);
   }
   return parsed.value;
-}
-
-/** A clock a test can move forward. */
-function movableClock() {
-  let offset = 0;
-  return {
-    now: () => new Date(Date.now() + offset),
-    advance(milliseconds: number) {
-      offset += milliseconds;
-    },
-  };
 }
 
 /** What a response says, without what differs from one request to the next. */

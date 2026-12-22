@@ -11,8 +11,10 @@ import {
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CONNECT_REQUEST_TTL_MS } from "./auth/connections.js";
+import { movableClock } from "./testing/clock.js";
 import { createFixtureLogin, type FixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
+import { mcp } from "./testing/requests.js";
 
 // A command connecting with a code a person approves (docs/specs/permissions.md, ADR-0059).
 
@@ -25,17 +27,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await testDatabase?.drop();
 });
-
-/** A clock a test can move forward. */
-function movableClock() {
-  let offset = 0;
-  return {
-    now: () => new Date(Date.now() + offset),
-    advance(milliseconds: number) {
-      offset += milliseconds;
-    },
-  };
-}
 
 function harness(options: HarnessOptions = {}) {
   const login = options.login ?? createFixtureLogin();
@@ -58,22 +49,6 @@ const CONNECT = REST_ROUTES.connect;
 const SECRET = "/gh/acme/secret-skills";
 const DAY_MS = 86_400_000;
 const CODE = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
-const MCP_HEADERS = {
-  accept: "application/json, text/event-stream",
-  "content-type": "application/json",
-};
-const LIST_TOOLS = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
-
-/** A request an agent makes to an address, with the token it was given when it was given one. */
-const mcp = (h: Pick<Harness, "request">, address: string, token?: string) =>
-  h.request(address, {
-    method: "POST",
-    headers: {
-      ...MCP_HEADERS,
-      ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
-    },
-    body: LIST_TOOLS,
-  });
 
 /** What the command sends to begin: as nobody, from nowhere in particular. */
 const begin = (h: Pick<Harness, "request">, body: unknown) =>

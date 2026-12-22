@@ -1,8 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  AUTH_ROUTES,
   restDirectoryPacksSchema,
   restErrorSchema,
   restFeaturedSchema,
@@ -10,18 +9,21 @@ import {
   restPackVisibilitySetSchema,
   restSearchSchema,
 } from "@skillcdn/core";
-import {
-  type AuditEventRecord,
-  deleteAuditEventsBefore,
-  findRepoByAlias,
-  listAuditEvents,
-  listPackVisibility,
-  setPackVisibility,
-} from "@skillcdn/db";
+import { findRepoByAlias, listPackVisibility, setPackVisibility } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadWebBundle, type WebBundle } from "./http/web.js";
+import {
+  ADMIN,
+  account,
+  forgetRecord,
+  fresh,
+  operatorHeaders,
+  recorded,
+} from "./testing/accounts.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
+import { packFiles, writePack } from "./testing/local-packs.js";
+import { BROWSER, bearer, initialize } from "./testing/requests.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
 // Who reads a pack of the directory (ADR-0180): a pack is public or private, by its own setting,
@@ -31,44 +33,19 @@ import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 // is the operator's at the admin API and an administrator's under /api/v1/manage, holds from the
 // next request on, and leaves an event of the audit record.
 
-const ADMIN = "an-admin-token-of-at-least-thirty-two-characters";
-const operator = { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" };
-const BROWSER = { accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" };
 const RIVERS = "/local/atlas/rivers";
 const ROADS = "/local/atlas/roads";
 const TIMETABLE = "/local/ferry/timetable";
 const LEDGER = "/local/quay/ledger";
 const NOTHING = "/local/atlas/nothing";
-const INITIALIZE = JSON.stringify({
-  jsonrpc: "2.0",
-  id: 1,
-  method: "initialize",
-  params: {
-    protocolVersion: "2025-06-18",
-    capabilities: {},
-    clientInfo: { name: "a-test", version: "1" },
-  },
-});
 
 let testDatabase: TestDatabase;
 let root: string;
 let build: WebBuildFixture;
 let web: WebBundle;
 
-/** A document pack of the directory, with one chapter that holds a word no other pack holds. */
-function writePack(owner: string, name: string, title: string, word: string): void {
-  const pack = join(root, owner, name);
-  mkdirSync(join(pack, "docs"), { recursive: true });
-  writeFileSync(
-    join(pack, "SKILLCDN.md"),
-    `---\nname: ${title}\ndescription: ${title}, as a pack of documents for the people of the valley.\ndocuments:\n  - docs\nlicense: MIT\n---\n`,
-  );
-  writeFileSync(join(pack, "docs", "README.md"), `# ${title}\n\n- crossing.md\n`);
-  writeFileSync(
-    join(pack, "docs", "crossing.md"),
-    `# The crossing\n\nThe ${word} waits below the mill until the first rain.\n`,
-  );
-}
+/** What the chapter of a pack says, with a word no other pack holds. */
+const waiting = (word: string) => `The ${word} waits below the mill until the first rain.`;
 
 beforeAll(async () => {
   testDatabase = await createTestDatabase(process.env.TEST_DATABASE_URL ?? DEV_DATABASE_URL);
@@ -78,10 +55,10 @@ beforeAll(async () => {
     tags: { landingSections: [], packs: "public", signIn: "local", gitHost: false },
   });
   root = mkdtempSync(join(tmpdir(), "skillcdn-visibility-"));
-  writePack("atlas", "rivers", "Rivers", "kestrel");
-  writePack("atlas", "roads", "Roads", "milestone");
-  writePack("ferry", "timetable", "Timetable", "lantern");
-  writePack("quay", "ledger", "Ledger", "abacus");
+  writePack(root, "atlas", "rivers", packFiles("Rivers", waiting("kestrel")));
+  writePack(root, "atlas", "roads", packFiles("Roads", waiting("milestone")));
+  writePack(root, "ferry", "timetable", packFiles("Timetable", waiting("lantern")));
+  writePack(root, "quay", "ledger", packFiles("Ledger", waiting("abacus")));
 });
 afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
@@ -94,7 +71,7 @@ beforeEach(async () => {
   for (const setting of await listPackVisibility(database)) {
     await setPackVisibility(database, setting, null, new Date());
   }
-  await deleteAuditEventsBefore(database, new Date("2200-01-01T00:00:00Z"));
+  await forgetRecord(testDatabase);
 });
 
 /** An installation that keeps accounts, without a git host, its packs everyone's by default. */
@@ -118,56 +95,25 @@ async function setVisibility(
 ): Promise<Response> {
   const response = await h.request(`/admin/v1/packs${scope}/visibility`, {
     method: "PUT",
-    headers: operator,
+    headers: operatorHeaders,
     body: JSON.stringify({ visibility }),
   });
   expect(response.status).toBe(200);
   return response;
 }
 
-let made = 0;
-/** An email nobody has yet: the tests of this file share a database. */
-const fresh = (name: string): string => `${name}-${++made}@example.test`;
-const passwordOf = (email: string): string => `a password of ${email}`;
-
-/** The operator makes an account, which sets its own password; answers with its session. */
-async function account(
-  h: Harness,
-  email: string,
-  more: { readonly role?: "admin" | "member"; readonly grants?: readonly string[] } = {},
-): Promise<{ readonly id: string; readonly cookie: string }> {
-  const response = await h.request("/admin/v1/accounts", {
-    method: "POST",
-    headers: operator,
-    body: JSON.stringify({
-      email,
-      role: more.role ?? "member",
-      ...(more.grants === undefined ? {} : { grants: more.grants.map((address) => ({ address })) }),
-    }),
-  });
-  expect(response.status).toBe(201);
-  const body = (await response.json()) as { password: string; item: { id: string } };
-  const set = await h.request(AUTH_ROUTES.localPassword, {
-    method: "POST",
-    headers: { origin: h.origin, "content-type": "application/json" },
-    body: JSON.stringify({ email, current: body.password, password: passwordOf(email) }),
-  });
-  expect(set.status).toBe(200);
-  return { id: body.item.id, cookie: await h.signInAccount(email, passwordOf(email)) };
-}
+const _made = 0;
 
 /** Makes a pack token through the admin API, and answers with its secret. */
 async function tokenFor(h: Harness, address: string): Promise<string> {
   const response = await h.request("/admin/v1/pack-tokens", {
     method: "POST",
-    headers: operator,
+    headers: operatorHeaders,
     body: JSON.stringify({ address, label: "an agent" }),
   });
   expect(response.status).toBe(201);
   return ((await response.json()) as { token: string }).token;
 }
-
-const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
 /** The packs the listing names to a request. */
 async function listed(h: Harness, headers: Record<string, string> = {}): Promise<string[]> {
@@ -178,17 +124,6 @@ async function listed(h: Harness, headers: Record<string, string> = {}): Promise
 
 const mountOf = (h: Harness, address: string, headers: Record<string, string> = {}) =>
   h.request(`/api/v1/mounts${address}`, { headers });
-
-const mcp = (h: Harness, address: string, headers: Record<string, string> = {}) =>
-  h.request(address, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-      ...headers,
-    },
-    body: INITIALIZE,
-  });
 
 const page = (h: Harness, path: string, cookie?: string) =>
   h.request(path, { headers: { ...BROWSER, ...(cookie === undefined ? {} : { cookie }) } });
@@ -231,11 +166,6 @@ async function found(h: Harness, word: string, headers: Record<string, string> =
   };
 }
 
-/** The whole audit record, oldest first. */
-async function recorded(): Promise<AuditEventRecord[]> {
-  return (await listAuditEvents(testDatabase.database, { limit: 1000 })).reverse();
-}
-
 describe("a private pack of the directory", () => {
   it("is answered exactly as a name that is nothing, on every surface, to whoever may not read it", async () => {
     const h = installation();
@@ -255,16 +185,16 @@ describe("a private pack of the directory", () => {
       }
     }
     // MCP: the challenge, the same for both; and a credential that is no good is that alone.
-    const asked = await seen(await mcp(h, RIVERS));
+    const asked = await seen(await initialize(h, RIVERS));
     expect(asked.status).toBe(401);
     expect(asked.challenge).toBe('Bearer realm="packs"');
-    expect(asked).toEqual(await seen(await mcp(h, NOTHING)));
+    expect(asked).toEqual(await seen(await initialize(h, NOTHING)));
     const wrong = bearer(`scdn_pack_${"w".repeat(32)}`);
     const refused = await seen(await mountOf(h, RIVERS, wrong));
     expect(refused.status).toBe(401);
     expect(refused).toEqual(await seen(await mountOf(h, NOTHING, wrong)));
-    expect(await seen(await mcp(h, RIVERS, wrong))).toEqual(
-      await seen(await mcp(h, NOTHING, wrong)),
+    expect(await seen(await initialize(h, RIVERS, wrong))).toEqual(
+      await seen(await initialize(h, NOTHING, wrong)),
     );
     // The pages, the pictures of an address and the listing.
     for (const cookie of [undefined, member.cookie]) {
@@ -291,7 +221,7 @@ describe("a private pack of the directory", () => {
     const h = installation();
     await setVisibility(h, "/local/atlas", "private");
     const admin = await account(h, fresh("ada"), { role: "admin" });
-    const granted = await account(h, fresh("joon"), { grants: [RIVERS] });
+    const granted = await account(h, fresh("joon"), { grants: [{ address: RIVERS }] });
     const none = await account(h, fresh("mina"));
 
     const read = await mountOf(h, RIVERS, { cookie: admin.cookie });
@@ -312,7 +242,7 @@ describe("a private pack of the directory", () => {
     // A token of the pack reads it over REST and MCP; at another private pack it is no good.
     const token = await tokenFor(h, RIVERS);
     expect((await mountOf(h, RIVERS, bearer(token))).status).toBe(200);
-    expect((await mcp(h, RIVERS, bearer(token))).status).toBe(200);
+    expect((await initialize(h, RIVERS, bearer(token))).status).toBe(200);
     expect((await mountOf(h, ROADS, bearer(token))).status).toBe(401);
     const ferry = await tokenFor(h, "/local/ferry");
     expect((await mountOf(h, RIVERS, bearer(ferry))).status).toBe(401);
@@ -350,7 +280,7 @@ describe("a private pack of the directory", () => {
     expect((await mountOf(h, ROADS)).status).toBe(200);
     expect((await mountOf(h, RIVERS)).status).toBe(404);
     const packs = restDirectoryPacksSchema.parse(
-      await (await h.request("/admin/v1/packs", { headers: operator })).json(),
+      await (await h.request("/admin/v1/packs", { headers: operatorHeaders })).json(),
     );
     expect(packs.visibility).toEqual({
       default: "public",
@@ -387,7 +317,7 @@ describe("a private pack of the directory", () => {
   it("is private from its first request where its owner is, as a pack published there is", async () => {
     const h = installation();
     await setVisibility(h, "/local/harbour", "private");
-    writePack("harbour", "gauge", "Gauge", "barometer");
+    writePack(root, "harbour", "gauge", packFiles("Gauge", waiting("barometer")));
     expect((await mountOf(h, "/local/harbour/gauge")).status).toBe(404);
     const admin = await account(h, fresh("ada"), { role: "admin" });
     expect((await mountOf(h, "/local/harbour/gauge", { cookie: admin.cookie })).status).toBe(200);
@@ -408,7 +338,7 @@ describe("a private pack of the directory", () => {
     await ready(h, RIVERS, {});
     const featured = await h.request(`/admin/v1/repositories/featured${ROADS}`, {
       method: "PUT",
-      headers: operator,
+      headers: operatorHeaders,
     });
     expect(featured.status).toBeLessThan(300);
     const featuredNow = async () =>
@@ -453,7 +383,7 @@ describe("the setting of who reads a pack", () => {
   it("is taken from the operator and from an administrator alike, and from nobody else", async () => {
     const h = installation();
     const admin = await account(h, fresh("ada"), { role: "admin" });
-    const member = await account(h, fresh("ines"), { grants: ["/local"] });
+    const member = await account(h, fresh("ines"), { grants: [{ address: "/local" }] });
     const path = `/api/v1/manage/packs${RIVERS}/visibility`;
     const body = JSON.stringify({ visibility: "private" });
     const json = { "content-type": "application/json" };
@@ -492,7 +422,9 @@ describe("the setting of who reads a pack", () => {
     });
     expect(elsewhere.status).toBe(403);
     expect(restErrorSchema.parse(await elsewhere.json()).error.code).toBe("auth.forbidden_origin");
-    expect((await h.request(path, { method: "PUT", headers: operator, body })).status).toBe(401);
+    expect((await h.request(path, { method: "PUT", headers: operatorHeaders, body })).status).toBe(
+      401,
+    );
     // Nor is the admin API anyone's but the operator's.
     const noToken = await h.request(`/admin/v1/packs${RIVERS}/visibility`, {
       method: "PUT",
@@ -505,7 +437,7 @@ describe("the setting of who reads a pack", () => {
     for (const wrong of ["{}", '{"visibility":"hidden"}', "not json"]) {
       const refused = await h.request(`/admin/v1/packs${ROADS}/visibility`, {
         method: "PUT",
-        headers: operator,
+        headers: operatorHeaders,
         body: wrong,
       });
       expect([wrong, refused.status]).toEqual([wrong, 400]);
@@ -515,7 +447,9 @@ describe("the setting of who reads a pack", () => {
     // Each change is an event of the audit record: its scope and its value, never more.
     await setVisibility(h, "/local/atlas", null);
     // A request refused for its body is one too, which says how it ended and nothing it held.
-    const events = (await recorded()).filter((event) => event.action === "pack.visibility_set");
+    const events = (await recorded(testDatabase)).filter(
+      (event) => event.action === "pack.visibility_set",
+    );
     expect(
       events.map((event) => [event.actorKind, event.target, event.outcome, event.details]),
     ).toEqual([

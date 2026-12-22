@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findMissingRepo, findRepoByAlias, type JobQueue } from "@skillcdn/db";
@@ -12,9 +12,12 @@ import { loadWebBundle, type WebBundle } from "./http/web.js";
 import { createIndexAhead } from "./jobs/index-ahead.js";
 import type { IndexJob } from "./jobs/queues.js";
 import { createWorker, type Worker } from "./jobs/worker.js";
+import { ADMIN, operatorHeaders } from "./testing/accounts.js";
 import { createFixtureHost } from "./testing/fixture-host.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
+import { packWithOriginal, writePack } from "./testing/local-packs.js";
+import { BROWSER, bearer, codeOf, initialize } from "./testing/requests.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
 // A deployment that reads the packs of its own directory with a token only (ADR-0088): to a
@@ -26,21 +29,10 @@ import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 // time; nothing that lists what everyone is served names such a pack; and the worker indexes
 // the directory all the same.
 
-const ADMIN = "an-admin-token-of-at-least-thirty-two-characters";
 const CHARTS = "/local/harbour/charts";
 const NOTICES = "/local/harbour/notices";
 const NOTHING = "/local/harbour/nothing";
-const BROWSER = { accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" };
-const INITIALIZE = JSON.stringify({
-  jsonrpc: "2.0",
-  id: 1,
-  method: "initialize",
-  params: {
-    protocolVersion: "2025-06-18",
-    capabilities: {},
-    clientInfo: { name: "a-test", version: "1" },
-  },
-});
+const GAUGE = "The gauge at the east quay reads highest after the new moon.";
 
 let testDatabase: TestDatabase;
 let root: string;
@@ -48,30 +40,14 @@ let build: WebBuildFixture;
 let web: WebBundle;
 const closing: Worker[] = [];
 
-/** A document pack of the directory, with one chapter and the original it was made from. */
-function writePack(owner: string, name: string, title: string): void {
-  const pack = join(root, owner, name);
-  mkdirSync(join(pack, "docs", "sources"), { recursive: true });
-  writeFileSync(
-    join(pack, "SKILLCDN.md"),
-    `---\nname: ${title}\ndescription: ${title}, as a pack of documents for the harbour's agents.\ndocuments:\n  - docs\nlicense: MIT\n---\n`,
-  );
-  writeFileSync(join(pack, "docs", "README.md"), `# ${title}\n\n- tides.md\n`);
-  writeFileSync(
-    join(pack, "docs", "tides.md"),
-    `---\ntitle: Tides\nsource: sources/tides.pdf\n---\n# Tides\n\nThe gauge at the east quay reads highest after the new moon.\n`,
-  );
-  writeFileSync(join(pack, "docs", "sources", "tides.pdf"), "%PDF-1.7 pretend");
-}
-
 beforeAll(async () => {
   testDatabase = await createTestDatabase(process.env.TEST_DATABASE_URL ?? DEV_DATABASE_URL);
   build = createWebBuild();
   web = await loadWebBundle(build.root, { publicUrl: "https://skills.example" });
   root = mkdtempSync(join(tmpdir(), "skillcdn-guarded-"));
-  writePack("harbour", "charts", "Charts");
-  writePack("harbour", "notices", "Notices");
-  writePack("quay", "ledger", "Ledger");
+  writePack(root, "harbour", "charts", packWithOriginal("Charts", GAUGE));
+  writePack(root, "harbour", "notices", packWithOriginal("Notices", GAUGE));
+  writePack(root, "quay", "ledger", packWithOriginal("Ledger", GAUGE));
 });
 afterAll(async () => {
   for (const worker of closing) {
@@ -90,13 +66,6 @@ const guarded = (options: HarnessOptions = {}): Harness =>
     ...options,
   });
 
-const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
-
-async function codeOf(response: Response): Promise<string | undefined> {
-  const body = (await response.json()) as { error?: { code?: string } };
-  return body.error?.code;
-}
-
 /** Makes a token through the admin API, as the operator does, and answers with its secret. */
 async function makeToken(
   h: Harness,
@@ -104,7 +73,7 @@ async function makeToken(
 ): Promise<{ token: string; id: string }> {
   const response = await h.request("/admin/v1/pack-tokens", {
     method: "POST",
-    headers: { ...bearer(ADMIN), "content-type": "application/json" },
+    headers: operatorHeaders,
     body: JSON.stringify(body),
   });
   expect(response.status).toBe(201);
@@ -115,17 +84,6 @@ async function makeToken(
   ).toBe(true);
   return { token: made.token, id: made.item.id };
 }
-
-const mcp = (h: Harness, address: string, headers: Record<string, string> = {}) =>
-  h.request(address, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-      ...headers,
-    },
-    body: INITIALIZE,
-  });
 
 /** The mount over REST once its index is ready, for whoever the headers say asks. */
 async function ready(h: Harness, address: string, headers: Record<string, string>) {
@@ -153,7 +111,7 @@ describe("a deployment that reads the packs of its directory with a token only",
       expect(rest.headers.get("www-authenticate")).toBeNull();
       expect(await codeOf(rest)).toBe("mount.repo_not_found");
       // MCP: the challenge, which says that a credential is asked for and nothing else.
-      const asked = await mcp(h, address);
+      const asked = await initialize(h, address);
       expect(asked.status).toBe(401);
       expect(asked.headers.get("www-authenticate")).toBe('Bearer realm="packs"');
       expect(asked.headers.get("cache-control")).toBe("no-store");
@@ -175,7 +133,7 @@ describe("a deployment that reads the packs of its directory with a token only",
         expect(wrong.status).toBe(401);
         expect(wrong.headers.get("www-authenticate")).toContain('error="invalid_token"');
         expect(await codeOf(wrong)).toBe("auth.invalid_token");
-        expect((await mcp(h, address, { authorization: header })).status).toBe(401);
+        expect((await initialize(h, address, { authorization: header })).status).toBe(401);
       }
     }
     // The original of a chapter is no more public than the chapter.
@@ -183,7 +141,7 @@ describe("a deployment that reads the packs of its directory with a token only",
   });
 
   it("looks nothing up for a pack where no token is taken: a page, a picture or a document", async () => {
-    writePack("dock", "ropes", "Ropes");
+    writePack(root, "dock", "ropes", packWithOriginal("Ropes", GAUGE));
     const login = createFixtureLogin();
     const h = guarded({ web, login });
     const cookie = await h.signIn("alice");
@@ -226,7 +184,7 @@ describe("a deployment that reads the packs of its directory with a token only",
     expect(mount.headers.get("cache-control")).toContain("no-store");
     expect(await mount.json()).toMatchObject({ repository: { visibility: "private" } });
     // Over MCP, and the original as an attachment, with the same token.
-    expect((await mcp(h, CHARTS, bearer(token))).status).toBe(200);
+    expect((await initialize(h, CHARTS, bearer(token))).status).toBe(200);
     const original = await h.request(`/api/v1/raw${CHARTS}?path=docs/sources/tides.pdf`, {
       headers: bearer(token),
     });

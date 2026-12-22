@@ -1,11 +1,14 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { restErrorSchema, restPacksSchema } from "@skillcdn/core";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadWebBundle, type WebBundle } from "./http/web.js";
+import { ADMIN, operatorHeaders } from "./testing/accounts.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
+import { packFiles, writePack } from "./testing/local-packs.js";
+import { BROWSER, bearer, inputOf } from "./testing/requests.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
 // The listing of the packs of a deployment's own directory (ADR-0168): `GET /api/v1/packs`
@@ -13,8 +16,6 @@ import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 // its first page, and is the front page of a deployment without a landing; and one segment
 // short of a pack is the page of its owner.
 
-const ADMIN = "an-admin-token-of-at-least-thirty-two-characters";
-const BROWSER = { accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" };
 const EVERY = ["/local/atlas/rivers", "/local/atlas/roads", "/local/ferry/timetable"];
 
 let testDatabase: TestDatabase;
@@ -23,21 +24,6 @@ let empty: string;
 let build: WebBuildFixture;
 let web: WebBundle;
 let frontless: WebBundle;
-
-/** A document pack of the directory, with one chapter. */
-function writePack(owner: string, name: string, title: string): void {
-  const pack = join(root, owner, name);
-  mkdirSync(join(pack, "docs"), { recursive: true });
-  writeFileSync(
-    join(pack, "SKILLCDN.md"),
-    `---\nname: ${title}\ndescription: ${title}, as a pack of documents for the people of the valley.\ndocuments:\n  - docs\nlicense: MIT\n---\n`,
-  );
-  writeFileSync(join(pack, "docs", "README.md"), `# ${title}\n\n- crossing.md\n`);
-  writeFileSync(
-    join(pack, "docs", "crossing.md"),
-    "# The crossing\n\nThe ford below the mill is passable until the first rain.\n",
-  );
-}
 
 beforeAll(async () => {
   testDatabase = await createTestDatabase(process.env.TEST_DATABASE_URL ?? DEV_DATABASE_URL);
@@ -52,9 +38,9 @@ beforeAll(async () => {
   });
   root = mkdtempSync(join(tmpdir(), "skillcdn-listed-"));
   empty = mkdtempSync(join(tmpdir(), "skillcdn-unlisted-"));
-  writePack("atlas", "rivers", "Rivers");
-  writePack("atlas", "roads", "Roads");
-  writePack("ferry", "timetable", "Timetable");
+  writePack(root, "atlas", "rivers", packFiles("Rivers"));
+  writePack(root, "atlas", "roads", packFiles("Roads"));
+  writePack(root, "ferry", "timetable", packFiles("Timetable"));
 });
 afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
@@ -67,7 +53,6 @@ const open = (options: HarnessOptions = {}): Harness =>
   createHarness(testDatabase, { packsRoot: root, ...options });
 const guarded = (options: HarnessOptions = {}): Harness =>
   open({ packsAccess: "token", adminToken: ADMIN, ...options });
-const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
 async function listOf(h: Harness, query = "", headers: Record<string, string> = {}) {
   const response = await h.request(`/api/v1/packs${query}`, { headers });
@@ -83,7 +68,7 @@ async function makeToken(
 ): Promise<string> {
   const response = await h.request("/admin/v1/pack-tokens", {
     method: "POST",
-    headers: { ...bearer(ADMIN), "content-type": "application/json" },
+    headers: operatorHeaders,
     body: JSON.stringify({ address, label: "a reader", may }),
   });
   expect(response.status).toBe(201);
@@ -107,15 +92,6 @@ interface Rendered {
 
 const addressesOf = (input: Rendered): readonly string[] | undefined =>
   input.data.packs?.ready.items.map((item) => item.address);
-
-async function inputOf(page: Response): Promise<Rendered> {
-  const html = await page.text();
-  const match = /<pre id="input">(.*?)<\/pre>/s.exec(html);
-  if (match?.[1] === undefined) {
-    throw new Error(`not a rendered page: ${html.slice(0, 200)}`);
-  }
-  return JSON.parse(match[1]) as Rendered;
-}
 
 describe("the listing of a deployment's own packs", () => {
   it("names every pack to everyone where everyone reads them, by owner and then by name", async () => {
@@ -229,14 +205,14 @@ describe("the browse page and the page of an owner", () => {
     const h = open({ web });
     const page = await h.request("/explore", { headers: BROWSER });
     expect(page.status).toBe(200);
-    const input = await inputOf(page);
+    const input = await inputOf<Rendered>(page);
     expect(input.pathname).toBe("/explore");
     expect(input.data.featured?.ready.items).toEqual(expect.any(Array));
     expect(addressesOf(input)).toEqual(EVERY);
     // The front page stays the landing, and the start page the build's.
-    expect((await inputOf(await h.request("/", { headers: BROWSER }))).data).toHaveProperty(
-      "showcase",
-    );
+    expect(
+      (await inputOf<Rendered>(await h.request("/", { headers: BROWSER }))).data,
+    ).toHaveProperty("showcase");
   });
 
   it("is the front page of a deployment without a landing, where the pages beside one lead", async () => {
@@ -244,7 +220,7 @@ describe("the browse page and the page of an owner", () => {
     const front = await h.request("/", { headers: BROWSER });
     expect(front.status).toBe(200);
     expect(front.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
-    const input = await inputOf(front);
+    const input = await inputOf<Rendered>(front);
     expect(input.pathname).toBe("/");
     expect(input.data).not.toHaveProperty("showcase");
     expect(addressesOf(input)).toEqual(EVERY);
@@ -275,7 +251,7 @@ describe("the browse page and the page of an owner", () => {
     const h = guarded({ web: frontless, landing: false });
     const front = await h.request("/", { headers: BROWSER });
     expect(front.status).toBe(200);
-    expect((await inputOf(front)).data.packs?.ready).toEqual({
+    expect((await inputOf<Rendered>(front)).data.packs?.ready).toEqual({
       items: [],
       nextCursor: null,
       restricted: true,
@@ -284,7 +260,7 @@ describe("the browse page and the page of an owner", () => {
 
     const token = await makeToken(h, "/local/ferry/timetable");
     const mine = await h.request("/", { headers: { ...BROWSER, ...bearer(token) } });
-    expect(addressesOf(await inputOf(mine))).toEqual(["/local/ferry/timetable"]);
+    expect(addressesOf(await inputOf<Rendered>(mine))).toEqual(["/local/ferry/timetable"]);
     // What one request may read is that request's alone.
     expect(mine.headers.get("cache-control")).toBe("private, no-store");
     expect(mine.headers.get("www-authenticate")).toBeNull();
@@ -294,12 +270,12 @@ describe("the browse page and the page of an owner", () => {
     const h = open({ web });
     const page = await h.request("/local/atlas", { headers: BROWSER });
     expect(page.status).toBe(200);
-    const input = await inputOf(page);
+    const input = await inputOf<Rendered>(page);
     expect(input.pathname).toBe("/local/atlas");
     expect(addressesOf(input)).toEqual(EVERY.slice(0, 2));
     const missing = await h.request("/local/nobody", { headers: BROWSER });
     expect(missing.status).toBe(404);
-    expect(addressesOf(await inputOf(missing))).toEqual([]);
+    expect(addressesOf(await inputOf<Rendered>(missing))).toEqual([]);
 
     // Where the packs are read with a token, an owner is there for whoever reads one of its
     // packs, and for everyone else it is the name that owns nothing.
@@ -314,13 +290,13 @@ describe("the browse page and the page of an owner", () => {
       return rest;
     };
     expect(said(unread)).toEqual(said(unknown));
-    expect((await inputOf(unread)).data).toEqual((await inputOf(unknown)).data);
+    expect((await inputOf<Rendered>(unread)).data).toEqual((await inputOf<Rendered>(unknown)).data);
     const token = await makeToken(closed, "/local/atlas/rivers");
     const read = await closed.request("/local/atlas", {
       headers: { ...BROWSER, ...bearer(token) },
     });
     expect(read.status).toBe(200);
     expect(read.headers.get("cache-control")).toBe("private, no-store");
-    expect(addressesOf(await inputOf(read))).toEqual(["/local/atlas/rivers"]);
+    expect(addressesOf(await inputOf<Rendered>(read))).toEqual(["/local/atlas/rivers"]);
   });
 });

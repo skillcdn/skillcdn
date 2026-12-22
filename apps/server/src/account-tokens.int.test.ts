@@ -1,8 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  AUTH_ROUTES,
   PACK_TOKEN_DEFAULT_DAYS,
   PACK_TOKEN_MAX_DAYS,
   PACK_TOKEN_MAX_LABEL_LENGTH,
@@ -11,15 +10,12 @@ import {
   restConnectClaimedSchema,
   restConnectStartedSchema,
   restConnectViewSchema,
-  restErrorSchema,
   restNewAccountTokenSchema,
   restPackSchema,
   restPublicationsSchema,
   restPublishedSchema,
 } from "@skillcdn/core";
-import { type AuditEventRecord, deleteAuditEventsBefore, listAuditEvents } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
-import { packTar } from "@skillcdn/indexer";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   MAX_PACK_TOKENS_PER_ACCOUNT,
@@ -27,7 +23,18 @@ import {
   PUBLISH_TOKEN_PREFIX,
 } from "./auth/pack-tokens.js";
 import { loadWebBundle } from "./http/web.js";
+import {
+  ADMIN,
+  account,
+  forgetRecord,
+  fresh,
+  operatorHeaders,
+  recorded,
+  type SignedIn,
+} from "./testing/accounts.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
+import { packFiles, tarOf, writePack } from "./testing/local-packs.js";
+import { bearer, codeOf } from "./testing/requests.js";
 import { createWebBuild } from "./testing/web-build.js";
 
 // What an account of the installation hands its agents (ADR-0178, ADR-0179): a pack token it
@@ -36,8 +43,6 @@ import { createWebBuild } from "./testing/web-build.js";
 // account approves the code it asked with. A grant says read or publish; an administrator
 // makes any token while it is one. Every test has a directory of its own; all share a database.
 
-const ADMIN = "an-admin-token-of-at-least-thirty-two-characters";
-const operatorHeaders = { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" };
 const ACCOUNTS = "/admin/v1/accounts";
 const MINE = `${REST_ROUTES.me}/pack-tokens`;
 const MANAGE = "/api/v1/manage";
@@ -60,18 +65,8 @@ afterAll(async () => {
 });
 // The tests of this file share a database: each starts with an empty audit record.
 beforeEach(async () => {
-  await deleteAuditEventsBefore(testDatabase.database, new Date("2200-01-01T00:00:00Z"));
+  await forgetRecord(testDatabase);
 });
-
-/** A pack of documents, with one chapter: as files, to be written or published. */
-function packFiles(title: string): Record<string, string> {
-  return {
-    "SKILLCDN.md": `---\nname: ${title}\ndescription: ${title}, as a pack of documents for the people of the valley.\ndocuments:\n  - docs\nlicense: MIT\n---\n`,
-    "docs/README.md": `# ${title}\n\n- crossing.md\n`,
-    "docs/crossing.md":
-      "# The crossing\n\nThe ford below the mill is passable until the first rain.\n",
-  };
-}
 
 /** A directory of its own, with three packs of two owners in it. */
 function directory(): string {
@@ -82,11 +77,7 @@ function directory(): string {
     ["atlas", "roads", "Roads"],
     ["ferry", "timetable", "Timetable"],
   ] as const) {
-    for (const [path, body] of Object.entries(packFiles(title))) {
-      const file = join(root, owner, name, path);
-      mkdirSync(join(file, ".."), { recursive: true });
-      writeFileSync(file, body);
-    }
+    writePack(root, owner, name, packFiles(title));
   }
   return root;
 }
@@ -104,45 +95,12 @@ const installation = (options: HarnessOptions = {}): Harness =>
     ...options,
   });
 
-let made = 0;
-/** An email nobody has yet: the tests of this file share a database. */
-const fresh = (name: string): string => `${name}-${++made}@example.test`;
-const passwordOf = (email: string): string => `a password of ${email}`;
+const _made = 0;
 
 interface Grant {
   readonly id: string;
   readonly address: string;
   readonly may: string;
-}
-interface Account {
-  readonly id: string;
-  readonly email: string;
-  readonly cookie: string;
-}
-
-/** The operator makes an account, which sets its own password; answers with its session. */
-async function account(
-  h: Harness,
-  email: string,
-  more: {
-    readonly role?: "admin" | "member";
-    readonly grants?: readonly { address: string; may?: "read" | "publish" }[];
-  } = {},
-): Promise<Account> {
-  const response = await h.request(ACCOUNTS, {
-    method: "POST",
-    headers: operatorHeaders,
-    body: JSON.stringify({ email, role: more.role ?? "member", grants: more.grants ?? [] }),
-  });
-  expect(response.status).toBe(201);
-  const body = (await response.json()) as { password: string; item: { id: string } };
-  const set = await h.request(AUTH_ROUTES.localPassword, {
-    method: "POST",
-    headers: { origin: h.origin, "content-type": "application/json" },
-    body: JSON.stringify({ email, current: body.password, password: passwordOf(email) }),
-  });
-  expect(set.status).toBe(200);
-  return { id: body.item.id, email, cookie: await h.signInAccount(email, passwordOf(email)) };
 }
 
 /** The operator gives an account a grant, or changes what the grant of those packs allows. */
@@ -205,7 +163,7 @@ function mine(
 /** An account makes a token for its agents, and is answered with it. */
 async function makeMine(
   h: Harness,
-  who: Account,
+  who: SignedIn,
   body: {
     address: string;
     label?: string;
@@ -221,33 +179,9 @@ async function makeMine(
   return restNewAccountTokenSchema.parse(await response.json());
 }
 
-const codeOf = async (response: Response): Promise<string> =>
-  restErrorSchema.parse(await response.json()).error.code;
-
-const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
-
 /** What reading a pack over REST answers a token: 200 where it reads, 401 where it does not. */
 const reads = async (h: Harness, address: string, token: string): Promise<number> =>
   (await h.request(`/api/v1/mounts${address}`, { headers: bearer(token) })).status;
-
-async function tarOf(files: Record<string, string>): Promise<Uint8Array> {
-  const chunks: Uint8Array[] = [];
-  const entries = Object.entries(files).map(([path, body]) => {
-    const bytes = new TextEncoder().encode(body);
-    return {
-      path,
-      size: bytes.byteLength,
-      mtimeMs: Date.parse("2026-05-01T00:00:00Z"),
-      read: async function* () {
-        yield bytes;
-      },
-    };
-  });
-  for await (const chunk of packTar(entries)) {
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
-}
 
 /** What publishing a pack answers a token: 200 where it publishes, 401 where it does not. */
 async function publishes(h: Harness, address: string, token: string, title = "Maps") {
@@ -256,11 +190,6 @@ async function publishes(h: Harness, address: string, token: string, title = "Ma
     headers: bearer(token),
     body: await tarOf(packFiles(title)),
   });
-}
-
-/** The whole audit record, oldest first. */
-async function recorded(): Promise<AuditEventRecord[]> {
-  return (await listAuditEvents(testDatabase.database, { limit: 1000 })).reverse();
 }
 
 describe("the tokens an account makes for its agents", () => {
@@ -419,7 +348,9 @@ describe("the tokens an account makes for its agents", () => {
     expect(narrowed.grants.map((one) => [one.address, one.may])).toEqual([
       ["/local/atlas", "read"],
     ]);
-    const change = (await recorded()).filter((event) => event.action === "grant.made").at(-1);
+    const change = (await recorded(testDatabase))
+      .filter((event) => event.action === "grant.made")
+      .at(-1);
     expect(change?.details).toMatchObject({
       address: "/local/atlas",
       may: "read",
@@ -573,7 +504,9 @@ describe("the tokens an account makes for its agents", () => {
       (await mine(h, member.cookie, { method: "DELETE", path: `/${one.item.id}` })).status,
     ).toBe(204);
 
-    const events = (await recorded()).filter((event) => event.action.startsWith("pack_token."));
+    const events = (await recorded(testDatabase)).filter((event) =>
+      event.action.startsWith("pack_token."),
+    );
     expect(
       events.map((event) => [event.action, event.actorKind, event.actorId, event.outcome]),
     ).toEqual([
@@ -594,7 +527,7 @@ describe("the tokens an account makes for its agents", () => {
       may: "read",
     });
     // The secret is in the answer alone.
-    expect(JSON.stringify(await recorded())).not.toContain(one.token);
+    expect(JSON.stringify(await recorded(testDatabase))).not.toContain(one.token);
     expect(JSON.stringify(h.logs)).not.toContain(one.token);
   });
 
@@ -733,12 +666,14 @@ describe("connecting a command with a code an account approves", () => {
     await ungrant(h, member.id, "/local/atlas");
     expect(await reads(h, RIVERS, claimed.token)).toBe(401);
 
-    const events = (await recorded()).filter((event) => event.action === "pack_token.made");
+    const events = (await recorded(testDatabase)).filter(
+      (event) => event.action === "pack_token.made",
+    );
     expect(events.map((event) => [event.actorKind, event.actorId, event.target])).toEqual([
       ["account", member.id, claimed.item.id],
     ]);
     expect(events[0]?.details).toMatchObject({ address: RIVERS, may: "read", connected: true });
-    expect(JSON.stringify(await recorded())).not.toContain(claimed.token);
+    expect(JSON.stringify(await recorded(testDatabase))).not.toContain(claimed.token);
     expect(JSON.stringify(h.logs)).not.toContain(claimed.token);
     expect(JSON.stringify(h.logs)).not.toContain(asked.secret);
   });

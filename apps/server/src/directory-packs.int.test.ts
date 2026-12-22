@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadWebBundle, type WebBundle } from "./http/web.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
+import { BROWSER } from "./testing/requests.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
 // A deployment serves packs from a directory of its own at `local` addresses (ADR-0071): as a
@@ -26,7 +27,6 @@ const FIXTURES = fileURLToPath(new URL("../fixtures/.repositories", import.meta.
 const INDEXED_WITHIN = { timeout: 15_000, interval: 50 };
 const HANDBOOK = "/local/acme/handbook";
 const NOTES = "/local/acme/notes";
-const BROWSER = { accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" };
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
 
 let testDatabase: TestDatabase;

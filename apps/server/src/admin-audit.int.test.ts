@@ -5,10 +5,8 @@ import type { Embedder } from "@skillcdn/core";
 import {
   type AuditEventRecord,
   createJobQueue,
-  deleteAuditEventsBefore,
   ensureSnapshot,
   findRepoByAlias,
-  listAuditEvents,
   servedEntries,
 } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
@@ -25,6 +23,7 @@ import { ensureJobQueues } from "./jobs/queues.js";
 import { EmbeddingReads } from "./jobs/reads.js";
 import { parseRateLimits } from "./limits/limits.js";
 import { UsageReads } from "./stats/usage-reads.js";
+import { forgetRecord, recorded } from "./testing/accounts.js";
 import { createFixtureHost, fixtureCommits } from "./testing/fixture-host.js";
 import { createHarness, type Harness } from "./testing/harness.js";
 
@@ -46,7 +45,7 @@ afterAll(async () => {
 });
 // The tests of this file share a database: each starts with an empty record.
 beforeEach(async () => {
-  await deleteAuditEventsBefore(testDatabase.database, new Date("2200-01-01T00:00:00Z"));
+  await forgetRecord(testDatabase);
 });
 
 const TOKEN = "an-admin-token-that-is-long-enough-to-pass";
@@ -55,11 +54,6 @@ const authorized = { authorization: `Bearer ${TOKEN}` };
 const asJson = { ...authorized, "content-type": "application/json" };
 /** A client address of a network reserved for documentation: nobody's. */
 const HERE = "203.0.113.41";
-
-/** The whole record, oldest first. */
-async function recorded(): Promise<AuditEventRecord[]> {
-  return (await listAuditEvents(testDatabase.database, { limit: 1000 })).reverse();
-}
 
 interface Left {
   readonly status: number;
@@ -78,7 +72,7 @@ async function asked(
     readonly body?: string | Uint8Array<ArrayBuffer>;
   } = {},
 ): Promise<Left> {
-  const before = new Set((await recorded()).map((event) => event.id));
+  const before = new Set((await recorded(testDatabase)).map((event) => event.id));
   const response = await h.request(
     `/admin/v1${path}`,
     { method, headers: init.headers ?? authorized, body: init.body },
@@ -94,7 +88,7 @@ async function asked(
   return {
     status: response.status,
     body,
-    events: (await recorded()).filter((event) => !before.has(event.id)),
+    events: (await recorded(testDatabase)).filter((event) => !before.has(event.id)),
   };
 }
 
@@ -377,7 +371,7 @@ describe("the audit record of the admin API (ADR-0170)", () => {
 
     // Neither the token that was made nor the operator's is anywhere in the record, as it is
     // stored and as it is read.
-    const stored = JSON.stringify(await recorded());
+    const stored = JSON.stringify(await recorded(testDatabase));
     const read = JSON.stringify((await asked(h, "GET", "/audit")).body);
     for (const text of [stored, read]) {
       expect(text).toContain("pack_token.made");
@@ -532,7 +526,7 @@ describe("the audit record of the admin API (ADR-0170)", () => {
     expect((await through({ authorization: `Bearer ${WRONG}` })).status).toBe(429);
     expect((await through(authorized)).status).toBe(429);
 
-    const events = await recorded();
+    const events = await recorded(testDatabase);
     expect(events).toMatchObject([
       {
         actorKind: "nobody",
@@ -557,7 +551,7 @@ describe("the audit record of the admin API (ADR-0170)", () => {
     expect(
       (await h.request("/admin/v1/pack-tokens", { headers: authorized }, { peer: HERE })).status,
     ).toBe(404);
-    expect(await recorded()).toHaveLength(3);
+    expect(await recorded(testDatabase)).toHaveLength(3);
   });
 
   it("is read newest first, a page after another, by action and by time, and changed by no route", async () => {
@@ -758,7 +752,7 @@ describe("the audit record of the admin API (ADR-0170)", () => {
       headers: { "x-who": "mina" },
     });
     expect(added.status).toBe(200);
-    expect(await recorded()).toMatchObject([
+    expect(await recorded(testDatabase)).toMatchObject([
       {
         actorKind: "account",
         actorId: "0198a1b2-0000-7000-8000-000000000001",
@@ -774,7 +768,7 @@ describe("the audit record of the admin API (ADR-0170)", () => {
       (await app.request("/manage/repositories/featured/gh/acme/chosen", { method: "DELETE" }))
         .status,
     ).toBe(401);
-    expect(await recorded()).toHaveLength(1);
+    expect(await recorded(testDatabase)).toHaveLength(1);
     expect(await h.lists.all("featured")).toHaveLength(1);
   });
 
@@ -788,7 +782,7 @@ describe("the audit record of the admin API (ADR-0170)", () => {
       now = new Date(`${day}T12:00:00Z`);
       await put(h, `/repositories/verified/gh/acme/of-${day}`, undefined);
     }
-    const targets = async () => (await recorded()).map((event) => event.target);
+    const targets = async () => (await recorded(testDatabase)).map((event) => event.target);
     now = new Date("2027-01-01T12:00:00Z");
 
     // Zero keeps every event until someone removes it by hand; so does a janitor told nothing.
@@ -840,7 +834,7 @@ describe("the helper that writes the audit record", () => {
         fine: true,
       },
     });
-    const [event] = await recorded();
+    const [event] = await recorded(testDatabase);
     expect(event).toMatchObject({
       actorKind: "token",
       actorId: "0198a1b2-0000-7000-8000-000000000002",
@@ -867,7 +861,7 @@ describe("the helper that writes the audit record", () => {
         outcome: "done",
       }),
     ).resolves.toBeUndefined();
-    expect(await recorded()).toEqual([]);
+    expect(await recorded(testDatabase)).toEqual([]);
     expect(h.logs.find((line) => line.msg === "an audit event was not written")).toMatchObject({
       level: 50,
       event: { action: "purge.done", target: "/gh/acme/skills", outcome: "done" },
