@@ -40,6 +40,14 @@ export const get = (
   cookie?: string,
 ): Promise<Response> => h.request(path, cookie === undefined ? {} : { headers: { cookie } });
 
+/** A page, as the browser of whoever is signed in asks for it. */
+export const page = (
+  h: Pick<Harness, "request">,
+  path: string,
+  cookie?: string,
+): Promise<Response> =>
+  h.request(path, { headers: { ...BROWSER, ...(cookie === undefined ? {} : { cookie }) } });
+
 /** A POST of JSON from nowhere in particular, as a program sends it. */
 export const jsonPost = (body: unknown, headers: Record<string, string> = {}): RequestInit => ({
   method: "POST",

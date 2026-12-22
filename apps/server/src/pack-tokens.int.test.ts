@@ -12,12 +12,12 @@ import { loadWebBundle, type WebBundle } from "./http/web.js";
 import { createIndexAhead } from "./jobs/index-ahead.js";
 import type { IndexJob } from "./jobs/queues.js";
 import { createWorker, type Worker } from "./jobs/worker.js";
-import { ADMIN, operatorHeaders } from "./testing/accounts.js";
+import { ADMIN, operator, operatorReads, packToken } from "./testing/accounts.js";
 import { createFixtureHost } from "./testing/fixture-host.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 import { packWithOriginal, writePack } from "./testing/local-packs.js";
-import { BROWSER, bearer, codeOf, initialize } from "./testing/requests.js";
+import { BROWSER, bearer, codeOf, initialize, jsonPost } from "./testing/requests.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
 // A deployment that reads the packs of its own directory with a token only (ADR-0088): to a
@@ -66,31 +66,15 @@ const guarded = (options: HarnessOptions = {}): Harness =>
     ...options,
   });
 
-/** Makes a token through the admin API, as the operator does, and answers with its secret. */
-async function makeToken(
-  h: Harness,
-  body: { address: string; label: string; expiresInDays?: number | null; may?: "read" | "publish" },
-): Promise<{ token: string; id: string }> {
-  const response = await h.request("/admin/v1/pack-tokens", {
-    method: "POST",
-    headers: operatorHeaders,
-    body: JSON.stringify(body),
-  });
-  expect(response.status).toBe(201);
-  expect(response.headers.get("cache-control")).toBe("no-store");
-  const made = (await response.json()) as { token: string; item: { id: string } };
-  expect(
-    made.token.startsWith(body.may === "publish" ? PUBLISH_TOKEN_PREFIX : PACK_TOKEN_PREFIX),
-  ).toBe(true);
-  return { token: made.token, id: made.item.id };
-}
+const mountOf = (h: Harness, address: string, token?: string) =>
+  h.request(`/api/v1/mounts${address}`, token === undefined ? {} : { headers: bearer(token) });
 
-/** The mount over REST once its index is ready, for whoever the headers say asks. */
-async function ready(h: Harness, address: string, headers: Record<string, string>) {
+/** The mount over REST once its index is ready, for whoever holds the token. */
+async function ready(h: Harness, address: string, token: string) {
   await expect
     .poll(
       async () => {
-        const response = await h.request(`/api/v1/mounts${address}`, { headers });
+        const response = await mountOf(h, address, token);
         if (response.status !== 200) return response.status;
         const body = (await response.json()) as { index: { status: string } };
         return body.index.status;
@@ -98,7 +82,13 @@ async function ready(h: Harness, address: string, headers: Record<string, string
       { timeout: 15_000, interval: 200 },
     )
     .toBe("ready");
-  return h.request(`/api/v1/mounts${address}`, { headers });
+  return mountOf(h, address, token);
+}
+
+/** What the operator's list says of a token. */
+async function shownOf(h: Harness, id: string) {
+  const { items } = await operatorReads<{ items: Record<string, unknown>[] }>(h, "/pack-tokens");
+  return items.find((item) => item.id === id);
 }
 
 describe("a deployment that reads the packs of its directory with a token only", () => {
@@ -106,7 +96,7 @@ describe("a deployment that reads the packs of its directory with a token only",
     const h = guarded();
     for (const address of [CHARTS, NOTHING]) {
       // REST: not found, and never the challenge.
-      const rest = await h.request(`/api/v1/mounts${address}`);
+      const rest = await mountOf(h, address);
       expect(rest.status).toBe(404);
       expect(rest.headers.get("www-authenticate")).toBeNull();
       expect(await codeOf(rest)).toBe("mount.repo_not_found");
@@ -170,16 +160,14 @@ describe("a deployment that reads the packs of its directory with a token only",
     ).toBeUndefined();
     expect(login.calls.visibleRepository).toBe(asked);
     // And the pack is there for its token, as before.
-    const { token } = await makeToken(h, { address: "/local/dock/ropes", label: "the rigger" });
-    expect(
-      (await h.request("/api/v1/mounts/local/dock/ropes", { headers: bearer(token) })).status,
-    ).toBe(200);
+    const { token } = await packToken(h, { address: "/local/dock/ropes" });
+    expect((await mountOf(h, "/local/dock/ropes", token)).status).toBe(200);
   });
 
   it("reads one pack with the token the operator made for it, as what is not public is read", async () => {
     const h = guarded();
-    const { token } = await makeToken(h, { address: CHARTS, label: "the survey agent" });
-    const mount = await ready(h, CHARTS, bearer(token));
+    const { token } = await packToken(h, { address: CHARTS });
+    const mount = await ready(h, CHARTS, token);
     expect(mount.status).toBe(200);
     expect(mount.headers.get("cache-control")).toContain("no-store");
     expect(await mount.json()).toMatchObject({ repository: { visibility: "private" } });
@@ -193,7 +181,7 @@ describe("a deployment that reads the packs of its directory with a token only",
     // It is the token of one pack: at another it is a credential that is no good, and at a
     // name that is nothing as well.
     for (const address of [NOTICES, NOTHING]) {
-      const other = await h.request(`/api/v1/mounts${address}`, { headers: bearer(token) });
+      const other = await mountOf(h, address, token);
       expect(other.status).toBe(401);
       expect(await codeOf(other)).toBe("auth.invalid_token");
     }
@@ -207,28 +195,25 @@ describe("a deployment that reads the packs of its directory with a token only",
 
   it("reads every pack with a token made for the directory, and a name that is nothing is not found", async () => {
     const h = guarded();
-    const { token } = await makeToken(h, { address: "/local", label: "the harbour master" });
-    expect((await ready(h, CHARTS, bearer(token))).status).toBe(200);
-    expect((await ready(h, NOTICES, bearer(token))).status).toBe(200);
-    const nothing = await h.request(`/api/v1/mounts${NOTHING}`, { headers: bearer(token) });
+    const { token } = await packToken(h, { address: "/local" });
+    expect((await ready(h, CHARTS, token)).status).toBe(200);
+    expect((await ready(h, NOTICES, token)).status).toBe(200);
+    const nothing = await mountOf(h, NOTHING, token);
     expect(nothing.status).toBe(404);
     expect(await codeOf(nothing)).toBe("mount.repo_not_found");
   });
 
   it("reads every pack of one owner with a token made for the owner, and nothing of another's", async () => {
     const h = guarded();
-    const { token } = await makeToken(h, {
-      address: "/local/harbour",
-      label: "the harbour's agent",
-    });
-    expect((await ready(h, CHARTS, bearer(token))).status).toBe(200);
-    expect((await ready(h, NOTICES, bearer(token))).status).toBe(200);
+    const { token } = await packToken(h, { address: "/local/harbour" });
+    expect((await ready(h, CHARTS, token)).status).toBe(200);
+    expect((await ready(h, NOTICES, token)).status).toBe(200);
     // A name under its owner that is nothing is not found, as for a token of the directory.
-    const nothing = await h.request(`/api/v1/mounts${NOTHING}`, { headers: bearer(token) });
+    const nothing = await mountOf(h, NOTHING, token);
     expect(nothing.status).toBe(404);
     // Another owner's pack and a name that is nothing there are one answer.
     for (const address of ["/local/quay/ledger", "/local/quay/nothing", "/local/harbours/charts"]) {
-      const other = await h.request(`/api/v1/mounts${address}`, { headers: bearer(token) });
+      const other = await mountOf(h, address, token);
       expect(other.status, address).toBe(401);
       expect(await codeOf(other)).toBe("auth.invalid_token");
     }
@@ -236,26 +221,22 @@ describe("a deployment that reads the packs of its directory with a token only",
 
   it("makes a token that may publish under another prefix, which reads its reach too", async () => {
     const h = guarded();
-    const made = await makeToken(h, { address: CHARTS, label: "the cartographer", may: "publish" });
-    expect((await ready(h, CHARTS, bearer(made.token))).status).toBe(200);
-    expect(
-      (await h.request(`/api/v1/mounts${NOTICES}`, { headers: bearer(made.token) })).status,
-    ).toBe(401);
-    const list = await h.request("/admin/v1/pack-tokens", { headers: bearer(ADMIN) });
-    const { items } = (await list.json()) as { items: Record<string, unknown>[] };
-    expect(items.find((item) => item.id === made.id)).toMatchObject({
+    const made = await packToken(h, {
+      address: CHARTS,
+      label: "the cartographer",
+      may: "publish",
+    });
+    expect(made.token.startsWith(PUBLISH_TOKEN_PREFIX)).toBe(true);
+    expect((await ready(h, CHARTS, made.token)).status).toBe(200);
+    expect((await mountOf(h, NOTICES, made.token)).status).toBe(401);
+    expect(await shownOf(h, made.id)).toMatchObject({
       address: CHARTS,
       may: "publish",
       madeBy: null,
     });
-    const reading = await makeToken(h, { address: "/local/harbour", label: "a reader" });
-    expect(items.every((item) => item.may === "read" || item.may === "publish")).toBe(true);
-    const listed = await h.request("/admin/v1/pack-tokens", { headers: bearer(ADMIN) });
-    expect(
-      ((await listed.json()) as { items: Record<string, unknown>[] }).items.find(
-        (item) => item.id === reading.id,
-      ),
-    ).toMatchObject({ address: "/local/harbour", may: "read" });
+    const reading = await packToken(h, { address: "/local/harbour" });
+    expect(reading.token.startsWith(PACK_TOKEN_PREFIX)).toBe(true);
+    expect(await shownOf(h, reading.id)).toMatchObject({ address: "/local/harbour", may: "read" });
 
     // What a token may do, asked of the tokens themselves: one that reads never publishes,
     // one that publishes does so within its reach alone, whether or not a pack is there.
@@ -275,7 +256,7 @@ describe("a deployment that reads the packs of its directory with a token only",
     expect(await tokens.granted(made.token, { owner: "harbour", repo: "notices" }, "publish")).toBe(
       undefined,
     );
-    const owner = await makeToken(h, { address: "/local/harbour", label: "o", may: "publish" });
+    const owner = await packToken(h, { address: "/local/harbour", may: "publish" });
     for (const repo of ["charts", "not-there-yet"]) {
       expect(
         await tokens.granted(owner.token, { owner: "harbour", repo }, "publish"),
@@ -293,62 +274,40 @@ describe("a deployment that reads the packs of its directory with a token only",
   it("ends a token when the operator removes it, and at the time it was given", async () => {
     let now = Date.parse("2026-06-01T00:00:00Z");
     const h = guarded({ clock: { now: () => new Date(now) } });
-    const removed = await makeToken(h, { address: CHARTS, label: "to be removed" });
-    const timed = await makeToken(h, { address: CHARTS, label: "a week", expiresInDays: 7 });
+    const removed = await packToken(h, { address: CHARTS });
+    const timed = await packToken(h, { address: CHARTS, label: "a week", expiresInDays: 7 });
     // As a token an account makes (ADR-0181): ninety days unless said, none where null says so.
-    const usual = await makeToken(h, { address: CHARTS, label: "usual" });
-    const endless = await makeToken(h, { address: CHARTS, label: "endless", expiresInDays: null });
+    const usual = await packToken(h, { address: CHARTS });
+    const endless = await packToken(h, { address: CHARTS, expiresInDays: null });
     for (const { token } of [removed, timed]) {
-      expect((await h.request(`/api/v1/mounts${CHARTS}`, { headers: bearer(token) })).status).toBe(
-        200,
-      );
+      expect((await mountOf(h, CHARTS, token)).status).toBe(200);
     }
     // The list names each token by what it reads and who holds it, never by its secret.
-    const list = await h.request("/admin/v1/pack-tokens", { headers: bearer(ADMIN) });
-    const { items } = (await list.json()) as { items: Record<string, unknown>[] };
-    expect(items.find((item) => item.id === timed.id)).toMatchObject({
+    expect(await shownOf(h, timed.id)).toMatchObject({
       address: CHARTS,
       label: "a week",
       expiresAt: "2026-06-08T00:00:00.000Z",
     });
-    expect(items.find((item) => item.id === usual.id)).toMatchObject({
-      expiresAt: "2026-08-30T00:00:00.000Z",
-    });
-    expect(items.find((item) => item.id === endless.id)).toMatchObject({ expiresAt: null });
-    expect(JSON.stringify(items)).not.toContain(PACK_TOKEN_PREFIX);
+    expect(await shownOf(h, usual.id)).toMatchObject({ expiresAt: "2026-08-30T00:00:00.000Z" });
+    expect(await shownOf(h, endless.id)).toMatchObject({ expiresAt: null });
+    expect(JSON.stringify(await operatorReads(h, "/pack-tokens"))).not.toContain(PACK_TOKEN_PREFIX);
 
-    const gone = await h.request(`/admin/v1/pack-tokens/${removed.id}`, {
-      method: "DELETE",
-      headers: bearer(ADMIN),
-    });
-    expect(gone.status).toBe(204);
-    expect(
-      (await h.request(`/api/v1/mounts${CHARTS}`, { headers: bearer(removed.token) })).status,
-    ).toBe(401);
-    expect(
-      (
-        await h.request(`/admin/v1/pack-tokens/${removed.id}`, {
-          method: "DELETE",
-          headers: bearer(ADMIN),
-        })
-      ).status,
-    ).toBe(404);
+    const remove = () => operator(h, "DELETE", `/pack-tokens/${removed.id}`);
+    expect((await remove()).status).toBe(204);
+    expect((await mountOf(h, CHARTS, removed.token)).status).toBe(401);
+    expect((await remove()).status).toBe(404);
 
     now += 8 * 86_400_000;
-    expect(
-      (await h.request(`/api/v1/mounts${CHARTS}`, { headers: bearer(timed.token) })).status,
-    ).toBe(401);
+    expect((await mountOf(h, CHARTS, timed.token)).status).toBe(401);
   });
 
   it("makes a token for a pack of the directory only, and for the operator only", async () => {
     const h = guarded();
-    const post = (body: unknown, headers: Record<string, string> = bearer(ADMIN)) =>
-      h.request("/admin/v1/pack-tokens", {
-        method: "POST",
-        headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-    expect((await post({ address: CHARTS, label: "x" }, {})).status).toBe(401);
+    const make = { address: CHARTS, label: "x" };
+    expect((await h.request("/admin/v1/pack-tokens", jsonPost(make))).status).toBe(401);
+    const made = await operator(h, "POST", "/pack-tokens", make);
+    expect(made.status).toBe(201);
+    expect(made.headers.get("cache-control")).toBe("no-store");
     for (const address of [
       "/gh/acme/single-skill",
       `${CHARTS}/docs`,
@@ -358,16 +317,16 @@ describe("a deployment that reads the packs of its directory with a token only",
       "/gh/acme",
       "nope",
     ]) {
-      const refused = await post({ address, label: "x" });
+      const refused = await operator(h, "POST", "/pack-tokens", { ...make, address });
       expect(refused.status).toBe(400);
       expect(await codeOf(refused)).toBe("token.not_a_pack");
     }
     for (const body of [
       { address: CHARTS },
-      { address: CHARTS, label: "x", expiresInDays: 0 },
-      { address: CHARTS, label: "x", may: "write" },
+      { ...make, expiresInDays: 0 },
+      { ...make, may: "write" },
     ]) {
-      const refused = await post(body);
+      const refused = await operator(h, "POST", "/pack-tokens", body);
       expect(refused.status).toBe(400);
       expect(await codeOf(refused)).toBe("token.invalid");
     }
@@ -451,12 +410,12 @@ describe("a deployment that reads the packs of its directory with a token only",
     // A deployment that served its directory to everyone and then asks for a token: what it
     // remembers as public is written down as private, at start (ADR-0180).
     const open = createHarness(testDatabase, { packsRoot: root, adminToken: ADMIN });
-    expect((await h200(open, `/api/v1/mounts${NOTICES}`)).status).toBe(200);
+    await expect
+      .poll(async () => (await mountOf(open, NOTICES)).status, { timeout: 15_000, interval: 200 })
+      .toBe(200);
     // Where the directory is served to everyone the operator makes tokens all the same, for
     // a pack made private (ADR-0180).
-    expect((await open.request("/admin/v1/pack-tokens", { headers: bearer(ADMIN) })).status).toBe(
-      200,
-    );
+    expect((await operator(open, "GET", "/pack-tokens")).status).toBe(200);
     const known = () =>
       findRepoByAlias(testDatabase.database, { host: "local", owner: "harbour", repo: "notices" });
     expect((await known())?.repository.visibility).toBe("public");
@@ -469,11 +428,3 @@ describe("a deployment that reads the packs of its directory with a token only",
     expect((await known())?.repository.visibility).toBe("private");
   });
 });
-
-/** A request that is expected to be served, once what it asks for is known. */
-async function h200(h: Harness, path: string): Promise<Response> {
-  await expect
-    .poll(async () => (await h.request(path)).status, { timeout: 15_000, interval: 200 })
-    .toBe(200);
-  return h.request(path);
-}

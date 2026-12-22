@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   restDirectoryPacksSchema,
-  restErrorSchema,
   restFeaturedSchema,
   restPacksSchema,
   restPackVisibilitySetSchema,
@@ -18,12 +17,15 @@ import {
   account,
   forgetRecord,
   fresh,
+  operator,
   operatorHeaders,
+  operatorReads,
+  packToken,
   recorded,
 } from "./testing/accounts.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 import { packFiles, writePack } from "./testing/local-packs.js";
-import { BROWSER, bearer, initialize } from "./testing/requests.js";
+import { bearer, codeOf, fromPage, get, initialize, page } from "./testing/requests.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
 // Who reads a pack of the directory (ADR-0180): a pack is public or private, by its own setting,
@@ -93,40 +95,24 @@ async function setVisibility(
   scope: string,
   visibility: "public" | "private" | null,
 ): Promise<Response> {
-  const response = await h.request(`/admin/v1/packs${scope}/visibility`, {
-    method: "PUT",
-    headers: operatorHeaders,
-    body: JSON.stringify({ visibility }),
-  });
+  const response = await operator(h, "PUT", `/packs${scope}/visibility`, { visibility });
   expect(response.status).toBe(200);
   return response;
 }
 
-const _made = 0;
-
-/** Makes a pack token through the admin API, and answers with its secret. */
-async function tokenFor(h: Harness, address: string): Promise<string> {
-  const response = await h.request("/admin/v1/pack-tokens", {
-    method: "POST",
-    headers: operatorHeaders,
-    body: JSON.stringify({ address, label: "an agent" }),
-  });
-  expect(response.status).toBe(201);
-  return ((await response.json()) as { token: string }).token;
-}
-
 /** The packs the listing names to a request. */
-async function listed(h: Harness, headers: Record<string, string> = {}): Promise<string[]> {
-  const response = await h.request("/api/v1/packs", { headers });
+async function listed(
+  h: Harness,
+  headers: Record<string, string> = {},
+  query = "",
+): Promise<string[]> {
+  const response = await h.request(`/api/v1/packs${query}`, { headers });
   expect(response.status).toBe(200);
   return restPacksSchema.parse(await response.json()).items.map((item) => item.address);
 }
 
 const mountOf = (h: Harness, address: string, headers: Record<string, string> = {}) =>
   h.request(`/api/v1/mounts${address}`, { headers });
-
-const page = (h: Harness, path: string, cookie?: string) =>
-  h.request(path, { headers: { ...BROWSER, ...(cookie === undefined ? {} : { cookie }) } });
 
 /** A response as a caller can tell it from another: its status, the headers that say, its body. */
 async function seen(response: Response) {
@@ -207,10 +193,7 @@ describe("a private pack of the directory", () => {
     }
     expect(await listed(h)).toEqual([ROADS, TIMETABLE, LEDGER]);
     expect(await listed(h, { cookie: member.cookie })).toEqual([ROADS, TIMETABLE, LEDGER]);
-    const owner = await h.request("/api/v1/packs?owner=atlas");
-    expect(restPacksSchema.parse(await owner.json()).items.map((item) => item.address)).toEqual([
-      ROADS,
-    ]);
+    expect(await listed(h, {}, "?owner=atlas")).toEqual([ROADS]);
     // A public pack is everyone's, whatever a request presents.
     for (const headers of [...asNobody, wrong]) {
       expect((await mountOf(h, ROADS, headers)).status).toBe(200);
@@ -240,12 +223,12 @@ describe("a private pack of the directory", () => {
     expect((await page(h, ROADS, granted.cookie)).status).toBe(404);
 
     // A token of the pack reads it over REST and MCP; at another private pack it is no good.
-    const token = await tokenFor(h, RIVERS);
+    const { token } = await packToken(h, { address: RIVERS });
     expect((await mountOf(h, RIVERS, bearer(token))).status).toBe(200);
     expect((await initialize(h, RIVERS, bearer(token))).status).toBe(200);
     expect((await mountOf(h, ROADS, bearer(token))).status).toBe(401);
-    const ferry = await tokenFor(h, "/local/ferry");
-    expect((await mountOf(h, RIVERS, bearer(ferry))).status).toBe(401);
+    const ferry = await packToken(h, { address: "/local/ferry" });
+    expect((await mountOf(h, RIVERS, bearer(ferry.token))).status).toBe(401);
 
     // The listing, by who asks: each is shown what it reads, and a private pack says so.
     expect(await listed(h)).toEqual([TIMETABLE, LEDGER]);
@@ -254,7 +237,7 @@ describe("a private pack of the directory", () => {
     expect(await listed(h, { cookie: admin.cookie })).toEqual([RIVERS, ROADS, TIMETABLE, LEDGER]);
     expect(await listed(h, bearer(token))).toEqual([RIVERS, TIMETABLE, LEDGER]);
     const cards = restPacksSchema.parse(
-      await (await h.request("/api/v1/packs", { headers: { cookie: granted.cookie } })).json(),
+      await (await get(h, "/api/v1/packs", granted.cookie)).json(),
     );
     expect(cards.restricted).toBe(true);
     expect(cards.items.map((item) => item.repository.visibility)).toEqual([
@@ -279,9 +262,7 @@ describe("a private pack of the directory", () => {
     await setVisibility(h, ROADS, "public");
     expect((await mountOf(h, ROADS)).status).toBe(200);
     expect((await mountOf(h, RIVERS)).status).toBe(404);
-    const packs = restDirectoryPacksSchema.parse(
-      await (await h.request("/admin/v1/packs", { headers: operatorHeaders })).json(),
-    );
+    const packs = restDirectoryPacksSchema.parse(await operatorReads(h, "/packs"));
     expect(packs.visibility).toEqual({
       default: "public",
       owners: [{ owner: "atlas", visibility: "private" }],
@@ -336,11 +317,7 @@ describe("a private pack of the directory", () => {
     const admin = await account(h, fresh("ada"), { role: "admin" });
     await ready(h, ROADS, {});
     await ready(h, RIVERS, {});
-    const featured = await h.request(`/admin/v1/repositories/featured${ROADS}`, {
-      method: "PUT",
-      headers: operatorHeaders,
-    });
-    expect(featured.status).toBeLessThan(300);
+    expect((await operator(h, "PUT", `/repositories/featured${ROADS}`)).status).toBe(200);
     const featuredNow = async () =>
       restFeaturedSchema
         .parse(await (await h.request("/api/v1/featured")).json())
@@ -363,7 +340,7 @@ describe("a private pack of the directory", () => {
     const everyonesPage = await h.request("/search/milestone");
     expect(everyonesPage.status).toBe(200);
     expect(everyonesPage.headers.get("vary")).toContain("authorization, cookie");
-    const myPage = await h.request("/search/milestone", { headers: { cookie: admin.cookie } });
+    const myPage = await get(h, "/search/milestone", admin.cookie);
     expect(myPage.headers.get("cache-control")).toBe("private, no-store");
     // Whoever reads it finds it, marked, in an answer no cache keeps for anyone else.
     const mine = await found(h, "milestone", { cookie: admin.cookie });
@@ -384,54 +361,44 @@ describe("the setting of who reads a pack", () => {
     const h = installation();
     const admin = await account(h, fresh("ada"), { role: "admin" });
     const member = await account(h, fresh("ines"), { grants: [{ address: "/local" }] });
-    const path = `/api/v1/manage/packs${RIVERS}/visibility`;
-    const body = JSON.stringify({ visibility: "private" });
-    const json = { "content-type": "application/json" };
+    const hide = (cookie?: string, scope = RIVERS, origin?: string) =>
+      fromPage(
+        h,
+        cookie,
+        "PUT",
+        `/api/v1/manage/packs${scope}/visibility`,
+        { visibility: "private" },
+        origin,
+      );
 
-    const done = await h.request(path, {
-      method: "PUT",
-      headers: { ...json, cookie: admin.cookie, origin: h.origin },
-      body,
-    });
+    const done = await hide(admin.cookie);
     expect(done.status).toBe(200);
     expect(restPackVisibilitySetSchema.parse(await done.json())).toEqual({
       address: RIVERS,
       visibility: "private",
       effective: "private",
     });
-    const owner = await h.request("/api/v1/manage/packs/local/ferry/visibility", {
-      method: "PUT",
-      headers: { ...json, cookie: admin.cookie, origin: h.origin },
-      body,
-    });
-    expect(owner.status).toBe(200);
+    expect((await hide(admin.cookie, "/local/ferry")).status).toBe(200);
 
     // A member, a visitor, a page of another origin and the operator's token are refused.
-    const member403 = await h.request(path, {
-      method: "PUT",
-      headers: { ...json, cookie: member.cookie, origin: h.origin },
-      body,
-    });
-    expect(member403.status).toBe(403);
-    expect(restErrorSchema.parse(await member403.json()).error.code).toBe("manage.forbidden");
-    expect((await h.request(path, { method: "PUT", headers: json, body })).status).toBe(401);
-    const elsewhere = await h.request(path, {
-      method: "PUT",
-      headers: { ...json, cookie: admin.cookie, origin: "https://elsewhere.example" },
-      body,
-    });
+    const byMember = await hide(member.cookie);
+    expect(byMember.status).toBe(403);
+    expect(await codeOf(byMember)).toBe("manage.forbidden");
+    expect((await hide()).status).toBe(401);
+    const elsewhere = await hide(admin.cookie, RIVERS, "https://elsewhere.example");
     expect(elsewhere.status).toBe(403);
-    expect(restErrorSchema.parse(await elsewhere.json()).error.code).toBe("auth.forbidden_origin");
-    expect((await h.request(path, { method: "PUT", headers: operatorHeaders, body })).status).toBe(
-      401,
-    );
-    // Nor is the admin API anyone's but the operator's.
-    const noToken = await h.request(`/admin/v1/packs${RIVERS}/visibility`, {
+    expect(await codeOf(elsewhere)).toBe("auth.forbidden_origin");
+    const visibility = `/packs${RIVERS}/visibility`;
+    const body = { visibility: "private" };
+    const byToken = await h.request(`/api/v1/manage${visibility}`, {
       method: "PUT",
-      headers: { ...json, cookie: admin.cookie },
-      body,
+      headers: operatorHeaders,
+      body: JSON.stringify(body),
     });
-    expect(noToken.status).toBe(401);
+    expect(byToken.status).toBe(401);
+    // Nor is the admin API anyone's but the operator's.
+    const bySession = await fromPage(h, admin.cookie, "PUT", `/admin/v1${visibility}`, body);
+    expect(bySession.status).toBe(401);
 
     // A body that says nothing it takes is refused, and changes nothing.
     for (const wrong of ["{}", '{"visibility":"hidden"}', "not json"]) {

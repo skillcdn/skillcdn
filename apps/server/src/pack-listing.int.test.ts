@@ -1,14 +1,14 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { restErrorSchema, restPacksSchema } from "@skillcdn/core";
+import { restPacksSchema } from "@skillcdn/core";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadWebBundle, type WebBundle } from "./http/web.js";
-import { ADMIN, operatorHeaders } from "./testing/accounts.js";
+import { ADMIN, packToken } from "./testing/accounts.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 import { packFiles, writePack } from "./testing/local-packs.js";
-import { BROWSER, bearer, inputOf } from "./testing/requests.js";
+import { BROWSER, bearer, codeOf, inputOf } from "./testing/requests.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
 // The listing of the packs of a deployment's own directory (ADR-0168): `GET /api/v1/packs`
@@ -60,20 +60,13 @@ async function listOf(h: Harness, query = "", headers: Record<string, string> = 
   return { response, body: restPacksSchema.parse(await response.json()) };
 }
 
-/** Makes a token through the admin API, as the operator does, and answers with its secret. */
-async function makeToken(
-  h: Harness,
-  address: string,
-  may: "read" | "publish" = "read",
-): Promise<string> {
-  const response = await h.request("/admin/v1/pack-tokens", {
-    method: "POST",
-    headers: operatorHeaders,
-    body: JSON.stringify({ address, label: "a reader", may }),
-  });
-  expect(response.status).toBe(201);
-  return ((await response.json()) as { token: string }).token;
-}
+/** The addresses the listing names to a request. */
+const named = async (...asked: Parameters<typeof listOf>) =>
+  (await listOf(...asked)).body.items.map((item) => item.address);
+
+/** What a request presents that holds a token the operator made for an address. */
+const holding = async (h: Harness, address: string, may?: "read" | "publish") =>
+  bearer((await packToken(h, { address, may })).token);
 
 /** What a page was rendered with, as the build of the tests repeats it. */
 interface Rendered {
@@ -130,15 +123,14 @@ describe("the listing of a deployment's own packs", () => {
     expect(second.items.map((item) => item.address)).toEqual(EVERY.slice(2));
     expect(second.nextCursor).toBeNull();
 
-    const owned = (await listOf(h, "?owner=atlas")).body;
-    expect(owned.items.map((item) => item.address)).toEqual(EVERY.slice(0, 2));
+    expect(await named(h, "?owner=atlas")).toEqual(EVERY.slice(0, 2));
     // An owner that has no pack is an empty list, as an owner nobody may read is.
     expect((await listOf(h, "?owner=nobody")).body).toEqual({ items: [], nextCursor: null });
 
     for (const query of ["?limit=0", "?limit=101", "?owner=a/b", "?owner=", "?cursor=!!!"]) {
       const refused = await h.request(`/api/v1/packs${query}`);
       expect(refused.status, query).toBe(400);
-      expect(restErrorSchema.parse(await refused.json()).error.code).toBe("request.invalid");
+      expect(await codeOf(refused)).toBe("request.invalid");
     }
   });
 
@@ -168,33 +160,27 @@ describe("the listing of a deployment's own packs", () => {
 
   it("names to a token what the token reads: one pack, an owner's packs, or every pack", async () => {
     const h = guarded();
-    const one = await makeToken(h, "/local/atlas/roads");
-    const only = await listOf(h, "", bearer(one));
+    const one = await holding(h, "/local/atlas/roads");
+    const only = await listOf(h, "", one);
     expect(only.body.items.map((item) => item.address)).toEqual(["/local/atlas/roads"]);
     expect(only.body.nextCursor).toBeNull();
     expect(only.response.headers.get("www-authenticate")).toBeNull();
-    expect((await listOf(h, "?owner=ferry", bearer(one))).body.items).toEqual([]);
+    expect(await named(h, "?owner=ferry", one)).toEqual([]);
 
     // A token of one owner reads that owner's packs, and is listed them and no other (ADR-0173).
-    const owner = await makeToken(h, "/local/atlas");
-    const owned = await listOf(h, "", bearer(owner));
+    const owner = await holding(h, "/local/atlas");
+    const owned = await listOf(h, "", owner);
     expect(owned.body.items.map((item) => item.address)).toEqual(EVERY.slice(0, 2));
     expect(owned.response.headers.get("www-authenticate")).toBeNull();
-    expect(
-      (await listOf(h, "?owner=atlas", bearer(owner))).body.items.map((item) => item.address),
-    ).toEqual(EVERY.slice(0, 2));
-    expect((await listOf(h, "?owner=ferry", bearer(owner))).body.items).toEqual([]);
+    expect(await named(h, "?owner=atlas", owner)).toEqual(EVERY.slice(0, 2));
+    expect(await named(h, "?owner=ferry", owner)).toEqual([]);
     // A token that publishes reads what it reaches, so it is listed that as well.
-    const publisher = await makeToken(h, "/local/ferry", "publish");
-    expect((await listOf(h, "", bearer(publisher))).body.items.map((item) => item.address)).toEqual(
-      EVERY.slice(2),
-    );
+    const publisher = await holding(h, "/local/ferry", "publish");
+    expect(await named(h, "", publisher)).toEqual(EVERY.slice(2));
 
-    const every = await makeToken(h, "/local");
-    expect((await listOf(h, "", bearer(every))).body.items.map((item) => item.address)).toEqual(
-      EVERY,
-    );
-    const paged = (await listOf(h, "?limit=1", bearer(every))).body;
+    const every = await holding(h, "/local");
+    expect(await named(h, "", every)).toEqual(EVERY);
+    const paged = (await listOf(h, "?limit=1", every)).body;
     expect(paged.items.map((item) => item.address)).toEqual(EVERY.slice(0, 1));
     expect(paged.nextCursor).not.toBeNull();
   });
@@ -258,8 +244,8 @@ describe("the browse page and the page of an owner", () => {
     });
     expect(front.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
 
-    const token = await makeToken(h, "/local/ferry/timetable");
-    const mine = await h.request("/", { headers: { ...BROWSER, ...bearer(token) } });
+    const token = await holding(h, "/local/ferry/timetable");
+    const mine = await h.request("/", { headers: { ...BROWSER, ...token } });
     expect(addressesOf(await inputOf<Rendered>(mine))).toEqual(["/local/ferry/timetable"]);
     // What one request may read is that request's alone.
     expect(mine.headers.get("cache-control")).toBe("private, no-store");
@@ -291,9 +277,9 @@ describe("the browse page and the page of an owner", () => {
     };
     expect(said(unread)).toEqual(said(unknown));
     expect((await inputOf<Rendered>(unread)).data).toEqual((await inputOf<Rendered>(unknown)).data);
-    const token = await makeToken(closed, "/local/atlas/rivers");
+    const token = await holding(closed, "/local/atlas/rivers");
     const read = await closed.request("/local/atlas", {
-      headers: { ...BROWSER, ...bearer(token) },
+      headers: { ...BROWSER, ...token },
     });
     expect(read.status).toBe(200);
     expect(read.headers.get("cache-control")).toBe("private, no-store");

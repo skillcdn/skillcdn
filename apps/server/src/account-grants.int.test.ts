@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { restErrorSchema, restMountSchema, restPacksSchema } from "@skillcdn/core";
+import { restMountSchema, restPacksSchema } from "@skillcdn/core";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadWebBundle, type WebBundle } from "./http/web.js";
@@ -10,12 +10,15 @@ import {
   account,
   forgetRecord,
   fresh,
-  operatorHeaders,
+  grant,
+  operator,
+  operatorReads,
+  packToken,
   recorded,
 } from "./testing/accounts.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 import { packFiles, writePack } from "./testing/local-packs.js";
-import { BROWSER, inputOf } from "./testing/requests.js";
+import { bearer, codeOf, initialize, inputOf, page } from "./testing/requests.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
 // What an account of the installation reads (ADR-0172): where the packs of the directory are
@@ -24,7 +27,6 @@ import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 // A grant covers every pack, an owner's packs or one pack; it is given and taken through the
 // operations of the accounts. An agent still reads with a pack token, and MCP knows no session.
 
-const ACCOUNTS = "/admin/v1/accounts";
 const RIVERS = "/local/atlas/rivers";
 const ROADS = "/local/atlas/roads";
 const TIMETABLE = "/local/ferry/timetable";
@@ -82,16 +84,9 @@ interface Shown {
   readonly grants: readonly Grant[];
 }
 
-const _made = 0;
-
-/** The operator gives an account a grant. */
-async function grant(h: Harness, id: string, address: string): Promise<Response> {
-  return h.request(`${ACCOUNTS}/${id}/grants`, {
-    method: "POST",
-    headers: operatorHeaders,
-    body: JSON.stringify({ address }),
-  });
-}
+/** The operator takes a grant of an account away. */
+const ungrant = (h: Harness, id: string, grantId: string | undefined): Promise<Response> =>
+  operator(h, "DELETE", `/accounts/${id}/grants/${grantId}`);
 
 async function shownOf(response: Response): Promise<Shown> {
   return ((await response.json()) as { item: Shown }).item;
@@ -121,9 +116,6 @@ interface Rendered {
   };
 }
 
-const page = (h: Harness, path: string, cookie?: string) =>
-  h.request(path, { headers: { ...BROWSER, ...(cookie === undefined ? {} : { cookie }) } });
-
 const packsOn = async (response: Response): Promise<string[] | undefined> =>
   (await inputOf<Rendered>(response)).data.packs?.ready.items.map((item) => item.address);
 
@@ -139,9 +131,7 @@ describe("what an account reads where the packs are read with a token only", () 
     const unread = await mountOf(h, RIVERS, session);
     const unknown = await mountOf(h, "/local/atlas/nothing", session);
     expect(unread.status).toBe(404);
-    expect(restErrorSchema.parse(await unread.json())).toEqual(
-      restErrorSchema.parse(await unknown.json()),
-    );
+    expect(await unread.json()).toEqual(await unknown.json());
     expect((await page(h, RIVERS, member.cookie)).status).toBe(404);
     expect((await page(h, "/local/atlas", member.cookie)).status).toBe(404);
     const front = await page(h, "/", member.cookie);
@@ -227,11 +217,7 @@ describe("what an account reads where the packs are read with a token only", () 
     // Made a member, the account reads what its grants say, which is nothing. Another
     // administrator is there first: the last one stays one.
     await account(h, fresh("keeper"), { role: "admin" });
-    const demoted = await h.request(`${ACCOUNTS}/${admin.id}`, {
-      method: "PATCH",
-      headers: operatorHeaders,
-      body: JSON.stringify({ role: "member" }),
-    });
+    const demoted = await operator(h, "PATCH", `/accounts/${admin.id}`, { role: "member" });
     expect(demoted.status).toBe(200);
     expect(await listed(h, { cookie: admin.cookie })).toEqual([]);
     expect((await mountOf(h, RIVERS, { cookie: admin.cookie })).status).toBe(404);
@@ -246,17 +232,10 @@ describe("what an account reads where the packs are read with a token only", () 
     expect(await listed(h, session)).toEqual([RIVERS, TIMETABLE]);
 
     const before = await shownOf(
-      await h.request(`${ACCOUNTS}/${member.id}`, {
-        method: "PATCH",
-        headers: operatorHeaders,
-        body: JSON.stringify({ name: "Ines" }),
-      }),
+      await operator(h, "PATCH", `/accounts/${member.id}`, { name: "Ines" }),
     );
     const rivers = before.grants.find((one) => one.address === RIVERS);
-    const removed = await h.request(`${ACCOUNTS}/${member.id}/grants/${rivers?.id}`, {
-      method: "DELETE",
-      headers: operatorHeaders,
-    });
+    const removed = await ungrant(h, member.id, rivers?.id);
     expect(removed.status).toBe(200);
     expect((await shownOf(removed)).grants.map((one) => one.address)).toEqual([TIMETABLE]);
     // The next request reads without it: nothing is remembered of a grant.
@@ -264,10 +243,7 @@ describe("what an account reads where the packs are read with a token only", () 
     expect((await mountOf(h, RIVERS, session)).status).toBe(404);
     expect((await page(h, RIVERS, member.cookie)).status).toBe(404);
 
-    const disabled = await h.request(`${ACCOUNTS}/${member.id}/disable`, {
-      method: "POST",
-      headers: operatorHeaders,
-    });
+    const disabled = await operator(h, "POST", `/accounts/${member.id}/disable`);
     expect(disabled.status).toBe(200);
     expect(await listed(h, session)).toEqual([]);
     expect((await mountOf(h, TIMETABLE, session)).status).toBe(404);
@@ -276,25 +252,7 @@ describe("what an account reads where the packs are read with a token only", () 
   it("knows no session over MCP, and lets a token presented win over one", async () => {
     const h = guarded();
     const admin = await account(h, fresh("hana"), { role: "admin" });
-    const initialize = {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-06-18",
-        capabilities: {},
-        clientInfo: { name: "a-client", version: "0" },
-      },
-    };
-    const mcp = await h.request(RIVERS, {
-      method: "POST",
-      headers: {
-        cookie: admin.cookie,
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-      },
-      body: JSON.stringify(initialize),
-    });
+    const mcp = await initialize(h, RIVERS, { cookie: admin.cookie });
     expect(mcp.status).toBe(401);
     expect(mcp.headers.get("www-authenticate")).toBe('Bearer realm="packs"');
 
@@ -307,13 +265,8 @@ describe("what an account reads where the packs are read with a token only", () 
     expect(await listed(h, { cookie: admin.cookie, authorization: "Bearer nothing" })).toEqual([]);
 
     // An agent reads with a token made for the pack, as before.
-    const token = await h.request("/admin/v1/pack-tokens", {
-      method: "POST",
-      headers: operatorHeaders,
-      body: JSON.stringify({ address: ROADS, label: "a reader" }),
-    });
-    const secret = ((await token.json()) as { token: string }).token;
-    expect((await mountOf(h, ROADS, { authorization: `Bearer ${secret}` })).status).toBe(200);
+    const { token } = await packToken(h, { address: ROADS });
+    expect((await mountOf(h, ROADS, bearer(token))).status).toBe(200);
   });
 
   it("says nothing with a grant where everyone reads the packs", async () => {
@@ -340,14 +293,9 @@ describe("giving and taking a grant", () => {
     ]) {
       const refused = await grant(h, member.id, address);
       expect(refused.status, address).toBe(400);
-      expect(restErrorSchema.parse(await refused.json()).error.code, address).toBe("grant.invalid");
+      expect(await codeOf(refused), address).toBe("grant.invalid");
     }
-    const other = await h.request(`${ACCOUNTS}/${member.id}/grants`, {
-      method: "POST",
-      headers: operatorHeaders,
-      body: JSON.stringify({ address: RIVERS, may: "write" }),
-    });
-    expect(other.status).toBe(400);
+    expect((await grant(h, member.id, RIVERS, "write")).status).toBe(400);
 
     for (const address of ["/local", "/local/atlas", RIVERS]) {
       expect((await grant(h, member.id, address)).status, address).toBe(201);
@@ -363,43 +311,30 @@ describe("giving and taking a grant", () => {
 
     const unknown = "00000000-0000-7000-8000-000000000000";
     expect((await grant(h, unknown, RIVERS)).status).toBe(404);
-    const missing = await h.request(`${ACCOUNTS}/${member.id}/grants/${unknown}`, {
-      method: "DELETE",
-      headers: operatorHeaders,
-    });
+    const missing = await ungrant(h, member.id, unknown);
     expect(missing.status).toBe(404);
-    expect(restErrorSchema.parse(await missing.json()).error.code).toBe("grant.not_found");
+    expect(await codeOf(missing)).toBe("grant.not_found");
     // A grant of another account is none of this one's.
     const neighbour = await account(h, fresh("joon"), { grants: [{ address: ROADS }] });
-    const listedAccounts = (await (
-      await h.request(ACCOUNTS, { headers: operatorHeaders })
-    ).json()) as {
-      items: Shown[];
-    };
-    const theirs = listedAccounts.items.find((item) => item.id === neighbour.id)?.grants[0];
+    const accounts = await operatorReads<{ items: Shown[] }>(h, "/accounts");
+    const theirs = accounts.items.find((item) => item.id === neighbour.id)?.grants[0];
     expect(theirs?.address).toBe(ROADS);
-    const crossed = await h.request(`${ACCOUNTS}/${member.id}/grants/${theirs?.id}`, {
-      method: "DELETE",
-      headers: operatorHeaders,
-    });
-    expect(crossed.status).toBe(404);
+    expect((await ungrant(h, member.id, theirs?.id)).status).toBe(404);
     expect(await listed(h, { cookie: neighbour.cookie })).toEqual([ROADS]);
   });
 
   it("refuses an account made with a grant that is none, and makes nothing", async () => {
     const h = guarded();
     const email = fresh("ines");
-    const refused = await h.request(ACCOUNTS, {
-      method: "POST",
-      headers: operatorHeaders,
-      body: JSON.stringify({ email, role: "member", grants: [{ address: "/gh/acme/skills" }] }),
+    const refused = await operator(h, "POST", "/accounts", {
+      email,
+      role: "member",
+      grants: [{ address: "/gh/acme/skills" }],
     });
     expect(refused.status).toBe(400);
-    expect(restErrorSchema.parse(await refused.json()).error.code).toBe("account.invalid");
-    const accounts = (await (await h.request(ACCOUNTS, { headers: operatorHeaders })).json()) as {
-      items: Shown[];
-    };
-    expect(accounts.items.some((item) => item.email === email)).toBe(false);
+    expect(await codeOf(refused)).toBe("account.invalid");
+    const found = `/accounts?query=${encodeURIComponent(email)}`;
+    expect(await operatorReads(h, found)).toMatchObject({ items: [], total: 0 });
   });
 
   it("holds an account to a count of grants", async () => {
@@ -416,7 +351,7 @@ describe("giving and taking a grant", () => {
     }
     const over = await grant(h, member.id, TIMETABLE);
     expect(over.status).toBe(409);
-    expect(restErrorSchema.parse(await over.json()).error.code).toBe("grant.limit");
+    expect(await codeOf(over)).toBe("grant.limit");
   });
 
   it("leaves an event for a grant given and one for a grant taken, by whoever did it", async () => {
@@ -425,10 +360,7 @@ describe("giving and taking a grant", () => {
     await forgetRecord(testDatabase);
     const given = await shownOf(await grant(h, member.id, "/local/atlas"));
     await grant(h, member.id, "/local/atlas");
-    await h.request(`${ACCOUNTS}/${member.id}/grants/${given.grants[0]?.id}`, {
-      method: "DELETE",
-      headers: operatorHeaders,
-    });
+    await ungrant(h, member.id, given.grants[0]?.id);
     await grant(h, member.id, "/gh/acme/skills");
 
     const events = await recorded(testDatabase);

@@ -28,13 +28,16 @@ import {
   account,
   forgetRecord,
   fresh,
-  operatorHeaders,
+  grant as giveGrant,
+  operator,
+  operatorReads,
+  packToken,
   recorded,
   type SignedIn,
 } from "./testing/accounts.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 import { packFiles, tarOf, writePack } from "./testing/local-packs.js";
-import { bearer, codeOf } from "./testing/requests.js";
+import { BROWSER, bearer, codeOf, fromPage, get, jsonPost, mcp } from "./testing/requests.js";
 import { createWebBuild } from "./testing/web-build.js";
 
 // What an account of the installation hands its agents (ADR-0178, ADR-0179): a pack token it
@@ -43,7 +46,6 @@ import { createWebBuild } from "./testing/web-build.js";
 // account approves the code it asked with. A grant says read or publish; an administrator
 // makes any token while it is one. Every test has a directory of its own; all share a database.
 
-const ACCOUNTS = "/admin/v1/accounts";
 const MINE = `${REST_ROUTES.me}/pack-tokens`;
 const MANAGE = "/api/v1/manage";
 const CONNECT = REST_ROUTES.connect;
@@ -95,8 +97,6 @@ const installation = (options: HarnessOptions = {}): Harness =>
     ...options,
   });
 
-const _made = 0;
-
 interface Grant {
   readonly id: string;
   readonly address: string;
@@ -110,55 +110,41 @@ async function grant(
   address: string,
   may?: "read" | "publish",
 ): Promise<{ readonly status: number; readonly grants: readonly Grant[] }> {
-  const response = await h.request(`${ACCOUNTS}/${id}/grants`, {
-    method: "POST",
-    headers: operatorHeaders,
-    body: JSON.stringify(may === undefined ? { address } : { address, may }),
-  });
+  const response = await giveGrant(h, id, address, may);
   const body = (await response.json()) as { item?: { grants: Grant[] } };
   return { status: response.status, grants: body.item?.grants ?? [] };
 }
 
-async function grantsOf(h: Harness, id: string): Promise<readonly Grant[]> {
-  const response = await h.request(`${ACCOUNTS}/${id}`, { headers: operatorHeaders });
-  if (response.status === 200) {
-    return ((await response.json()) as { item: { grants: Grant[] } }).item.grants;
-  }
-  const listed = await h.request(ACCOUNTS, { headers: operatorHeaders });
-  const all = (await listed.json()) as { items: { id: string; grants: Grant[] }[] };
-  return all.items.find((item) => item.id === id)?.grants ?? [];
-}
-
-async function ungrant(h: Harness, id: string, address: string): Promise<void> {
-  const held = (await grantsOf(h, id)).find((one) => one.address === address);
+/** The operator takes a grant of an account away, by the address it is for. */
+async function ungrant(h: Harness, { id, email }: SignedIn, address: string): Promise<void> {
+  const found = await operatorReads<{ items: { grants: Grant[] }[] }>(
+    h,
+    `/accounts?query=${encodeURIComponent(email)}`,
+  );
+  const held = found.items[0]?.grants.find((one) => one.address === address);
   expect(held, address).toBeDefined();
-  const response = await h.request(`${ACCOUNTS}/${id}/grants/${held?.id}`, {
-    method: "DELETE",
-    headers: operatorHeaders,
-  });
-  expect(response.status).toBe(200);
+  const taken = await operator(h, "DELETE", `/accounts/${id}/grants/${held?.id}`);
+  expect(taken.status).toBe(200);
 }
-
-const operatorPost = (h: Harness, path: string) =>
-  h.request(`${ACCOUNTS}/${path}`, { method: "POST", headers: operatorHeaders });
 
 /** What the account page sends: with the session, from the installation's own origin unless said. */
-function mine(
+const mine = (
   h: Harness,
   cookie: string | undefined,
   init: { method?: string; path?: string; body?: unknown; origin?: string | null } = {},
-): Promise<Response> {
-  const origin = init.origin === undefined ? h.origin : init.origin;
-  return h.request(`${MINE}${init.path ?? ""}`, {
-    method: init.method ?? "GET",
-    headers: {
-      ...(cookie === undefined ? {} : { cookie }),
-      ...(origin === null ? {} : { origin }),
-      ...(init.body === undefined ? {} : { "content-type": "application/json" }),
-    },
-    ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-  });
-}
+): Promise<Response> =>
+  fromPage(h, cookie, init.method ?? "GET", `${MINE}${init.path ?? ""}`, init.body, init.origin);
+
+/** An account asks for a token, whatever becomes of it. */
+const ask = (h: Harness, { cookie }: SignedIn, body: unknown): Promise<Response> =>
+  mine(h, cookie, { method: "POST", body });
+
+const end = (h: Harness, { cookie }: SignedIn, id: string): Promise<Response> =>
+  mine(h, cookie, { method: "DELETE", path: `/${id}` });
+
+/** The tokens an account has, with what it may make them for. */
+const listOf = async (h: Harness, { cookie }: SignedIn) =>
+  restAccountTokensSchema.parse(await (await mine(h, cookie)).json());
 
 /** An account makes a token for its agents, and is answered with it. */
 async function makeMine(
@@ -171,10 +157,7 @@ async function makeMine(
     expiresInDays?: number | null;
   },
 ) {
-  const response = await mine(h, who.cookie, {
-    method: "POST",
-    body: { label: "the valley's agent", ...body },
-  });
+  const response = await ask(h, who, { label: "the valley's agent", ...body });
   expect(response.status, await response.clone().text()).toBe(201);
   return restNewAccountTokenSchema.parse(await response.json());
 }
@@ -200,7 +183,7 @@ describe("the tokens an account makes for its agents", () => {
     const empty = await mine(h, member.cookie);
     expect(empty.status).toBe(200);
     expect(empty.headers.get("cache-control")).toBe("no-store");
-    expect(restAccountTokensSchema.parse(await empty.json())).toEqual({
+    expect(await empty.json()).toEqual({
       items: [],
       limit: MAX_PACK_TOKENS_PER_ACCOUNT,
       grants: [{ address: "/local/atlas", may: "read" }],
@@ -232,39 +215,27 @@ describe("the tokens an account makes for its agents", () => {
       { address: "/local/atlas", may: "publish" as const },
       { address: RIVERS, may: "publish" as const },
     ]) {
-      const refused = await mine(h, member.cookie, {
-        method: "POST",
-        body: { label: "too far", ...body },
-      });
+      const refused = await ask(h, member, { label: "too far", ...body });
       expect(refused.status, JSON.stringify(body)).toBe(403);
       expect(await codeOf(refused)).toBe("token.beyond_grants");
     }
 
-    const listed = restAccountTokensSchema.parse(await (await mine(h, member.cookie)).json());
+    const listed = await listOf(h, member);
     expect(listed.items.map((item) => item.id)).toEqual([one.item.id]);
     expect(listed.items[0]?.lastUsedAt).not.toBeNull();
     // Nobody else's list holds it.
     const other = await account(h, fresh("olga"), { grants: [{ address: "/local" }] });
-    expect(restAccountTokensSchema.parse(await (await mine(h, other.cookie)).json()).items).toEqual(
-      [],
-    );
+    expect((await listOf(h, other)).items).toEqual([]);
   });
 
   it("publishes exactly where a grant lets its maker publish, and the record says whose it is", async () => {
     const h = installation();
     const name = "Ines of the valley";
     const member = await account(h, fresh("ines"), {
+      name,
       grants: [{ address: "/local/atlas", may: "publish" }, { address: "/local/ferry" }],
     });
-    const renamed = await h.request(`${ACCOUNTS}/${member.id}`, {
-      method: "PATCH",
-      headers: operatorHeaders,
-      body: JSON.stringify({ name }),
-    });
-    expect(renamed.status).toBe(200);
-    expect(
-      restAccountTokensSchema.parse(await (await mine(h, member.cookie)).json()).grants,
-    ).toEqual([
+    expect((await listOf(h, member)).grants).toEqual([
       { address: "/local/atlas", may: "publish" },
       { address: "/local/ferry", may: "read" },
     ]);
@@ -275,9 +246,10 @@ describe("the tokens an account makes for its agents", () => {
       may: "publish",
     });
     expect(publisher.token.startsWith(PUBLISH_TOKEN_PREFIX)).toBe(true);
-    const refused = await mine(h, member.cookie, {
-      method: "POST",
-      body: { address: "/local/ferry", label: "the ferry publisher", may: "publish" },
+    const refused = await ask(h, member, {
+      address: "/local/ferry",
+      label: "the ferry publisher",
+      may: "publish",
     });
     expect(await codeOf(refused)).toBe("token.beyond_grants");
 
@@ -286,38 +258,27 @@ describe("the tokens an account makes for its agents", () => {
     const answer = restPublishedSchema.parse(await done.json());
     expect((await publishes(h, "/local/ferry/maps", publisher.token)).status).toBe(401);
 
-    const shown = { kind: "token", id: publisher.item.id, label: "the atlas publisher" };
-    const account_ = { email: member.email, name };
+    const token = { kind: "token", id: publisher.item.id, label: "the atlas publisher" };
+    const by = { ...token, account: { email: member.email, name } };
     const pack = await h.request("/api/v1/packs/local/atlas/maps", {
       headers: bearer(publisher.token),
     });
     expect(pack.status).toBe(200);
-    expect(restPackSchema.parse(await pack.json()).published?.publishedBy).toEqual({
-      ...shown,
-      account: account_,
-    });
-    const record = await h.request("/admin/v1/publications", { headers: operatorHeaders });
-    const items = restPublicationsSchema.parse(await record.json()).items;
-    expect(items[0]).toMatchObject({
-      version: answer.version,
-      by: { ...shown, account: account_ },
-    });
+    expect(restPackSchema.parse(await pack.json()).published?.publishedBy).toEqual(by);
+    const latest = async () =>
+      restPublicationsSchema.parse(await operatorReads(h, "/publications")).items[0];
+    expect(await latest()).toMatchObject({ version: answer.version, by });
 
     // Once the token is gone, its label alone says who published.
-    expect((await mine(h, member.cookie, { method: "DELETE", path: `/${shown.id}` })).status).toBe(
-      204,
+    expect((await end(h, member, token.id)).status).toBe(204);
+    expect((await latest())?.by).toEqual({ ...token, account: null });
+    const packs = await operatorReads<{ items: { address: string; published: unknown }[] }>(
+      h,
+      "/packs",
     );
-    const after = await h.request("/admin/v1/publications", { headers: operatorHeaders });
-    expect(restPublicationsSchema.parse(await after.json()).items[0]?.by).toEqual({
-      ...shown,
-      account: null,
-    });
-    const directory = await h.request("/admin/v1/packs", { headers: operatorHeaders });
-    const maps = ((await directory.json()) as { items: { address: string; published: unknown }[] })
-      .items;
-    expect(maps.find((item) => item.address === "/local/atlas/maps")?.published).toMatchObject({
-      publishedBy: { ...shown, account: null },
-    });
+    expect(
+      packs.items.find((item) => item.address === "/local/atlas/maps")?.published,
+    ).toMatchObject({ publishedBy: { ...token, account: null } });
   });
 
   it("holds only while its maker may: a grant narrowed or taken, or the account disabled, stops it at once, and given back brings it back", async () => {
@@ -327,13 +288,7 @@ describe("the tokens an account makes for its agents", () => {
     });
     const reader = await makeMine(h, member, { address: RIVERS });
     const publisher = await makeMine(h, member, { address: "/local/atlas", may: "publish" });
-    const operatorMade = await h.request("/admin/v1/pack-tokens", {
-      method: "POST",
-      headers: operatorHeaders,
-      body: JSON.stringify({ address: "/local/atlas", label: "the operator's", may: "publish" }),
-    });
-    expect(operatorMade.status).toBe(201);
-    const operators = ((await operatorMade.json()) as { token: string }).token;
+    const { token: operators } = await packToken(h, { address: "/local/atlas", may: "publish" });
 
     const allRead = async () => [
       await reads(h, RIVERS, reader.token),
@@ -367,7 +322,7 @@ describe("the tokens an account makes for its agents", () => {
     );
 
     // Taken away: nothing, at once; given back as one pack: that pack.
-    await ungrant(h, member.id, "/local/atlas");
+    await ungrant(h, member, "/local/atlas");
     expect(await allRead()).toEqual([401, 200]);
     expect((await publishes(h, "/local/atlas/maps", publisher.token)).status).toBe(401);
     expect((await grant(h, member.id, RIVERS)).status).toBe(201);
@@ -377,9 +332,9 @@ describe("the tokens an account makes for its agents", () => {
     expect(await reads(h, TIMETABLE, reader.token)).toBe(401);
 
     // Disabled: nothing, at once; enabled: as before.
-    expect((await operatorPost(h, `${member.id}/disable`)).status).toBe(200);
+    expect((await operator(h, "POST", `/accounts/${member.id}/disable`)).status).toBe(200);
     expect(await allRead()).toEqual([401, 200]);
-    expect((await operatorPost(h, `${member.id}/enable`)).status).toBe(200);
+    expect((await operator(h, "POST", `/accounts/${member.id}/enable`)).status).toBe(200);
     expect(await allRead()).toEqual([200, 200]);
   });
 
@@ -388,28 +343,21 @@ describe("the tokens an account makes for its agents", () => {
     const admin = await account(h, fresh("hana"), { role: "admin" });
     // Another administrator, so that this one may be made a member.
     await account(h, fresh("yuna"), { role: "admin" });
-    expect(
-      restAccountTokensSchema.parse(await (await mine(h, admin.cookie)).json()).grants,
-    ).toEqual([{ address: "/local", may: "publish" }]);
+    expect((await listOf(h, admin)).grants).toEqual([{ address: "/local", may: "publish" }]);
     const everything = await makeMine(h, admin, { address: "/local", may: "publish" });
     // One made at the operations given to administrators is theirs as well.
-    const given = await h.request(`${MANAGE}/pack-tokens`, {
-      method: "POST",
-      headers: { cookie: admin.cookie, origin: h.origin, "content-type": "application/json" },
-      body: JSON.stringify({ address: "/local/ferry", label: "the ferry's agent" }),
+    const given = await fromPage(h, admin.cookie, "POST", `${MANAGE}/pack-tokens`, {
+      address: "/local/ferry",
+      label: "the ferry's agent",
     });
     expect(given.status).toBe(201);
-    const ferry = ((await given.json()) as { token: string; item: { maker: unknown } }).token;
+    const { token: ferry } = (await given.json()) as { token: string };
 
     expect(await reads(h, TIMETABLE, everything.token)).toBe(200);
     expect(await reads(h, TIMETABLE, ferry)).toBe(200);
     expect((await publishes(h, "/local/ferry/maps", everything.token)).status).toBe(200);
 
-    const demoted = await h.request(`${ACCOUNTS}/${admin.id}`, {
-      method: "PATCH",
-      headers: operatorHeaders,
-      body: JSON.stringify({ role: "member" }),
-    });
+    const demoted = await operator(h, "PATCH", `/accounts/${admin.id}`, { role: "member" });
     expect(demoted.status).toBe(200);
     expect(await reads(h, TIMETABLE, everything.token)).toBe(401);
     expect(await reads(h, TIMETABLE, ferry)).toBe(401);
@@ -436,37 +384,30 @@ describe("the tokens an account makes for its agents", () => {
       { address: "/gh/acme/skills", label: "a label" },
       { address: RIVERS, label: "a label", may: "write" },
     ]) {
-      const refused = await mine(h, member.cookie, { method: "POST", body });
+      const refused = await ask(h, member, body);
       expect(refused.status, JSON.stringify(body)).toBe(400);
       expect(await codeOf(refused)).toBe("token.invalid");
     }
-    const forever = await makeMine(h, member, { address: RIVERS, expiresInDays: 7 });
-    expect(Date.parse(forever.item.expiresAt ?? "") - Date.now()).toBeLessThanOrEqual(7 * DAY_MS);
+    const week = await makeMine(h, member, { address: RIVERS, expiresInDays: 7 });
+    expect(Date.parse(week.item.expiresAt ?? "") - Date.now()).toBeLessThanOrEqual(7 * DAY_MS);
     // A token without an end (ADR-0181), which its maker's grants still bound at every use.
     const endless = await makeMine(h, member, { address: RIVERS, expiresInDays: null });
     expect(endless.item.expiresAt).toBeNull();
     expect(await reads(h, RIVERS, endless.token)).toBe(200);
-    expect(
-      (await mine(h, member.cookie, { method: "DELETE", path: `/${endless.item.id}` })).status,
-    ).toBe(204);
+    expect((await end(h, member, endless.item.id)).status).toBe(204);
 
-    const theirs = await mine(h, other.cookie, { method: "DELETE", path: `/${forever.item.id}` });
-    expect(theirs.status).toBe(404);
-    expect(await reads(h, RIVERS, forever.token)).toBe(200);
-    expect((await mine(h, member.cookie, { method: "DELETE", path: "/not-an-id" })).status).toBe(
-      404,
+    expect((await end(h, other, week.item.id)).status).toBe(404);
+    expect(await reads(h, RIVERS, week.token)).toBe(200);
+    expect((await end(h, member, "not-an-id")).status).toBe(404);
+    expect((await end(h, member, week.item.id)).status).toBe(204);
+    expect(await reads(h, RIVERS, week.token)).toBe(401);
+
+    await Promise.all(
+      Array.from({ length: MAX_PACK_TOKENS_PER_ACCOUNT }, () =>
+        makeMine(h, member, { address: RIVERS }),
+      ),
     );
-    const ended = await mine(h, member.cookie, { method: "DELETE", path: `/${forever.item.id}` });
-    expect(ended.status).toBe(204);
-    expect(await reads(h, RIVERS, forever.token)).toBe(401);
-
-    for (let index = 0; index < MAX_PACK_TOKENS_PER_ACCOUNT; index += 1) {
-      await makeMine(h, member, { address: RIVERS, label: `agent ${index}` });
-    }
-    const over = await mine(h, member.cookie, {
-      method: "POST",
-      body: { address: RIVERS, label: "one more" },
-    });
+    const over = await ask(h, member, { address: RIVERS, label: "one more" });
     expect(over.status).toBe(409);
     expect(await codeOf(over)).toBe("token.limit");
     // Another account's tokens are not this one's count.
@@ -500,9 +441,7 @@ describe("the tokens an account makes for its agents", () => {
     });
     expect(foreignEnd.status).toBe(403);
     expect(await reads(h, RIVERS, one.token)).toBe(200);
-    expect(
-      (await mine(h, member.cookie, { method: "DELETE", path: `/${one.item.id}` })).status,
-    ).toBe(204);
+    expect((await end(h, member, one.item.id)).status).toBe(204);
 
     const events = (await recorded(testDatabase)).filter((event) =>
       event.action.startsWith("pack_token."),
@@ -536,16 +475,9 @@ describe("the tokens an account makes for its agents", () => {
     const admin = await account(h, fresh("hana"), { role: "admin" });
     const member = await account(h, fresh("ines"), { grants: [{ address: "/local/atlas" }] });
     const theirs = await makeMine(h, member, { address: RIVERS });
-    const operatorMade = await h.request("/admin/v1/pack-tokens", {
-      method: "POST",
-      headers: operatorHeaders,
-      body: JSON.stringify({ address: "/local", label: "the operator's" }),
-    });
-    expect(operatorMade.status).toBe(201);
-    const operators = ((await operatorMade.json()) as { item: { id: string } }).item.id;
+    const { id: operators } = await packToken(h, { address: "/local" });
 
-    const session = { cookie: admin.cookie, origin: h.origin };
-    const listed = await h.request(`${MANAGE}/pack-tokens`, { headers: session });
+    const listed = await get(h, `${MANAGE}/pack-tokens`, admin.cookie);
     expect(listed.status).toBe(200);
     const items = ((await listed.json()) as { items: { id: string; maker: unknown }[] }).items;
     expect(items.find((item) => item.id === theirs.item.id)?.maker).toEqual({
@@ -554,41 +486,28 @@ describe("the tokens an account makes for its agents", () => {
     });
     expect(items.find((item) => item.id === operators)?.maker).toBeNull();
 
-    const ended = await h.request(`${MANAGE}/pack-tokens/${theirs.item.id}`, {
-      method: "DELETE",
-      headers: session,
-    });
+    const ended = await fromPage(
+      h,
+      admin.cookie,
+      "DELETE",
+      `${MANAGE}/pack-tokens/${theirs.item.id}`,
+    );
     expect(ended.status).toBe(204);
     expect(await reads(h, RIVERS, theirs.token)).toBe(401);
-    expect(
-      restAccountTokensSchema.parse(await (await mine(h, member.cookie)).json()).items,
-    ).toEqual([]);
+    expect((await listOf(h, member)).items).toEqual([]);
   });
 
   it("is there where the packs are everyone's by default, for a pack made private (ADR-0180)", async () => {
     const h = installation({ packsAccess: "public", packsPublish: undefined });
     const member = await account(h, fresh("ines"));
     expect((await mine(h, member.cookie)).status).toBe(200);
-    expect(
-      (
-        await h.request(CONNECT, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ address: RIVERS, agent: "a command" }),
-        })
-      ).status,
-    ).not.toBe(404);
+    await started(h, RIVERS);
   });
 });
 
 /** What the command sends to begin: as nobody. */
-async function begin(h: Harness, body: unknown) {
-  return h.request(CONNECT, {
-    method: "POST",
-    headers: { "content-type": "application/json", "user-agent": "skillcdn/0.0.0 (cli)" },
-    body: JSON.stringify(body),
-  });
-}
+const begin = (h: Harness, body: unknown) =>
+  h.request(CONNECT, jsonPost(body, { "user-agent": "skillcdn/0.0.0 (cli)" }));
 
 async function started(h: Harness, address: string, may?: "read" | "publish") {
   const response = await begin(h, {
@@ -600,38 +519,38 @@ async function started(h: Harness, address: string, may?: "read" | "publish") {
   return restConnectStartedSchema.parse(await response.json());
 }
 
-const look = (h: Harness, cookie: string | undefined, code: string) =>
-  h.request(`${CONNECT}/${code}`, { headers: cookie === undefined ? {} : { cookie } });
+/** What the page of a code shows an account. */
+const viewOf = async (h: Harness, { cookie }: SignedIn, code: string) =>
+  restConnectViewSchema.parse(await (await get(h, `${CONNECT}/${code}`, cookie)).json());
 
-const decide = (h: Harness, cookie: string, code: string, approve: boolean, origin = h.origin) =>
-  h.request(`${CONNECT}/${code}/decision`, {
-    method: "POST",
-    headers: { cookie, origin, "content-type": "application/json" },
-    body: JSON.stringify({ approve }),
-  });
+const decide = (h: Harness, { cookie }: SignedIn, code: string, decision: unknown) =>
+  fromPage(h, cookie, "POST", `${CONNECT}/${code}/decision`, decision);
+const YES = { approve: true };
+const NO = { approve: false };
 
-const claim = (h: Harness, secret: string) =>
-  h.request(`${CONNECT}/claim`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ secret }),
-  });
+const claim = (h: Harness, secret: string) => h.request(`${CONNECT}/claim`, jsonPost({ secret }));
+
+/** The token a command is given once its request is approved. */
+async function claimed(h: Harness, secret: string) {
+  const answer = restConnectClaimedSchema.parse(await (await claim(h, secret)).json());
+  if (answer.status !== "connected") {
+    throw new Error(`not connected: ${answer.status}`);
+  }
+  return answer;
+}
 
 describe("connecting a command with a code an account approves", () => {
   it("hands a command that asked to read a token of the account that approved, within its grant", async () => {
     const h = installation();
     const member = await account(h, fresh("ines"), { grants: [{ address: "/local/atlas" }] });
-    const asked = await started(h, "/local/atlas/rivers");
+    const asked = await started(h, RIVERS);
     expect(asked.url).toBe(`${h.origin}/connect/${asked.code}`);
     expect(
       restConnectClaimedSchema.parse(await (await claim(h, asked.secret)).json()),
     ).toMatchObject({ status: "pending" });
 
-    expect((await look(h, undefined, asked.code)).status).toBe(401);
-    const view = restConnectViewSchema.parse(
-      await (await look(h, member.cookie, asked.code)).json(),
-    );
-    expect(view).toMatchObject({
+    expect((await get(h, `${CONNECT}/${asked.code}`)).status).toBe(401);
+    expect(await viewOf(h, member, asked.code)).toMatchObject({
       address: RIVERS,
       may: "read",
       agent: "the skillcdn command on   a laptop",
@@ -639,42 +558,40 @@ describe("connecting a command with a code an account approves", () => {
       visible: true,
       installUrl: null,
     });
+    const path = `${CONNECT}/${asked.code}/decision`;
     expect(
-      (await decide(h, member.cookie, asked.code, true, "https://elsewhere.example")).status,
+      (await fromPage(h, member.cookie, "POST", path, YES, "https://elsewhere.example")).status,
     ).toBe(403);
-    expect((await decide(h, member.cookie, asked.code, true)).status).toBe(200);
+    expect((await decide(h, member, asked.code, YES)).status).toBe(200);
 
-    const claimed = restConnectClaimedSchema.parse(await (await claim(h, asked.secret)).json());
-    if (claimed.status !== "connected") {
-      throw new Error(`not connected: ${claimed.status}`);
-    }
-    expect(claimed.token.startsWith(PACK_TOKEN_PREFIX)).toBe(true);
-    expect(claimed.item).toMatchObject({
+    const given = await claimed(h, asked.secret);
+    expect(given.token.startsWith(PACK_TOKEN_PREFIX)).toBe(true);
+    expect(given.item).toMatchObject({
       address: RIVERS,
       label: "the skillcdn command on a laptop",
     });
-    expect(await reads(h, RIVERS, claimed.token)).toBe(200);
-    expect(await reads(h, ROADS, claimed.token)).toBe(401);
+    expect(await reads(h, RIVERS, given.token)).toBe(200);
+    expect(await reads(h, ROADS, given.token)).toBe(401);
     // Taken once: the secret is good for nothing after.
     expect((await claim(h, asked.secret)).status).toBe(404);
 
     // It is the account's, in its list, ended there, and bounded as any of its tokens.
-    const listed = restAccountTokensSchema.parse(await (await mine(h, member.cookie)).json());
+    const listed = await listOf(h, member);
     expect(listed.items).toMatchObject([
-      { id: claimed.item.id, address: RIVERS, may: "read", label: claimed.item.label },
+      { id: given.item.id, address: RIVERS, may: "read", label: given.item.label },
     ]);
-    await ungrant(h, member.id, "/local/atlas");
-    expect(await reads(h, RIVERS, claimed.token)).toBe(401);
+    await ungrant(h, member, "/local/atlas");
+    expect(await reads(h, RIVERS, given.token)).toBe(401);
 
     const events = (await recorded(testDatabase)).filter(
       (event) => event.action === "pack_token.made",
     );
     expect(events.map((event) => [event.actorKind, event.actorId, event.target])).toEqual([
-      ["account", member.id, claimed.item.id],
+      ["account", member.id, given.item.id],
     ]);
     expect(events[0]?.details).toMatchObject({ address: RIVERS, may: "read", connected: true });
-    expect(JSON.stringify(await recorded(testDatabase))).not.toContain(claimed.token);
-    expect(JSON.stringify(h.logs)).not.toContain(claimed.token);
+    expect(JSON.stringify(await recorded(testDatabase))).not.toContain(given.token);
+    expect(JSON.stringify(h.logs)).not.toContain(given.token);
     expect(JSON.stringify(h.logs)).not.toContain(asked.secret);
   });
 
@@ -683,111 +600,83 @@ describe("connecting a command with a code an account approves", () => {
     const member = await account(h, fresh("ines"), { grants: [{ address: "/local/atlas" }] });
     const asked = await started(h, "/local/atlas", "publish");
 
-    const before = restConnectViewSchema.parse(
-      await (await look(h, member.cookie, asked.code)).json(),
-    );
-    expect(before).toMatchObject({ address: "/local/atlas", may: "publish", visible: false });
-    const refused = await decide(h, member.cookie, asked.code, true);
+    expect(await viewOf(h, member, asked.code)).toMatchObject({
+      address: "/local/atlas",
+      may: "publish",
+      visible: false,
+    });
+    const refused = await decide(h, member, asked.code, YES);
     expect(refused.status).toBe(403);
     expect(await codeOf(refused)).toBe("connect.beyond_grants");
 
     expect((await grant(h, member.id, "/local/atlas", "publish")).status).toBe(200);
-    expect(
-      restConnectViewSchema.parse(await (await look(h, member.cookie, asked.code)).json()).visible,
-    ).toBe(true);
-    expect((await decide(h, member.cookie, asked.code, true)).status).toBe(200);
-    const claimed = restConnectClaimedSchema.parse(await (await claim(h, asked.secret)).json());
-    if (claimed.status !== "connected") {
-      throw new Error(`not connected: ${claimed.status}`);
-    }
-    expect(claimed.token.startsWith(PUBLISH_TOKEN_PREFIX)).toBe(true);
-    expect((await publishes(h, "/local/atlas/maps", claimed.token)).status).toBe(200);
-    expect((await publishes(h, "/local/ferry/maps", claimed.token)).status).toBe(401);
+    expect((await viewOf(h, member, asked.code)).visible).toBe(true);
+    expect((await decide(h, member, asked.code, YES)).status).toBe(200);
+    const publisher = await claimed(h, asked.secret);
+    expect(publisher.token.startsWith(PUBLISH_TOKEN_PREFIX)).toBe(true);
+    expect((await publishes(h, "/local/atlas/maps", publisher.token)).status).toBe(200);
+    expect((await publishes(h, "/local/ferry/maps", publisher.token)).status).toBe(401);
 
     // A request to read is never approved as one to publish: the decision takes a yes or a no.
     const reading = await started(h, "/local/atlas");
-    const widened = await h.request(`${CONNECT}/${reading.code}/decision`, {
-      method: "POST",
-      headers: { cookie: member.cookie, origin: h.origin, "content-type": "application/json" },
-      body: JSON.stringify({ approve: true, may: "publish" }),
-    });
+    const widened = await decide(h, member, reading.code, { ...YES, may: "publish" });
     expect(widened.status).toBe(200);
-    const read = restConnectClaimedSchema.parse(await (await claim(h, reading.secret)).json());
-    if (read.status !== "connected") {
-      throw new Error(`not connected: ${read.status}`);
-    }
-    expect(read.token.startsWith(PACK_TOKEN_PREFIX)).toBe(true);
-    expect((await publishes(h, "/local/atlas/maps", read.token)).status).toBe(401);
+    const reader = await claimed(h, reading.secret);
+    expect(reader.token.startsWith(PACK_TOKEN_PREFIX)).toBe(true);
+    expect((await publishes(h, "/local/atlas/maps", reader.token)).status).toBe(401);
   });
 
   it("approves under the name and for the lifetime the person chose, none meaning no end", async () => {
     const h = installation();
     const member = await account(h, fresh("ines"), { grants: [{ address: "/local/atlas" }] });
-    const decideWith = (code: string, body: unknown) =>
-      h.request(`${CONNECT}/${code}/decision`, {
-        method: "POST",
-        headers: { cookie: member.cookie, origin: h.origin, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-    const connected = async (body: unknown) => {
-      const asked = await started(h, "/local/atlas/rivers");
-      const decided = await decideWith(asked.code, body);
+    const connected = async (more: object) => {
+      const asked = await started(h, RIVERS);
+      const decided = await decide(h, member, asked.code, { ...YES, ...more });
       expect(decided.status, await decided.clone().text()).toBe(200);
-      const claimed = restConnectClaimedSchema.parse(await (await claim(h, asked.secret)).json());
-      if (claimed.status !== "connected") {
-        throw new Error(`not connected: ${claimed.status}`);
-      }
-      return claimed;
+      return claimed(h, asked.secret);
     };
 
-    const named = await connected({
-      approve: true,
-      label: "  the valley's   laptop ",
-      expiresInDays: null,
-    });
+    const named = await connected({ label: "  the valley's   laptop ", expiresInDays: null });
     expect(named.item).toMatchObject({ label: "the valley's laptop", expiresAt: null });
     expect(await reads(h, RIVERS, named.token)).toBe(200);
 
-    const week = await connected({ approve: true, expiresInDays: 7 });
+    const week = await connected({ expiresInDays: 7 });
     expect(week.item.label).toBe("the skillcdn command on a laptop");
     const weekLeft = Date.parse(week.item.expiresAt ?? "") - Date.now();
     expect(weekLeft).toBeGreaterThan(6 * DAY_MS);
     expect(weekLeft).toBeLessThanOrEqual(7 * DAY_MS);
 
     // Left out, the lifetime the pages offer first.
-    const usual = await connected({ approve: true });
+    const usual = await connected({});
     const usualLeft = Date.parse(usual.item.expiresAt ?? "") - Date.now();
     expect(usualLeft).toBeGreaterThan((PACK_TOKEN_DEFAULT_DAYS - 1) * DAY_MS);
     expect(usualLeft).toBeLessThanOrEqual(PACK_TOKEN_DEFAULT_DAYS * DAY_MS);
 
-    const asked = await started(h, "/local/atlas/rivers");
+    const asked = await started(h, RIVERS);
     for (const body of [
-      { approve: true, expiresInDays: 0 },
-      { approve: true, expiresInDays: PACK_TOKEN_MAX_DAYS + 1 },
-      { approve: true, label: "x".repeat(PACK_TOKEN_MAX_LABEL_LENGTH + 1) },
-      { approve: true, label: "   " },
+      { ...YES, expiresInDays: 0 },
+      { ...YES, expiresInDays: PACK_TOKEN_MAX_DAYS + 1 },
+      { ...YES, label: "x".repeat(PACK_TOKEN_MAX_LABEL_LENGTH + 1) },
+      { ...YES, label: "   " },
     ]) {
-      const refused = await decideWith(asked.code, body);
+      const refused = await decide(h, member, asked.code, body);
       expect(refused.status, JSON.stringify(body)).toBe(400);
       expect(await codeOf(refused)).toBe("connect.invalid");
     }
     // A refused answer leaves the request to be answered.
-    expect((await decideWith(asked.code, { approve: false })).status).toBe(200);
+    expect((await decide(h, member, asked.code, NO)).status).toBe(200);
   });
 
   it("offers nothing to approve where no grant covers what is asked", async () => {
     const h = installation();
     const member = await account(h, fresh("ines"), { grants: [{ address: RIVERS }] });
-    for (const address of ["/local/ferry/timetable", "/local/atlas", "/local"]) {
+    for (const address of [TIMETABLE, "/local/atlas", "/local"]) {
       const asked = await started(h, address);
-      const view = restConnectViewSchema.parse(
-        await (await look(h, member.cookie, asked.code)).json(),
-      );
-      expect([address, view.visible]).toEqual([address, false]);
-      const refused = await decide(h, member.cookie, asked.code, true);
+      expect((await viewOf(h, member, asked.code)).visible, address).toBe(false);
+      const refused = await decide(h, member, asked.code, YES);
       expect(await codeOf(refused)).toBe("connect.beyond_grants");
       // A no is always taken.
-      expect((await decide(h, member.cookie, asked.code, false)).status).toBe(200);
+      expect((await decide(h, member, asked.code, NO)).status).toBe(200);
       expect((await claim(h, asked.secret)).status).toBe(404);
     }
     for (const address of ["/local/atlas/rivers/docs", "/gh/acme/skills", "local"]) {
@@ -800,15 +689,13 @@ describe("connecting a command with a code an account approves", () => {
     const h = installation();
     const member = await account(h, fresh("ines"), { grants: [{ address: "/local/atlas" }] });
     const asked = await started(h, RIVERS);
-    expect((await decide(h, member.cookie, asked.code, true)).status).toBe(200);
-    await ungrant(h, member.id, "/local/atlas");
+    expect((await decide(h, member, asked.code, YES)).status).toBe(200);
+    await ungrant(h, member, "/local/atlas");
     const refused = await claim(h, asked.secret);
     expect(refused.status).toBe(403);
     expect(await codeOf(refused)).toBe("connect.beyond_grants");
     expect((await claim(h, asked.secret)).status).toBe(404);
-    expect(
-      restAccountTokensSchema.parse(await (await mine(h, member.cookie)).json()).items,
-    ).toEqual([]);
+    expect((await listOf(h, member)).items).toEqual([]);
   });
 
   it("asks to publish only where the deployment takes published packs", async () => {
@@ -830,14 +717,13 @@ describe("connecting a command with a code an account approves", () => {
         publicUrl: "https://skillcdn.test",
         tags: { landingSections: [], packs: "token", signIn: "local", gitHost: false },
       });
-      const browser = { accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8" };
       const h = installation({ web });
       for (const path of ["/connect", "/connect/ABCD-2345"]) {
-        expect([path, (await h.request(path, { headers: browser })).status]).toEqual([path, 200]);
+        expect([path, (await h.request(path, { headers: BROWSER })).status]).toEqual([path, 200]);
       }
       // Where the packs are everyone's by default, a pack may still be made private (ADR-0180).
       const open = installation({ web, packsAccess: "public", packsPublish: undefined });
-      expect((await open.request("/connect/ABCD-2345", { headers: browser })).status).toBe(200);
+      expect((await open.request("/connect/ABCD-2345", { headers: BROWSER })).status).toBe(200);
     } finally {
       build.remove();
     }
@@ -862,22 +748,8 @@ describe("connecting a command with a code an account approves", () => {
       const there = await without.request(path);
       expect([path, here.status]).toEqual([path, there.status]);
     }
-    const asked = await h.request(RIVERS, {
-      method: "POST",
-      headers: {
-        accept: "application/json, text/event-stream",
-        "content-type": "application/json",
-      },
-      body: "{}",
-    });
-    const there = await without.request(RIVERS, {
-      method: "POST",
-      headers: {
-        accept: "application/json, text/event-stream",
-        "content-type": "application/json",
-      },
-      body: "{}",
-    });
+    const asked = await mcp(h, RIVERS);
+    const there = await mcp(without, RIVERS);
     expect(asked.status).toBe(401);
     expect(asked.headers.get("www-authenticate")).toBe(there.headers.get("www-authenticate"));
   });

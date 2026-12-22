@@ -3,15 +3,25 @@ import {
   REST_ROUTES,
   restLocalPasswordSchema,
   restLocalSignInSchema,
-  restMeSchema,
   restSessionsSchema,
 } from "@skillcdn/core";
 import { findLocalCredential, listAuditEvents } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { ADMIN, forgetRecord, operatorHeaders, passwordOf, recorded } from "./testing/accounts.js";
+import {
+  ADMIN,
+  forgetRecord,
+  operator,
+  operatorReads,
+  passwordOf,
+  account as ready,
+  recorded,
+  sessionOf,
+} from "./testing/accounts.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
+import { whoIs } from "./testing/people.js";
+import { codeOf, get, HERE, THERE } from "./testing/requests.js";
 
 // The accounts of an installation and their sign-in (ADR-0171): nobody registers, an account is
 // made with a password the server makes and shows once, and that password signs nobody in: the
@@ -33,37 +43,22 @@ beforeEach(async () => {
   await forgetRecord(testDatabase);
 });
 
-const ACCOUNTS = "/admin/v1/accounts";
 const ONE_TIME = /^[2-9A-HJ-NP-Z]{5}(-[2-9A-HJ-NP-Z]{5}){3}$/;
-/** Client addresses of a network reserved for documentation: nobody's. */
-const HERE = "203.0.113.50";
-const ELSEWHERE = "203.0.113.51";
 
 function harness(options: HarnessOptions = {}): Harness {
   return createHarness(testDatabase, { localAccounts: true, adminToken: ADMIN, ...options });
 }
 
-interface Made {
-  readonly id: string;
-  readonly email: string;
-  /** The password the server made, as the answer showed it. */
-  readonly password: string;
-}
-
-/** The operator makes an account. */
+/** The operator makes an account; answers with the password the server made, as it was shown. */
 async function make(
   h: Harness,
   email: string,
   more: { readonly role?: "admin" | "member"; readonly name?: string } = {},
-): Promise<Made> {
-  const response = await h.request(ACCOUNTS, {
-    method: "POST",
-    headers: operatorHeaders,
-    body: JSON.stringify({ email, role: more.role ?? "member", name: more.name }),
-  });
+): Promise<{ readonly id: string; readonly password: string }> {
+  const response = await operator(h, "POST", "/accounts", { email, role: "member", ...more });
   expect(response.status).toBe(201);
   const body = (await response.json()) as { password: string; item: { id: string } };
-  return { id: body.item.id, email, password: body.password };
+  return { id: body.item.id, password: body.password };
 }
 
 /** A POST from the deployment's own pages, as the sign-in dialog sends it. */
@@ -96,41 +91,14 @@ function post(
 const signIn = (h: Harness, email: string, password: string, peer?: string) =>
   post(h, AUTH_ROUTES.localLogin, { email, password }, peer === undefined ? {} : { peer });
 
-/** The session cookie a response set, as a Cookie header carries it. */
-function cookieOf(response: Response): string | undefined {
-  return response.headers
-    .getSetCookie()
-    .map((value) => value.split(";")[0] ?? "")
-    .find((pair) => pair.split("=")[0]?.endsWith("skillcdn_session") === true);
-}
+const sessionsOf = async (h: Harness, cookie: string) =>
+  restSessionsSchema.parse(await (await get(h, `${REST_ROUTES.me}/sessions`, cookie)).json());
 
-/** An account that has set its own password, {@link passwordOf}, and the session that did. */
-async function ready(
-  h: Harness,
-  email: string,
-  more: { readonly role?: "admin" | "member"; readonly name?: string } = {},
-): Promise<Made & { readonly cookie: string }> {
-  const made = await make(h, email, more);
-  const set = await post(h, AUTH_ROUTES.localPassword, {
-    email,
-    current: made.password,
-    password: passwordOf(email),
-  });
-  expect(set.status).toBe(200);
-  const cookie = cookieOf(set);
-  if (cookie === undefined) {
-    throw new Error("setting the first password began no session");
-  }
-  return { ...made, cookie };
-}
-
-async function me(h: Harness, cookie?: string) {
-  const response = await h.request(
-    REST_ROUTES.me,
-    cookie === undefined ? {} : { headers: { cookie } },
-  );
-  return restMeSchema.parse(await response.json()).user;
-}
+/** The operator renames an account or gives it another role; disables it, or enables it again. */
+const change = (h: Harness, id: string, body: unknown) =>
+  operator(h, "PATCH", `/accounts/${id}`, body);
+const turn = (h: Harness, id: string, verb: "disable" | "enable") =>
+  operator(h, "POST", `/accounts/${id}/${verb}`);
 
 describe("an account of the installation", () => {
   it("is made with a password shown once, which signs nobody in until it is replaced", async () => {
@@ -154,9 +122,7 @@ describe("an account of the installation", () => {
     const kept = await findLocalCredential(testDatabase.database, "mina@example.test");
     expect(kept?.passwordHash.startsWith("$scrypt$")).toBe(true);
     expect(kept?.passwordHash).not.toContain(made.password);
-    const listed = (await (await h.request(ACCOUNTS, { headers: operatorHeaders })).json()) as {
-      items: Record<string, unknown>[];
-    };
+    const listed = await operatorReads<{ items: Record<string, unknown>[] }>(h, "/accounts");
     const item = listed.items.find((account) => account.id === made.id);
     expect(item).toMatchObject({
       email: "mina@example.test",
@@ -197,9 +163,9 @@ describe("an account of the installation", () => {
     });
     expect(set.status).toBe(200);
     expect(restLocalPasswordSchema.parse(await set.json())).toEqual({ ended: 0 });
-    const cookie = cookieOf(set);
+    const cookie = sessionOf(set);
     expect(cookie).toBeDefined();
-    expect(await me(h, cookie)).toEqual({
+    expect(await whoIs(h, cookie)).toEqual({
       host: "local",
       login: "mina@example.test",
       name: "Mina Example",
@@ -217,7 +183,7 @@ describe("an account of the installation", () => {
     expect(again.status).toBe(401);
     const own = await signIn(h, "mina@example.test", "one of her own making");
     expect(await own.json()).toEqual({ status: "signed_in" });
-    expect(cookieOf(own)).toBeDefined();
+    expect(sessionOf(own)).toBeDefined();
     expect(JSON.stringify(h.logs)).not.toContain("one of her own making");
     expect(JSON.stringify(await recorded(testDatabase))).not.toContain("one of her own making");
   });
@@ -233,22 +199,17 @@ describe("an account of the installation", () => {
       { email: "nobody@example.test", role: "member", name: "" },
       { email: "nobody@example.test", role: "member", name: "x".repeat(81) },
     ]) {
-      const response = await h.request(ACCOUNTS, {
-        method: "POST",
-        headers: operatorHeaders,
-        body: JSON.stringify(body),
-      });
+      const response = await operator(h, "POST", "/accounts", body);
       expect(response.status).toBe(400);
-      expect(await response.json()).toMatchObject({ error: { code: "account.invalid" } });
+      expect(await codeOf(response)).toBe("account.invalid");
     }
     const made = await make(h, "rules@example.test");
-    const twice = await h.request(ACCOUNTS, {
-      method: "POST",
-      headers: operatorHeaders,
-      body: JSON.stringify({ email: "RULES@example.test", role: "admin" }),
+    const twice = await operator(h, "POST", "/accounts", {
+      email: "RULES@example.test",
+      role: "admin",
     });
     expect(twice.status).toBe(409);
-    expect(await twice.json()).toMatchObject({ error: { code: "account.exists" } });
+    expect(await codeOf(twice)).toBe("account.exists");
 
     const set = (password: string) =>
       post(h, AUTH_ROUTES.localPassword, {
@@ -264,7 +225,7 @@ describe("an account of the installation", () => {
     ] as const) {
       const response = await set(password);
       expect(response.status).toBe(400);
-      expect(await response.json()).toMatchObject({ error: { code } });
+      expect(await codeOf(response)).toBe(code);
     }
     // Ten characters, counted as people count them, and no rule about which.
     expect((await set("ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊ")).status).toBe(200);
@@ -273,22 +234,20 @@ describe("an account of the installation", () => {
   it("is shown to itself as what it is, with its sessions", async () => {
     const h = harness();
     const account = await ready(h, "sessions@example.test", { role: "admin" });
-    expect(await me(h, account.cookie)).toMatchObject({ host: "local", role: "admin", name: null });
-    expect(await me(h)).toBeNull();
-    const listed = await h.request(`${REST_ROUTES.me}/sessions`, {
-      headers: { cookie: account.cookie },
+    expect(await whoIs(h, account.cookie)).toMatchObject({
+      host: "local",
+      role: "admin",
+      name: null,
     });
-    const sessions = restSessionsSchema.parse(await listed.json());
-    expect(sessions.items).toHaveLength(1);
-    expect(sessions.items[0]).toMatchObject({ current: true, signedInWith: "local" });
+    expect(await whoIs(h)).toBeNull();
+    expect((await sessionsOf(h, account.cookie)).items).toEqual([
+      expect.objectContaining({ current: true, signedInWith: "local" }),
+    ]);
 
     // Signing out is what it is for anyone.
-    const out = await h.request(AUTH_ROUTES.logout, {
-      method: "POST",
-      headers: { cookie: account.cookie, origin: h.origin },
-    });
+    const out = await post(h, AUTH_ROUTES.logout, {}, { cookie: account.cookie });
     expect(out.status).toBe(204);
-    expect(await me(h, account.cookie)).toBeNull();
+    expect(await whoIs(h, account.cookie)).toBeNull();
   });
 });
 
@@ -357,7 +316,7 @@ describe("a sign-in", () => {
     // Past the count nothing is compared for that address, the right password with it.
     const limited = await signIn(h, account.email, passwordOf(account.email), HERE);
     expect(limited.status).toBe(429);
-    expect(await limited.json()).toMatchObject({ error: { code: "request.limited" } });
+    expect(await codeOf(limited)).toBe("request.limited");
     expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
     expect(Number(limited.headers.get("retry-after"))).toBeLessThanOrEqual(600);
     expect(limited.headers.getSetCookie()).toEqual([]);
@@ -370,7 +329,7 @@ describe("a sign-in", () => {
     expect(also.status).toBe(429);
 
     // The account is nobody's to lock: from another address it signs in at once.
-    const elsewhere = await signIn(h, account.email, passwordOf(account.email), ELSEWHERE);
+    const elsewhere = await signIn(h, account.email, passwordOf(account.email), THERE);
     expect(await elsewhere.json()).toEqual({ status: "signed_in" });
 
     // What was refused for the count is neither an event nor a line: both are bounded by it.
@@ -395,20 +354,20 @@ describe("a sign-in", () => {
         { origin },
       );
       expect(login.status).toBe(403);
-      expect(await login.json()).toMatchObject({ error: { code: "auth.forbidden_origin" } });
+      expect(await codeOf(login)).toBe("auth.forbidden_origin");
       expect(login.headers.getSetCookie()).toEqual([]);
-      const change = await post(
+      const changed = await post(
         h,
         AUTH_ROUTES.localPassword,
         { current: passwordOf(account.email), password: "another one of hers" },
         { origin, cookie: account.cookie },
       );
-      expect(change.status).toBe(403);
+      expect(changed.status).toBe(403);
       const out = await post(h, AUTH_ROUTES.logout, {}, { origin, cookie: account.cookie });
       expect(out.status).toBe(403);
     }
     // Nothing changed: the password is the one it was, and the session lives.
-    expect(await me(h, account.cookie)).not.toBeNull();
+    expect(await whoIs(h, account.cookie)).not.toBeNull();
     expect((await signIn(h, account.email, passwordOf(account.email))).status).toBe(200);
   });
 
@@ -417,7 +376,7 @@ describe("a sign-in", () => {
     for (const body of [{}, { email: "a@example.test" }, { email: 1, password: 2 }, "text"]) {
       const response = await post(h, AUTH_ROUTES.localLogin, body);
       expect(response.status).toBe(400);
-      expect(await response.json()).toMatchObject({ error: { code: "sign_in.invalid" } });
+      expect(await codeOf(response)).toBe("sign_in.invalid");
     }
     const large = await post(h, AUTH_ROUTES.localLogin, {
       email: "a@example.test",
@@ -449,8 +408,8 @@ describe("the password of an account", () => {
   it("is changed with the current one, which ends the account's other sessions", async () => {
     const h = harness();
     const account = await ready(h, "change@example.test");
-    const other = cookieOf(await signIn(h, account.email, passwordOf(account.email)));
-    expect(await me(h, other)).not.toBeNull();
+    const other = sessionOf(await signIn(h, account.email, passwordOf(account.email)));
+    expect(await whoIs(h, other)).not.toBeNull();
     await forgetRecord(testDatabase);
 
     const wrong = await post(
@@ -460,8 +419,8 @@ describe("the password of an account", () => {
       { cookie: account.cookie },
     );
     expect(wrong.status).toBe(401);
-    expect(await wrong.json()).toMatchObject({ error: { code: "sign_in.refused" } });
-    expect(await me(h, other)).not.toBeNull();
+    expect(await codeOf(wrong)).toBe("sign_in.refused");
+    expect(await whoIs(h, other)).not.toBeNull();
 
     // A session says whose password it is: an email sent beside it names nobody else.
     await ready(h, "bystander@example.test");
@@ -479,8 +438,8 @@ describe("the password of an account", () => {
     expect(await changed.json()).toEqual({ ended: 1 });
     // The session that changed it stays, and is given no other cookie.
     expect(changed.headers.getSetCookie()).toEqual([]);
-    expect(await me(h, account.cookie)).not.toBeNull();
-    expect(await me(h, other)).toBeNull();
+    expect(await whoIs(h, account.cookie)).not.toBeNull();
+    expect(await whoIs(h, other)).toBeNull();
     expect((await signIn(h, account.email, passwordOf(account.email))).status).toBe(401);
     expect((await signIn(h, account.email, "another one of hers")).status).toBe(200);
     expect(
@@ -495,12 +454,8 @@ describe("the password of an account", () => {
       { outcome: "done", target: account.email, details: { first: false, ended: 1 } },
     ]);
     // The ended session is a past sign-in the person ended.
-    const listed = restSessionsSchema.parse(
-      await (
-        await h.request(`${REST_ROUTES.me}/sessions`, { headers: { cookie: account.cookie } })
-      ).json(),
-    );
-    expect(listed.past.map((session) => session.endedBy)).toEqual(["ended"]);
+    const { past } = await sessionsOf(h, account.cookie);
+    expect(past.map((session) => session.endedBy)).toEqual(["ended"]);
   });
 
   it("is asked of a session or of an email, and of nobody", async () => {
@@ -510,7 +465,7 @@ describe("the password of an account", () => {
       password: "something long enough",
     });
     expect(response.status).toBe(401);
-    expect(await response.json()).toMatchObject({ error: { code: "auth.required" } });
+    expect(await codeOf(response)).toBe("auth.required");
     const invalid = await post(h, AUTH_ROUTES.localPassword, { password: "only the new one" });
     expect(invalid.status).toBe(400);
   });
@@ -519,16 +474,13 @@ describe("the password of an account", () => {
     const h = harness();
     const account = await ready(h, "reset@example.test");
     await forgetRecord(testDatabase);
-    const reset = await h.request(`${ACCOUNTS}/${account.id}/password`, {
-      method: "POST",
-      headers: operatorHeaders,
-    });
+    const reset = await operator(h, "POST", `/accounts/${account.id}/password`);
     expect(reset.status).toBe(200);
     const body = (await reset.json()) as { password: string; item: Record<string, unknown> };
     expect(body.password).toMatch(ONE_TIME);
-    expect(body.password).not.toBe(account.password);
+    expect(body.password).not.toBe(account.oneTime);
     expect(body.item).toMatchObject({ id: account.id, passwordMustChange: true });
-    expect(await me(h, account.cookie)).toBeNull();
+    expect(await whoIs(h, account.cookie)).toBeNull();
     expect((await signIn(h, account.email, passwordOf(account.email))).status).toBe(401);
     expect(await (await signIn(h, account.email, body.password)).json()).toEqual({
       status: "password_change_required",
@@ -544,19 +496,9 @@ describe("the password of an account", () => {
     expect(JSON.stringify(events)).not.toContain(body.password);
     expect(JSON.stringify(h.logs)).not.toContain(body.password);
 
-    const nobody = await h.request(`${ACCOUNTS}/0198a1b2-0000-7000-8000-000000000001/password`, {
-      method: "POST",
-      headers: operatorHeaders,
-    });
-    expect(nobody.status).toBe(404);
-    expect(
-      (
-        await h.request(`${ACCOUNTS}/not-an-id/password`, {
-          method: "POST",
-          headers: operatorHeaders,
-        })
-      ).status,
-    ).toBe(404);
+    for (const id of ["0198a1b2-0000-7000-8000-000000000001", "not-an-id"]) {
+      expect((await operator(h, "POST", `/accounts/${id}/password`)).status, id).toBe(404);
+    }
   });
 });
 
@@ -565,22 +507,18 @@ describe("managing the accounts", () => {
     const h = harness();
     const account = await ready(h, "renamed@example.test", { name: "Before" });
     await ready(h, "another-admin@example.test", { role: "admin" });
-    const patch = (body: unknown) =>
-      h.request(`${ACCOUNTS}/${account.id}`, {
-        method: "PATCH",
-        headers: operatorHeaders,
-        body: JSON.stringify(body),
-      });
-    const renamed = await patch({ name: " After ", role: "admin" });
+    const renamed = await change(h, account.id, { name: " After ", role: "admin" });
     expect(renamed.status).toBe(200);
     expect(await renamed.json()).toMatchObject({ item: { name: "After", role: "admin" } });
-    expect(await me(h, account.cookie)).toMatchObject({ name: "After", role: "admin" });
-    expect(await (await patch({ name: null })).json()).toMatchObject({ item: { name: null } });
-    expect(await (await patch({ role: "member" })).json()).toMatchObject({
+    expect(await whoIs(h, account.cookie)).toMatchObject({ name: "After", role: "admin" });
+    expect(await (await change(h, account.id, { name: null })).json()).toMatchObject({
+      item: { name: null },
+    });
+    expect(await (await change(h, account.id, { role: "member" })).json()).toMatchObject({
       item: { role: "member" },
     });
     for (const body of [{}, { role: "owner" }, { name: "" }, { email: "other@example.test" }]) {
-      expect((await patch(body)).status).toBe(400);
+      expect((await change(h, account.id, body)).status).toBe(400);
     }
     expect(
       (await recorded(testDatabase))
@@ -596,38 +534,36 @@ describe("managing the accounts", () => {
   it("disables one, which ends its sessions at once, and enables it again", async () => {
     const h = harness();
     const account = await ready(h, "disabled@example.test");
-    const second = cookieOf(await signIn(h, account.email, passwordOf(account.email)));
-    const act = (verb: "disable" | "enable") =>
-      h.request(`${ACCOUNTS}/${account.id}/${verb}`, { method: "POST", headers: operatorHeaders });
+    const second = sessionOf(await signIn(h, account.email, passwordOf(account.email)));
 
-    const disabled = await act("disable");
+    const disabled = await turn(h, account.id, "disable");
     expect(disabled.status).toBe(200);
     const shown = (await disabled.json()) as { item: { disabledAt: string | null } };
     expect(shown.item.disabledAt).not.toBeNull();
-    expect(await me(h, account.cookie)).toBeNull();
-    expect(await me(h, second)).toBeNull();
+    expect(await whoIs(h, account.cookie)).toBeNull();
+    expect(await whoIs(h, second)).toBeNull();
 
     // With its right password the account is told so; with a wrong one, what anyone is told.
     const right = await signIn(h, account.email, passwordOf(account.email));
     expect(right.status).toBe(403);
-    expect(await right.json()).toMatchObject({ error: { code: "account.disabled" } });
+    expect(await codeOf(right)).toBe("account.disabled");
     expect(right.headers.getSetCookie()).toEqual([]);
     const wrong = await signIn(h, account.email, "not her password");
     expect(wrong.status).toBe(401);
-    expect(await wrong.json()).toMatchObject({ error: { code: "sign_in.refused" } });
-    const change = await post(h, AUTH_ROUTES.localPassword, {
+    expect(await codeOf(wrong)).toBe("sign_in.refused");
+    const anew = await post(h, AUTH_ROUTES.localPassword, {
       email: account.email,
       current: passwordOf(account.email),
       password: "another one of hers",
     });
-    expect(change.status).toBe(403);
+    expect(anew.status).toBe(403);
 
     // Again changes nothing and says so in the record.
-    expect((await act("disable")).status).toBe(200);
-    expect((await act("enable")).status).toBe(200);
+    expect((await turn(h, account.id, "disable")).status).toBe(200);
+    expect((await turn(h, account.id, "enable")).status).toBe(200);
     expect((await signIn(h, account.email, passwordOf(account.email))).status).toBe(200);
     // The sessions that ended stay ended.
-    expect(await me(h, account.cookie)).toBeNull();
+    expect(await whoIs(h, account.cookie)).toBeNull();
 
     const events = await recorded(testDatabase);
     expect(
@@ -651,13 +587,9 @@ describe("managing the accounts", () => {
 
   it("is not there on a deployment that keeps no accounts", async () => {
     const h = createHarness(testDatabase, { adminToken: ADMIN });
-    expect((await h.request(ACCOUNTS, { headers: operatorHeaders })).status).toBe(404);
-    const made = await h.request(ACCOUNTS, {
-      method: "POST",
-      headers: operatorHeaders,
-      body: JSON.stringify({ email: "nobody@example.test", role: "admin" }),
-    });
-    expect(made.status).toBe(404);
+    expect((await operator(h, "GET", "/accounts")).status).toBe(404);
+    const body = { email: "nobody@example.test", role: "admin" };
+    expect((await operator(h, "POST", "/accounts", body)).status).toBe(404);
     const login = await post(h, AUTH_ROUTES.localLogin, { email: "a@example.test", password: "x" });
     expect(login.status).toBe(404);
     expect((await post(h, AUTH_ROUTES.localPassword, {})).status).toBe(404);
@@ -678,28 +610,21 @@ describe("the last enabled administrator", () => {
     const h = createHarness(own, { localAccounts: true, adminToken: ADMIN });
     const first = await make(h, "first-admin@example.test", { role: "admin" });
     await make(h, "a-member@example.test");
-    const act = (id: string, verb: "disable" | "enable") =>
-      h.request(`${ACCOUNTS}/${id}/${verb}`, { method: "POST", headers: operatorHeaders });
-    const demote = (id: string) =>
-      h.request(`${ACCOUNTS}/${id}`, {
-        method: "PATCH",
-        headers: operatorHeaders,
-        body: JSON.stringify({ role: "member" }),
-      });
+    const demote = (id: string) => change(h, id, { role: "member" });
 
-    for (const refused of [await act(first.id, "disable"), await demote(first.id)]) {
+    for (const refused of [await turn(h, first.id, "disable"), await demote(first.id)]) {
       expect(refused.status).toBe(409);
-      expect(await refused.json()).toMatchObject({ error: { code: "account.last_admin" } });
+      expect(await codeOf(refused)).toBe("account.last_admin");
     }
 
     // A disabled administrator is none to count on.
     const second = await make(h, "second-admin@example.test", { role: "admin" });
-    expect((await act(second.id, "disable")).status).toBe(200);
+    expect((await turn(h, second.id, "disable")).status).toBe(200);
     expect((await demote(first.id)).status).toBe(409);
-    expect((await act(second.id, "enable")).status).toBe(200);
+    expect((await turn(h, second.id, "enable")).status).toBe(200);
 
     expect((await demote(first.id)).status).toBe(200);
-    expect((await act(second.id, "disable")).status).toBe(409);
+    expect((await turn(h, second.id, "disable")).status).toBe(409);
     expect((await demote(second.id)).status).toBe(409);
     const refusals = (await listAuditEvents(own.database, { limit: 100 })).filter(
       (event) => event.outcome === "refused",
@@ -741,7 +666,7 @@ describe("where the installation keeps accounts of its own", () => {
       "/api/v1/files/gh/acme/secret-skills?path=README.md",
     ]) {
       const anonymous = await h.request(path);
-      const signedIn = await h.request(path, { headers: { cookie: account.cookie } });
+      const signedIn = await get(h, path, account.cookie);
       expect([path, anonymous.status]).toEqual([path, 404]);
       expect([path, signedIn.status]).toEqual([path, 404]);
       expect(await signedIn.json()).toEqual(await anonymous.json());
@@ -756,15 +681,12 @@ describe("where the installation keeps accounts of its own", () => {
     const gitHost = createHarness(testDatabase, { login });
     const local = harness();
     const alice = await gitHost.signIn("alice");
-    expect(await me(gitHost, alice)).toMatchObject({ host: "gh", login: "Alice", role: null });
-    expect(await me(local, alice)).toBeNull();
+    expect(await whoIs(gitHost, alice)).toMatchObject({ host: "gh", login: "Alice", role: null });
+    expect(await whoIs(local, alice)).toBeNull();
 
     const account = await ready(local, "switched@example.test");
-    expect(await me(local, account.cookie)).not.toBeNull();
-    expect(await me(gitHost, account.cookie)).toBeNull();
-    const repositories = await gitHost.request(`${REST_ROUTES.me}/repositories`, {
-      headers: { cookie: account.cookie },
-    });
-    expect(repositories.status).toBe(401);
+    expect(await whoIs(local, account.cookie)).not.toBeNull();
+    expect(await whoIs(gitHost, account.cookie)).toBeNull();
+    expect((await get(gitHost, `${REST_ROUTES.me}/repositories`, account.cookie)).status).toBe(401);
   });
 });

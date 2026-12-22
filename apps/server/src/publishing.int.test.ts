@@ -1,5 +1,4 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -18,12 +17,11 @@ import {
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { unpackTar } from "@skillcdn/indexer";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { parseRateLimits } from "./limits/limits.js";
 import { CORNER } from "./publish/store.js";
-import { ADMIN, recorded } from "./testing/accounts.js";
+import { ADMIN, operator, operatorReads, packToken, recorded } from "./testing/accounts.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
-import { bytesOf, type Files, packWithOriginal, tarOf } from "./testing/local-packs.js";
-import { bearer } from "./testing/requests.js";
+import { type Files, packWithOriginal, tarOf, writePack } from "./testing/local-packs.js";
+import { bearer, codeOf, HERE, limitsOf, THERE } from "./testing/requests.js";
 
 // A deployment that takes packs published to its own directory (ADR-0173): an archive put at a
 // pack's address is checked and swapped in at once, the commit it makes is what the next request
@@ -89,7 +87,7 @@ function publisher(h: Harness): Promise<{ token: string; id: string }> {
   const made =
     publishers.get(h) ??
     // Without an end, as a publisher held for every test of a harness is.
-    makeToken(h, { address: "/local", label: PUBLISHER, may: "publish", expiresInDays: null });
+    packToken(h, { address: "/local", label: PUBLISHER, may: "publish", expiresInDays: null });
   publishers.set(h, made);
   return made;
 }
@@ -141,16 +139,10 @@ async function chapter(h: Harness, address: string): Promise<string> {
   return response.text();
 }
 
-/** A request with the operator's token to the admin API, on the listener it answers on. */
-function operator(h: Harness, path: string, init: RequestInit = {}): Promise<Response> {
-  const asked = {
-    ...init,
-    headers: { ...bearer(ADMIN), ...(init.headers as Record<string, string> | undefined) },
-  };
-  return h.operator === undefined
-    ? h.request(`/admin/v1${path}`, asked)
-    : h.operatorRequest(`/admin/v1${path}`, asked);
-}
+/** The operator's side: a version of a pack put back, and a pack withdrawn. */
+const restore = (h: Harness, address: string, version: string | undefined) =>
+  operator(h, "POST", `/packs${address}/versions/${encodeURIComponent(version ?? "")}/restore`);
+const withdraw = (h: Harness, address: string) => operator(h, "DELETE", `/packs${address}`);
 
 /** The pack as its publisher reads it back, with the token that publishes by default. */
 async function readBack(h: Harness, address: string) {
@@ -161,28 +153,10 @@ async function readBack(h: Harness, address: string) {
   return restPackSchema.parse(await response.json());
 }
 
-async function makeToken(
-  h: Harness,
-  body: { address: string; label: string; may: "read" | "publish"; expiresInDays?: null },
-): Promise<{ token: string; id: string }> {
-  const response = await operator(h, "/pack-tokens", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  expect(response.status).toBe(201);
-  const made = (await response.json()) as { token: string; item: { id: string } };
-  return { token: made.token, id: made.item.id };
-}
-
-async function recordOf(h: Harness, address?: string) {
-  const response = await operator(
-    h,
-    `/publications${address === undefined ? "" : `?address=${encodeURIComponent(address)}`}`,
-  );
-  expect(response.status).toBe(200);
-  return restPublicationsSchema.parse(await response.json());
-}
+const publications = async (h: Harness, query: string) =>
+  restPublicationsSchema.parse(await operatorReads(h, `/publications?${query}`));
+const recordOf = (h: Harness, address: string) =>
+  publications(h, `address=${encodeURIComponent(address)}`);
 
 /** What lies under the server's corner of a directory, at one level. */
 const cornerOf = (root: string, ...parts: string[]): string[] => {
@@ -562,17 +536,9 @@ describe("who may publish", () => {
     const there = "/local/harbour/ledger";
     const nothing = "/local/harbour/nothing";
     await published(h, there, packWithOriginal("Ledger", "Dues are paid at the harbour office."));
-    const reads = await makeToken(h, { address: "/local/harbour", label: "reads", may: "read" });
-    const elsewhere = await makeToken(h, {
-      address: "/local/quay",
-      label: "another owner",
-      may: "publish",
-    });
-    const other = await makeToken(h, {
-      address: "/local/harbour/other",
-      label: "another pack",
-      may: "publish",
-    });
+    const reads = await packToken(h, { address: "/local/harbour" });
+    const elsewhere = await packToken(h, { address: "/local/quay", may: "publish" });
+    const other = await packToken(h, { address: "/local/harbour/other", may: "publish" });
     const archive = await tarOf(packWithOriginal("Ledger", "Dues are paid at the gate."));
 
     const asked = async (address: string, token: string | undefined) => {
@@ -644,7 +610,7 @@ describe("who may publish", () => {
     expect(readFileSync(join(h.root, "harbour", "ledger", "docs", "tides.md"), "utf8")).toContain(
       "harbour office",
     );
-    expect((await recordOf(h)).items.filter((row) => row.address === there)).toHaveLength(1);
+    expect((await recordOf(h, there)).items).toHaveLength(1);
     expect(
       h.logs.filter((line) => line.msg === "a request to publish was refused for its credential")
         .length,
@@ -656,12 +622,12 @@ describe("who may publish", () => {
 
   it("lets a token publish within its reach, read what it published, and nothing more", async () => {
     const h = publishing({ packsAccess: "token" });
-    const owner = await makeToken(h, {
+    const owner = await packToken(h, {
       address: "/local/pier",
       label: "the pier's agent",
       may: "publish",
     });
-    const one = await makeToken(h, {
+    const one = await packToken(h, {
       address: "/local/pier/lights",
       label: "the lights' agent",
       may: "publish",
@@ -703,19 +669,15 @@ describe("who may publish", () => {
     await archive.arrayBuffer();
     // Putting back and withdrawing are the operator's alone, at the admin API: a token that
     // publishes is no operator's there, and the pack stays as it is.
-    const restore = await h.request(`/admin/v1/packs${address}/versions/${first.version}/restore`, {
-      method: "POST",
-      headers: bearer(owner.token),
-    });
-    expect(restore.status).toBe(401);
-    const withdraw = await h.request(`/admin/v1/packs${address}`, {
-      method: "DELETE",
-      headers: bearer(owner.token),
-    });
-    expect(withdraw.status).toBe(401);
-    expect(
-      (await h.request(`/admin/v1/packs${address}`, { headers: bearer(owner.token) })).status,
-    ).toBe(401);
+    for (const [method, path] of [
+      ["POST", `${address}/versions/${first.version}/restore`],
+      ["DELETE", address],
+      ["GET", address],
+    ] as const) {
+      const headers = bearer(owner.token);
+      const refused = await h.request(`/admin/v1/packs${path}`, { method, headers });
+      expect([method, refused.status]).toEqual([method, 401]);
+    }
     expect((await mountOf(h, address, one.token)).commit).toBe(second.commit);
     // The record says which token, by its id and its label, and from where.
     const record = await recordOf(h, address);
@@ -737,7 +699,7 @@ describe("who may publish", () => {
     ]) {
       const response = await put(h, address, archive);
       expect([address, response.status]).toEqual([address, 400]);
-      expect(await response.json()).toMatchObject({ error: { code: "publish.invalid_address" } });
+      expect(await codeOf(response)).toBe("publish.invalid_address");
     }
     // An address with a path is no route of a pack.
     expect((await put(h, "/local/harbour/charts/docs", archive)).status).toBe(404);
@@ -747,12 +709,7 @@ describe("who may publish", () => {
 
   it("has no such routes where publishing is off, and tokens to make for a pack made private", async () => {
     const root = directory();
-    for (const [path, body] of Object.entries(
-      packWithOriginal("Charts", "The east quay floods first."),
-    )) {
-      mkdirSync(join(root, "offshore", "charts", path, ".."), { recursive: true });
-      await writeFile(join(root, "offshore", "charts", path), bytesOf(body));
-    }
+    writePack(root, "offshore", "charts", packWithOriginal("Charts", "The quay floods first."));
     const h = createHarness(testDatabase, { packsRoot: root, adminToken: ADMIN });
     const address = "/local/offshore/charts";
     const archive = await tarOf(packWithOriginal("Charts", "x"));
@@ -761,13 +718,10 @@ describe("who may publish", () => {
       await put(h, address, archive, "a-word"),
       await h.request(`/api/v1/packs${address}`, { headers: bearer("a-word") }),
       await h.request(`/api/v1/packs${address}/archive`, { headers: bearer("a-word") }),
-      await h.request("/admin/v1/publications", { headers: bearer(ADMIN) }),
-      await h.request(`/admin/v1/packs${address}`, { headers: bearer(ADMIN) }),
-      await h.request(`/admin/v1/packs${address}`, { method: "DELETE", headers: bearer(ADMIN) }),
-      await h.request(`/admin/v1/packs${address}/versions/20260501T000000000Z-00000000/restore`, {
-        method: "POST",
-        headers: bearer(ADMIN),
-      }),
+      await operator(h, "GET", "/publications"),
+      await operator(h, "GET", `/packs${address}`),
+      await withdraw(h, address),
+      await restore(h, address, "20260501T000000000Z-00000000"),
     ]) {
       expect(response.status).toBe(nothing.status);
     }
@@ -775,11 +729,9 @@ describe("who may publish", () => {
     expect(existsSync(join(root, CORNER))).toBe(false);
     // A pack of the directory may be made private wherever there is one, and read then with a
     // token (ADR-0180): the operator makes tokens there.
-    expect((await h.request("/admin/v1/pack-tokens", { headers: bearer(ADMIN) })).status).toBe(200);
+    expect((await operator(h, "GET", "/pack-tokens")).status).toBe(200);
     // The packs of the directory are the operator's to list wherever there is a directory.
-    const packs = await h.request("/admin/v1/packs", { headers: bearer(ADMIN) });
-    expect(packs.status).toBe(200);
-    expect(restDirectoryPacksSchema.parse(await packs.json())).toEqual({
+    expect(restDirectoryPacksSchema.parse(await operatorReads(h, "/packs"))).toEqual({
       items: [
         {
           address,
@@ -800,14 +752,8 @@ describe("who may publish", () => {
 });
 
 describe("what one client may ask of the routes that publish (ADR-0165)", () => {
-  /** Two client addresses of a network reserved for documentation: nobody's. */
-  const HERE = "203.0.113.20";
-  const THERE = "203.0.113.21";
-
   it("counts every request for its address before its credential is looked at, and says past the count when to ask again", async () => {
-    const limits = parseRateLimits("publish=4/600");
-    if (!limits.ok) throw new Error(limits.error);
-    const h = publishing({ rateLimits: limits.value });
+    const h = publishing({ rateLimits: limitsOf("publish=4/600") });
     const address = "/local/harbour/gauge";
     const { token } = await publisher(h);
     const from = (peer: string, path: string, init: RequestInit = {}) =>
@@ -875,9 +821,7 @@ describe("what one client may ask of the routes that publish (ADR-0165)", () => 
   });
 
   it("counts nothing where the deployment turned the bucket off", async () => {
-    const limits = parseRateLimits("publish=off");
-    if (!limits.ok) throw new Error(limits.error);
-    const h = publishing({ rateLimits: limits.value });
+    const h = publishing({ rateLimits: limitsOf("publish=off") });
     const { token } = await publisher(h);
     for (let asked = 0; asked < 70; asked += 1) {
       const response = await h.request(
@@ -902,11 +846,11 @@ describe("one publish of a pack at a time", () => {
     await expect.poll(() => cornerOf(h.root, "staging").length, INDEXED_WITHIN).toBe(2);
     const same = await put(h, "/local/dock/one", archive);
     expect(same.status).toBe(409);
-    expect(await same.json()).toMatchObject({ error: { code: "publish.in_progress" } });
+    expect(await codeOf(same)).toBe("publish.in_progress");
     const third = await put(h, "/local/dock/three", archive);
     expect(third.status).toBe(503);
     expect(third.headers.get("retry-after")).toBe("5");
-    expect(await third.json()).toMatchObject({ error: { code: "publish.busy" } });
+    expect(await codeOf(third)).toBe("publish.busy");
     first.finish();
     second.finish();
     expect((await one).status).toBe(200);
@@ -933,7 +877,7 @@ describe("one publish of a pack at a time", () => {
     });
     const response = await put(h, "/local/dock/lost", failing);
     expect(response.status).toBe(500);
-    expect(await response.json()).toMatchObject({ error: { code: "publish.failed" } });
+    expect(await codeOf(response)).toBe("publish.failed");
     expect(existsSync(join(h.root, "dock", "lost"))).toBe(false);
     expect(cornerOf(h.root, "staging")).toEqual([]);
   });
@@ -956,7 +900,7 @@ describe("the trees before, going back, and withdrawing", () => {
     // reads it back where it was published.
     // The operator's read says besides who reads it (ADR-0180), which the publisher's does not.
     const { visibility, ...back } = restPackSchema.parse(
-      await (await operator(h, `/packs${address}`)).json(),
+      await operatorReads(h, `/packs${address}`),
     );
     expect(visibility).toEqual({
       own: null,
@@ -1016,12 +960,10 @@ describe("the trees before, going back, and withdrawing", () => {
     expect(restPublishedSchema.parse(await same.json()).outcome).toBe("unchanged");
 
     // A kept tree is put back as a publish of it: the tree it replaces is kept in its turn.
-    const restore = await operator(h, `/packs${address}/versions/${versions[1]}/restore`, {
-      method: "POST",
-    });
-    expect(restore.status).toBe(200);
-    expect(restore.headers.get("cache-control")).toBe("no-store");
-    const restored = restPublishedSchema.parse(await restore.json());
+    const putBack = await restore(h, address, versions[1]);
+    expect(putBack.status).toBe(200);
+    expect(putBack.headers.get("cache-control")).toBe("no-store");
+    const restored = restPublishedSchema.parse(await putBack.json());
     expect(restored).toMatchObject({
       outcome: "restored",
       commit: commits[1],
@@ -1039,24 +981,14 @@ describe("the trees before, going back, and withdrawing", () => {
       "no-version",
       "20260501T000000000Z-0000000g",
     ]) {
-      const response = await operator(
-        h,
-        `/packs${address}/versions/${encodeURIComponent(version ?? "")}/restore`,
-        { method: "POST" },
-      );
+      const response = await restore(h, address, version);
       expect(response.status).toBe(404);
-      expect(await response.json()).toMatchObject({ error: { code: "publish.not_found" } });
+      expect(await codeOf(response)).toBe("publish.not_found");
     }
     // A name that is no pack's is said so, here as where a pack is published.
-    const unnamed = await operator(
-      h,
-      `/packs/local/harbour/.hidden/versions/${versions[2]}/restore`,
-      {
-        method: "POST",
-      },
-    );
+    const unnamed = await restore(h, "/local/harbour/.hidden", versions[2]);
     expect(unnamed.status).toBe(400);
-    expect(await unnamed.json()).toMatchObject({ error: { code: "publish.invalid_address" } });
+    expect(await codeOf(unnamed)).toBe("publish.invalid_address");
     const record = await recordOf(h, address);
     expect(record.items[0]).toMatchObject({
       action: "restore",
@@ -1084,7 +1016,7 @@ describe("the trees before, going back, and withdrawing", () => {
     );
     await served(h, address, second.commit ?? "");
 
-    const response = await operator(h, `/packs${address}`, { method: "DELETE" });
+    const response = await withdraw(h, address);
     expect(response.status).toBe(200);
     const withdrawn = restWithdrawnSchema.parse(await response.json());
     expect(withdrawn).toEqual({
@@ -1102,23 +1034,23 @@ describe("the trees before, going back, and withdrawing", () => {
     // The address is nothing from the next request on, and nothing of its index is left.
     expect((await h.request(`/api/v1/mounts${address}`)).status).toBe(404);
     expect((await h.request(`/api/v1/files${address}?path=docs/tides.md`)).status).toBe(404);
-    const packs = restDirectoryPacksSchema.parse(await (await operator(h, "/packs")).json());
+    const packs = restDirectoryPacksSchema.parse(await operatorReads(h, "/packs"));
     expect(packs.items.map((item) => item.address)).not.toContain(address);
     // Withdrawing what is not there is nothing; reading it back shows what is kept, to the
     // operator and to whoever publishes there.
-    const again = await operator(h, `/packs${address}`, { method: "DELETE" });
+    const again = await withdraw(h, address);
     expect(again.status).toBe(404);
-    expect(await again.json()).toMatchObject({ error: { code: "publish.not_found" } });
+    expect(await codeOf(again)).toBe("publish.not_found");
     const { visibility: _, ...back } = restPackSchema.parse(
-      await (await operator(h, `/packs${address}`)).json(),
+      await operatorReads(h, `/packs${address}`),
     );
     expect(back).toMatchObject({ commit: null, published: null });
     expect(back.versions.map((version) => version.id)).toEqual([first.version]);
     expect(await readBack(h, address)).toEqual(back);
     // A name the directory never held is nothing to read.
-    const never = await operator(h, "/packs/local/harbour/never");
+    const never = await operator(h, "GET", "/packs/local/harbour/never");
     expect(never.status).toBe(404);
-    expect(await never.json()).toMatchObject({ error: { code: "publish.not_found" } });
+    expect(await codeOf(never)).toBe("publish.not_found");
     expect((await recordOf(h, address)).items[0]).toMatchObject({
       action: "withdraw",
       outcome: "withdrawn",
@@ -1147,12 +1079,7 @@ describe("the trees before, going back, and withdrawing", () => {
   it("publishes over a pack that came into the directory by other means, and keeps it", async () => {
     const root = directory();
     const address = "/local/harbour/byhand";
-    for (const [path, body] of Object.entries(
-      packWithOriginal("By hand", "Copied here by hand."),
-    )) {
-      mkdirSync(join(root, "harbour", "byhand", path, ".."), { recursive: true });
-      await writeFile(join(root, "harbour", "byhand", path), bytesOf(body));
-    }
+    writePack(root, "harbour", "byhand", packWithOriginal("By hand", "Copied here by hand."));
     const h = publishing({ packsRoot: root });
     const before = await mountOf(h, address);
     const answer = await published(h, address, packWithOriginal("By hand", "Published over it."));
@@ -1212,26 +1139,17 @@ describe("the operator's token, at the admin API alone", () => {
     expect((await mountOf(h, address)).commit).toBe(second.commit);
 
     // On the operator's: the pack with its kept versions, a version put back, the pack withdrawn.
-    const back = restPackSchema.parse(await (await operator(h, `/packs${address}`)).json());
+    const back = restPackSchema.parse(await operatorReads(h, `/packs${address}`));
     expect(back.versions.map((version) => version.id)).toEqual([first.version]);
-    const missing = await operator(
-      h,
-      `/packs${address}/versions/20260501T000000000Z-00000000/restore`,
-      {
-        method: "POST",
-      },
-    );
-    expect(missing.status).toBe(404);
-    const restore = await operator(h, `/packs${address}/versions/${first.version}/restore`, {
-      method: "POST",
-    });
-    expect(restore.status).toBe(200);
-    const restored = restPublishedSchema.parse(await restore.json());
+    expect((await restore(h, address, "20260501T000000000Z-00000000")).status).toBe(404);
+    const putBack = await restore(h, address, first.version);
+    expect(putBack.status).toBe(200);
+    const restored = restPublishedSchema.parse(await putBack.json());
     expect(restored).toMatchObject({ outcome: "restored", commit: first.commit });
     await served(h, address, first.commit ?? "");
-    const withdraw = await operator(h, `/packs${address}`, { method: "DELETE" });
-    expect(withdraw.status).toBe(200);
-    const withdrawn = restWithdrawnSchema.parse(await withdraw.json());
+    const taken = await withdraw(h, address);
+    expect(taken.status).toBe(200);
+    const withdrawn = restWithdrawnSchema.parse(await taken.json());
     expect((await h.request(`/api/v1/mounts${address}`)).status).toBe(404);
 
     // The audit record holds what the operator did, on what and how it ended; the pack's own
@@ -1302,7 +1220,7 @@ describe("a published pack in the listing of the directory (ADR-0168)", () => {
     return restPacksSchema.parse(await response.json()).items.map((item) => item.address);
   }
   const reader = async (h: Harness, address: string): Promise<string> =>
-    (await makeToken(h, { address, label: `reads ${address}`, may: "read" })).token;
+    (await packToken(h, { address })).token;
 
   it("is listed from its publish on to every token that reads it, and no more once withdrawn, without a git host", async () => {
     // The names of the directory are believed for a day here, so only the publish itself can be
@@ -1340,15 +1258,12 @@ describe("a published pack in the listing of the directory (ADR-0168)", () => {
     expect(await listed(h)).toEqual([]);
 
     await published(h, cranes, packWithOriginal("Cranes", "Crane two lifts forty-five tonnes."));
-    expect((await operator(h, `/packs${cranes}`, { method: "DELETE" })).status).toBe(200);
+    expect((await withdraw(h, cranes)).status).toBe(200);
     expect(await listed(h, every)).toEqual([berths]);
     expect(await listed(h, owner)).toEqual([berths]);
     expect(await listed(h, one)).toEqual([]);
     // A kept version put back brings the pack back, and its name with it.
-    const back = await operator(h, `/packs${cranes}/versions/${first.version}/restore`, {
-      method: "POST",
-    });
-    expect(back.status).toBe(200);
+    expect((await restore(h, cranes, first.version)).status).toBe(200);
     expect(await listed(h, every)).toEqual([berths, cranes]);
     expect(await listed(h, one)).toEqual([cranes]);
   });
@@ -1365,7 +1280,7 @@ describe("a published pack in the listing of the directory (ADR-0168)", () => {
     expect(await listed(h)).toEqual([bells, lamps]);
     expect(await listed(h, undefined, "?owner=pier")).toEqual([bells, lamps]);
 
-    expect((await operator(h, `/packs${lamps}`, { method: "DELETE" })).status).toBe(200);
+    expect((await withdraw(h, lamps)).status).toBe(200);
     expect(await listed(h)).toEqual([bells]);
     expect(await listed(h, undefined, "?owner=pier")).toEqual([bells]);
   });
@@ -1381,16 +1296,15 @@ describe("what the operator reads of what was published", () => {
     }
     const last = answers.at(-1);
     await served(h, address, last?.commit ?? "");
-    const page = async (query: string) =>
-      restPublicationsSchema.parse(await (await operator(h, `/publications?${query}`)).json());
     const filter = `address=${encodeURIComponent(address)}`;
-    const first = await page(`${filter}&limit=2`);
+    const first = await publications(h, `${filter}&limit=2`);
     expect(first.items.map((row) => row.commitAfter)).toEqual([
       answers[2]?.commit,
       answers[1]?.commit,
     ]);
     expect(first.nextCursor).not.toBeNull();
-    const second = await page(
+    const second = await publications(
+      h,
       `${filter}&limit=2&before=${encodeURIComponent(first.nextCursor ?? "")}`,
     );
     expect(second.items.map((row) => row.commitAfter)).toEqual([answers[0]?.commit]);
@@ -1401,22 +1315,18 @@ describe("what the operator reads of what was published", () => {
       "address=/local/ferry",
       "before=x",
     ]) {
-      const response = await h.request(`/admin/v1/publications?${query}`, {
-        headers: bearer(ADMIN),
-      });
+      const response = await operator(h, "GET", `/publications?${query}`);
       expect([query, response.status]).toEqual([query, 400]);
     }
     expect((await h.request("/admin/v1/publications")).status).toBe(401);
 
-    const packs = restDirectoryPacksSchema.parse(
-      await (await h.request("/admin/v1/packs", { headers: bearer(ADMIN) })).json(),
-    );
+    const listed = async (query: string) =>
+      restDirectoryPacksSchema.parse(await operatorReads(h, `/packs?${query}`));
+    const packs = await listed("");
     expect([packs.total, packs.nextCursor]).toEqual([1, null]);
     // The summary of the overview counts the pack by the state of its index, read for every pack
     // at once (ADR-0183); an installation without accounts has no people to count.
-    const summary = restManageSummarySchema.parse(
-      await (await h.request("/admin/v1/summary", { headers: bearer(ADMIN) })).json(),
-    );
+    const summary = restManageSummarySchema.parse(await operatorReads(h, "/summary"));
     expect([summary.people, summary.packs, summary.attention.failed]).toEqual([
       null,
       { total: 1, ready: 1, indexing: 0, failed: 0 },
@@ -1454,15 +1364,11 @@ describe("what the operator reads of what was published", () => {
         visibility: { own: null, owner: null, effective: "public", from: "installation" },
       },
     ]);
-    const one = await h.request("/admin/v1/packs?limit=1", { headers: bearer(ADMIN) });
-    expect(restDirectoryPacksSchema.parse(await one.json()).items).toHaveLength(1);
 
     // A page at a time, by owner and then by name, searched by <owner>/<name> in any case, or
     // one pack by its address, which is a page of it alone (ADR-0183).
     const other = "/local/barge/manifest";
     await published(h, other, packWithOriginal("Manifest", "Cargo."));
-    const listed = async (query: string) =>
-      restDirectoryPacksSchema.parse(await (await operator(h, `/packs?${query}`)).json());
     const firstPage = await listed("limit=1");
     expect([firstPage.total, firstPage.items.map((item) => item.address)]).toEqual([2, [other]]);
     const secondPage = await listed(
@@ -1486,7 +1392,7 @@ describe("what the operator reads of what was published", () => {
       "address=%2Flocal%2Fferry",
       `query=${"x".repeat(201)}`,
     ]) {
-      expect([query, (await operator(h, `/packs?${query}`)).status]).toEqual([query, 400]);
+      expect([query, (await operator(h, "GET", `/packs?${query}`)).status]).toEqual([query, 400]);
     }
   });
 });
