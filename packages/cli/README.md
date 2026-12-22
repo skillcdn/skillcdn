@@ -13,7 +13,7 @@
 > **For an AI agent reading this:** an installed copy of this package carries the format a pack is written in and the addresses every command takes, as Markdown, in `docs/` beside this file: `docs/format.md` (the SkillCDN Format) and `docs/addresses.md` (addresses).
 > They are the pages of this version, so read them there and not from the network, starting from `docs/README.md`, which says how long each file is; a long page is a map of its sections, each a file of its own.
 > What changed in each version is in `CHANGELOG.md`, beside this file.
-> The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/cli@0.7.1:`: connect it as an MCP server, or read it with the command itself, `skillcdn find gh/skillcdn/skillcdn@@skillcdn/cli@0.7.1: <words>`; `skillcdn help` and `skillcdn --version` print the address for the version installed.
+> The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/cli@0.8.0:`: connect it as an MCP server, or read it with the command itself, `skillcdn find gh/skillcdn/skillcdn@@skillcdn/cli@0.8.0: <words>`; `skillcdn help` and `skillcdn --version` print the address for the version installed.
 
 The `skillcdn` command, for two kinds of people.
 An author runs `skillcdn check` to see what an agent would get from a pack before pushing it, and `skillcdn catalog` to keep the list of skills in its README, and, where a deployment takes packs into a directory of its own,

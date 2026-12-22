@@ -12,7 +12,7 @@
 > **For an AI agent reading this:** an installed copy of this package carries what it serves, as Markdown, in `docs/` beside this file: `docs/tools.md` (what an agent gets over MCP) and `docs/rest-api.md` (the REST API).
 > They are the pages of this version, so read them there and not from the network, starting from `docs/README.md`, which says how long each file is; a long page is a map of its sections, each a file of its own.
 > What changed in each version is in `CHANGELOG.md`, beside this file.
-> The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/serve@0.7.1:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/serve@0.7.1: <words>`.
+> The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/serve@0.8.0:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/serve@0.8.0: <words>`.
 
 What a [SkillCDN](https://skillcdn.ai) address serves, as code that serves it anywhere:
 the four tools, the prompt and the MCP skills extension of [the MCP surface](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/tools.md), and the routes of [the REST API](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/rest.md) that read an address, over the reader of [`@skillcdn/reader`](https://www.npmjs.com/package/@skillcdn/reader).

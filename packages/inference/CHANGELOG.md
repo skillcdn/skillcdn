@@ -1,5 +1,30 @@
 # @skillcdn/inference
 
+## 0.8.0
+
+### Patch Changes
+
+- [`04d46c5`](https://github.com/skillcdn/skillcdn/commit/04d46c5e61be40eae44690c02bec5d9a6dbe4573) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The links of the README, the changelog and the pages a package carries into the repository lead to the files of the package's own version, at the tag of its release, and no longer to the main branch. A specification or a decision that moves or changes later does so under no version that is out, and what a link shows is what held when the version was made.
+  
+  The links of 0.7.1 and earlier lead to the main branch, where the pages they name have moved since; they are left as they are.
+
+- [`b3ed083`](https://github.com/skillcdn/skillcdn/commit/b3ed083d41728bfe017be7c13db75590bc881b1d) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The README shows one use that runs, under "Usage": a whole module, on the reference pack where it reads one.
+  
+  - `@skillcdn/indexer`: checking a directory as `skillcdn check` does, and the same read as data.
+  - `@skillcdn/reader`: reading a directory, searching it and loading a skill page by page.
+  - `@skillcdn/serve`: serving a directory over MCP and the REST API.
+  - `@skillcdn/inference`: embedding documents and a query through an inference server.
+
+- [`654a593`](https://github.com/skillcdn/skillcdn/commit/654a59315532d32def8dc57bc1d65d0ceb64d714) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The license is the Apache License 2.0 from this version on, in place of FSL-1.1-ALv2: no use is reserved any more, a competing product or service included. The package says `Apache-2.0` in its `license` field and carries the text of the license as `LICENSE`, with a `NOTICE`, where it carried `LICENSE.md`.
+  
+  Versions 0.7.1 and earlier may be used under the Apache License 2.0 as well, so nothing has to be upgraded to have these terms. The [README of the repository](https://github.com/skillcdn/skillcdn#license) says so.
+  
+  `@skillcdn/brand` is the exception, as before: the pictures of the brand stay under the SkillCDN Trademark Policy, and the name and the logos are not licensed with the code. Its `LICENSE.md`, its README and the policy it ships name the Apache License 2.0 where they named the license of the code.
+
+- [`b7cdd60`](https://github.com/skillcdn/skillcdn/commit/b7cdd606fa4d11c64ab57ff4efa465e6b325c79f) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The README, and the pages of the documentation a package carries, link a decision by the page of its area (`docs/adr/<area>.md`): the decisions of the project are now kept a page an area, each saying what holds today. A link of an earlier version leads to a file of one decision, which is no longer on the main branch; the commit the page names in `docs/adr/README.md` has them.
+- Updated dependencies [[`b5fa652`](https://github.com/skillcdn/skillcdn/commit/b5fa65203585bc474ec379f5c2249258ecbfb191), [`71755a1`](https://github.com/skillcdn/skillcdn/commit/71755a10991f47cb106706fc8e45eabc449cbfd1), [`b3ed083`](https://github.com/skillcdn/skillcdn/commit/b3ed083d41728bfe017be7c13db75590bc881b1d), [`04d46c5`](https://github.com/skillcdn/skillcdn/commit/04d46c5e61be40eae44690c02bec5d9a6dbe4573), [`2a5de73`](https://github.com/skillcdn/skillcdn/commit/2a5de7371c71d311c05d3a8e5eb729cef10b4352), [`c25db8a`](https://github.com/skillcdn/skillcdn/commit/c25db8a2cdfcb2cf5da42c96be3c81f9448e5da7), [`6dc3a9e`](https://github.com/skillcdn/skillcdn/commit/6dc3a9eb52bfe25844c4e6c362a1e573b22c295b), [`ae71c97`](https://github.com/skillcdn/skillcdn/commit/ae71c9798681a537b18c081c2e8fcb61d95d8598), [`917968c`](https://github.com/skillcdn/skillcdn/commit/917968cef03f8c58ee8b97ba919402049ec2cd82), [`654a593`](https://github.com/skillcdn/skillcdn/commit/654a59315532d32def8dc57bc1d65d0ceb64d714), [`b7cdd60`](https://github.com/skillcdn/skillcdn/commit/b7cdd606fa4d11c64ab57ff4efa465e6b325c79f), [`4c6a917`](https://github.com/skillcdn/skillcdn/commit/4c6a91792a41d2963fd40b4315f9264d017c2407)]:
+  - @skillcdn/core@0.8.0
+
 ## 0.7.1
 
 ### Patch Changes

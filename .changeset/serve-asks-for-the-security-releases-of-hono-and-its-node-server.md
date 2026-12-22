@@ -1,5 +1,0 @@
----
-"@skillcdn/serve": patch
----
-
-Requires the releases of hono and of its Node.js server adapter that carry security fixes: `hono` 5.0.3 and `@hono/node-server` 2.1.13 at least. Four of the adapter's fixes hold for every listener made with it, so for `listenOn` and `skillcdn serve`: a `Host` header that names more than a host is refused whatever its length, where one could put a path of its own into the URL the app routes on; a request whose path holds a dot segment written as `%2e` is answered `400`, where the segment was resolved and the app was reached under another path than a proxy in front had read; a response header with an invalid value is answered `500` and no longer ends the process; and an error raised while a response is written is logged and no longer sent to the client. The others are in parts neither of the two turns on, the adapter's `websocket` option and `serveStatic`, hono's `validator()` and a route that ends in a parameter with a pattern and a trailing slash: an application that builds an app or a listener of its own on these packages beside this one gets them with the update. The MCP SDK it serves with is 2.6.0.

@@ -1,5 +1,31 @@
 # @skillcdn/web
 
+## 0.8.0
+
+### Patch Changes
+
+- [`c25db8a`](https://github.com/skillcdn/skillcdn/commit/c25db8a2cdfcb2cf5da42c96be3c81f9448e5da7) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The tables of the README and of the pages of the documentation a package carries hold what is looked up: a cell that held a paragraph says what the thing is, and the rest stands right under the table, in a list keyed by the row. In the README of `@skillcdn/web`, "Where the design lives" has a section for each part where it had a table. Nothing that was said is gone.
+
+- [`9bc5c0d`](https://github.com/skillcdn/skillcdn/commit/9bc5c0d6f9ade27aef607bcecdcbd5c580aa7b10) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The self-hosting page shows the first row of the admin API's table whole: the request that reads the operator's lists, `GET /admin/v1/repositories[?kind=verified|featured|blocked]`, and what it does. The pipes of its query had cut the row into four cells, so the page showed the request up to the first pipe and nothing of what it does.
+
+- [`917968c`](https://github.com/skillcdn/skillcdn/commit/917968cef03f8c58ee8b97ba919402049ec2cd82) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The documentation says behaviour that until now only the decision records held, in the README and in the pages a package carries: among it how a failed indexing is tried again, what names a crawler, where a page of a skill may end, which usage errors the command refuses with `64`, and what an operator has to know of a secret that is changed, of a release built by a later run and of what a deployment keeps. Where a page said otherwise than the code does, it now says what the code does: which requests get a page, who puts a kept version of a pack back, that the server counts a client's registrations itself, that a published pack is received as a finished one, and that a query in another language finds a skill by its translations.
+
+- [`654a593`](https://github.com/skillcdn/skillcdn/commit/654a59315532d32def8dc57bc1d65d0ceb64d714) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The license is the Apache License 2.0 from this version on, in place of FSL-1.1-ALv2: no use is reserved any more, a competing product or service included. The package says `Apache-2.0` in its `license` field and carries the text of the license as `LICENSE`, with a `NOTICE`, where it carried `LICENSE.md`.
+  
+  Versions 0.7.1 and earlier may be used under the Apache License 2.0 as well, so nothing has to be upgraded to have these terms. The [README of the repository](https://github.com/skillcdn/skillcdn#license) says so.
+  
+  `@skillcdn/brand` is the exception, as before: the pictures of the brand stay under the SkillCDN Trademark Policy, and the name and the logos are not licensed with the code. Its `LICENSE.md`, its README and the policy it ships name the Apache License 2.0 where they named the license of the code.
+
+- [`4d39d4f`](https://github.com/skillcdn/skillcdn/commit/4d39d4f639776e22ee5b8d2fd90af1943cf960d6) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The self-hosting page says what the privacy policy of a public deployment has to say of an agent's call: what a call sends, what the access log and the usage statistics keep of it, and that the query of a call is stored nowhere.
+
+- [`b3ed083`](https://github.com/skillcdn/skillcdn/commit/b3ed083d41728bfe017be7c13db75590bc881b1d) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The README tells an agent where the documentation is in the package: under `documentation/`, at the paths the files have in the repository, with `documentation/docs/nav.json` listing them and the page each one is.
+
+- [`7692eb5`](https://github.com/skillcdn/skillcdn/commit/7692eb5299aa4bf7d13e6c6c2d26633672056d8d) Thanks [@samo-lucid](https://github.com/samo-lucid)! - Asks for `vite` 8.4.4 at least as its peer, and for `@types/react` 19.3.4 at least where the types are installed: the releases the pages are built and tested with. An installation that holds an older Vite 8 updates it together with the package. Nothing changes in the pages or in how `skillcdn-web build` is used.
+- Updated dependencies [[`b5fa652`](https://github.com/skillcdn/skillcdn/commit/b5fa65203585bc474ec379f5c2249258ecbfb191), [`71755a1`](https://github.com/skillcdn/skillcdn/commit/71755a10991f47cb106706fc8e45eabc449cbfd1), [`b3ed083`](https://github.com/skillcdn/skillcdn/commit/b3ed083d41728bfe017be7c13db75590bc881b1d), [`04d46c5`](https://github.com/skillcdn/skillcdn/commit/04d46c5e61be40eae44690c02bec5d9a6dbe4573), [`2a5de73`](https://github.com/skillcdn/skillcdn/commit/2a5de7371c71d311c05d3a8e5eb729cef10b4352), [`c25db8a`](https://github.com/skillcdn/skillcdn/commit/c25db8a2cdfcb2cf5da42c96be3c81f9448e5da7), [`6dc3a9e`](https://github.com/skillcdn/skillcdn/commit/6dc3a9eb52bfe25844c4e6c362a1e573b22c295b), [`ae71c97`](https://github.com/skillcdn/skillcdn/commit/ae71c9798681a537b18c081c2e8fcb61d95d8598), [`917968c`](https://github.com/skillcdn/skillcdn/commit/917968cef03f8c58ee8b97ba919402049ec2cd82), [`654a593`](https://github.com/skillcdn/skillcdn/commit/654a59315532d32def8dc57bc1d65d0ceb64d714), [`b7cdd60`](https://github.com/skillcdn/skillcdn/commit/b7cdd606fa4d11c64ab57ff4efa465e6b325c79f), [`4c6a917`](https://github.com/skillcdn/skillcdn/commit/4c6a91792a41d2963fd40b4315f9264d017c2407)]:
+  - @skillcdn/core@0.8.0
+  - @skillcdn/client@0.8.0
+  - @skillcdn/brand@0.8.0
+
 ## 0.7.1
 
 ### Patch Changes

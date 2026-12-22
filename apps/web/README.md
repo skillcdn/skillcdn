@@ -7,7 +7,7 @@ Vite, React and plain CSS; the build is static files, prerendered once per langu
 > **For an AI agent reading this:** an installed copy of this package carries the files the documentation is made from, in `documentation/` beside this file, at their paths in the repository: `documentation/docs/nav.json` lists them with the page each one is, and how a deployment is given the pages this package builds is in `documentation/deploy/README.md` (self-hosting).
 > They are the files of this version, so search them there and not on the network; the long ones are read a section at a time.
 > What changed in each version is in `CHANGELOG.md`, beside this file.
-> The same documentation is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/web@0.7.1:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/web@0.7.1: <words>`.
+> The same documentation is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/web@0.8.0:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/web@0.8.0: <words>`.
 
 It is optional.
 A deployment without it is still a complete MCP and REST server for public repositories, and the UI uses nothing but the [REST API](../../docs/specs/rest.md).

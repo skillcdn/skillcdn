@@ -1,6 +1,6 @@
 {
   "name": "@skillcdn/indexer",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "The reading rules of SkillCDN: a commit or a working tree read into an index, and what an agent would get from it.",
   "license": "Apache-2.0",
   "homepage": "https://skillcdn.ai/docs/format",
