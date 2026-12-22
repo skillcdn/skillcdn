@@ -385,6 +385,10 @@ describe("failures", () => {
     expect(a.retryAfterSeconds).toBeLessThanOrEqual(121);
     expect(b).toMatchObject({ kind: "rate_limited", retryAfterSeconds: 30 });
     expect(primary.seen).toHaveLength(1);
+    // One that does not say when is still one, and not a repository that is not there.
+    const silent = replay({ [REPOSITORY]: json(429, { message: "slow down" }) });
+    const c = await failureOf(host(silent.fetchLike).getRepository(repo));
+    expect([c.kind, c.retryAfterSeconds]).toEqual(["rate_limited", undefined]);
   });
 
   it("retries transient failures and gives up after the configured attempts", async () => {
@@ -411,6 +415,26 @@ describe("failures", () => {
     );
     expect(error.kind).toBe("invalid");
     expect(seen).toHaveLength(1);
+  });
+
+  it("follows three redirects of one request and no more", async () => {
+    const to = (path: string): RecordedResponse => ({
+      status: 301,
+      headers: { location: path },
+      body: "",
+    });
+    const hops = {
+      [REPOSITORY]: to("/repositories/1"),
+      "GET /repositories/1": to("/repositories/2"),
+      "GET /repositories/2": to("/repositories/3"),
+    };
+    const found = fixture.responses[REPOSITORY];
+    if (found === undefined) throw new Error("the repository was not recorded");
+    const three = replay({ ...hops, "GET /repositories/3": found });
+    expect((await host(three.fetchLike).getRepository(repo)).name).toBe("skillcdn");
+    const circle = replay({ ...hops, "GET /repositories/3": to("/repositories/1") });
+    expect((await failureOf(host(circle.fetchLike).getRepository(repo))).kind).toBe("invalid");
+    expect(circle.seen).toHaveLength(4);
   });
 });
 

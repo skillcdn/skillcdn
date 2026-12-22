@@ -167,6 +167,42 @@ describe("a repository read through the app's installation", () => {
     expect(seen).toHaveLength(1);
   });
 
+  it.each([
+    ["where the app is installed", INSTALLATION, json(200, { id: 77 })],
+    ["for its token", ISSUE, issued("ghs_token", "2026-10-01T01:00:00Z")],
+  ])("says so when the host cannot be asked %s, and asks again", async (_what, key, answer) => {
+    // Nothing of the repository was said: taken for "not installed", it would be believed.
+    const replies = [
+      json(429, { message: "slow down" }, { "retry-after": "30" }),
+      json(503, { message: "Unavailable" }),
+    ];
+    const { fetchLike } = replay({
+      ...installed("ghs_token"),
+      [key]: () => replies.shift() ?? answer,
+    });
+    const github = createGitHubHost({ ...options(fetchLike), attempts: 1 });
+    expect(await failureOf(github.getRepository(secret))).toMatchObject({
+      kind: "rate_limited",
+      retryAfterSeconds: 30,
+    });
+    expect((await failureOf(github.getRepository(secret))).kind).toBe("transient");
+    expect((await github.getRepository(secret)).name).toBe("private-skills");
+  });
+
+  it.each([
+    ["a token without an end that can be read", issued("ghs_token", "soon")],
+    [
+      "a redirect in place of a token",
+      { status: 307, headers: { location: "/app/installations/77/elsewhere" }, body: "" },
+    ],
+  ])("reads nothing with %s", async (_what, answer) => {
+    const { fetchLike, seen } = replay({ ...installed("ghs_token"), [ISSUE]: answer });
+    const error = await failureOf(createGitHubHost(options(fetchLike)).getRepository(secret));
+    expect(error.kind).toBe("invalid");
+    // The app's proof goes where it was sent and no further, and the repository is not asked for.
+    expect(seen.map((request) => request.key)).toEqual([INSTALLATION, ISSUE]);
+  });
+
   it("does not answer a private reply to the deployment's credential, or the reverse", async () => {
     const etag = '"private-etag"';
     const { fetchLike, seen } = replay({
@@ -510,6 +546,9 @@ describe("signing in", () => {
       "unauthorized",
     );
     expect((await failureOf(github.getUser("ghu_dead"))).kind).toBe("unauthorized");
+    // Nor is it a person who may only read: whoever asks for an administrator is told.
+    const asked = github.repositoryPermission?.("ghu_dead", secret);
+    expect((await failureOf(Promise.resolve(asked))).kind).toBe("unauthorized");
     // The same status under the deployment's credential stays what it always was.
     const repositories = createGitHubHost(options(fetchLike));
     expect(
