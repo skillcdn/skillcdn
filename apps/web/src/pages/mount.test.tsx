@@ -205,12 +205,12 @@ describe("a file the page cannot show", () => {
   const AT_HOST = `https://github.com/Acme/skills/blob/${REPOSITORY_MOUNT.commit}/art/v%3F%231.png`;
   const HERE = "/api/v1/raw/local/acme/skills?path=art%2Fv%3F%231.png";
 
-  it.each<[number, string, RestMount, string | undefined]>([
-    [413, "file.too_large", REPOSITORY_MOUNT, AT_HOST],
-    [415, "file.not_text", REPOSITORY_MOUNT, AT_HOST],
-    [415, "file.not_text", PACK_MOUNT, HERE],
-    [404, "file.not_found", REPOSITORY_MOUNT, undefined],
-  ])("answered %i %s leads to where its bytes are, or nowhere", (status, code, mount, link) => {
+  it.each<[string, number, string, RestMount, string | undefined]>([
+    ["one over the size that is read", 413, "file.too_large", REPOSITORY_MOUNT, AT_HOST],
+    ["one that is no text", 415, "file.not_text", REPOSITORY_MOUNT, AT_HOST],
+    ["one of the deployment's own pack", 415, "file.not_text", PACK_MOUNT, HERE],
+    ["one that is not there", 404, "file.not_found", REPOSITORY_MOUNT, undefined],
+  ])("leads to where its bytes are, or nowhere: %s", (_which, status, code, mount, link) => {
     const at = address(mount.address);
     const path = "art/v?#1.png";
     const html = markupOf(<MountFile address={at} mount={mount} path={path} />, {
