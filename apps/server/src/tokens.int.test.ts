@@ -382,6 +382,10 @@ describe("an agent with a token", () => {
       expect(refused.status).toBe(401);
       expect(refused.headers.get("www-authenticate")).toContain('error="invalid_token"');
       expect(await codeOf(refused)).toBe("auth.invalid_token");
+      // The REST API asks by itself which repository the token is for.
+      const read = await h.request(`/api/v1/mounts${SECRET}`, { headers: bearer(token) });
+      expect(read.status).toBe(401);
+      expect(await codeOf(read)).toBe("auth.invalid_token");
     });
     expect((await mcp(h, SECRET, token)).status).toBe(200);
   });
