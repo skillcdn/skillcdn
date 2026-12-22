@@ -1,7 +1,9 @@
-import type { RestConnectView } from "@skillcdn/core";
+import { loginPath, type RestConnectView } from "@skillcdn/core";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { buttonOf } from "../../testing/document.js";
+import { type Around, markupOf } from "../../testing/page.js";
+import { signedOut } from "../../testing/people.js";
 import { resourceKeys } from "../api/keys.js";
 import { App } from "../app.js";
 import { countryName } from "../components/client-place.js";
@@ -189,5 +191,67 @@ describe("the page that connects a command", () => {
     expect(read).not.toContain(k.otherAddress.title);
     // What asks and from where is still shown: it is what the person looks at before saying no.
     expect(read).toContain(t.clientPlace.address("203.0.113.7"));
+  });
+});
+
+describe("who the connect page has a question for", () => {
+  const k = t.connectCommand;
+
+  /** The page of a code as it was typed into the address, for whoever `around` says is there. */
+  const pageOf = (code: string, around: Around): string =>
+    markupOf(<ConnectPage origin="https://skills.example" code={code} />, {
+      location: { pathname: `/connect/${code}` },
+      ...around,
+    });
+
+  // As on the consent page: nothing is approved on no answer of the git host either.
+  it.each([
+    { where: "the account cannot open the repository", visible: false, words: "notVisible" },
+    { where: "the git host could not be asked", visible: null, words: "unknown" },
+  ] as const)("offers nothing to approve where $where", ({ visible, words }) => {
+    const html = connectPage({ ...VIEW, visible });
+    expect(html).toContain(k[words].title);
+    expect(html).not.toContain('id="connect-name"');
+    expect(buttonOf(html, k.approve)).toBeUndefined();
+    expect(buttonOf(html, k.refused.recheck)).toBeDefined();
+    expect(buttonOf(html, k.deny)).toBeDefined();
+  });
+
+  it("leaves nothing to answer once the request was approved", () => {
+    const html = connectPage({ ...VIEW, approved: true });
+    expect(html).toContain(k.already.title);
+    expect(buttonOf(html, k.approve)).toBeUndefined();
+    expect(buttonOf(html, k.deny)).toBeUndefined();
+  });
+
+  it.each([
+    { way: "host", offered: `href="${loginPath(`/connect/${CODE}`)}"` },
+    { way: "local", offered: 'autoComplete="current-password"' },
+  ] as const)(
+    "shows nobody signed in the way in alone, and nothing of what asks ($way)",
+    ({ way, offered }) => {
+      const html = pageOf(CODE, {
+        session: signedOut(way),
+        legal: {},
+        data: { [resourceKeys.connection(CODE, undefined)]: { ready: VIEW } },
+      });
+      expect(html).toContain(offered);
+      for (const asked of [VIEW.agent, "acme/private-skills", "203.0.113.7"]) {
+        expect(html).not.toContain(asked);
+      }
+      expect(buttonOf(html, k.approve)).toBeUndefined();
+    },
+  );
+
+  it("says the same of what is no code and of a code nobody asked under", () => {
+    const unknown = pageOf(CODE, {
+      data: {
+        [resourceKeys.connection(CODE, undefined)]: {
+          error: { status: 404, code: "connect.not_found", message: "No such request." },
+        },
+      },
+    });
+    expect(unknown).toContain(k.notFound.title);
+    expect(pageOf("no-code", {})).toBe(unknown);
   });
 });
