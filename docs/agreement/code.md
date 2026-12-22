@@ -30,6 +30,13 @@ Part of the working agreement ([`AGENTS.md`](../../AGENTS.md)): read it before y
   Each test file gets its own migrated database from `@skillcdn/db/testing`.
   Never mock the database and never swap in another engine.
   Without a server these tests fail; they do not skip.
+- A rule is tested in full once, at the lowest layer that decides it; each layer above holds one case that it is wired in.
+  Who may read, what is refused, hostile input and deletion are the exception: every layer that guards them holds them.
+- One rule under several values is one `it.each`.
+  A sentence is pinned where it is made; elsewhere a test looks for the part that tells it from the others.
+- A change that replaces a behavior takes the old behavior's tests out with it.
+- What several test files set up lives in the workspace's `src/testing/`, which its build leaves out (`apps/web/testing/` for the web UI, whose `src/` is published).
+- A new case is seen failing once, on the code without the change or on a deliberate break.
 - Git-host calls are tested against recorded fixtures.
   CI makes no live calls to third parties.
 - Every parser needs hostile-input cases: traversal, oversized input, deep nesting, malformed encodings.
