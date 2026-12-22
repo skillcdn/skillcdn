@@ -123,7 +123,7 @@ export const getSkillTool: ToolContract<typeof getSkillInputSchema> = {
   name: "load_skill",
   title: "Load a skill",
   description:
-    "Load an exact SKILL.md path with inherited rules and required files, assembled as one document. Follow nextCursor until complete before applying it. Read optional supporting files with read_repo_file only when needed.",
+    "Load an exact SKILL.md path with inherited rules and required files, assembled as one document. Continue as each page says until the skill is complete, before applying it. Read optional supporting files with read_repo_file only when needed.",
   inputSchema: getSkillInputSchema,
 };
 /** How many results a search across packs answers unless told otherwise, and at most. */
