@@ -1132,6 +1132,37 @@ describe("Record", () => {
     );
   });
 
+  it.each(LANGUAGES)(
+    "has a sentence in %s for all that is done on these pages, and another for what was only tried",
+    (language) => {
+      const w = WORDS[language];
+      const say = (action: string, outcome: RestAuditEvent["outcome"]): string =>
+        eventSentence(w, {
+          id: "6",
+          createdAt: "2026-12-12T10:00:00.000Z",
+          actor: { kind: "operator", id: null, label: null },
+          client: { address: null, country: null },
+          action,
+          target: null,
+          outcome,
+          details: {},
+        });
+      // What only the operator's own API does is said as "who: the action", without a sentence.
+      const actions = Object.keys(w.record.actions).filter((action) =>
+        /^(?:account|grant|index|pack|pack_token)\./.test(action),
+      );
+      expect(actions.length).toBeGreaterThan(10);
+      for (const action of actions) {
+        const done = say(action, "done");
+        expect(done, action).not.toContain(`: ${actionText(w, action)}`);
+        // A sign-in that was refused is a refusal by its name.
+        if (action !== "account.sign_in_refused") {
+          expect(say(action, "refused"), action).not.toBe(done);
+        }
+      }
+    },
+  );
+
   it("says who reads a pack or an owner's packs as it was set", () => {
     const set: RestAuditEvent = {
       id: "5",
