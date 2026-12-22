@@ -17,6 +17,7 @@ import { createFixtureHost } from "./testing/fixture-host.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 import { packWithOriginal, writePack } from "./testing/local-packs.js";
+import { indexed } from "./testing/mounts.js";
 import { BROWSER, bearer, codeOf, initialize, jsonPost } from "./testing/requests.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
@@ -68,22 +69,6 @@ const guarded = (options: HarnessOptions = {}): Harness =>
 
 const mountOf = (h: Harness, address: string, token?: string) =>
   h.request(`/api/v1/mounts${address}`, token === undefined ? {} : { headers: bearer(token) });
-
-/** The mount over REST once its index is ready, for whoever holds the token. */
-async function ready(h: Harness, address: string, token: string) {
-  await expect
-    .poll(
-      async () => {
-        const response = await mountOf(h, address, token);
-        if (response.status !== 200) return response.status;
-        const body = (await response.json()) as { index: { status: string } };
-        return body.index.status;
-      },
-      { timeout: 15_000, interval: 200 },
-    )
-    .toBe("ready");
-  return mountOf(h, address, token);
-}
 
 /** What the operator's list says of a token. */
 async function shownOf(h: Harness, id: string) {
@@ -167,7 +152,8 @@ describe("a deployment that reads the packs of its directory with a token only",
   it("reads one pack with the token the operator made for it, as what is not public is read", async () => {
     const h = guarded();
     const { token } = await packToken(h, { address: CHARTS });
-    const mount = await ready(h, CHARTS, token);
+    await indexed(h, CHARTS, { headers: bearer(token) });
+    const mount = await mountOf(h, CHARTS, token);
     expect(mount.status).toBe(200);
     expect(mount.headers.get("cache-control")).toContain("no-store");
     expect(await mount.json()).toMatchObject({ repository: { visibility: "private" } });
@@ -196,8 +182,8 @@ describe("a deployment that reads the packs of its directory with a token only",
   it("reads every pack with a token made for the directory, and a name that is nothing is not found", async () => {
     const h = guarded();
     const { token } = await packToken(h, { address: "/local" });
-    expect((await ready(h, CHARTS, token)).status).toBe(200);
-    expect((await ready(h, NOTICES, token)).status).toBe(200);
+    await indexed(h, CHARTS, { headers: bearer(token) });
+    await indexed(h, NOTICES, { headers: bearer(token) });
     const nothing = await mountOf(h, NOTHING, token);
     expect(nothing.status).toBe(404);
     expect(await codeOf(nothing)).toBe("mount.repo_not_found");
@@ -206,8 +192,8 @@ describe("a deployment that reads the packs of its directory with a token only",
   it("reads every pack of one owner with a token made for the owner, and nothing of another's", async () => {
     const h = guarded();
     const { token } = await packToken(h, { address: "/local/harbour" });
-    expect((await ready(h, CHARTS, token)).status).toBe(200);
-    expect((await ready(h, NOTICES, token)).status).toBe(200);
+    await indexed(h, CHARTS, { headers: bearer(token) });
+    await indexed(h, NOTICES, { headers: bearer(token) });
     // A name under its owner that is nothing is not found, as for a token of the directory.
     const nothing = await mountOf(h, NOTHING, token);
     expect(nothing.status).toBe(404);
@@ -227,7 +213,7 @@ describe("a deployment that reads the packs of its directory with a token only",
       may: "publish",
     });
     expect(made.token.startsWith(PUBLISH_TOKEN_PREFIX)).toBe(true);
-    expect((await ready(h, CHARTS, made.token)).status).toBe(200);
+    await indexed(h, CHARTS, { headers: bearer(made.token) });
     expect((await mountOf(h, NOTICES, made.token)).status).toBe(401);
     expect(await shownOf(h, made.id)).toMatchObject({
       address: CHARTS,

@@ -153,9 +153,10 @@ export const servedFrom = (
   h: Pick<Harness, "request">,
   address: string,
   commit: string,
+  init?: RequestInit,
 ): Promise<RestMount> =>
   vi.waitFor(async () => {
-    const mount = await mountOf(h, address);
+    const mount = await mountOf(h, address, init);
     expect(mount).toMatchObject({ commit, index: { status: "ready" }, newest: null });
     return mount;
   }, SERVED_WITHIN);

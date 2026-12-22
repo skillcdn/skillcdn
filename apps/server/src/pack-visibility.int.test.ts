@@ -30,6 +30,7 @@ import {
 import { movableClock } from "./testing/clock.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 import { packFiles, writePack } from "./testing/local-packs.js";
+import { indexed } from "./testing/mounts.js";
 import { bearer, codeOf, fromPage, get, initialize, page } from "./testing/requests.js";
 import { createWebBuild, type WebBuildFixture } from "./testing/web-build.js";
 
@@ -126,21 +127,6 @@ async function seen(response: Response) {
     challenge: response.headers.get("www-authenticate"),
     body: await response.text(),
   };
-}
-
-/** The mount once its index is ready, for whoever the headers say asks. */
-async function ready(h: Harness, address: string, headers: Record<string, string>) {
-  await expect
-    .poll(
-      async () => {
-        const response = await mountOf(h, address, headers);
-        if (response.status !== 200) return response.status;
-        const body = (await response.json()) as { index: { status: string } };
-        return body.index.status;
-      },
-      { timeout: 15_000, interval: 200 },
-    )
-    .toBe("ready");
 }
 
 /** The addresses a search finds for a word, and how the answer may be kept. */
@@ -264,8 +250,8 @@ describe("a private pack of the directory", () => {
   it("is listed and found by a search for whoever reads it now, and for nobody who once did", async () => {
     const clock = movableClock();
     const h = installation({ clock });
-    await ready(h, RIVERS, {});
-    await ready(h, ROADS, {});
+    await indexed(h, RIVERS);
+    await indexed(h, ROADS);
     await setVisibility(h, "/local/atlas", "private");
     const member = await account(h, fresh("joon"), { grants: [{ address: "/local/atlas" }] });
     const makesFor = async (address: string) => {
@@ -369,8 +355,8 @@ describe("a private pack of the directory", () => {
   it("holds a change from the next request on: the pack, the listing, the featured list and the search", async () => {
     const h = installation();
     const admin = await account(h, fresh("ada"), { role: "admin" });
-    await ready(h, ROADS, {});
-    await ready(h, RIVERS, {});
+    await indexed(h, ROADS);
+    await indexed(h, RIVERS);
     expect((await operator(h, "PUT", `/repositories/featured${ROADS}`)).status).toBe(200);
     const featuredNow = async () =>
       restFeaturedSchema

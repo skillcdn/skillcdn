@@ -14,7 +14,6 @@ import {
   PUBLISH_OTHERS_NAMED,
   restDirectoryPacksSchema,
   restManageSummarySchema,
-  restMountSchema,
   restPackSchema,
   restPacksSchema,
   restPublicationsSchema,
@@ -31,6 +30,7 @@ import { CORNER } from "./publish/store.js";
 import { ADMIN, operator, operatorReads, packToken, recorded } from "./testing/accounts.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 import { type Files, packWithOriginal, tarOf, writePack } from "./testing/local-packs.js";
+import { mountOf, servedFrom } from "./testing/mounts.js";
 import { bearer, codeOf, HERE, limitsOf, THERE } from "./testing/requests.js";
 
 // A deployment that takes packs published to its own directory (ADR-0173): an archive put at a
@@ -122,25 +122,6 @@ async function published(h: Harness, address: string, files: Files, token?: stri
   expect(response.status).toBe(200);
   expect(response.headers.get("cache-control")).toBe("no-store");
   return restPublishedSchema.parse(await response.json());
-}
-
-async function mountOf(h: Harness, address: string, token?: string) {
-  const response = await h.request(
-    `/api/v1/mounts${address}`,
-    token === undefined ? {} : { headers: bearer(token) },
-  );
-  expect(response.status).toBe(200);
-  return restMountSchema.parse(await response.json());
-}
-
-/** The mount once the index of `commit` is what it is served from. */
-async function served(h: Harness, address: string, commit: string, token?: string) {
-  await expect
-    .poll(async () => {
-      const body = await mountOf(h, address, token);
-      return body.index.status === "ready" && body.newest === null && body.commit === commit;
-    }, INDEXED_WITHIN)
-    .toBe(true);
 }
 
 async function chapter(h: Harness, address: string): Promise<string> {
@@ -240,7 +221,7 @@ describe("publishing a pack to the deployment's directory", () => {
     expect(cornerOf(h.root, "swapping", "harbour")).toEqual([]);
     expect(cornerOf(h.root, "current", "harbour")).toEqual(["charts.json"]);
 
-    await served(h, address, answer.commit ?? "");
+    await servedFrom(h, address, answer.commit ?? "");
     expect(await chapter(h, address)).toContain("The east quay floods first.");
     const client = await h.connect(address);
     expect(client.getInstructions() ?? "").toContain(`(commit ${answer.commit?.slice(0, 7)}`);
@@ -294,7 +275,7 @@ describe("publishing a pack to the deployment's directory", () => {
     // The address resolves to the new commit from the next request on.
     const now = await mountOf(h, address);
     expect(now.newest?.commit ?? now.commit).toBe(second.commit);
-    await served(h, address, second.commit ?? "");
+    await servedFrom(h, address, second.commit ?? "");
     expect(await chapter(h, address)).toContain("The lock opens at noon.");
     // The tree before is kept, beside its manifest.
     expect(cornerOf(h.root, "versions", "harbour", "notices")).toEqual([first.version]);
@@ -672,7 +653,7 @@ describe("who may publish", () => {
 
     // A token that publishes reads its reach too, and fetches the tree; without one the pack
     // is a name that is nothing.
-    await served(h, address, second.commit ?? "", one.token);
+    await servedFrom(h, address, second.commit ?? "", { headers: bearer(one.token) });
     expect((await h.request(`/api/v1/mounts${address}`)).status).toBe(404);
     const archive = await h.request(`/api/v1/packs${address}/archive`, {
       headers: bearer(one.token),
@@ -691,7 +672,7 @@ describe("who may publish", () => {
       const refused = await h.request(`/admin/v1/packs${path}`, { method, headers });
       expect([method, refused.status]).toEqual([method, 401]);
     }
-    expect((await mountOf(h, address, one.token)).commit).toBe(second.commit);
+    expect((await mountOf(h, address, { headers: bearer(one.token) })).commit).toBe(second.commit);
     // The record says which token, by its id and its label, and from where.
     const record = await recordOf(h, address);
     expect(record.items.map((row) => row.by)).toEqual([
@@ -1036,7 +1017,7 @@ describe("the trees before, going back, and withdrawing", () => {
       changes: { first: false, others: { changed: ["docs/tides.md"], total: 1 } },
     });
     expect(restored.version).not.toBe(versions[1]);
-    await served(h, address, commits[1] ?? "");
+    await servedFrom(h, address, commits[1] ?? "");
     expect(await chapter(h, address)).toContain("Two flags.");
     expect(cornerOf(h.root, "versions", "harbour", "signals")).toEqual([versions[2], versions[3]]);
     // A version that is not kept, or no version's name at all, is nothing.
@@ -1112,7 +1093,7 @@ describe("the trees before, going back, and withdrawing", () => {
       address,
       packWithOriginal("Wrecks", "The wreck was lifted in spring."),
     );
-    await served(h, address, second.commit ?? "");
+    await servedFrom(h, address, second.commit ?? "");
     expect(await found()).toContain(address);
 
     const response = await withdraw(h, address);
@@ -1177,7 +1158,7 @@ describe("the trees before, going back, and withdrawing", () => {
       first: true,
       others: { added: ["docs/README.md", "docs/sources/tides.pdf", "docs/tides.md"] },
     });
-    await served(h, address, anew.commit ?? "");
+    await servedFrom(h, address, anew.commit ?? "");
     expect(await chapter(h, address)).toContain("A new wreck lies south of the bar.");
   });
 
@@ -1224,7 +1205,7 @@ describe("the operator's token, at the admin API alone", () => {
       address,
       packWithOriginal("Watch", "The lamp is lit at four."),
     );
-    await served(h, address, second.commit ?? "");
+    await servedFrom(h, address, second.commit ?? "");
 
     // On the listener everyone reaches: the operator's token publishes nothing and reads
     // nothing, and the operator's operations are paths that are nothing.
@@ -1251,7 +1232,7 @@ describe("the operator's token, at the admin API alone", () => {
     expect(putBack.status).toBe(200);
     const restored = restPublishedSchema.parse(await putBack.json());
     expect(restored).toMatchObject({ outcome: "restored", commit: first.commit });
-    await served(h, address, first.commit ?? "");
+    await servedFrom(h, address, first.commit ?? "");
     const taken = await withdraw(h, address);
     expect(taken.status).toBe(200);
     const withdrawn = restWithdrawnSchema.parse(await taken.json());
@@ -1400,7 +1381,7 @@ describe("what the operator reads of what was published", () => {
       answers.push(await published(h, address, packWithOriginal("Timetable", sentence)));
     }
     const last = answers.at(-1);
-    await served(h, address, last?.commit ?? "");
+    await servedFrom(h, address, last?.commit ?? "");
     const filter = `address=${encodeURIComponent(address)}`;
     const first = await publications(h, `${filter}&limit=2`);
     expect(first.items.map((row) => row.commitAfter)).toEqual([
