@@ -189,7 +189,8 @@ The adapters are [`@skillcdn/inference`](https://www.npmjs.com/package/@skillcdn
 ## Checking a pack
 
 `skillcdn check [directory]` reads a directory the same way and prints what an agent would get:
-its own version and the version of the reading rules it applied, the repository manifest, the license, every skill with its files, its warnings, its license, whether the MCP skills extension lists it and whether the document it serves there, in one piece, is over the 24 KiB a tool result is kept within,
+its own version and the version of the reading rules it applied, the repository manifest, the license, whether the list of the MCP skills extension names the pack's skills, with what their names and descriptions come to of the 4,000 characters a listing holds,
+every skill with its files, its warnings, its license, whether the MCP skills extension lists it and whether the document it serves there, in one piece, is over the 24 KiB a tool result is kept within,
 and how large its context is and in how many pages an agent reads it (with what its included files weigh where it is over the 16 KiB a skill aims at, and where a page ends inside a table, a code block or a line), the documents outside the skills,
 linked references, what is not served and why, the index diagnostics, the kinds of work as `skillcdn skills --kinds` says them, with what they come to of their 1,500 characters, and what a client is told on connect.
 An index diagnostic is something the indexer could not read as intended, with the same reason a deployment shows;

@@ -519,6 +519,7 @@ Which skills it serves, the listed ones, is decided when the commit is indexed (
   An author has two levers.
   A description says what the skill does and when to use it in its first sentence, and stays short: every character of it is counted.
   And the address of a folder mounts that folder alone, so a folder whose skills fit is named whole when it is connected by itself.
+  `check` says which holds for the pack connected at its root, with what the names and descriptions come to ([checking](#checking-a-repository-before-pushing)).
 
 The `SKILL.md` a listed skill is served as is assembled from its sources, and its digest is computed over that document: the front matter of the source, re-serialized with every value quoted and without the `skillcdn` key; a line that names the files it was assembled from; one line per file left out for its size, with the size and where to fetch it;
 the bodies of the repository manifests from the repository root to the nearest, each under `--- applicable rules: <path> ---`; the skill's own body under `--- instructions ---`; and the files it includes, each under `--- included file: <path> ---`, the shared pages outside its directory among them ([shared pages](#shared-pages)).
@@ -538,7 +539,7 @@ The commit is named by the listing and by every result.
 ## Checking a repository before pushing
 
 The `skillcdn check` command (`@skillcdn/cli` on npm) reads a directory as the indexer reads a commit, with the same code, the same parsers and the same limits, and prints what an agent would get, headed by the command's version and the version of the reading rules it applied:
-the manifest, the repository's license, every skill with its files, warnings, its license, whether the skills extension lists it and whether the document it serves is more than a tool result holds ([ADR-0125](../adr/skills.md)), in how many pages its context is read and where a page ends inside a table,
+the manifest, the repository's license, whether `skills/list` names the pack's skills, every skill with its files, warnings, its license, whether the skills extension lists it and whether the document it serves is more than a tool result holds ([ADR-0125](../adr/skills.md)), in how many pages its context is read and where a page ends inside a table,
 a code block or a line ([ADR-0123](../adr/results.md)), the documents outside the skills with how many sections each has and a note for one without a heading or a title, linked references, what is not served and why, index diagnostics, and the instructions a client is told on connect.
 Beside the length of those instructions it says when the lines of the folders say less in order to fit, or how many of them are left out for want of room, so that an author can shorten the pack's description or the folders' own and choose what is cut ([ADR-0112](../adr/serving.md)).
 It lists the files of other packs the directory links to, and with `--references` asks a deployment (`--url`, else `SKILLCDN_URL`, else the hosted service) whether each is there, as a read of the file would: a file its pack does not have fails the check, and one that could not be asked about is said to be not known.
@@ -555,6 +556,11 @@ docker run --rm -v "$PWD:/repo:ro" skillcdn check /repo        # from the image
 The commands name `@latest` because a runner goes on using the version it fetched first, and a command applies the reading rules it was built with: an older one reads a pack by older rules, and its first line is where that shows.
 When the npm registry has a later release of the command, `check` says so in a line on standard error, beside the report.
 That request is the only one it makes, never changes its exit code, and is left out with `--offline` or `SKILLCDN_OFFLINE=1`.
+
+Under the count of the skills, one line says whether `skills/list` names the listed skills of the pack connected at its root, with the two numbers the rule goes by ([what a listing names](tools.md#what-a-listing-names)):
+`Skills extension: skills/list names the 6 listed skills (2143 of 4000 characters of names and descriptions).`, or that it names none of them, with what their names and descriptions come to, that each is found and loaded through the tools all the same, and that a folder connected by its own address is named when its skills fit.
+It is information: nothing is wrong with a pack of many skills, so the line is no diagnostic, no warning and no note, and it changes no exit code.
+A pack none of whose skills the extension serves has no such line.
 
 The working-tree reader does not follow symbolic links and excludes repository administration and dependency directories.
 Hidden content otherwise follows the same declarations as indexing.

@@ -14,6 +14,7 @@ import {
   FIND_LIST_SKILLS_MAX,
   fitInstructions,
   fitKinds,
+  fitSkillListing,
   folderOverview,
   INSTRUCTIONS_MAX_LENGTH,
   type IndexDiagnostic,
@@ -32,6 +33,7 @@ import {
   READ_FILE_DEFAULT_LIMIT,
   type RepoPath,
   ROOT_PATH,
+  SKILL_LISTING_MAX_LENGTH,
   SKILL_PAGE_BYTES,
   sectionsOf,
   skillUriPrefix,
@@ -361,6 +363,19 @@ async function report(
   write(
     `Skills: ${skills.length}${skills.length === 0 ? "" : ` (${listed.length} listed through the MCP skills extension${copies === 0 ? "" : `; ${copies} hidden or duplicate copies, loadable by exact path only`})`}\n`,
   );
+  // Whether `skills/list` names the skills of the pack connected at its root, with the two
+  // numbers the rule goes by (ADR-0196). Nothing is wrong either way, so it is a line of the
+  // report and no note, warning or diagnostic; over the bound it says what stays as it was
+  // and what is the author's to do. It names no host and no host's limit (ADR-0143).
+  if (listed.length > 0) {
+    const fit = fitSkillListing(listed);
+    const them = `the ${fit.skills} listed skill${fit.skills === 1 ? "" : "s"}`;
+    write(
+      fit.listed
+        ? `Skills extension: skills/list names ${them} (${fit.length} of ${SKILL_LISTING_MAX_LENGTH} characters of names and descriptions).\n`
+        : `Skills extension: skills/list names none of ${them} where the pack is connected at its root: their names and descriptions come to ${fit.length} characters, over the ${SKILL_LISTING_MAX_LENGTH} a listing holds. Each is found and loaded through the tools all the same, and a folder connected by its own address is named when its skills fit.\n`,
+    );
+  }
   // What an author may want to know and nothing is wrong with: a note never fails the check.
   const notes: CheckNote[] = [];
   const warnings: CheckWarning[] = (manifest?.frontMatter?.warnings ?? []).map((message) => ({

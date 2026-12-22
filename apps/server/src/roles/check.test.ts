@@ -32,8 +32,9 @@ describe("the check role", () => {
     expect(report).toContain("  image: (none)");
     expect(report).toContain("  translations: ko");
     expect(report).toContain("  documents: docs");
-    expect(report).toContain(
-      "Skills: 1 (1 listed through the MCP skills extension)\n- greeting (skills/greeting)\n",
+    // Under the count, whether `skills/list` names the skills, with the two numbers (ADR-0196).
+    expect(report).toMatch(
+      /Skills: 1 \(1 listed through the MCP skills extension\)\nSkills extension: skills\/list names the 1 listed skill \(\d+ of 4000 characters of names and descriptions\)\.\n- greeting \(skills\/greeting\)\n/,
     );
     expect(report).toMatch(/ {2}extension: listed, \d+ bytes as served\n/);
     expect(report).toContain("  files: 1 (1 returned with the skill)");

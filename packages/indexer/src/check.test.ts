@@ -496,6 +496,55 @@ describe("checking a working tree", () => {
     expect((await check(root)).report).not.toContain("Notes:");
   });
 
+  it("says whether skills/list names the pack's skills, with the two numbers, and fails nothing for it (ADR-0196)", async () => {
+    const skill = (name: string, description: string): string =>
+      `---\nname: ${name}\ndescription: ${description}\n---\n# ${name}\n`;
+    // Few skills, shortly described: the extension names them, and the line says how much of
+    // the bound they take. A skill the extension does not serve is not counted.
+    const few = await directoryOf({
+      "skills/hello/SKILL.md": skill("hello", "Says hello."),
+      "skills/bye/SKILL.md": skill("bye", "Says goodbye."),
+      "skills/other/SKILL.md": skill("mismatched", "Is named after no directory."),
+    });
+    const named = await check(few);
+    expect(named.code).toBe(0);
+    expect(named.report).toContain(
+      "Skills: 3 (2 listed through the MCP skills extension)\nSkills extension: skills/list names the 2 listed skills (32 of 4000 characters of names and descriptions).\n",
+    );
+
+    // More than a listing holds: none is named, and the author is told what that changes and
+    // what is theirs to do, the address of a folder. Nothing is wrong: no diagnostic, no note,
+    // no other exit code.
+    const long = `${"Draws a look of a page to a brief. ".repeat(28)}Use it when one is due.`;
+    const many = await directoryOf(
+      Object.fromEntries(
+        Array.from({ length: 5 }, (_, index) => [
+          `skills/look-${index}/SKILL.md`,
+          skill(`look-${index}`, long),
+        ]),
+      ),
+    );
+    const unnamed = await check(many);
+    expect(unnamed.code).toBe(0);
+    const length = 5 * ("look-0".length + long.length);
+    expect(length).toBeGreaterThan(4000);
+    expect(unnamed.report).toContain(
+      `Skills: 5 (5 listed through the MCP skills extension)\nSkills extension: skills/list names none of the 5 listed skills where the pack is connected at its root: their names and descriptions come to ${length} characters, over the 4000 a listing holds. Each is found and loaded through the tools all the same, and a folder connected by its own address is named when its skills fit.\n`,
+    );
+    expect(unnamed.report).toContain("ok: no index diagnostics\n");
+    const review = await reviewDirectory({ directory: many, limits: INDEX_LIMIT_DEFAULTS });
+    expect(review?.diagnostics).toEqual([]);
+    expect(review?.notes.map((note) => note.message).join("\n")).not.toContain("skills/list");
+    // It names no host and no host's limit (ADR-0143).
+    expect(unnamed.report).not.toMatch(/Claude|Codex|budget/);
+
+    // Where the extension serves no skill there is nothing to say of its list.
+    const none = await directoryOf({
+      "skills/other/SKILL.md": skill("mismatched", "Is named after no directory."),
+    });
+    expect((await check(none)).report).not.toContain("Skills extension:");
+  });
+
   it("gives what the report says as data, in the report's own words (ADR-0173)", async () => {
     const root = await mkdtemp(join(tmpdir(), "skillcdn-check-review-"));
     await mkdir(join(root, "docs"));

@@ -467,7 +467,7 @@ The same skills are data over REST, every one of them, since that listing is for
 What a model is told on connect does not depend on it: the instructions say the kinds of work a pack has skills for and the way from a job to its skill, whether its skills are named or not ([connection](#connection-and-prompt)).
 
 The mount is what decides: the address of a folder mounts that folder alone ([address](address.md)), so a folder whose skills fit the bound is named whole when it is connected by itself.
-An author keeps a pack within it by descriptions that say what a skill does and when to use it in their first sentence and stay short ([format](skill-repo.md#what-the-skills-extension-serves)).
+An author keeps a pack within it by descriptions that say what a skill does and when to use it in their first sentence and stay short ([format](skill-repo.md#what-the-skills-extension-serves)), and `skillcdn check` says whether the pack connected at its root is within it, with the two numbers ([checking](skill-repo.md#checking-a-repository-before-pushing)).
 
 ### What one host does with it
 
