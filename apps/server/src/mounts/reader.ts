@@ -36,7 +36,7 @@ export interface MountMeaning {
   readonly key: VectorKey | undefined;
   /**
    * Told of every snapshot a search by meaning asks for, so that one never embedded is queued
-   * (ADR-0064, point 4). Never waited for.
+   * (ADR-0072). Never waited for.
    */
   readonly onSearched?: ((mount: Mount, snapshot: SnapshotRecord) => void) | undefined;
 }

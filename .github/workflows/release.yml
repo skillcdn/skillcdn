@@ -1,6 +1,6 @@
 name: Release
 
-# Versions and publishes the npm packages (ADR-0045). With changesets pending, it opens or
+# Versions and publishes the npm packages (ADR-0046). With changesets pending, it opens or
 # updates the pull request that bumps versions and changelogs. Once that is merged and nothing is
 # pending, it publishes the versions the registry does not have yet, through the registry's
 # trusted publishing: no stored token, a short-lived identity the publish job proves, and a

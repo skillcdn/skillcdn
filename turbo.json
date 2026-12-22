@@ -29,6 +29,7 @@
         "../../docs/nav.json",
         "../../docs/guide/*.md",
         "../../docs/specs/*.md",
+        "../../docs/adr/*.md",
         "../../deploy/README.md",
         "../../packages/cli/README.md"
       ],
@@ -41,6 +42,7 @@
         "../../docs/nav.json",
         "../../docs/guide/*.md",
         "../../docs/specs/*.md",
+        "../../docs/adr/*.md",
         "../../deploy/README.md",
         "../../packages/*/README.md",
         "../../packages/*/package.json"

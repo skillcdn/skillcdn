@@ -33,6 +33,7 @@ Run everything from the repository root through pnpm. The everyday ones, `pnpm c
 | Record what a change means to a published package | `pnpm changeset` (writes `.changeset/<name>.md`; a file written by hand does the same) |
 | No control or invisible characters in tracked files (part of `pnpm check`) | `pnpm check:text` |
 | The files an agent is handed stay within their size (part of `pnpm check`) | `pnpm check:agents` |
+| Every decision that is cited is found, and the pages of decisions stay within their size (part of `pnpm check`) | `pnpm check:decisions` · the number a new decision takes: `node scripts/check-decisions.mjs --next` |
 | No line of prose in the documentation is longer than it may be, and no row of a table | `pnpm check:lines` · break the paragraphs after their sentences: `pnpm check:lines --write` |
 | Every published package names the documentation of its own version (part of `pnpm check`) | `pnpm check:documentation` |
 | The examples in the libraries' READMEs compile against the packages as built (part of `pnpm check`, after the build) | `pnpm check:examples` |

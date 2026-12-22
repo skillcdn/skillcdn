@@ -65,7 +65,7 @@
 
 ### Patch Changes
 
-- [`96ba77a`](https://github.com/skillcdn/skillcdn/commit/96ba77a4789fc2db3ebf2045bfa2c8733149d23d) Thanks [@kdxlabs-erato](https://github.com/kdxlabs-erato)! - `skillcdn check` says when the document a skill is served as through the MCP skills extension is more than a tool result holds ([ADR-0125](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0125-the-document-a-skill-is-served-as-stays-whole-and-check-says-when-it-is-more-than-a-tool-result-holds.md)). A host of the extension is handed that document in one piece, with the rules above the skill and every included file in it, where the tools give the same text in pages, and a client that bounds what its model gets of one read cuts a long one.
+- [`96ba77a`](https://github.com/skillcdn/skillcdn/commit/96ba77a4789fc2db3ebf2045bfa2c8733149d23d) Thanks [@kdxlabs-erato](https://github.com/kdxlabs-erato)! - `skillcdn check` says when the document a skill is served as through the MCP skills extension is more than a tool result holds ([ADR-0125](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/skills.md)). A host of the extension is handed that document in one piece, with the rules above the skill and every included file in it, where the tools give the same text in pages, and a client that bounds what its model gets of one read cuts a long one.
   
   - Under a listed skill whose document is over 24,576 bytes, the `extension:` line goes on: `extension: listed, 61390 bytes as served, in one piece: over the 24576 bytes a tool result is kept within`. A shorter document is reported as before.
   - The notes count such skills among the listed (`served_large`). It is a note: the exit code is as before.
@@ -78,7 +78,7 @@
 
 ### Patch Changes
 
-- [`c752fe1`](https://github.com/skillcdn/skillcdn/commit/c752fe113d1c46095506fb44b9857bed8d517c5f) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A page of a skill keeps whole every line that fits a page, counts its reach in bytes, and says how many pages are left; `skillcdn check` says where a page ends inside something ([ADR-0123](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/0123-a-page-of-a-skill-counts-its-reach-in-bytes-and-keeps-whole-a-line-that-fits-a-page.md)).
+- [`c752fe1`](https://github.com/skillcdn/skillcdn/commit/c752fe113d1c46095506fb44b9857bed8d517c5f) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A page of a skill keeps whole every line that fits a page, counts its reach in bytes, and says how many pages are left; `skillcdn check` says where a page ends inside something ([ADR-0123](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/results.md)).
   
   - **A line is cut only when it is longer than a page.** A page whose bytes ran out more than 2,048 characters into a line ended between two words of it; it now ends before the line. A line longer than a page is cut between two words, and never before a combining mark, a joiner or the vowel or final consonant of a Hangul syllable written in its letters.
   - **The place between two blocks is looked for within 4,096 bytes**, a quarter of a page, where it was 4,096 characters. Text of one byte a character is paged as before. Text of three bytes a character has pages three quarters full at least, where they could be half full, and keeps a table or a code block whole up to some 1,300 characters, where it was some 2,700.

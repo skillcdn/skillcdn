@@ -3,7 +3,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { type Database, drizzleOf } from "../client.js";
 import { accounts, indexEntries, repoRefs, repos, snapshots } from "../schema.js";
 
-// What the page of an account leads with (docs/adr/0037): the repositories of the account that
+// What the page of an account leads with (ADR-0037): the repositories of the account that
 // are indexed and hold skills, read from the index alone. Asking never touches the git host and
 // never starts indexing.
 

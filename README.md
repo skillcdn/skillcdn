@@ -50,7 +50,7 @@ SkillCDN is the base of three repositories built toward one thing: a team of AI 
 | [**SkillCDN Pack**](https://github.com/skillcdn/skills)<br>`skillcdn/skills` | Skills for real company work, by area: marketing, design, engineering, product, media, operations, writing. A short ad from a product link, a card news post, a deck, a web app live with payments, the minutes of a meeting. Each is written from work done once with the real tool and run again by a fresh agent before it ships. MIT, and meant to be forked into a pack of your own. | [`skillcdn.ai/gh/skillcdn/skills`](https://skillcdn.ai/gh/skillcdn/skills) |
 | [**SkillCDN Console**](https://github.com/skillcdn/console)<br>`skillcdn/console` | The board where people decide and agents work: the tasks, the runs on them, what was handed in, and the decisions that wait for a person. An agent works as the person whose command it runs, or as an **agent account**: a member of its own with a manager above it, a machine and a desk of its own, assigned work and asked as a colleague is. MIT, one image beside PostgreSQL. | [`skillcdn.ai/gh/skillcdn/console`](https://skillcdn.ai/gh/skillcdn/console) |
 
-Put together: an organization keeps its skills in git, SkillCDN hands them to every agent, the pack is what a team starts with, and the console is where that team, people and agent accounts alike, takes its work, reports and gets its decisions. Both are the reference of their kind and meant for real use. They follow the standard like any other consumer, define nothing of it, and nothing here depends on them ([ADR-0047](docs/adr/0047-the-console-is-a-separate-repository-built-on-the-published-packages.md)).
+Put together: an organization keeps its skills in git, SkillCDN hands them to every agent, the pack is what a team starts with, and the console is where that team, people and agent accounts alike, takes its work, reports and gets its decisions. Both are the reference of their kind and meant for real use. They follow the standard like any other consumer, define nothing of it, and nothing here depends on them ([ADR-0047](docs/adr/repository.md)).
 
 ## Quick start
 
@@ -166,7 +166,7 @@ docs/         architecture, specs, guides, ADRs, roadmap
 
 ## Packages
 
-On npm, under the `@skillcdn` scope, released together at one version, each with its own changelog ([ADR-0046](docs/adr/0046-packages-are-published-to-npm-through-trusted-publishing.md), [ADR-0058](docs/adr/0058-the-published-packages-share-one-version.md)). Install them at one version and move them together: a patch changes nothing that exists, a minor may, and says so first in its changelog.
+On npm, under the `@skillcdn` scope, released together at one version, each with its own changelog ([ADR-0046](docs/adr/packages.md), [ADR-0058](docs/adr/packages.md)). Install them at one version and move them together: a patch changes nothing that exists, a minor may, and says so first in its changelog.
 
 | Package | Version | What it is |
 |---|---|---|
@@ -178,7 +178,7 @@ On npm, under the `@skillcdn` scope, released together at one version, each with
 | [`@skillcdn/inference`](https://www.npmjs.com/package/@skillcdn/inference) | [![npm](https://img.shields.io/npm/v/@skillcdn/inference)](https://www.npmjs.com/package/@skillcdn/inference) | the adapters of the common embeddings and reranking APIs, for the search by meaning |
 | [`@skillcdn/core`](https://www.npmjs.com/package/@skillcdn/core) | [![npm](https://img.shields.io/npm/v/@skillcdn/core)](https://www.npmjs.com/package/@skillcdn/core) | the contracts: addresses, the SkillCDN Format, tool and REST schemas, the renderers, the ports |
 | [`@skillcdn/web`](https://www.npmjs.com/package/@skillcdn/web) | [![npm](https://img.shields.io/npm/v/@skillcdn/web)](https://www.npmjs.com/package/@skillcdn/web) | the web UI of a deployment, with the command that builds it with pages of your own (`skillcdn-web build`) |
-| [`@skillcdn/brand`](https://www.npmjs.com/package/@skillcdn/brand) | [![npm](https://img.shields.io/npm/v/@skillcdn/brand)](https://www.npmjs.com/package/@skillcdn/brand) | the pictures of the brand as files, for the places the [trademark policy](TRADEMARKS.md) allows; not open source ([ADR-0048](docs/adr/0048-the-brand-files-are-a-package-of-their-own-under-the-trademark-policy.md)) |
+| [`@skillcdn/brand`](https://www.npmjs.com/package/@skillcdn/brand) | [![npm](https://img.shields.io/npm/v/@skillcdn/brand)](https://www.npmjs.com/package/@skillcdn/brand) | the pictures of the brand as files, for the places the [trademark policy](TRADEMARKS.md) allows; not open source ([ADR-0048](docs/adr/packages.md)) |
 
 Hosted and self-hosted run the same image against any PostgreSQL 18, with file bodies in the database. The image of each release is published, and a compose bundle with an install script runs it on one host, from that image or from a bundle carried to a host without internet ([deploy](deploy/README.md#running-with-compose)).
 
@@ -193,7 +193,7 @@ Setup details and the contribution process are in [CONTRIBUTING.md](CONTRIBUTING
 
 ## License
 
-SkillCDN is **open source** under the [Apache License, Version 2.0](LICENSE) (`Apache-2.0`): this repository, the packages published from it and the image of a release ([ADR-0193](docs/adr/0193-the-code-is-under-the-apache-license-2-0-and-what-was-released-before-may-be-used-under-it-too.md)); [NOTICE](NOTICE) names the work and whose it is. The one exception is `@skillcdn/brand`, the pictures of the brand, which are under the trademark policy alone.
+SkillCDN is **open source** under the [Apache License, Version 2.0](LICENSE) (`Apache-2.0`): this repository, the packages published from it and the image of a release ([ADR-0193](docs/adr/repository.md)); [NOTICE](NOTICE) names the work and whose it is. The one exception is `@skillcdn/brand`, the pictures of the brand, which are under the trademark policy alone.
 
 **Earlier versions.** Versions 0.7.1 and earlier were released under the Functional Source License (`FSL-1.1-ALv2`), which grants each version under Apache 2.0 two years after its release. KDX Labs Corp., the licensor, makes that grant effective now: every one of those versions, as packages, as images and as the source they were built from, may be used under the Apache License, Version 2.0 as well. An installation does not have to upgrade to have these terms.
 

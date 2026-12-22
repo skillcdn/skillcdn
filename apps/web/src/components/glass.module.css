@@ -47,7 +47,7 @@
   outline-offset: 2px;
 }
 
-/* Reveals (ADR-0075's page): a block rises a little and fades in as it enters the window, driven
+/* Reveals, on the front page and the pages of a search: a block rises a little and fades in as it enters the window, driven
    by the scroll itself where the browser can, so that it costs nothing on the main thread, and
    standing where it is everywhere else. Opt in with `reveal`; `late` starts a little after its
    neighbour, so that a row of three arrives one after another. */

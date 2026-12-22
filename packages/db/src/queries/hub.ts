@@ -469,8 +469,8 @@ const READ_ANY_WAY = sql`select set_config('enable_indexscan', 'on', true)`;
  * The parts nearest the query among the bodies of the findable entries searched, at most
  * `parts` (ADR-0092): an exact comparison with the vector of every such part, an eighth of the
  * sections and fewer. A body two packs hold is one body here. The bodies searched are handed on
- * as one array, as the entries that hold a word are (ADR-0090): joined in, the planner looks the
- * parts of each body up one body at a time, which took three times as long where it was measured.
+ * as one array: joined in, the planner looks the parts of each body up one body at a time, which
+ * took three times as long where it was measured.
  * Run after {@link READ_AS_STORED}.
  */
 function partsStatement(

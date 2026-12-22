@@ -15,4 +15,4 @@ Dependabot's pull requests are landed one at a time, by a rebase merge or by che
 
 ## Releases
 
-The published packages share one version ([ADR-0058](../adr/0058-the-published-packages-share-one-version.md)). The release workflow opens one pull request that bumps every published package to the next version, with the changelogs of the ones that changed; merging it publishes them all to npm, with provenance. Nobody publishes by hand, except a maintainer who holds a new package's name with a placeholder `0.0.0` before its first release ([ADR-0102](../adr/0102-a-new-package-is-held-by-a-placeholder-and-every-version-of-it-comes-from-the-release-workflow.md)).
+The published packages share one version ([ADR-0058](../adr/packages.md)). The release workflow opens one pull request that bumps every published package to the next version, with the changelogs of the ones that changed; merging it publishes them all to npm, with provenance. Nobody publishes by hand, except a maintainer who holds a new package's name with a placeholder `0.0.0` before its first release ([ADR-0102](../adr/packages.md)).

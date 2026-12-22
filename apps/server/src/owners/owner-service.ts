@@ -64,7 +64,7 @@ interface Remembered<Value> {
 }
 
 /**
- * The page of an account (docs/adr/0037): who the account is and which public repositories it
+ * The page of an account (ADR-0037): who the account is and which public repositories it
  * has, as the git host tells everyone, with the repositories this deployment has indexed and
  * found skills in first, each only while the host still shows it to everyone. Listing reads the
  * index and never adds to it: a repository is indexed when somebody opens it, not because its

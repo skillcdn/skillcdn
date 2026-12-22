@@ -42,7 +42,7 @@ const KEY: VectorKey = {
   dimensions: DIMENSIONS,
   sectioningVersion: SECTIONING_VERSION,
 };
-/** The priorities of the build before the ranks (ADR-0064): the reason alone, and no rank. */
+/** The priorities of the build before the ranks: the reason alone, and no rank. */
 const OLDER_PRIORITY = { designated: 3, indexed: 2, backfill: 1 } as const;
 /** Quick retries, so that a test sees the second attempt within seconds. */
 const TEST_SETTINGS = {

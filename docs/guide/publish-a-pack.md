@@ -21,7 +21,7 @@ It prints what an agent would get, a diagnostic for everything that would not be
 
 ## Connect with your account
 
-Where you sign in to the installation with an email and a password, and an administrator granted you publishing at the address, the command connects with a code you approve, and no token passes through your hands ([ADR-0179](../adr/0179-a-command-connects-to-packs-of-the-directory-with-a-code-an-account-approves.md)):
+Where you sign in to the installation with an email and a password, and an administrator granted you publishing at the address, the command connects with a code you approve, and no token passes through your hands ([ADR-0179](../adr/installation.md)):
 
 ```sh
 skillcdn login --url https://skills.example.com local/acme/handbook --publish
@@ -111,7 +111,7 @@ The answer is JSON: `outcome`, the `commit`, and `changes`, what changed for age
   ```
 
   The token is printed once. `local/acme` reaches every pack of that owner, those not there yet included, and `local` the whole directory. `skillcdn admin tokens` lists them without the tokens themselves, each with the account that made it, and `skillcdn admin tokens end <id>` ends one at once.
-- **Or grant an author's account publishing**, where the installation keeps accounts of its own, and let them connect with a code ([ADR-0178](../adr/0178-an-account-makes-tokens-for-its-agents-within-its-grants-and-a-token-is-never-more-than-its-maker-is-now.md)):
+- **Or grant an author's account publishing**, where the installation keeps accounts of its own, and let them connect with a code ([ADR-0178](../adr/installation.md)):
 
   ```sh
   curl -X POST -H "Authorization: Bearer $SKILLCDN_ADMIN_TOKEN" -H 'content-type: application/json' \
