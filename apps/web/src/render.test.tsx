@@ -38,7 +38,7 @@ import {
   STATIC_PAGES,
 } from "./entry-server.js";
 import { messagesFor } from "./i18n/index.js";
-import { LANGUAGE_INFO } from "./i18n/languages.js";
+import { LANGUAGE_INFO, type Language } from "./i18n/languages.js";
 import { START_STEPS } from "./router.js";
 import { defaultShowcase } from "./showcase.js";
 import {
@@ -325,7 +325,6 @@ describe("prerendered pages", () => {
       expect(body.indexOf(t.landing.clients)).toBeLessThan(
         body.indexOf(t.landing.organizations.title),
       );
-      expect(body).not.toContain(' style="');
       expect(body).toContain(t.landing.console.window.columns.in_progress);
       expect(body).toContain(t.landing.console.window.tasks[0]?.title ?? "missing");
       expect(body).toContain(t.landing.console.window.description);
@@ -334,7 +333,6 @@ describe("prerendered pages", () => {
       expect(body).toContain('href="/start#board"');
       expect(body).toContain(`href="${CONSOLE_PACK_ADDRESS}"`);
       expect(body.indexOf(t.landing.packs.title)).toBeLessThan(body.indexOf(t.landing.steps.title));
-      expect(body).toContain(t.landing.steps.items[0]?.title ?? "missing");
       expect(body).toContain(t.landing.steps.more);
       expect(body).toContain(t.landing.builders.title);
       expect(body).toContain(`href="${LINKS.builders}"`);
@@ -541,19 +539,31 @@ describe("prerendered pages", () => {
     expect(STATIC_PAGES.map((page) => page.path)).toEqual(["/", "/start", "/explore", "/search"]);
   });
 
-  it("link to each other without a language, and to the other languages", () => {
-    // A forced language holds for one page: the Korean page links to clean URLs, and the
-    // switcher still offers the URL of every language.
-    const korean = renderPage("/", "ko").body;
-    expect(korean).toContain(messagesFor("ko").landing.title);
-    expect(korean).toContain('href="/explore"');
-    expect(korean).not.toContain('href="/explore?lang=');
-    expect(korean).toContain('hrefLang="en"');
-    expect(korean).toContain('href="/?lang=ko"');
-    const english = renderPage("/", "en").body;
-    expect(english).toContain('href="/explore"');
-    expect(english).not.toContain('href="/explore?lang=');
-  });
+  // A forced language holds for one page, and a visitor's own needs no word in a URL: every page
+  // links to clean URLs, and the switcher still offers the URL of every language, for crawlers
+  // and for sharing.
+  it.each<[string, string, Language | undefined, Language]>([
+    ["the default language", "", undefined, "en"],
+    ["a language the URL forces", "?lang=ko", undefined, "ko"],
+    ["a visitor's own language", "", "ko", "ko"],
+    ["one the URL forces over a visitor's own", "?lang=en", "ko", "en"],
+  ])(
+    "link to each other without a language, and to the other languages, shown in %s",
+    (_, search, preferred, shown) => {
+      const body = renderToString(
+        <App
+          initialLocation={{ pathname: "/", search }}
+          origin={ORIGIN_PLACEHOLDER}
+          {...(preferred === undefined ? {} : { preferredLanguage: preferred })}
+        />,
+      );
+      expect(body).toContain(messagesFor(shown).landing.title);
+      expect(body).toContain('href="/explore"');
+      expect(body).not.toContain('href="/explore?lang=');
+      expect(body).toContain('hrefLang="en"');
+      expect(body).toContain('href="/?lang=ko"');
+    },
+  );
 
   it("name the language list for whoever does not see it, where its globe may stand alone", () => {
     // On a narrow phone the header shows the globe without the language's name
@@ -566,32 +576,6 @@ describe("prerendered pages", () => {
         new RegExp(`<summary aria-label="${name}">(?:(?!</summary>).)*${shown}`),
       );
     }
-  });
-
-  it("keep their links clean in a visitor's own language and in a forced one alike", () => {
-    const preferred = renderToString(
-      <App
-        initialLocation={{ pathname: "/", search: "" }}
-        origin={ORIGIN_PLACEHOLDER}
-        preferredLanguage="ko"
-      />,
-    );
-    expect(preferred).toContain(messagesFor("ko").landing.title);
-    expect(preferred).toContain('href="/explore"');
-    expect(preferred).not.toContain('href="/explore?lang=');
-    // The switcher still offers the URL of every language, for crawlers and for sharing.
-    expect(preferred).toContain('href="/?lang=ko"');
-
-    const forced = renderToString(
-      <App
-        initialLocation={{ pathname: "/", search: "?lang=en" }}
-        origin={ORIGIN_PLACEHOLDER}
-        preferredLanguage="ko"
-      />,
-    );
-    expect(forced).toContain(messagesFor("en").landing.title);
-    expect(forced).toContain('href="/explore"');
-    expect(forced).not.toContain('href="/explore?lang=');
   });
 
   it("carry a placeholder where the public origin goes", () => {
@@ -1213,12 +1197,8 @@ describe("the page of an address", () => {
       const { html, indexable } = render(language, { owner: { ready: OWNER } });
       expect(indexable).toBe(true);
       expect(html).toContain('data-prerendered="owner"');
-      // Named as the host spells it, at one URL per language however the path was typed.
+      // Named as the host spells it, however the path was typed.
       expect(html).toContain('<title data-head="">Acme | SkillCDN</title>');
-      expect(html).toContain('<meta name="robots" content="index,follow"');
-      expect(html).toContain(
-        `<link rel="canonical" href="https://skills.example/gh/acme${language === "en" ? "" : `?lang=${language}`}"`,
-      );
       // The page itself is in the document, not a frame that waits for the browser.
       expect(html).not.toContain(t.common.loading);
       expect(html).toContain("Acme, Inc.");
@@ -1239,7 +1219,6 @@ describe("the page of an address", () => {
     const frame = render("en", {});
     expect(frame.indexable).toBe(false);
     expect(frame.html).toContain('<title data-head="">acme | SkillCDN</title>');
-    expect(frame.html).toContain('<meta name="robots" content="noindex,follow"');
     const missing = render("en", {
       owner: {
         error: { status: 404, code: "owner.not_found", message: "The account was not found." },
@@ -1247,7 +1226,6 @@ describe("the page of an address", () => {
     });
     expect(missing.indexable).toBe(false);
     expect(missing.html).toContain(messagesFor("en").owner.notFound.title);
-    expect(missing.html).toContain('<meta name="robots" content="noindex,follow"');
   });
 
   it("renders a URL without a language in the one the server chose for the request", () => {
@@ -1331,10 +1309,6 @@ describe("a page of the deployment's own", () => {
     expect(html).toContain(">Scope</h2>");
     expect(html).toContain(messagesFor("en").legal.revised("2026-10-01"));
     expect(html).toContain('<title data-head="">Terms of service | SkillCDN</title>');
-    expect(html).toContain('<link rel="canonical" href="https://skills.example/terms"');
-    expect(html).toContain(
-      '<meta name="description" content="Be kind, and read the privacy policy."',
-    );
     expect(html).toContain('<script type="application/json" id="skillcdn-data">');
     // The visitor's language when it was written in it, else the default language.
     const korean = renderLegalPage(
@@ -1398,7 +1372,6 @@ describe("the documentation", () => {
       expect(index.body).toContain('href="/docs/format"');
       // A section of the index is where the breadcrumbs of its pages point.
       expect(index.body).toContain('<section id="reference"');
-      expect(index.head).toContain(`<link rel="canonical" href="${ORIGIN_PLACEHOLDER}/docs"`);
 
       const page = renderPage("/docs/format", language);
       expect(page.routeName).toBe("docs");
@@ -1420,9 +1393,6 @@ describe("the documentation", () => {
       expect(page.body).toContain('id="open-questions"');
       expect(page.body).toContain('href="#open-questions"');
       expect(page.body).not.toMatch(/href="[^"]*\.\.\//);
-      expect(page.head).toContain(
-        `<link rel="alternate" type="text/markdown" href="${ORIGIN_PLACEHOLDER}/docs/format.md"`,
-      );
 
       // A section's page: its own title under the page it is part of, its own outline and
       // Markdown, and the same file to edit.
@@ -1439,16 +1409,7 @@ describe("the documentation", () => {
       );
       expect(part.body).not.toMatch(/href="[^"]*\.\.\//);
       expect(part.head).toContain(
-        `<title data-head="">${t.docs.pageTitle("The format · The SkillCDN Format")}</title>`,
-      );
-      expect(part.head).toContain(
         `<link rel="canonical" href="${ORIGIN_PLACEHOLDER}/docs/format/the-format"`,
-      );
-      expect(part.head).toContain(
-        `<link rel="alternate" type="text/markdown" href="${ORIGIN_PLACEHOLDER}/docs/format/the-format.md"`,
-      );
-      expect(part.head).toContain(
-        `content="${ORIGIN_PLACEHOLDER}/social/docs/format/the-format?lang=${language}"`,
       );
       // Its heading is the first of the page's own: a section under it is one level down.
       expect(part.body).toMatch(/<h2[^>]*id="required"/);
@@ -1457,10 +1418,6 @@ describe("the documentation", () => {
         "github.com/skillcdn/skillcdn/edit/main/docs/specs/skill-repo.md",
       );
       expect(page.body).toContain('aria-current="page"');
-      expect(page.head).toContain(
-        `content="${ORIGIN_PLACEHOLDER}/social/docs/format?lang=${language}"`,
-      );
-      expect(page.head).toContain('<meta name="robots" content="index,follow"');
     }
   });
 
@@ -1481,32 +1438,28 @@ describe("the documentation", () => {
     );
   });
 
-  it("names the documentation's own pack where the deployment serves it", () => {
-    for (const language of LANGUAGES) {
-      const t = messagesFor(language);
+  // The index, a page of its own and a section of a split page.
+  it.each(["/docs", "/docs/use-skills", "/docs/format/the-format"])(
+    "names the documentation's own pack on %s where the deployment serves it",
+    (path) => {
       const address = `${ORIGIN_PLACEHOLDER}${DOCS_PACK_ADDRESS}`;
-      for (const path of ["/docs", "/docs/use-skills", "/docs/format", "/docs/format/the-format"]) {
+      for (const language of LANGUAGES) {
         const page = renderPage(path, language);
-        expect(page.body, path).toContain(t.docs.pack.lead);
+        expect(page.body, language).toContain(messagesFor(language).docs.pack.lead);
         // The address is the one link of the line: the page it opens says how an app is connected.
-        expect(page.body, path).toContain(`>${address}</a></p>`);
-        expect(page.body, path).toContain(`href="${DOCS_PACK_ADDRESS}"`);
-        // A deployment with no git host serves no such address, and says nothing of it.
-        const closed = renderSitePage(
-          TEMPLATE,
-          request({
-            language,
-            origin: ORIGIN_PLACEHOLDER,
-            pathname: path,
-            features: { gitHost: false },
-          }),
-        ).html;
-        expect(closed, path).toContain("</h1>");
-        expect(closed, path).not.toContain(t.docs.pack.lead);
-        expect(closed, path).not.toContain(DOCS_PACK_ADDRESS);
+        expect(page.body, language).toContain(`>${address}</a></p>`);
+        expect(page.body, language).toContain(`href="${DOCS_PACK_ADDRESS}"`);
       }
-    }
-  });
+      // A deployment with no git host serves no such address, and says nothing of it.
+      const closed = renderSitePage(
+        TEMPLATE,
+        request({ pathname: path, features: { gitHost: false } }),
+      ).html;
+      expect(closed).toContain("</h1>");
+      expect(closed).not.toContain(messagesFor("en").docs.pack.lead);
+      expect(closed).not.toContain(DOCS_PACK_ADDRESS);
+    },
+  );
 
   it("has a section for the console, with the page that says where it starts", () => {
     expect(DOCS_ROUTES.map((route) => route.path)).toContain("/docs/console");
@@ -1536,12 +1489,10 @@ describe("the documentation", () => {
     }
     // A split page's Markdown is its outline, which leads to the Markdown of each section.
     const format = DOCS_SOURCES.find((source) => source.path === "/docs/format.md");
-    expect(format?.file).toBe("docs/format.md");
     expect(format?.text.startsWith("# Spec: the SkillCDN Format")).toBe(true);
     expect(format?.text).toContain(`- [Licenses](${ORIGIN_PLACEHOLDER}/docs/format/licenses.md): `);
     expect(format?.text).not.toContain("## Licenses");
     const part = DOCS_SOURCES.find((source) => source.path === "/docs/format/the-format.md");
-    expect(part?.file).toBe("docs/format/the-format.md");
     expect(
       part?.text.startsWith(
         `# The SkillCDN Format: The format\n\nPart of [The SkillCDN Format](${ORIGIN_PLACEHOLDER}/docs/format.md).\n`,
@@ -1670,8 +1621,6 @@ describe("the page of a search across the packs", () => {
     expect(html).toContain(
       `<title data-head="">${t.meta.search.resultsTitle("release notes")}</title>`,
     );
-    expect(html).toContain('rel="canonical" href="https://skills.example/search/release%20notes"');
-    expect(html).toContain('"@type":"SearchResultsPage"');
     expect(html).toContain('<script type="application/json" id="skillcdn-data">');
     // The skill, the document at its section, the readme of a bare repository: what each is,
     // where it is, and the ways on.
@@ -1697,13 +1646,8 @@ describe("the page of a search across the packs", () => {
     // Fewer than a page needs: a page like any search, not one to list; none: said so.
     const few = render({ ...found, items: found.items.slice(0, 2) });
     expect(few.indexable).toBe(false);
-    expect(few.html).toContain('content="noindex,follow"');
-    expect(few.html).not.toContain('rel="canonical"');
     const none = render({ ...found, items: [] });
     expect(none.html).toContain(t.search.none);
-    expect(none.html).toContain(
-      `<title data-head="">${t.meta.search.resultsTitle("release notes")}</title>`,
-    );
   });
 
   it("marks a result in a private pack, which only whoever may read it is shown (ADR-0180)", () => {

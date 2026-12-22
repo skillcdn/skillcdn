@@ -265,7 +265,22 @@ describe("buildHead", () => {
       ["Reference", "https://skills.example/docs#reference"],
       ["The SkillCDN Format", "https://skills.example/docs/format"],
     ]);
-    expect(renderHead(page)).toContain('<meta name="robots" content="index,follow"');
+    const written = renderHead(page);
+    expect(written).toContain('<meta name="robots" content="index,follow"');
+    // The page's own text for an agent, beside it. The index has none.
+    expect(written).toContain(
+      '<link rel="alternate" type="text/markdown" href="https://skills.example/docs/format.md"',
+    );
+    expect(renderHead(index)).not.toContain("text/markdown");
+
+    // A section of a split page is a page like it, named with the page it is part of (ADR-0188).
+    const part = buildHead(matchRoute("/docs/format/the-format", "?lang=ko"), "ko", ORIGIN);
+    expect(part.canonical).toBe("https://skills.example/docs/format/the-format");
+    expect(part.title).toBe(messagesFor("ko").docs.pageTitle("The format · The SkillCDN Format"));
+    expect(part.image.url).toBe("https://skills.example/social/docs/format/the-format?lang=ko");
+    expect(renderHead(part)).toContain(
+      '<link rel="alternate" type="text/markdown" href="https://skills.example/docs/format/the-format.md"',
+    );
   });
 
   it("keeps pages of an address out of search indexes until their data is there", () => {
@@ -465,6 +480,9 @@ describe("the picture of the page of an address", () => {
 describe("renderHead", () => {
   it("writes what crawlers and link previews read", () => {
     const html = renderHead(buildHead(matchRoute("/", "?lang=ko"), "ko", ORIGIN));
+    const { title, description } = messagesFor("ko").meta.landing;
+    expect(html).toContain(`<title data-head="">${title}</title>`);
+    expect(html).toContain(`<meta name="description" content="${description}"`);
     expect(html).toContain('<link rel="canonical" href="https://skills.example/?lang=ko"');
     expect(html).toContain('hreflang="x-default" href="https://skills.example/"');
     expect(html).toContain('<meta name="robots" content="index,follow"');

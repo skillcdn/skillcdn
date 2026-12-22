@@ -61,12 +61,9 @@ describe("the sign-in dialog", () => {
   );
 
   it("only offers it again to someone who cancelled at the git host, which they know they did", () => {
-    const t = messagesFor("en");
+    // The dialog as anyone is offered it, which gives no reason.
     const html = render("en", "/explore", "?sign_in=denied", ANONYMOUS);
     expect(html).toContain('href="/auth/gh/login?return_to=%2Fexplore"');
-    for (const failure of Object.values(t.auth.failures)) {
-      expect(html).not.toContain(failure.title);
-    }
     expect(html).toBe(render("en", "/explore", "?sign_in=open", ANONYMOUS));
   });
 
