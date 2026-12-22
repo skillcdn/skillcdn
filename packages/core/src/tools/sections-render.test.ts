@@ -164,62 +164,57 @@ describe("the outline of a file", () => {
     expect(text).toContain('nextCursor: "more"');
   });
 
-  it("says why a file has no outline to list", () => {
-    const plain = renderBrowseResult({
-      mount,
-      path: path("docs/notes.md"),
-      entries: [],
-      nextCursor: undefined,
-      outline: outline({ path: path("docs/notes.md"), headings: [], totalLength: 300 }),
-    });
-    expect(plain).toContain("File: docs/notes.md (300 characters; no headings)");
-    expect(plain).toContain("read_repo_file reads it from the start.");
-    const json = renderBrowseResult({
-      mount,
-      path: path("docs/data.json"),
-      entries: [],
-      nextCursor: undefined,
-      outline: outline({
-        path: path("docs/data.json"),
-        headings: [],
-        totalLength: undefined,
-        unavailable: "not_markdown",
-      }),
-    });
-    expect(json).toContain("File: docs/data.json (2048 bytes)");
-    expect(json).toContain("Not a Markdown document, so it has no outline.");
-    const large = renderBrowseResult({
-      mount,
-      path: path("docs/big.md"),
-      entries: [],
-      nextCursor: undefined,
-      outline: outline({
+  it.each<[string, Partial<FileOutline>, string[]]>([
+    [
+      "it has no headings",
+      { path: path("docs/notes.md"), totalLength: 300 },
+      [
+        "File: docs/notes.md (300 characters; no headings)",
+        "read_repo_file reads it from the start.",
+      ],
+    ],
+    [
+      "it is no Markdown document",
+      { path: path("docs/data.json"), unavailable: "not_markdown" },
+      [
+        "File: docs/data.json (2048 bytes)",
+        "Not a Markdown document, so it has no outline. read_repo_file reads it from the start.",
+      ],
+    ],
+    [
+      "it is too large to read",
+      {
         path: path("docs/big.md"),
-        headings: [],
-        totalLength: undefined,
         unavailable: "too_large",
         sourceUrl: "https://example.test/big.md",
-      }),
-    });
-    expect(large).toContain(
-      "Too large to read here. Fetch it from the source: https://example.test/big.md",
-    );
-    const described = renderBrowseResult({
-      mount: { ...mount, verified: false },
-      path: path("docs/secret.md"),
-      entries: [],
-      nextCursor: undefined,
-      outline: outline({
-        path: path("docs/secret.md"),
-        headings: [],
-        totalLength: undefined,
+      },
+      ["Too large to read here. Fetch it from the source: https://example.test/big.md"],
+    ],
+    [
+      "its license lets it be described only",
+      {
+        path: path("docs/licensed.md"),
         unavailable: "described_only",
         license: { kind: "restrictive", name: "CC-BY-NC-4.0", source: path("LICENSE") },
-        sourceUrl: "https://example.test/secret.md",
-      }),
+        sourceUrl: "https://example.test/licensed.md",
+      },
+      [
+        "Described only: the license (CC-BY-NC-4.0 (LICENSE))",
+        "Read it at its source: https://example.test/licensed.md",
+      ],
+    ],
+  ])("says why a file has no outline to list: %s", (_why, patch, said) => {
+    const file = outline({ headings: [], totalLength: undefined, ...patch });
+    const text = renderBrowseResult({
+      mount,
+      path: file.path,
+      entries: [],
+      nextCursor: undefined,
+      outline: file,
     });
-    expect(described).toContain("Described only: the license (CC-BY-NC-4.0 (LICENSE))");
-    expect(described).toContain("Read it at its source: https://example.test/secret.md");
-    expect(described).not.toContain("Outline;");
+    for (const line of said) {
+      expect(text).toContain(line);
+    }
+    expect(text).not.toContain("Outline;");
   });
 });

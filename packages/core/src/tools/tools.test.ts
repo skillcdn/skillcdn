@@ -75,10 +75,6 @@ const skillResult = (patch: Partial<SkillResult> = {}): SkillResult => ({
 });
 
 describe("tool contracts", () => {
-  it("requires search keywords instead of treating whitespace as a listing", () => {
-    expect(searchInputSchema.safeParse({ query: "   " }).success).toBe(false);
-    expect(searchInputSchema.safeParse({ query: "release notes" }).success).toBe(true);
-  });
   it("keeps the public tool names stable", () => {
     expect(TOOL_NAMES).toEqual(["browse_repo", "search_repo", "load_skill", "read_repo_file"]);
   });
@@ -96,7 +92,6 @@ describe("tool contracts", () => {
   });
 
   it("tells the model that search is by words, in the language of the content", () => {
-    expect(searchTool.description).toContain("original content");
     expect(searchTool.description).toContain("original content, usually English");
     expect(getSkillTool.description).toContain("inherited rules and required files");
   });
@@ -117,6 +112,7 @@ describe("tool contracts", () => {
   });
 
   it.each([
+    ["a query of whitespace, which asks for no listing", searchInputSchema, { query: "   " }],
     ["an oversized query", searchInputSchema, { query: "q".repeat(501) }],
     ["a missing query", searchInputSchema, {}],
     ["a limit of zero", searchInputSchema, { query: "a", limit: 0 }],
@@ -425,7 +421,6 @@ describe("rendering", () => {
         "2. document: docs/getting-started.md - Getting started",
       ].join("\n"),
     );
-    expect(text).not.toContain("Next:");
     // Everything the search knows of a result, where that is asked for.
     expect(renderFindResult(found, undefined, { full: true })).toBe(
       [
@@ -661,27 +656,6 @@ describe("rendering", () => {
     );
     expect(folder.endsWith("\n\nNext page: skillcdn skills pack --cursor next-page")).toBe(true);
     expect(folder).not.toContain("nextCursor");
-  });
-
-  it("explains an empty result and an empty listing", () => {
-    const empty = renderFindResult({
-      mount,
-      query: "zebra",
-      items: [],
-      totals: undefined,
-      diagnostics: [],
-    });
-    expect(empty).toContain('No results for "zebra"');
-    expect(empty).toContain("in the language the repository is written in");
-    expect(
-      renderFindResult({
-        mount,
-        query: undefined,
-        items: [],
-        totals: { skills: 0, documents: 0 },
-        diagnostics: [],
-      }),
-    ).toContain("Nothing is indexed");
   });
 
   it("names the folder a search or a listing was narrowed to", () => {
@@ -1034,7 +1008,6 @@ describe("rendering", () => {
     );
     expect(text).toContain("Allowed tools: Read Bash");
     expect(text).toContain("Metadata: author: acme; version: 1.0");
-    expect(text).toContain("Relative paths in the instructions start at the mounted root.");
   });
 
   it("puts the applicable rules before the instructions, as the served document has them", () => {

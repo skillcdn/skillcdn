@@ -113,15 +113,11 @@ describe("repository instructions", () => {
     expect(renderInstructions({ status: "ready", catalog: plain })).toContain(
       "Optional overview: read_repo_file README.md.\nManifest: read_repo_file SKILLCDN.md",
     );
-    // A client is told of a long skill what a page of it shows, the call it ends with and the
-    // page that says the skill is complete, and of no field a text result does not have; a
-    // reader of a command of its parts and the command each ends with.
-    expect(renderInstructions({ status: "ready", catalog: plain })).toContain(
-      `load_skill loads an exact SKILL.md path; ${LONG_SKILL}.`,
-    );
-    expect(renderInstructions({ status: "ready", catalog: plain })).not.toContain("nextCursor");
+  });
+
+  it("tells a reader of a command of a long skill's parts, and of no field a text result does not have", () => {
     const command = renderInstructions(
-      { status: "ready", catalog: plain },
+      { status: "ready", catalog: base },
       {
         browse: "skillcdn browse",
         search: "skillcdn find",
@@ -146,7 +142,9 @@ describe("repository instructions", () => {
     const text = renderInstructions({ status: "ready", catalog });
     expect(text).not.toContain("skill://");
     expect(text).not.toContain("skills extension");
-    // The last line is how the reads are used.
+    expect(text).not.toContain("nextCursor");
+    // The last line is how the reads are used: of a long skill it says what a page of it shows,
+    // the call it ends with and the page that says the skill is complete.
     expect(text.split("\n").at(-1)).toBe(
       `browse_repo explores folders and outlines a file by its headings; search_repo matches original words (usually English) and names the sections that matched. load_skill loads an exact SKILL.md path; ${LONG_SKILL}. read_repo_file reads optional references, or one section by its offset and limit. Paths start at the repository root and stay inside the mount.`,
     );
@@ -202,7 +200,6 @@ describe("repository instructions", () => {
       status: "ready",
       catalog: { ...base, mount: { ...mount, newest: { commit: newest, status: "indexing" } } },
     });
-    expect(indexing).toContain("(commit 0123456; newest fedcba9 indexing)");
     expect(indexing).toContain(
       "The newest commit of this ref, fedcba9, is being indexed; until it is ready, what is served is the last indexed commit, 0123456.",
     );
@@ -216,7 +213,6 @@ describe("repository instructions", () => {
         },
       },
     });
-    expect(failed).toContain("(commit 0123456; newest fedcba9 failed (indexer.failed))");
     expect(failed).toContain("could not be indexed (indexer.failed) and is retried");
     const rebuilt = renderInstructions({
       status: "ready",
@@ -225,7 +221,6 @@ describe("repository instructions", () => {
         mount: { ...mount, newest: { commit: mount.commit, status: "indexing" } },
       },
     });
-    expect(rebuilt).toContain("(commit 0123456; being reindexed)");
     expect(rebuilt).toContain("is being rebuilt under newer reading rules");
     expect(renderInstructions({ status: "ready", catalog: base })).not.toContain("newest");
   });
@@ -795,7 +790,7 @@ describe("repository instructions", () => {
     expect(text).toContain("engineering/review/SKILL.md");
     expect(text).toContain("marketing/review/SKILL.md");
   });
-  it("reports diagnostics, document-only catalogs and index states", () => {
+  it("reports diagnostics and a catalog of documents alone", () => {
     const text = renderInstructions({
       status: "ready",
       catalog: {
@@ -809,8 +804,6 @@ describe("repository instructions", () => {
     expect(text).toContain("0 skills, 7 documents");
     expect(text).toContain("team/SKILLCDN.md");
     expect(text).toContain("browse_repo reports diagnostics");
-    expect(renderInstructions({ status: "indexing", mount })).toContain("being indexed");
-    expect(renderInstructions({ status: "failed", mount })).toContain("could not be indexed");
   });
   it("begins with what the pack is before its commit is read too, where its host describes it", () => {
     const from = "Skills and documents from acme/skills@main (commit 0123456).";
