@@ -9,6 +9,8 @@ import {
   resolveLanguage,
   withLanguage,
 } from "./languages.js";
+import { manageEn } from "./messages/manage-en.js";
+import { manageKo } from "./messages/manage-ko.js";
 
 /** Every leaf of a pack as `path -> type`, so that packs can be compared whatever they say. */
 function shapeOf(value: unknown, path = ""): Record<string, string> {
@@ -31,34 +33,44 @@ function stringsOf(value: unknown): string[] {
 }
 
 describe("language packs", () => {
-  it("all have the shape of the default pack, list lengths included", () => {
-    const reference = shapeOf(messagesFor(DEFAULT_LANGUAGE));
-    for (const language of LANGUAGES) {
-      expect(shapeOf(messagesFor(language)), language).toEqual(reference);
-    }
-  });
-
-  it("leave nothing empty and nothing untranslated by accident", () => {
-    for (const language of LANGUAGES) {
-      for (const text of stringsOf(messagesFor(language))) {
-        expect(text.trim().length, `${language}: an empty message`).toBeGreaterThan(0);
+  // Product names, credits and verified menu labels of apps without a localized menu stay native.
+  const NATIVE = [
+    "SkillCDN Builders",
+    "HTML + PDF",
+    "Claude Code",
+    "VS Code",
+    "Codex CLI",
+    "Gemini CLI",
+    "browse_repo · search_repo · load_skill · read_repo_file",
+  ];
+  describe.each([
+    {
+      pages: "every page",
+      packs: { en: messagesFor("en"), ko: messagesFor("ko") },
+      native: NATIVE,
+    },
+    // Loaded with the pages of the administrators alone (ADR-0175).
+    { pages: "the administrators' pages", packs: { en: manageEn, ko: manageKo }, native: [] },
+  ])("of $pages", ({ packs, native }) => {
+    it("all have the shape of the default pack, list lengths included", () => {
+      const reference = shapeOf(packs[DEFAULT_LANGUAGE]);
+      for (const language of LANGUAGES) {
+        expect(shapeOf(packs[language]), language).toEqual(reference);
       }
-    }
-    // Product names, credits and verified menu labels of apps without a localized menu stay native.
-    const names = new Set([
-      "SkillCDN Builders",
-      "HTML + PDF",
-      "Claude Code",
-      "VS Code",
-      "Codex CLI",
-      "Gemini CLI",
-      "browse_repo · search_repo · load_skill · read_repo_file",
-    ]);
-    const english = new Set(
-      stringsOf(messagesFor("en")).filter((text) => text.includes(" ") && !names.has(text)),
-    );
-    const copied = stringsOf(messagesFor("ko")).filter((text) => english.has(text));
-    expect(copied).toEqual([]);
+    });
+
+    it("leave nothing empty and nothing untranslated by accident", () => {
+      for (const language of LANGUAGES) {
+        for (const text of stringsOf(packs[language])) {
+          expect(text.trim().length, `${language}: an empty message`).toBeGreaterThan(0);
+        }
+      }
+      const names = new Set<string>(native);
+      const english = new Set(
+        stringsOf(packs.en).filter((text) => text.includes(" ") && !names.has(text)),
+      );
+      expect(stringsOf(packs.ko).filter((text) => english.has(text))).toEqual([]);
+    });
   });
 
   it("fill in what messages with arguments are given", () => {

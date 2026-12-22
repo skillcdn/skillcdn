@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   restAuthorizationDecisionSchema,
@@ -28,7 +28,7 @@ import {
   restShowcaseSchema,
   restSkillSchema,
 } from "@skillcdn/core";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { LANGUAGES } from "../src/i18n/languages.js";
 import { type FixtureAnswer, handleFixtureRequest, resetFixtureState } from "./fixture-api.js";
 import {
@@ -50,12 +50,20 @@ const send = (method: string, path: string, now = 0, body?: unknown): FixtureAns
 
 const ask = (path: string, now = 0): FixtureAnswer => send("GET", path, now);
 
+/** The status of a refusal and the code its body gives, in the shape of the spec. */
+const refusal = (answer: FixtureAnswer): readonly [number, string] => [
+  answer.status,
+  restErrorSchema.parse(answer.body).error.code,
+];
+
 // The fixtures stand in for the server while the UI is designed. They are only useful as long
 // as they have the shapes the server is tested against.
 describe("the fixture API", () => {
+  // Signed out, with nothing made or ended by the test before.
+  beforeEach(resetFixtureState);
+
   it("answers for every fixture repository with bodies the REST schemas accept", () => {
     // Signed in, so that the private one answers as well.
-    resetFixtureState();
     ask("/auth/gh/login");
     for (const [key, repository] of Object.entries(FIXTURE_REPOSITORIES)) {
       const mount = ask(`/api/v1/mounts/gh/${key}`);
@@ -92,14 +100,12 @@ describe("the fixture API", () => {
     expect(restLegalDocumentSchema.safeParse(ask("/api/v1/legal/terms").body).success).toBe(true);
     expect(ask("/api/v1/legal/privacy").status).toBe(404);
     expect(ask("/api/v1/legal/other").status).toBe(404);
-    resetFixtureState();
   });
 
   it("answers failures with the error shape and the status of the spec", () => {
     for (const [key, failure] of Object.entries(FIXTURE_FAILURES)) {
       const answer = ask(`/api/v1/mounts/gh/${key}`);
-      expect(answer.status, key).toBe(failure.status);
-      expect(restErrorSchema.parse(answer.body).error.code).toBe(failure.code);
+      expect(refusal(answer), key).toEqual([failure.status, failure.code]);
     }
     for (const [path, status, code] of [
       ["/api/v1/mounts/gh/demo/missing", 404, "mount.repo_not_found"],
@@ -113,9 +119,7 @@ describe("the fixture API", () => {
       ["/api/v1/files/gh/acme/skills?path=nothing.md", 404, "file.not_found"],
       ["/api/v1/nothing", 404, "not_found"],
     ] as const) {
-      const answer = ask(path);
-      expect(answer.status, path).toBe(status);
-      expect(restErrorSchema.parse(answer.body).error.code, path).toBe(code);
+      expect(refusal(ask(path)), path).toEqual([status, code]);
     }
   });
 
@@ -269,24 +273,22 @@ describe("the fixture API", () => {
     const root = restFileSchema.parse(ask("/api/v1/files/gh/acme/skills?path=.").body);
     expect(root).toMatchObject({ kind: "directory", path: "" });
 
-    resetFixtureState();
     const early = restMountSchema.parse(ask("/api/v1/mounts/gh/demo/slow", 1_000_000).body);
     const later = restMountSchema.parse(ask("/api/v1/mounts/gh/demo/slow", 1_010_000).body);
     expect([early.index.status, later.index.status]).toEqual(["indexing", "ready"]);
   });
 
   it("waits for a publication policy before reading even a known README", () => {
-    resetFixtureState();
-    const early = ask("/api/v1/files/gh/demo/slow?path=README.md", 1_000_000);
-    expect(early.status).toBe(503);
-    expect(restErrorSchema.parse(early.body).error.code).toBe("index.indexing");
+    expect(refusal(ask("/api/v1/files/gh/demo/slow?path=README.md", 1_000_000))).toEqual([
+      503,
+      "index.indexing",
+    ]);
     const later = ask("/api/v1/files/gh/demo/slow?path=README.md", 1_010_000);
     expect(later.status).toBe(200);
     expect(restFileSchema.parse(later.body)).toMatchObject({ kind: "file", path: "README.md" });
   });
 
   it("signs the fixture person in and out, and answers what is theirs only in between", () => {
-    resetFixtureState();
     expect(restMeSchema.parse(ask("/api/v1/me").body)).toEqual({ user: null });
     for (const path of [
       "/api/v1/me/repositories",
@@ -294,9 +296,7 @@ describe("the fixture API", () => {
       "/api/v1/me/tokens",
       "/api/v1/me/sessions",
     ]) {
-      const refused = ask(path);
-      expect(refused.status, path).toBe(401);
-      expect(restErrorSchema.parse(refused.body).error.code, path).toBe("auth.required");
+      expect(refusal(ask(path)), path).toEqual([401, "auth.required"]);
     }
     // Signed out, a private repository is as missing as one that does not exist.
     expect(ask("/api/v1/mounts/gh/acme/private-skills").status).toBe(404);
@@ -330,11 +330,9 @@ describe("the fixture API", () => {
 
     expect(send("POST", "/auth/logout").status).toBe(204);
     expect(restMeSchema.parse(ask("/api/v1/me").body)).toEqual({ user: null });
-    resetFixtureState();
   });
 
   it("lists the fixture person's sessions and past sign-ins, and ends them as the server does", () => {
-    resetFixtureState();
     const NOW = Date.parse("2026-12-13T09:00:00.000Z");
     const ROUTE = "/api/v1/me/sessions";
     expect(send("DELETE", `${ROUTE}/others`, NOW).status).toBe(401);
@@ -360,9 +358,7 @@ describe("the fixture API", () => {
 
     const other = listed.items[1]?.id ?? "";
     expect(send("DELETE", `${ROUTE}/${other}`, NOW).body).toEqual({ id: other, ended: true });
-    const again = send("DELETE", `${ROUTE}/${other}`, NOW);
-    expect(again.status).toBe(404);
-    expect(restErrorSchema.parse(again.body).error.code).toBe("session.not_found");
+    expect(refusal(send("DELETE", `${ROUTE}/${other}`, NOW))).toEqual([404, "session.not_found"]);
     const after = restSessionsSchema.parse(ask(ROUTE, NOW).body);
     expect(after.items).toHaveLength(living.length - 1);
     expect(after.past[0]).toMatchObject({ id: other, endedBy: "ended" });
@@ -378,11 +374,9 @@ describe("the fixture API", () => {
     expect(send("DELETE", `${ROUTE}/${own}`, NOW).status).toBe(200);
     expect(restMeSchema.parse(ask("/api/v1/me").body)).toEqual({ user: null });
     expect(ask(ROUTE, NOW).status).toBe(401);
-    resetFixtureState();
   });
 
   it("lists the fixture person's tokens, makes one that shows its secret once, and takes one back", () => {
-    resetFixtureState();
     const TOKENS = "/api/v1/me/tokens";
     const request = { address: "/gh/acme/private-skills", label: " Nightly ", expiresInDays: 30 };
     expect(send("POST", TOKENS, 0, request).status).toBe(401);
@@ -416,20 +410,19 @@ describe("the fixture API", () => {
       [{ ...request, expiresInDays: 0 }, 400, "token.invalid"],
       [undefined, 400, "token.invalid"],
     ] as const) {
-      const refused = send("POST", TOKENS, now, body);
-      expect(refused.status, JSON.stringify(body)).toBe(status);
-      expect(restErrorSchema.parse(refused.body).error.code).toBe(code);
+      expect(refusal(send("POST", TOKENS, now, body)), JSON.stringify(body)).toEqual([
+        status,
+        code,
+      ]);
     }
 
     const removal = `${TOKENS}/${token.item.id}`;
     expect(send("DELETE", removal).status).toBe(200);
     expect(send("DELETE", removal).status).toBe(404);
     expect(restRepoTokensSchema.parse(ask(TOKENS).body).items).toEqual(FIXTURE_TOKENS);
-    resetFixtureState();
   });
 
   it("lists the fixture person's auto-connect, and makes, changes and removes it as the server does", () => {
-    resetFixtureState();
     const ROUTE = "/api/v1/me/auto-connect";
     expect(ask(ROUTE).status).toBe(401);
     ask("/auth/gh/login");
@@ -447,9 +440,7 @@ describe("the fixture API", () => {
       ["/gh/acme/private-skills@v2", 400, "auto_connect.not_a_repository"],
       ["/gh/acme/nothing-here", 404, "mount.repo_not_found"],
     ] as const) {
-      const refused = send("POST", ROUTE, 0, { address });
-      expect(refused.status, address).toBe(status);
-      expect(restErrorSchema.parse(refused.body).error.code, address).toBe(code);
+      expect(refusal(send("POST", ROUTE, 0, { address })), address).toEqual([status, code]);
     }
 
     const at = `${ROUTE}/${grant.id}`;
@@ -495,7 +486,6 @@ describe("the fixture API", () => {
   });
 
   it("tells the fixture person what they may ask of a repository's index, and queues it once", () => {
-    resetFixtureState();
     const route = "/api/v1/me/index/gh/acme/handbook";
     expect(send("GET", route).status).toBe(401);
     ask("/auth/gh/login");
@@ -507,11 +497,9 @@ describe("the fixture API", () => {
     expect(first.body).toEqual({ queued: true });
     expect(send("POST", route).body).toEqual({ queued: false });
     expect(send("POST", "/api/v1/me/index/gh/demo/long").status).toBe(403);
-    resetFixtureState();
   });
 
   it("answers the page of an account with indexed skills first and the rest in pages", () => {
-    resetFixtureState();
     const first = restOwnerSchema.parse(ask("/api/v1/owners/gh/acme").body);
     expect(first.owner).toMatchObject({ login: "Acme", kind: "organization" });
     expect(first.indexed.map((card) => card.address)).toEqual([
@@ -553,23 +541,21 @@ describe("the fixture API", () => {
       ["/api/v1/owners/gh/acme/skills", 400, "owner.invalid"],
       ["/api/v1/owners/gh/acme?page=0", 400, "request.invalid"],
     ] as const) {
-      const answer = ask(path);
-      expect(answer.status, path).toBe(status);
-      expect(restErrorSchema.parse(answer.body).error.code, path).toBe(code);
+      expect(refusal(ask(path)), path).toEqual([status, code]);
     }
   });
 
   it("tells the consent page what a client asks for, as whoever is signed in sees it", () => {
-    resetFixtureState();
     for (const name of Object.keys(FIXTURE_AUTHORIZATIONS)) {
       const anonymous = restAuthorizationSchema.parse(
         ask(`/api/v1/oauth/request?request=${name}`).body,
       );
       expect(anonymous, name).toMatchObject({ user: null, visible: null, installUrl: null });
     }
-    const expired = ask("/api/v1/oauth/request?request=gone");
-    expect(expired.status).toBe(400);
-    expect(restErrorSchema.parse(expired.body).error.code).toBe("oauth.invalid_request");
+    expect(refusal(ask("/api/v1/oauth/request?request=gone"))).toEqual([
+      400,
+      "oauth.invalid_request",
+    ]);
     expect(send("POST", "/api/v1/oauth/decision").status).toBe(401);
 
     ask("/auth/gh/login");
@@ -581,11 +567,9 @@ describe("the fixture API", () => {
     expect(
       restAuthorizationDecisionSchema.parse(send("POST", "/api/v1/oauth/decision").body),
     ).toEqual({ redirect: "/dev/states" });
-    resetFixtureState();
   });
 
   it("connects a command with a code the fixture person approves, and knows the codes of the states page", () => {
-    resetFixtureState();
     const begun = send("POST", "/api/v1/connect", 0, {
       address: "/gh/acme/private-skills",
       agent: "Claude Code on a laptop",
@@ -643,10 +627,7 @@ describe("the fixture API", () => {
     expect(send("POST", "/api/v1/connect/MNPQ-2345/decision", 0, { approve: true }).status).toBe(
       400,
     );
-    const nothing = ask("/api/v1/connect/ZZZZ-ZZZZ");
-    expect(nothing.status).toBe(404);
-    expect(restErrorSchema.parse(nothing.body).error.code).toBe("connect.not_found");
-    resetFixtureState();
+    expect(refusal(ask("/api/v1/connect/ZZZZ-ZZZZ"))).toEqual([404, "connect.not_found"]);
   });
 
   it("leaves everything that is not the REST API to the development server", () => {
@@ -655,19 +636,11 @@ describe("the fixture API", () => {
   });
 });
 
-// Things that have to agree with the language list but cannot import it.
+// What has to agree with the language list but cannot import it; the script that picks the language
+// before the first paint is held to it in src/i18n/boot.test.ts.
 describe("what every language needs outside the bundle", () => {
-  const publicFile = (path: string) => fileURLToPath(new URL(`../public/${path}`, import.meta.url));
-
-  it("is listed in the script that picks the language before the first paint", () => {
-    const boot = readFileSync(publicFile("boot.js"), "utf8");
-    const listed = /const SUPPORTED = (\[[^\]]*\]);/.exec(boot)?.[1];
-    expect(JSON.parse(listed ?? "[]")).toEqual([...LANGUAGES]);
-  });
-
-  it("has a social-preview image", () => {
-    for (const language of LANGUAGES) {
-      expect(existsSync(publicFile(`og/og-${language}.png`)), language).toBe(true);
-    }
+  it.each(LANGUAGES)("has a social-preview image for %s", (language) => {
+    const image = fileURLToPath(new URL(`../public/og/og-${language}.png`, import.meta.url));
+    expect(existsSync(image)).toBe(true);
   });
 });

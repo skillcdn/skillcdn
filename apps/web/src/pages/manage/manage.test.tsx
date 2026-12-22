@@ -1228,28 +1228,4 @@ describe("what the administrators' pages share", () => {
     expect(reachText(manageKo, "/local/harbour")).toBe(manageKo.reach.owner("harbour"));
     expect(reachText(manageEn, "/local/harbour/tides")).toBe("harbour/tides");
   });
-
-  it("has every word in both languages, none left empty and none copied", () => {
-    const shape = (value: unknown, path = ""): Record<string, string> =>
-      typeof value === "object" && value !== null
-        ? Object.assign(
-            {},
-            ...Object.entries(value).map(([key, child]) =>
-              shape(child, path === "" ? key : `${path}.${key}`),
-            ),
-          )
-        : { [path]: typeof value };
-    expect(shape(manageKo)).toEqual(shape(manageEn));
-    const strings = (value: unknown): string[] =>
-      typeof value === "string"
-        ? [value]
-        : typeof value === "object" && value !== null
-          ? Object.values(value).flatMap(strings)
-          : [];
-    for (const text of [...strings(manageEn), ...strings(manageKo)]) {
-      expect(text.trim().length).toBeGreaterThan(0);
-    }
-    const english = new Set(strings(manageEn).filter((text) => text.includes(" ")));
-    expect(strings(manageKo).filter((text) => english.has(text))).toEqual([]);
-  });
 });

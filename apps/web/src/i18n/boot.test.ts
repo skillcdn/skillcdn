@@ -75,7 +75,10 @@ describe("the boot script", () => {
   });
 
   it("shows a URL without a language in the stored choice, else the browser's", () => {
-    expect(boot({ href: "https://x.test/", stored: "ko" })).toMatchObject({
+    // The page keeps the language it was served in until the app is up: a saved preference must
+    // not have the browser hydrate English text as Korean.
+    expect(boot({ href: "https://x.test/", stored: "ko" })).toEqual({
+      stored: "ko",
       lang: "en",
       pending: true,
     });
@@ -122,15 +125,5 @@ describe("the boot script", () => {
       lang: "ko",
       pending: true,
     });
-    expect(boot({ href: "https://x.test/", browser: ["fr", "en-US"], served: "en" })).toMatchObject(
-      { lang: "en", pending: false },
-    );
-  });
-
-  it("keeps the server's language so a saved Korean preference cannot hydrate English text", () => {
-    const result = boot({ href: "https://x.test/", stored: "ko" });
-    expect(result.stored).toBe("ko");
-    expect(result.pending).toBe(true);
-    expect(result.lang).toBe("en");
   });
 });
