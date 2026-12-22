@@ -25,9 +25,7 @@ const IMAGES_TTL_MS = 30_000;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 
 export type OperatorImageErrorCode =
-  | "image.invalid"
-  | "image.media_missing"
-  | "image.media_wrong_kind";
+  "image.invalid" | "image.media_missing" | "image.media_wrong_kind";
 
 export class OperatorImageError extends Error {
   readonly code: OperatorImageErrorCode;

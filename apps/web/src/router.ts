@@ -67,8 +67,7 @@ export type ManageSection = (typeof MANAGE_SECTIONS)[number];
 
 /** A section of the administrators' pages, or the page of one pack of the directory under Packs. */
 export type ManageView =
-  | { readonly section: ManageSection }
-  | { readonly section: "packs"; readonly pack: Address };
+  { readonly section: ManageSection } | { readonly section: "packs"; readonly pack: Address };
 
 export type Route =
   | { readonly name: "landing" }

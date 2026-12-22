@@ -107,8 +107,7 @@ export function parseRateLimits(
 
 /** Whether a request is taken, or when the next one of its client is. */
 export type Verdict =
-  | { readonly allowed: true }
-  | { readonly allowed: false; readonly retryAfterSeconds: number };
+  { readonly allowed: true } | { readonly allowed: false; readonly retryAfterSeconds: number };
 
 const ALLOWED: Verdict = { allowed: true };
 

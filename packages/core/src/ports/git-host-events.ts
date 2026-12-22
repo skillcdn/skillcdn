@@ -6,8 +6,7 @@ import { DomainError } from "../errors.js";
  * account.
  */
 export type HostEventScope =
-  | { readonly hostRepoIds: readonly string[] }
-  | { readonly hostAccountId: string };
+  { readonly hostRepoIds: readonly string[] } | { readonly hostAccountId: string };
 
 /**
  * Something the git host says happened, reduced to what it ends of what a deployment remembers

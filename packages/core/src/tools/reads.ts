@@ -22,8 +22,7 @@ import type {
 
 /** The index of the commit is not there to answer from: still being built, or the build failed. */
 export type IndexNotReady =
-  | { readonly status: "indexing" }
-  | { readonly status: "failed"; readonly errorCode: string };
+  { readonly status: "indexing" } | { readonly status: "failed"; readonly errorCode: string };
 
 export type SkillLookup =
   | { readonly kind: "found"; readonly skill: SkillResult }

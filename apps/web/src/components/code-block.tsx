@@ -9,8 +9,7 @@ const COPIED_FOR_MS = 1600;
 const BY_HAND_FOR_MS = 8000;
 
 type Copying =
-  | { readonly state: "idle" | "copied" }
-  | { readonly state: "by-hand"; readonly keys: string };
+  { readonly state: "idle" | "copied" } | { readonly state: "by-hand"; readonly keys: string };
 
 export function CopyButton(props: {
   readonly text: string;

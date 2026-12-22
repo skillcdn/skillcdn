@@ -13,11 +13,7 @@ export const ROOT_PATH = "" as RepoPath;
 export const MAX_REPO_PATH_LENGTH = 1024;
 
 export type RepoPathErrorCode =
-  | "too_long"
-  | "absolute"
-  | "empty_segment"
-  | "dot_segment"
-  | "forbidden_character";
+  "too_long" | "absolute" | "empty_segment" | "dot_segment" | "forbidden_character";
 
 export interface RepoPathError {
   readonly code: RepoPathErrorCode;

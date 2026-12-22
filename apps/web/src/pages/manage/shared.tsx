@@ -154,8 +154,7 @@ export interface ShownSecret {
  * a new one takes its place; nothing else of the page holds it, so it is gone with the box.
  */
 export type SecretAction =
-  | { readonly type: "shown"; readonly shown: ShownSecret }
-  | { readonly type: "closed" };
+  { readonly type: "shown"; readonly shown: ShownSecret } | { readonly type: "closed" };
 
 export function secretReducer(
   _state: ShownSecret | undefined,

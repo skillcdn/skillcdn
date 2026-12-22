@@ -73,9 +73,7 @@ export interface PublishFailure {
 }
 
 export type PublishRefusalCode =
-  | "publish.archive_refused"
-  | "publish.check_failed"
-  | "publish.no_pack";
+  "publish.archive_refused" | "publish.check_failed" | "publish.no_pack";
 
 export type PublishOutcome =
   | { readonly status: "done"; readonly body: RestPublished }

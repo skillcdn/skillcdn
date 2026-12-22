@@ -74,8 +74,7 @@ export interface PackTokensOptions {
  * not there yet included, or every pack of the directory (`undefined`).
  */
 export type PackTokenReach =
-  | { readonly owner: string; readonly name?: string | undefined }
-  | undefined;
+  { readonly owner: string; readonly name?: string | undefined } | undefined;
 
 /** A pack as a request names it: the owner and the name of a `local` address, as it spells them. */
 export interface PackNamed {
