@@ -515,6 +515,7 @@ Where the kinds of work are said, that is the pack's name and the beginning of i
 So the jobs a description names in its first 230 characters or so are the jobs such a model turns to the pack for.
 A description that sends it to the pack before every job, or before every job of kinds as wide as engineering, is followed where the pack has nothing as well: a question on code took 129,000 to 168,000 input tokens so, against 73,000 to 76,000.
 A line in the workspace's own `AGENTS.md` that says to look in the pack before making what a person sends or keeps was followed in 7 runs of 7, the description left as the pack had it.
+Claude Code 2.1.354 with Opus, without a person, gives its model the instructions whole: it loaded the skill of the three jobs the pack's own description does not name in 3 runs of 3, and with the description that says to load a skill first it loaded the skill of all four in 4 runs of 4 and called no tool of the pack on the two questions no skill fits.
 A few runs say little of this host: the minutes, their job named, loaded no skill in 3 runs of 3 earlier that day and in 5 of 6 two hours later, the command and the server unchanged.
 
 What follows for the server is decided: the document stays whole, the listing in path order, and neither `check` nor the connection instructions name a host's limit or its commands ([ADR-0143](../adr/skills.md)).
