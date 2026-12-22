@@ -327,6 +327,35 @@ describe("an archive that is no pack's", () => {
     ]);
   });
 
+  it("refuses a directory as it refuses a file, and makes none outside", async () => {
+    const directory = (name: string) => raw({ name, type: "5" });
+    const outside = `outside-${basename(await directoryOf())}`;
+    const { directory: root, result } = await unpack(archiveOf(directory(`../${outside}/`)));
+    expect(result.ok).toBe(false);
+    await expect(stat(join(root, "..", outside))).rejects.toMatchObject({ code: "ENOENT" });
+    for (const [code, ...entries] of [
+      ["path_invalid", directory("/etc/")],
+      ["path_unportable", directory("docs/aux/")],
+      ["path_twin", directory("Docs/"), directory("docs/")],
+      ["path_conflict", raw({ name: "docs", data: text("a") }), directory("docs/")],
+    ] as const) {
+      expect(await refusedAs(archiveOf(...entries)), code).toEqual([code]);
+    }
+  });
+
+  it("refuses a name in an extended header that is not UTF-8, whatever the plain header says", async () => {
+    const bytes = new Uint8Array([0x64, 0xff, 0xfe]);
+    const record = Buffer.concat([text("12 path="), bytes, text("\n")]);
+    for (const extended of [
+      raw({ name: "././@LongLink", type: "L", data: bytes, form: "gnu" }),
+      raw({ name: "PaxHeader/x", type: "x", data: record }),
+    ]) {
+      expect(await refusedAs(archiveOf(extended, raw({ name: "a.md", data: text("a") })))).toEqual([
+        "path_invalid",
+      ]);
+    }
+  });
+
   it("refuses a name not every file system holds", async () => {
     for (const name of [
       "docs/aux.md",
@@ -422,6 +451,17 @@ describe("an archive that is no pack's", () => {
         small,
       ),
     ).toEqual(["archive_too_large"]);
+    // So does what no file is made of: the data of a directory or a link, and what follows the end.
+    for (const type of ["5", "2"]) {
+      const { result } = await unpack(
+        archiveOf(raw({ name: "a", type, data: new Uint8Array(3200) })),
+        small,
+      );
+      if (result.ok) throw new Error(`${type} was taken`);
+      expect(result.error.failures.at(-1)?.code).toBe("archive_too_large");
+    }
+    const trailing = Buffer.concat([archiveOf(), new Uint8Array(8 * 1_048_576)]);
+    expect(await refusedAs(trailing, small)).toEqual(["archive_too_large"]);
     expect(
       await refusedAs(
         archiveOf(...["a", "b", "c", "d"].map((name) => raw({ name, data: text("x") }))),
@@ -488,6 +528,8 @@ describe("an archive that is no pack's", () => {
     expect(await refusedAs(archiveOf(badPax, raw({ name: "a.md", data: text("a") })))).toEqual([
       "archive_unreadable",
     ]);
+    const badSize = archiveOf(pax({ size: "-1" }), raw({ name: "a.md", data: text("a") }));
+    expect(await refusedAs(badSize)).toEqual(["archive_unreadable"]);
     const hugePax = raw({ name: "PaxHeader/x", type: "x", claims: 2_000_000 });
     expect(await refusedAs(archiveOf(hugePax))).toEqual(["archive_unreadable"]);
     const badChecksum = raw({ name: "a.md", data: text("a") });

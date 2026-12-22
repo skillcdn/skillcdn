@@ -1,4 +1,4 @@
-import { symlink, utimes } from "node:fs/promises";
+import { rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { INDEX_LIMIT_DEFAULTS } from "./limits.js";
@@ -61,6 +61,39 @@ describe("reading a working tree", () => {
       kind: "invalid",
     });
     await expect(read.readBlob("0".repeat(40), 1024)).rejects.toMatchObject({ kind: "not_found" });
+  });
+
+  it("says that a file is not the one it listed any more, and gives no other bytes for it", async () => {
+    const root = await pack();
+    const { index, readBlob } = await readDirectory({
+      directory: root,
+      limits: INDEX_LIMIT_DEFAULTS,
+    });
+    const read = (name: string) =>
+      readBlob(index.entries.find((entry) => entry.path === name)?.blobSha ?? "", 1024);
+    await writeFile(join(root, "docs", "images", "a.png"), "another picture altogether");
+    await rm(join(root, "docs", "sources", "manual.pdf"));
+    await expect(read("docs/images/a.png")).rejects.toMatchObject({ kind: "transient" });
+    await expect(read("docs/sources/manual.pdf")).rejects.toMatchObject({ kind: "transient" });
+  });
+
+  it("lists a file over every limit without its bytes, and leaves out a name that is no path", async () => {
+    const root = await directoryOf({
+      "docs/large.md": "# Larger than any limit\n",
+      "docs/small.md": "# Small\n",
+      "docs/turned\u202egnp.md": "# Written to be read as something else\n",
+    });
+    const read = await readDirectory({
+      directory: root,
+      limits: { ...INDEX_LIMIT_DEFAULTS, maxIndexedFileBytes: 10, maxReadableFileBytes: 10 },
+    });
+    expect(read.index.entries.map((entry) => entry.path)).toEqual([
+      "docs/large.md",
+      "docs/small.md",
+    ]);
+    expect(read.skipped).toBe(1);
+    const large = read.index.entries[0]?.blobSha ?? "";
+    await expect(read.readBlob(large, 1024)).rejects.toMatchObject({ kind: "not_found" });
   });
 
   it("opens a file of the tree to be sent as it is, and nothing outside it or through a link", async () => {

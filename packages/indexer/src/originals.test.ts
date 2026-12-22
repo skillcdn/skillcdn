@@ -141,6 +141,23 @@ describe("how the bodies are fetched for a pack that carries its originals (ADR-
     expect(result.byPath.get("docs/sources/manual.pdf")?.visible).toBe(true);
   });
 
+  it("fetches file by file what an archive that broke off did not bring", async () => {
+    const files = { "SKILLCDN.md": MANIFEST, ...pages };
+    const result = await index(files, { archive: true, archiveBreaks: "transient" });
+    expect(result.archives).toBe(1);
+    expect(result.fetched).toHaveLength(12);
+    expect(result.entries).toEqual((await index(files)).entries);
+  });
+
+  it("asks a host that limits its answers for no file after the archive it refused", async () => {
+    await expect(
+      index(
+        { "SKILLCDN.md": MANIFEST, ...pages },
+        { archive: true, archiveBreaks: "rate_limited" },
+      ),
+    ).rejects.toMatchObject({ kind: "rate_limited" });
+  });
+
   it("fetches nothing twice: what the store holds is not asked for again", async () => {
     const files = { "SKILLCDN.md": MANIFEST, ...pages };
     const first = await index(files, { archive: true });

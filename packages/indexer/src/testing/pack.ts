@@ -6,6 +6,7 @@ import {
   decodeText,
   type GitHost,
   GitHostError,
+  type GitHostErrorKind,
   type IndexLimits,
   parseRepoPath,
   type RepoPath,
@@ -33,13 +34,18 @@ export interface IndexOptions {
   readonly pause?: () => Promise<void>;
   /** Files the tree lists and the host does not hand out. */
   readonly unreadable?: readonly string[];
+  /** Why it does not: as files it does not have, when left out. */
+  readonly refusal?: GitHostErrorKind;
   readonly symlinks?: readonly string[];
   /** The host says its listing is cut short. */
   readonly truncated?: boolean;
   /** The host has the archive transport too. */
   readonly archive?: boolean;
+  /** The archive breaks off after its first file, for this reason. */
+  readonly archiveBreaks?: GitHostErrorKind;
   /** What the blob store holds before the build: what an earlier one stored. */
   readonly stored?: ReadonlyMap<string, Uint8Array>;
+  readonly signal?: AbortSignal;
 }
 
 /** The index of a pack in memory, with what the build asked of the host and what it stored. */
@@ -69,7 +75,7 @@ export async function index(files: PackFiles, options: IndexOptions = {}) {
       fetched.push(hash);
       const data = bytes.get(hash);
       if (data === undefined || unreadable.has(hash))
-        throw new GitHostError("not_found", "unavailable test file");
+        throw new GitHostError(options.refusal ?? "not_found", "unavailable test file");
       return data;
     },
     ...(options.archive
@@ -80,6 +86,9 @@ export async function index(files: PackFiles, options: IndexOptions = {}) {
               const data = bytes.get(entry.hash);
               if (data !== undefined && request.wants(entry.path, entry.size)) {
                 yield { path: entry.path, bytes: data };
+                if (options.archiveBreaks !== undefined) {
+                  throw new GitHostError(options.archiveBreaks, "the archive broke off");
+                }
               }
             }
           },
@@ -108,7 +117,7 @@ export async function index(files: PackFiles, options: IndexOptions = {}) {
     coordinates: { host: "gh", owner: "example", repo: "skills" },
     commit: options.commit ?? "a".repeat(40),
     limits: { ...INDEX_LIMIT_DEFAULTS, ...options.limits },
-    signal: new AbortController().signal,
+    signal: options.signal ?? new AbortController().signal,
     pause: options.pause,
   });
   return {

@@ -524,6 +524,48 @@ describe("repository publication and link indexing", () => {
     expect(partial.byPath.has("docs/b.md")).toBe(false);
   });
 
+  it.each(["transient", "rate_limited"] as const)(
+    "makes no index without a file a host in trouble (%s) did not hand out",
+    async (refusal) => {
+      const files = { "docs/guide.md": "# Guide\n", "docs/other.md": "# Other\n" };
+      await expect(index(files, { unreadable: ["docs/other.md"], refusal })).rejects.toMatchObject({
+        kind: refusal,
+      });
+    },
+  );
+
+  it("goes without a skill the host does not have or a limit leaves out, and says which", async () => {
+    const files = {
+      "skills/kept/SKILL.md": skill().replace("example", "kept"),
+      "skills/lost/SKILL.md": skill("x".repeat(500)).replace("example", "lost"),
+      "skills/lost/reference.md": "# Of the lost skill\n",
+    };
+    const said = async (options: IndexOptions) => {
+      const { byPath, diagnostics, truncated } = await index(files, options);
+      expect(byPath.get("skills/kept/SKILL.md")).toMatchObject({ kind: "skill", visible: true });
+      expect(byPath.get("skills/lost/SKILL.md")?.kind).not.toBe("skill");
+      return { diagnostics: diagnostics.map(({ path, code }) => [path, code]), truncated };
+    };
+    expect(await said({ unreadable: ["skills/lost/SKILL.md"] })).toEqual({
+      diagnostics: [["skills/lost/SKILL.md", "unavailable"]],
+      truncated: false,
+    });
+    expect(await said({ limits: { maxIndexedFileBytes: 200 } })).toEqual({
+      diagnostics: [["skills/lost/SKILL.md", "index_limit"]],
+      truncated: true,
+    });
+  });
+
+  it("keeps the first fifty things to say of a pack, however many are wrong with it", async () => {
+    const { diagnostics, entries } = await index(
+      Object.fromEntries(
+        Array.from({ length: 60 }, (_, at) => [`docs/${at}.md`, "# Page\n\n[Gone](gone.md)\n"]),
+      ),
+    );
+    expect(diagnostics).toHaveLength(50);
+    expect(entries.filter((entry) => entry.searchable)).toHaveLength(60);
+  });
+
   it("retains a symlink policy as a closed boundary without fetching its target or descendants", async () => {
     const result = await index(
       {
@@ -1445,6 +1487,21 @@ describe("the process the build runs in (ADR-0106)", () => {
     const whole = await index(documents);
     expect(paused.entries).toEqual(whole.entries);
     expect(paused.diagnostics).toEqual(whole.diagnostics);
+  });
+
+  it("stops where it gave the process back, when it is told to", async () => {
+    const stopping = new AbortController();
+    let pauses = 0;
+    await expect(
+      index(documents, {
+        signal: stopping.signal,
+        pause: async () => {
+          pauses += 1;
+          stopping.abort(new Error("stopping"));
+        },
+      }),
+    ).rejects.toThrow("stopping");
+    expect(pauses).toBe(1);
   });
 
   it("lets a timer run while it reads, with nothing passed", async () => {
