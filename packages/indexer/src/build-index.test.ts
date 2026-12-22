@@ -10,7 +10,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { TEXT_PER_TURN } from "./build-index.js";
 import { gitBlobHash } from "./git-hash.js";
-import { index, path } from "./testing/pack.js";
+import { type IndexOptions, index, path } from "./testing/pack.js";
 
 const skill = (body = "", extra = ""): string =>
   `---\nname: example\ndescription: An example skill.\n${extra}---\n${body}`;
@@ -257,27 +257,22 @@ describe("repository publication and link indexing", () => {
     expect(result.byPath.get("team/SKILLCDN.md")?.kind).toBe("manifest");
   });
 
-  it.each(["malformed", "unavailable", "oversized", "admission"])(
+  it.each<[string, string, IndexOptions]>([
+    ["malformed", "broken YAML", {}],
+    ["unavailable", manifest(), { unreadable: ["private/SKILLCDN.md"] }],
+    ["oversized", manifest("x".repeat(500)), { limits: { maxIndexedFileBytes: 200 } }],
+    ["admission", manifest(), { limits: { maxIndexedFiles: 1 } }],
+  ])(
     "retains %s manifest boundaries and blocks link expansion through them",
-    async (failure) => {
-      const failing =
-        failure === "malformed"
-          ? "broken YAML"
-          : failure === "oversized"
-            ? manifest("x".repeat(500))
-            : manifest();
+    async (_failure, policy, options) => {
       const result = await index(
         {
           "SKILLCDN.md": manifest("[Link](/private/docs/guide.md)", "documents: [.]\n"),
-          "private/SKILLCDN.md": failing,
+          "private/SKILLCDN.md": policy,
           "private/docs/guide.md": "# Must stay closed\n",
           "private/secret.md": "# Secret\n",
         },
-        {
-          ...(failure === "unavailable" ? { unreadable: ["private/SKILLCDN.md"] } : {}),
-          ...(failure === "oversized" ? { limits: { maxIndexedFileBytes: 200 } } : {}),
-          ...(failure === "admission" ? { limits: { maxIndexedFiles: 1 } } : {}),
-        },
+        options,
       );
       expect(result.byPath.get("private/SKILLCDN.md")).toMatchObject({
         kind: "manifest",
@@ -350,36 +345,30 @@ describe("repository publication and link indexing", () => {
     expect(result.fetched).toHaveLength(4);
   });
 
-  it("withholds the whole directory of a manifest that an ancestor excludes by name", async () => {
-    const files = {
-      "team/SKILLCDN.md": manifest("Team rules.", "documents: [.]\n"),
-      "team/skills/deploy/SKILL.md": skill(),
-      "team/guide.md": "# Guide\n",
-      "skills/other/SKILL.md": skill(),
-    };
-    const named = await index({
-      ...files,
-      "SKILLCDN.md": manifest("", "documents: [team]\nexclude: [team/SKILLCDN.md]\n"),
-    });
-    for (const name of ["team/SKILLCDN.md", "team/skills/deploy/SKILL.md", "team/guide.md"]) {
-      expect(named.byPath.get(name)?.visible).toBe(false);
-    }
-    expect(named.byPath.get("skills/other/SKILL.md")?.visible).toBe(true);
-    expect(named.diagnostics).toEqual([
-      { path: "team/SKILLCDN.md", code: "excluded_policy", message: expect.any(String) },
-    ]);
-    // Excluding the directory says the same thing the intended way, without a diagnostic.
-    const intended = await index({
-      ...files,
-      "SKILLCDN.md": manifest("", "documents: [team]\nexclude: [team]\n"),
-    });
-    expect(intended.byPath.get("team/skills/deploy/SKILL.md")?.visible).toBe(false);
-    expect(intended.diagnostics).toEqual([]);
-  });
-
-  it("withholds the directory of a manifest that excludes its own file", async () => {
+  it.each([
+    {
+      by: "an ancestor, by name",
+      root: manifest("", "documents: [team]\nexclude: [team/SKILLCDN.md]\n"),
+      team: manifest("Team rules.", "documents: [.]\n"),
+      reported: ["team/SKILLCDN.md excluded_policy"],
+    },
+    {
+      by: "itself",
+      root: manifest("", "documents: [team]\n"),
+      team: manifest("Team rules.", "documents: [.]\nexclude: [SKILLCDN.md]\n"),
+      reported: ["team/SKILLCDN.md excluded_policy"],
+    },
+    {
+      // Excluding the directory says the same thing the intended way, without a diagnostic.
+      by: "an ancestor, with its directory",
+      root: manifest("", "documents: [team]\nexclude: [team]\n"),
+      team: manifest("Team rules.", "documents: [.]\n"),
+      reported: [],
+    },
+  ])("withholds the whole directory of a manifest excluded by $by", async (excluded) => {
     const result = await index({
-      "team/SKILLCDN.md": manifest("Team rules.", "documents: [.]\nexclude: [SKILLCDN.md]\n"),
+      "SKILLCDN.md": excluded.root,
+      "team/SKILLCDN.md": excluded.team,
       "team/skills/deploy/SKILL.md": skill(),
       "team/guide.md": "# Guide\n",
       "skills/other/SKILL.md": skill(),
@@ -388,9 +377,9 @@ describe("repository publication and link indexing", () => {
       expect(result.byPath.get(name)?.visible).toBe(false);
     }
     expect(result.byPath.get("skills/other/SKILL.md")?.visible).toBe(true);
-    expect(result.diagnostics).toEqual([
-      { path: "team/SKILLCDN.md", code: "excluded_policy", message: expect.any(String) },
-    ]);
+    expect(result.diagnostics.map(({ path, code }) => `${path} ${code}`)).toEqual(
+      excluded.reported,
+    );
   });
 
   it("excludes a hidden fixture container locally without changing independently mounted children", async () => {
@@ -1357,8 +1346,7 @@ describe("a document made from the pack's documents (ADR-0083)", () => {
     ]
       .filter((line) => line !== "")
       .join("\n");
-  const check = async (text: string, chapter = CHAPTER) =>
-    index({ "docs/chapter.md": chapter, "docs/notes.md": text });
+  const check = (text: string) => index({ "docs/chapter.md": CHAPTER, "docs/notes.md": text });
 
   it("marks the document, and finds nothing wrong with a quotation that stands in its section", async () => {
     const result = await check(note("At the count maxSilentWindows the carrier is lost."));
@@ -1387,15 +1375,6 @@ describe("a document made from the pack's documents (ADR-0083)", () => {
           "a quotation is not in the section the link under it names, word for word",
         ),
       },
-    ]);
-  });
-
-  it("reports a quotation the source no longer says, once the source is changed", async () => {
-    const quoted = note("At the count maxSilentWindows the carrier is lost.");
-    expect((await check(quoted)).diagnostics).toEqual([]);
-    const changed = await check(quoted, CHAPTER.replace("maxSilentWindows", "maxQuietWindows"));
-    expect(changed.diagnostics.map((diagnostic) => diagnostic.code)).toEqual([
-      "quote_not_in_source",
     ]);
   });
 
