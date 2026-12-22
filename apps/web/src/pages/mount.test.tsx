@@ -1,11 +1,17 @@
-import { type Address, parseAddress } from "@skillcdn/core";
+import { type Address, parseAddress, type RestMount } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
+import { buttonOf } from "../../testing/document.js";
+import { REPOSITORY_MOUNT, REVIEW_SKILL } from "../../testing/packs.js";
 import { markupOf } from "../../testing/page.js";
 import { ACCOUNT, GIT_HOST_USER, signedIn, signedOut } from "../../testing/people.js";
+import type { InitialResource } from "../api/initial-data.js";
+import { resourceKeys } from "../api/keys.js";
 import type { Session } from "../auth/session.js";
 import { messagesFor } from "../i18n/index.js";
 import { LANGUAGES, type Language } from "../i18n/languages.js";
-import { notFoundHint, offersIndexNow, PrivateHint } from "./mount.js";
+import { MountPage, notFoundHint, offersIndexNow, PrivateHint } from "./mount.js";
+import { MountFile } from "./mount-file.js";
+import { MountSkill } from "./mount-skill.js";
 
 // Who may have an address indexed now is asked of the server for a repository of a git host
 // alone (ADR-0064): a pack of the deployment's own directory has no administrator there, and
@@ -25,6 +31,194 @@ describe("the way to have a pack indexed now", () => {
 
   it("is not asked for on the page of a pack of the directory", () => {
     expect(offersIndexNow(address("/local/handbook/security"))).toBe(false);
+  });
+
+  const ADMINISTERS: InitialResource = { ready: { administers: true } };
+  const DOES_NOT: InitialResource = { ready: { administers: false } };
+  const REFUSED: InitialResource = {
+    error: { status: 404, code: "mount.repo_not_found", message: "Not found." },
+  };
+  it.each<[string, Session, InitialResource, boolean]>([
+    ["offered to an administrator", signedIn(GIT_HOST_USER), ADMINISTERS, true],
+    ["kept from another person", signedIn(GIT_HOST_USER), DOES_NOT, false],
+    ["kept from a person the server refuses", signedIn(GIT_HOST_USER), REFUSED, false],
+    ["kept from someone signed out", signedOut("host"), ADMINISTERS, false],
+  ])("is %s", (_who, session, answer, offered) => {
+    const at = address("/gh/acme/skills");
+    const html = markupOf(
+      <MountPage
+        origin="https://skills.example"
+        address={at}
+        view={{ kind: "overview", query: undefined }}
+      />,
+      {
+        session,
+        data: {
+          [resourceKeys.mount(at)]: { ready: REPOSITORY_MOUNT },
+          [resourceKeys.myIndex(GIT_HOST_USER.login, at)]: answer,
+        },
+      },
+    );
+    expect(html).toContain("Acme/skills");
+    expect(buttonOf(html, messagesFor("en").mount.indexNow.button) !== undefined).toBe(offered);
+  });
+});
+
+// While another commit's index is served, the page is the one place a person is told so
+// (ADR-0068): which commit they read, which is the newest, and why that one is not served.
+describe("a page served from another index than the newest commit's", () => {
+  const { newest, rebuilding } = messagesFor("en").mount;
+  const at = address("/gh/acme/skills");
+  const page = (state: RestMount["newest"]): string =>
+    markupOf(
+      <MountPage
+        origin="https://skills.example"
+        address={at}
+        view={{ kind: "overview", query: undefined }}
+      />,
+      { data: { [resourceKeys.mount(at)]: { ready: { ...REPOSITORY_MOUNT, newest: state } } } },
+    );
+  const SERVED = REPOSITORY_MOUNT.commit;
+  const NEWEST = "b".repeat(40);
+
+  it.each<[string, RestMount["newest"], string, string]>([
+    [
+      "the newest commit is being indexed",
+      { commit: NEWEST, status: "indexing", errorCode: null },
+      newest.title("aaaaaaa"),
+      newest.indexing("bbbbbbb"),
+    ],
+    [
+      "the newest commit could not be indexed",
+      { commit: NEWEST, status: "failed", errorCode: "tree.too_large" },
+      newest.title("aaaaaaa"),
+      newest.failed("bbbbbbb", "tree.too_large"),
+    ],
+    [
+      "this commit's index is being rebuilt",
+      { commit: SERVED, status: "indexing", errorCode: null },
+      rebuilding.title,
+      rebuilding.body,
+    ],
+    [
+      "this commit's index could not be rebuilt",
+      { commit: SERVED, status: "failed", errorCode: "tree.too_large" },
+      rebuilding.title,
+      rebuilding.failed("tree.too_large"),
+    ],
+  ])("says that %s", (_what, state, title, body) => {
+    const html = page(state);
+    expect(html).toContain(title);
+    expect(html).toContain(body);
+  });
+
+  it("says nothing of it when the newest is served", () => {
+    const html = page(null);
+    expect(html).not.toContain(newest.title("aaaaaaa"));
+    expect(html).not.toContain(rebuilding.title);
+  });
+});
+
+describe("the page of a skill", () => {
+  const at = address("/gh/acme/skills");
+  const PATH = "review/SKILL.md";
+  const page = (answer: InitialResource): string =>
+    markupOf(<MountSkill address={at} mount={REPOSITORY_MOUNT} path={PATH} />, {
+      data: { [resourceKeys.skill(at, PATH)]: answer },
+    });
+
+  it("leads to the source of a skill its license keeps, and shows none of its text", () => {
+    const { skill } = REVIEW_SKILL;
+    const sourceUrl = "https://github.com/Acme/skills/blob/main/review/SKILL.md";
+    const license = { kind: "proprietary", name: "All rights reserved", source: null } as const;
+    const shown = page({
+      ready: {
+        ...REVIEW_SKILL,
+        skill: {
+          ...skill,
+          body: "The steps of a review.",
+          ruleChain: [{ path: "SKILLCDN.md", body: "The rules of the house.", truncated: false }],
+          serving: { license, full: false, sourceUrl },
+        },
+      },
+    });
+    expect(shown).toContain(skill.description);
+    expect(shown).toContain("All rights reserved");
+    expect(shown).toContain(`href="${sourceUrl}"`);
+    expect(shown).not.toContain("The steps of a review.");
+    expect(shown).not.toContain("The rules of the house.");
+  });
+
+  it("offers each skill a name stands for, where it stands for more than one", () => {
+    const html = page({
+      error: {
+        status: 409,
+        code: "skill.ambiguous",
+        message: "More than one skill.",
+        directories: ["", "team/review"],
+      },
+    });
+    expect(html).toContain('href="/gh/acme/skills?skill=SKILL.md"');
+    expect(html).toContain('href="/gh/acme/skills?skill=team%2Freview%2FSKILL.md"');
+  });
+});
+
+describe("the page of a file", () => {
+  it("shows a Markdown file as it reads, its links in the pack and its pictures at the commit", () => {
+    const at = address("/gh/acme/skills");
+    const path = "docs/guide.md";
+    const content =
+      "---\ntitle: <b>Guide</b>\n---\n# Guide\n\n[Next](next.md) [Out](../../x.md) ![Map](../art/map.png)";
+    const html = markupOf(<MountFile address={at} mount={REPOSITORY_MOUNT} path={path} />, {
+      data: {
+        [resourceKeys.file(at, path)]: {
+          ready: {
+            kind: "file",
+            path,
+            content,
+            offset: 0,
+            nextOffset: null,
+            totalLength: content.length,
+          },
+        },
+      },
+    });
+    // The front matter is text as it was written, neither a heading nor a rule across the page.
+    expect(html).toContain("title: &lt;b&gt;Guide&lt;/b&gt;");
+    expect(html).not.toContain("<hr");
+    expect(html).toContain('href="/gh/acme/skills?file=docs%2Fnext.md"');
+    expect(html).toContain("<span>Out</span>");
+    expect(html).toContain(
+      `src="https://raw.githubusercontent.com/Acme/skills/${REPOSITORY_MOUNT.commit}/art/map.png"`,
+    );
+  });
+});
+
+// A file the pages do not show is no dead end: it is opened where its bytes are, at its host or
+// from the deployment itself (ADR-0077). One that is not there has nowhere to be opened.
+describe("a file the page cannot show", () => {
+  const PACK_MOUNT: RestMount = {
+    ...REPOSITORY_MOUNT,
+    address: "/local/acme/skills",
+    repository: { ...REPOSITORY_MOUNT.repository, host: "local", owner: "acme" },
+  };
+  const AT_HOST = `https://github.com/Acme/skills/blob/${REPOSITORY_MOUNT.commit}/art/v%3F%231.png`;
+  const HERE = "/api/v1/raw/local/acme/skills?path=art%2Fv%3F%231.png";
+
+  it.each<[number, string, RestMount, string | undefined]>([
+    [413, "file.too_large", REPOSITORY_MOUNT, AT_HOST],
+    [415, "file.not_text", REPOSITORY_MOUNT, AT_HOST],
+    [415, "file.not_text", PACK_MOUNT, HERE],
+    [404, "file.not_found", REPOSITORY_MOUNT, undefined],
+  ])("answered %i %s leads to where its bytes are, or nowhere", (status, code, mount, link) => {
+    const at = address(mount.address);
+    const path = "art/v?#1.png";
+    const html = markupOf(<MountFile address={at} mount={mount} path={path} />, {
+      data: { [resourceKeys.file(at, path)]: { error: { status, code, message: "Not shown." } } },
+    });
+    const words = messagesFor("en").file.openAtSource;
+    const found = html.split("<a ").find((anchor) => anchor.includes(`>${words}</a>`));
+    expect(/href="([^"]*)"/.exec(found ?? "")?.[1]).toBe(link);
   });
 });
 
