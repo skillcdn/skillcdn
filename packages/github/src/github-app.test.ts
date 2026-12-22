@@ -1,26 +1,15 @@
 import { createVerify, generateKeyPairSync } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { GitHostError, type RepoCoordinates } from "@skillcdn/core";
+import type { RepoCoordinates } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
 import { connectGitHub, createGitHubHost, type GitHubHostOptions } from "./github-host.js";
 import { createGitHubLogin, githubWebUrl } from "./github-login.js";
 import type { FetchLike } from "./http.js";
+import { failureOf, HOST_OPTIONS, json, replay } from "./testing/replay.js";
 
 // The app's own endpoints cannot be recorded without a registered app, and a person's without
 // a person: their replies are written here by hand, in the shape the host documents and trimmed
 // to what the adapter reads. The account and repository replies are the recorded ones.
 
-interface RecordedResponse {
-  readonly status: number;
-  readonly headers: Readonly<Record<string, string>>;
-  readonly body: string;
-}
-
-const fixture: { readonly responses: Readonly<Record<string, RecordedResponse>> } = JSON.parse(
-  readFileSync(new URL("../fixtures/api.json", import.meta.url), "utf8"),
-);
-
-const BASE_URL = "https://api.github.test";
 const WEB_URL = "https://github.test";
 const NOW = Date.parse("2026-10-01T00:00:00Z");
 // Made here and thrown away: no key, however useless, is committed.
@@ -34,48 +23,9 @@ const secret: RepoCoordinates = {
   credential: "installation",
 };
 
-function json(status: number, body: unknown, headers: Record<string, string> = {}) {
-  return {
-    status,
-    headers: { "content-type": "application/json", ...headers },
-    body: JSON.stringify(body),
-  };
-}
-
-interface Seen {
-  readonly key: string;
-  readonly headers: Record<string, string>;
-  readonly body: string | undefined;
-}
-
-function replay(replies: Record<string, RecordedResponse | (() => RecordedResponse)>) {
-  const seen: Seen[] = [];
-  const fetchLike: FetchLike = async (input, init) => {
-    const url = new URL(input);
-    const key = `${init.method} ${url.origin === BASE_URL ? "" : url.origin}${url.pathname}${url.search}`;
-    seen.push({
-      key,
-      headers: init.headers as Record<string, string>,
-      body: typeof init.body === "string" ? init.body : undefined,
-    });
-    const found = replies[key] ?? fixture.responses[key];
-    if (found === undefined) {
-      throw new Error(`no reply for ${key}`);
-    }
-    const reply = typeof found === "function" ? found() : found;
-    return new Response(reply.status === 204 ? null : reply.body, {
-      status: reply.status,
-      headers: reply.headers,
-    });
-  };
-  return { fetchLike, seen };
-}
-
 const options = (fetchLike: FetchLike, now = () => NOW): GitHubHostOptions => ({
-  baseUrl: BASE_URL,
-  userAgent: "skillcdn-test",
+  ...HOST_OPTIONS,
   fetch: fetchLike,
-  retryBaseDelayMs: 0,
   token: async () => "deployment-token",
   app: { appId: "424242", privateKey },
   now,
@@ -96,24 +46,18 @@ const repository = json(200, {
 const issued = (token: string, expiresAt: string) =>
   json(201, { token, expires_at: expiresAt, permissions: { contents: "read" } });
 
-async function failureOf(promise: Promise<unknown>): Promise<GitHostError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof GitHostError) {
-      return error;
-    }
-    throw error;
-  }
-  throw new Error("expected the call to fail");
-}
+/** The app installed for the repository, and the token it is issued there. */
+const installed = (token: string) => ({
+  [INSTALLATION]: json(200, { id: 77 }),
+  [ISSUE]: issued(token, "2026-10-01T01:00:00Z"),
+  [REPOSITORY]: repository,
+});
 
 describe("a repository read through the app's installation", () => {
   it("proves the app is the app, is issued a token for the installation, and reads with it", async () => {
     const { fetchLike, seen } = replay({
+      ...installed("ghs_installation-token"),
       [INSTALLATION]: json(200, { id: 77, account: { login: "skillcdn" } }),
-      [ISSUE]: issued("ghs_installation-token", "2026-10-01T01:00:00Z"),
-      [REPOSITORY]: repository,
     });
     const found = await createGitHubHost(options(fetchLike)).getRepository(secret);
     expect(found).toMatchObject({ name: "private-skills", visibility: "private" });
@@ -147,11 +91,11 @@ describe("a repository read through the app's installation", () => {
     let tokens = 0;
     const { fetchLike, seen } = replay({
       [INSTALLATION]: json(200, { id: 77 }),
+      [REPOSITORY]: repository,
       [ISSUE]: () => {
         tokens += 1;
         return issued(`ghs_token-${tokens}`, new Date(now + 3_600_000).toISOString());
       },
-      [REPOSITORY]: repository,
       "GET /repos/skillcdn/private-skills/commits/HEAD": {
         status: 200,
         headers: {},
@@ -175,11 +119,7 @@ describe("a repository read through the app's installation", () => {
   });
 
   it("shares one token among requests that arrive together", async () => {
-    const { fetchLike, seen } = replay({
-      [INSTALLATION]: json(200, { id: 77 }),
-      [ISSUE]: issued("ghs_shared", "2026-10-01T01:00:00Z"),
-      [REPOSITORY]: repository,
-    });
+    const { fetchLike, seen } = replay(installed("ghs_shared"));
     const github = createGitHubHost(options(fetchLike));
     await Promise.all([github.getRepository(secret), github.getRepository(secret)]);
     expect(seen.filter((request) => request.key === ISSUE)).toHaveLength(1);
@@ -230,8 +170,7 @@ describe("a repository read through the app's installation", () => {
   it("does not answer a private reply to the deployment's credential, or the reverse", async () => {
     const etag = '"private-etag"';
     const { fetchLike, seen } = replay({
-      [INSTALLATION]: json(200, { id: 77 }),
-      [ISSUE]: issued("ghs_token", "2026-10-01T01:00:00Z"),
+      ...installed("ghs_token"),
       [REPOSITORY]: { ...repository, headers: { ...repository.headers, etag } },
     });
     const github = createGitHubHost(options(fetchLike));
@@ -248,8 +187,7 @@ describe("a repository read through the app's installation", () => {
 
   it("keeps the key, the proof and the token out of errors", async () => {
     const { fetchLike } = replay({
-      [INSTALLATION]: json(200, { id: 77 }),
-      [ISSUE]: issued("ghs_secret-token", "2026-10-01T01:00:00Z"),
+      ...installed("ghs_secret-token"),
       [REPOSITORY]: json(500, { message: "boom ghs_secret-token" }),
     });
     const error = await failureOf(
@@ -519,7 +457,7 @@ describe("signing in", () => {
   it("asks who a person is, and what they can see, with their own credential", async () => {
     const { fetchLike, seen } = replay({
       "GET /user": json(200, { id: 1001, login: "octo", name: "Octo Cat", type: "User" }),
-      "GET /repos/skillcdn/private-skills": json(200, {
+      [REPOSITORY]: json(200, {
         id: 99,
         private: true,
         permissions: { admin: true, maintain: true, push: true, triage: true, pull: true },
@@ -564,7 +502,7 @@ describe("signing in", () => {
 
   it("tells a credential the host no longer accepts from a repository that is not there", async () => {
     const { fetchLike } = replay({
-      "GET /repos/skillcdn/private-skills": json(401, { message: "Bad credentials" }),
+      [REPOSITORY]: json(401, { message: "Bad credentials" }),
       "GET /user": json(401, { message: "Bad credentials" }),
     });
     const github = login(fetchLike);

@@ -1,86 +1,25 @@
-import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
-import { GitHostError, type GitHostErrorKind, type RepoCoordinates } from "@skillcdn/core";
+import type { GitHostErrorKind, RepoCoordinates } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
 import { createGitHubHost, type GitHubHostOptions } from "./github-host.js";
 import type { FetchLike } from "./http.js";
+import {
+  BASE_URL,
+  failureOf,
+  fixture,
+  HOST_OPTIONS,
+  json,
+  type RecordedResponse,
+  replay,
+  type SeenRequest,
+} from "./testing/replay.js";
 import { tarArchive } from "./testing/tar-writer.js";
 
-interface RecordedResponse {
-  readonly status: number;
-  readonly headers: Readonly<Record<string, string>>;
-  readonly body: string;
-}
-
-const fixture: {
-  readonly commit: string;
-  readonly blob: { readonly path: string; readonly sha: string };
-  readonly responses: Readonly<Record<string, RecordedResponse>>;
-} = JSON.parse(readFileSync(new URL("../fixtures/api.json", import.meta.url), "utf8"));
-
-const BASE_URL = "https://api.github.test";
 const repo: RepoCoordinates = { host: "gh", owner: "skillcdn", repo: "skillcdn" };
-
-interface SeenRequest {
-  readonly key: string;
-  readonly headers: Readonly<Record<string, string>>;
-}
-
-/** Serves recorded replies, answers 304 to a matching If-None-Match, and records what it was asked. */
-function replay(overrides: Readonly<Record<string, RecordedResponse | Error>> = {}) {
-  const seen: SeenRequest[] = [];
-  const fetchLike: FetchLike = async (input, init) => {
-    const url = new URL(input);
-    const key = `${init.method} ${url.pathname}${url.search}`;
-    const headers = init.headers as Record<string, string>;
-    seen.push({ key, headers });
-    const recorded = overrides[key] ?? fixture.responses[key];
-    if (recorded === undefined) {
-      throw new Error(`no recorded response for ${key}`);
-    }
-    if (recorded instanceof Error) {
-      throw recorded;
-    }
-    if (recorded.headers.etag !== undefined && headers["if-none-match"] === recorded.headers.etag) {
-      return new Response(null, { status: 304, headers: recorded.headers });
-    }
-    const noBody = recorded.status === 304 || recorded.status === 204;
-    return new Response(noBody ? null : recorded.body, {
-      status: recorded.status,
-      headers: recorded.headers,
-    });
-  };
-  return { fetchLike, seen };
-}
+const REPOSITORY = "GET /repos/skillcdn/skillcdn";
 
 function host(fetchLike: FetchLike, options: Partial<GitHubHostOptions> = {}) {
-  return createGitHubHost({
-    baseUrl: BASE_URL,
-    userAgent: "skillcdn-test",
-    fetch: fetchLike,
-    retryBaseDelayMs: 0,
-    ...options,
-  });
-}
-
-async function failureOf(promise: Promise<unknown>): Promise<GitHostError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof GitHostError) {
-      return error;
-    }
-    throw error;
-  }
-  throw new Error("expected the call to fail");
-}
-
-function json(status: number, body: unknown, headers: Record<string, string> = {}) {
-  return {
-    status,
-    headers: { "content-type": "application/json", ...headers },
-    body: JSON.stringify(body),
-  };
+  return createGitHubHost({ ...HOST_OPTIONS, fetch: fetchLike, ...options });
 }
 
 describe("getRepository", () => {
@@ -97,15 +36,13 @@ describe("getRepository", () => {
   });
 
   it("treats everything that is not plainly public as private", async () => {
-    const base = JSON.parse(fixture.responses["GET /repos/skillcdn/skillcdn"]?.body ?? "{}");
+    const base = JSON.parse(fixture.responses[REPOSITORY]?.body ?? "{}");
     for (const patch of [
       { private: true, visibility: "private" },
       { private: false, visibility: "internal" },
       { private: true, visibility: undefined },
     ]) {
-      const { fetchLike } = replay({
-        "GET /repos/skillcdn/skillcdn": json(200, { ...base, ...patch }),
-      });
+      const { fetchLike } = replay({ [REPOSITORY]: json(200, { ...base, ...patch }) });
       expect((await host(fetchLike).getRepository(repo)).visibility).toBe("private");
     }
   });
@@ -118,9 +55,7 @@ describe("getRepository", () => {
     expect(second).toEqual(first);
     expect(seen).toHaveLength(2);
     expect(seen[0]?.headers["if-none-match"]).toBeUndefined();
-    expect(seen[1]?.headers["if-none-match"]).toBe(
-      fixture.responses["GET /repos/skillcdn/skillcdn"]?.headers.etag,
-    );
+    expect(seen[1]?.headers["if-none-match"]).toBe(fixture.responses[REPOSITORY]?.headers.etag);
   });
 
   it("follows a rename redirect that stays on the configured origin", async () => {
@@ -135,14 +70,14 @@ describe("getRepository", () => {
     expect(renamed.name).toBe("skillcdn");
     expect(seen.map((request) => request.key)).toEqual([
       "GET /repos/skillcdn/old-name",
-      "GET /repos/skillcdn/skillcdn",
+      REPOSITORY,
     ]);
   });
 });
 
 describe("resolveRef", () => {
-  const COMMITS = "GET /repos/skillcdn/skillcdn/commits";
-  const COMPARE = "GET /repos/skillcdn/skillcdn/compare";
+  const COMMITS = `${REPOSITORY}/commits`;
+  const COMPARE = `${REPOSITORY}/compare`;
   /** The head of the default branch, as it was when the replies were recorded. */
   const HEAD = fixture.responses[`${COMMITS}/HEAD`]?.body ?? "";
   const hash = (commit: string): RecordedResponse => ({ status: 200, headers: {}, body: commit });
@@ -311,18 +246,23 @@ describe("resolveRef", () => {
   });
 
   it("rejects a reply that is not a commit hash", async () => {
-    const { fetchLike } = replay({
-      [`${COMMITS}/HEAD`]: {
-        status: 200,
-        headers: {},
-        body: "<html>",
-      },
-    });
+    const { fetchLike } = replay({ [`${COMMITS}/HEAD`]: hash("<html>") });
     expect((await failureOf(host(fetchLike).resolveRef(repo, undefined))).kind).toBe("invalid");
   });
 });
 
 describe("getTree", () => {
+  /** The host answering for the tree with a whole listing of these entries. */
+  const listing = (tree: readonly object[]) =>
+    host(
+      replay({
+        [`${REPOSITORY}/git/trees/${fixture.commit}?recursive=1`]: json(200, {
+          truncated: false,
+          tree,
+        }),
+      }).fetchLike,
+    );
+
   it("lists the files of a recorded tree and leaves directories out", async () => {
     const { fetchLike } = replay();
     const tree = await host(fetchLike).getTree(repo, fixture.commit);
@@ -339,22 +279,15 @@ describe("getTree", () => {
 
   it("reports symlinks and submodules, and drops entries it cannot trust", async () => {
     const sha = "a".repeat(40);
-    const key = `GET /repos/skillcdn/skillcdn/git/trees/${fixture.commit}?recursive=1`;
-    const { fetchLike } = replay({
-      [key]: json(200, {
-        truncated: false,
-        tree: [
-          { path: "docs", mode: "040000", type: "tree", sha },
-          { path: "docs/guide.md", mode: "100644", type: "blob", sha, size: 12 },
-          { path: "docs/link.md", mode: "120000", type: "blob", sha, size: 9 },
-          { path: "vendor/lib", mode: "160000", type: "commit", sha },
-          { path: "../outside.md", mode: "100644", type: "blob", sha, size: 1 },
-          { path: "docs//double.md", mode: "100644", type: "blob", sha, size: 1 },
-          { path: "docs/short-hash.md", mode: "100644", type: "blob", sha: "abc", size: 1 },
-        ],
-      }),
-    });
-    const tree = await host(fetchLike).getTree(repo, fixture.commit);
+    const tree = await listing([
+      { path: "docs", mode: "040000", type: "tree", sha },
+      { path: "docs/guide.md", mode: "100644", type: "blob", sha, size: 12 },
+      { path: "docs/link.md", mode: "120000", type: "blob", sha, size: 9 },
+      { path: "vendor/lib", mode: "160000", type: "commit", sha },
+      { path: "../outside.md", mode: "100644", type: "blob", sha, size: 1 },
+      { path: "docs//double.md", mode: "100644", type: "blob", sha, size: 1 },
+      { path: "docs/short-hash.md", mode: "100644", type: "blob", sha: "abc", size: 1 },
+    ]).getTree(repo, fixture.commit);
     expect(tree.entries).toEqual([
       { path: "docs/guide.md", type: "file", size: 12, hash: sha },
       { path: "docs/link.md", type: "symlink", size: 0, hash: sha },
@@ -373,17 +306,10 @@ describe("getTree", () => {
     },
     { path: "SKILLCDN.md", why: "a manifest without a full hash", sha: "abc" },
   ])("reports a listing that lost $why as truncated", async ({ path, sha }) => {
-    const key = `GET /repos/skillcdn/skillcdn/git/trees/${fixture.commit}?recursive=1`;
-    const { fetchLike } = replay({
-      [key]: json(200, {
-        truncated: false,
-        tree: [
-          { path: "docs/guide.md", mode: "100644", type: "blob", sha: "a".repeat(40), size: 12 },
-          { path, mode: "100644", type: "blob", sha, size: 1 },
-        ],
-      }),
-    });
-    const tree = await host(fetchLike).getTree(repo, fixture.commit);
+    const tree = await listing([
+      { path: "docs/guide.md", mode: "100644", type: "blob", sha: "a".repeat(40), size: 12 },
+      { path, mode: "100644", type: "blob", sha, size: 1 },
+    ]).getTree(repo, fixture.commit);
     expect(tree.entries.map((entry) => entry.path)).toEqual(["docs/guide.md"]);
     expect(tree.truncated).toBe(true);
   });
@@ -428,15 +354,13 @@ describe("failures", () => {
     ["malformed JSON", { status: 200, headers: {}, body: "{not json" }, "invalid"],
     ["unexpected shape", json(200, { id: "not-a-number" }), "invalid"],
   ])("maps a %s reply", async (_name, response, kind) => {
-    const { fetchLike } = replay({ "GET /repos/skillcdn/skillcdn": response });
+    const { fetchLike } = replay({ [REPOSITORY]: response });
     expect((await failureOf(host(fetchLike).getRepository(repo))).kind).toBe(kind);
   });
 
   it("makes a missing and a forbidden repository indistinguishable", async () => {
-    const missing = replay({ "GET /repos/skillcdn/skillcdn": json(404, { message: "Not Found" }) });
-    const forbidden = replay({
-      "GET /repos/skillcdn/skillcdn": json(403, { message: "Resource not accessible" }),
-    });
+    const missing = replay({ [REPOSITORY]: json(404, { message: "Not Found" }) });
+    const forbidden = replay({ [REPOSITORY]: json(403, { message: "Resource not accessible" }) });
     const a = await failureOf(host(missing.fetchLike).getRepository(repo));
     const b = await failureOf(host(forbidden.fetchLike).getRepository(repo));
     expect({ code: a.code, message: a.message }).toEqual({ code: b.code, message: b.message });
@@ -445,14 +369,14 @@ describe("failures", () => {
   it("reports both kinds of rate limit with when to come back", async () => {
     const reset = String(Math.ceil(Date.now() / 1000) + 120);
     const primary = replay({
-      "GET /repos/skillcdn/skillcdn": json(
+      [REPOSITORY]: json(
         403,
         { message: "API rate limit exceeded" },
         { "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset },
       ),
     });
     const secondary = replay({
-      "GET /repos/skillcdn/skillcdn": json(429, { message: "slow down" }, { "retry-after": "30" }),
+      [REPOSITORY]: json(429, { message: "slow down" }, { "retry-after": "30" }),
     });
     const a = await failureOf(host(primary.fetchLike).getRepository(repo));
     const b = await failureOf(host(secondary.fetchLike).getRepository(repo));
@@ -464,7 +388,7 @@ describe("failures", () => {
   });
 
   it("retries transient failures and gives up after the configured attempts", async () => {
-    const flaky = replay({ "GET /repos/skillcdn/skillcdn": new Error("socket hang up") });
+    const flaky = replay({ [REPOSITORY]: new Error("socket hang up") });
     const error = await failureOf(host(flaky.fetchLike, { attempts: 3 }).getRepository(repo));
     expect(error.kind).toBe("transient");
     expect(flaky.seen).toHaveLength(3);
@@ -476,7 +400,7 @@ describe("failures", () => {
 
   it("never follows a redirect that leaves the configured origin", async () => {
     const { fetchLike, seen } = replay({
-      "GET /repos/skillcdn/skillcdn": {
+      [REPOSITORY]: {
         status: 302,
         headers: { location: "https://attacker.test/collect" },
         body: "",
@@ -493,7 +417,7 @@ describe("failures", () => {
 describe("credentials", () => {
   it("sends the token as a bearer credential and keeps it out of errors", async () => {
     const { fetchLike, seen } = replay({
-      "GET /repos/skillcdn/skillcdn": json(500, { message: "boom test-token" }),
+      [REPOSITORY]: json(500, { message: "boom test-token" }),
     });
     const github = host(fetchLike, { token: async () => "test-token", attempts: 1 });
     const error = await failureOf(github.getRepository(repo));
@@ -514,8 +438,9 @@ describe("readArchive", () => {
   const ARCHIVE_PATH = `/repos/skillcdn/skillcdn/tarball/${fixture.commit}`;
   const DOWNLOAD_ORIGIN = "https://downloads.github.test";
 
-  function archiveHost(
-    archive: Uint8Array,
+  /** A host whose API sends the archive's reader on to a download that answers with this body. */
+  function downloadHost(
+    body: ConstructorParameters<typeof Response>[0],
     options: { location?: string; downloadOrigins?: string[] } = {},
   ) {
     const seen: { url: string; authorization: string | undefined }[] = [];
@@ -528,7 +453,7 @@ describe("readArchive", () => {
           headers: { location: options.location ?? `${DOWNLOAD_ORIGIN}/archive?token=short-lived` },
         });
       }
-      return new Response(gzipSync(archive), { status: 200 });
+      return new Response(body, { status: 200 });
     };
     const github = host(fetchLike, {
       token: async () => "test-token",
@@ -555,22 +480,24 @@ describe("readArchive", () => {
     return files;
   }
 
-  const sample = tarArchive([
-    {
-      type: "g",
-      path: "pax_global_header",
-      data: "52 comment=0123456789abcdef0123456789abcdef01234567\n",
-    },
-    { type: "5", path: "skillcdn-skillcdn-0e169f0/" },
-    { path: "skillcdn-skillcdn-0e169f0/README.md", data: "# Readme\n" },
-    { path: "skillcdn-skillcdn-0e169f0/skills/ads/SKILL.md", data: "---\nname: ads\n---\n" },
-    { path: "skillcdn-skillcdn-0e169f0/assets/logo.png", data: "not really a png" },
-    { path: "skillcdn-skillcdn-0e169f0/../outside.md", data: "traversal" },
-    { path: "top-level-file-without-a-directory", data: "stray" },
-  ]);
+  const sample = gzipSync(
+    tarArchive([
+      {
+        type: "g",
+        path: "pax_global_header",
+        data: "52 comment=0123456789abcdef0123456789abcdef01234567\n",
+      },
+      { type: "5", path: "skillcdn-skillcdn-0e169f0/" },
+      { path: "skillcdn-skillcdn-0e169f0/README.md", data: "# Readme\n" },
+      { path: "skillcdn-skillcdn-0e169f0/skills/ads/SKILL.md", data: "---\nname: ads\n---\n" },
+      { path: "skillcdn-skillcdn-0e169f0/assets/logo.png", data: "not really a png" },
+      { path: "skillcdn-skillcdn-0e169f0/../outside.md", data: "traversal" },
+      { path: "top-level-file-without-a-directory", data: "stray" },
+    ]),
+  );
 
   it("streams the wanted files with repository-relative paths", async () => {
-    const { github } = archiveHost(sample);
+    const { github } = downloadHost(sample);
     expect(await collect(github, { wants: (path) => path.endsWith(".md") })).toEqual({
       "README.md": "# Readme\n",
       "skills/ads/SKILL.md": "---\nname: ads\n---\n",
@@ -578,7 +505,7 @@ describe("readArchive", () => {
   });
 
   it("drops entries whose path is not a valid repository path", async () => {
-    const { github } = archiveHost(sample);
+    const { github } = downloadHost(sample);
     const files = await collect(github);
     expect(Object.keys(files).sort()).toEqual([
       "README.md",
@@ -589,7 +516,7 @@ describe("readArchive", () => {
   });
 
   it("sends the credential to the API and never to the download origin", async () => {
-    const { github, seen } = archiveHost(sample);
+    const { github, seen } = downloadHost(sample);
     await collect(github);
     expect(seen).toEqual([
       { url: `${BASE_URL}${ARCHIVE_PATH}`, authorization: "Bearer test-token" },
@@ -598,7 +525,7 @@ describe("readArchive", () => {
   });
 
   it("refuses a download origin the operator did not allow, without leaking the target", async () => {
-    const elsewhere = archiveHost(sample, {
+    const elsewhere = downloadHost(sample, {
       location: "https://attacker.test/archive?token=secret",
     });
     const error = await failureOf(collect(elsewhere.github));
@@ -606,7 +533,7 @@ describe("readArchive", () => {
     expect(`${error.message} ${String(error.cause)}`).not.toContain("attacker.test");
     expect(elsewhere.seen).toHaveLength(1);
 
-    const plainHttp = archiveHost(sample, {
+    const plainHttp = downloadHost(sample, {
       location: "http://downloads.github.test/archive",
       downloadOrigins: ["http://downloads.github.test"],
     });
@@ -614,31 +541,28 @@ describe("readArchive", () => {
   });
 
   it("stops at the unpacked size limit, even when the download is tiny", async () => {
-    const bomb = tarArchive([
-      { path: "repo/first.md", data: "kept" },
-      { path: "repo/zeros.bin", data: new Uint8Array(5_000_000) },
-      { path: "repo/last.md", data: "never reached" },
-    ]);
-    expect(gzipSync(bomb).byteLength).toBeLessThan(20_000);
-    const { github } = archiveHost(bomb);
+    const bomb = gzipSync(
+      tarArchive([
+        { path: "repo/first.md", data: "kept" },
+        { path: "repo/zeros.bin", data: new Uint8Array(5_000_000) },
+        { path: "repo/last.md", data: "never reached" },
+      ]),
+    );
+    expect(bomb.byteLength).toBeLessThan(20_000);
+    const { github } = downloadHost(bomb);
     expect(await collect(github, { maxArchiveBytes: 100_000 })).toEqual({ "first.md": "kept" });
   });
 
   it("reports a download that breaks midway as transient, without an unhandled error", async () => {
-    const compressed = gzipSync(sample);
     const broken = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(compressed.subarray(0, 64));
+        controller.enqueue(sample.subarray(0, 64));
       },
       pull(controller) {
         controller.error(new Error("connection reset"));
       },
     });
-    const fetchLike: FetchLike = async (input) =>
-      new URL(input).pathname === ARCHIVE_PATH
-        ? new Response(null, { status: 302, headers: { location: `${DOWNLOAD_ORIGIN}/x` } })
-        : new Response(broken, { status: 200 });
-    const github = host(fetchLike, { downloadOrigins: [DOWNLOAD_ORIGIN] });
+    const { github } = downloadHost(broken);
     expect((await failureOf(collect(github))).kind).toBe("transient");
   });
 
@@ -659,27 +583,16 @@ describe("readArchive", () => {
         cancelled = true;
       },
     });
-    const fetchLike: FetchLike = async (input) =>
-      new URL(input).pathname === ARCHIVE_PATH
-        ? new Response(null, { status: 302, headers: { location: `${DOWNLOAD_ORIGIN}/x` } })
-        : new Response(endless, { status: 200 });
-    const github = host(fetchLike, { downloadOrigins: [DOWNLOAD_ORIGIN] });
+    const { github } = downloadHost(endless);
     expect(await collect(github, { maxArchiveBytes: 100_000 })).toEqual({ "first.md": "kept" });
     expect(cancelled).toBe(true);
   });
 
   it("reports a corrupt archive as invalid", async () => {
-    const { github } = archiveHost(
-      new TextEncoder().encode("this is not a tar archive".repeat(40)),
-    );
-    expect((await failureOf(collect(github))).kind).toBe("invalid");
-
-    const notGzip: FetchLike = async (input) =>
-      new URL(input).pathname === ARCHIVE_PATH
-        ? new Response(null, { status: 302, headers: { location: `${DOWNLOAD_ORIGIN}/x` } })
-        : new Response("plain text, not gzip", { status: 200 });
-    const github2 = host(notGzip, { downloadOrigins: [DOWNLOAD_ORIGIN] });
-    expect((await failureOf(collect(github2))).kind).toBe("invalid");
+    const notTar = downloadHost(gzipSync("this is not a tar archive".repeat(40)));
+    expect((await failureOf(collect(notTar.github))).kind).toBe("invalid");
+    const notGzip = downloadHost("plain text, not gzip");
+    expect((await failureOf(collect(notGzip.github))).kind).toBe("invalid");
   });
 
   it("maps a missing commit to not found", async () => {

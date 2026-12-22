@@ -14,16 +14,27 @@ const events = createGitHubEvents({ secret: SECRET });
 const sign = (body: string | Uint8Array, secret = SECRET): string =>
   `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 
-function read(event: string, payload: unknown, headers: Record<string, string> = {}) {
-  const body = new TextEncoder().encode(JSON.stringify(payload));
-  const all: Record<string, string> = {
+const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
+
+/** A delivery of these bytes, signed as the host signs them unless a header says otherwise. */
+function deliver(
+  event: string,
+  body: Uint8Array,
+  headers: Record<string, string | undefined> = {},
+) {
+  const all: Record<string, string | undefined> = {
     "x-github-event": event,
-    "x-github-delivery": "72d3162e-cc78-11e3-81ab-4c9367dc0958",
     "x-hub-signature-256": sign(body),
     ...headers,
   };
   return events.read({ header: (name) => all[name], body });
 }
+
+const read = (event: string, payload: unknown, headers: Record<string, string | undefined> = {}) =>
+  deliver(event, bytes(JSON.stringify(payload)), {
+    "x-github-delivery": "72d3162e-cc78-11e3-81ab-4c9367dc0958",
+    ...headers,
+  });
 
 function problemOf(run: () => unknown): GitHostDeliveryProblem | undefined {
   try {
@@ -43,19 +54,10 @@ const repository = { id: 1_296_269, name: "skills", full_name: "acme/skills", pr
 const organization = { id: 42, login: "acme" };
 
 describe("the signature of a delivery", () => {
-  const body = new TextEncoder().encode('{"zen":"Keep it logically awesome."}');
-  const withSignature = (signature: string | undefined, bytes: Uint8Array = body) =>
-    problemOf(() =>
-      events.read({
-        header: (name) =>
-          name === "x-hub-signature-256"
-            ? signature
-            : name === "x-github-event"
-              ? "ping"
-              : undefined,
-        body: bytes,
-      }),
-    );
+  const text = '{"zen":"Keep it logically awesome."}';
+  const body = bytes(text);
+  const withSignature = (signature: string | undefined, over: Uint8Array = body) =>
+    problemOf(() => deliver("ping", over, { "x-hub-signature-256": signature }));
 
   it("is the host's when it was made over these bytes with the shared secret", () => {
     expect(withSignature(sign(body))).toBeUndefined();
@@ -79,9 +81,7 @@ describe("the signature of a delivery", () => {
       expect(withSignature(signature)).toBe("unsigned");
     }
     // The same signature over other bytes: one byte more, one byte changed.
-    expect(
-      withSignature(good, new TextEncoder().encode(`${new TextDecoder().decode(body)} `)),
-    ).toBe("unsigned");
+    expect(withSignature(good, bytes(`${text} `))).toBe("unsigned");
     expect(
       withSignature(
         good,
@@ -137,24 +137,17 @@ describe("what a delivery ends", () => {
   it("a repository that changed: what is known about it, and at once that it closed", () => {
     const changed = (action: string | undefined, event = "repository") =>
       read(event, { action, repository, changes: {} }).events;
+    const known = (closed: "private" | "gone" | undefined) => [
+      { kind: "repository_changed", hostRepoId: "1296269", closed },
+    ];
     for (const action of ["renamed", "transferred", "edited", "archived", "unarchived"]) {
-      expect(changed(action)).toEqual([
-        { kind: "repository_changed", hostRepoId: "1296269", closed: undefined },
-      ]);
+      expect(changed(action)).toEqual(known(undefined));
     }
     // An event that says a repository opened is not taken at its word: the host is asked.
-    expect(changed("publicized")).toEqual([
-      { kind: "repository_changed", hostRepoId: "1296269", closed: undefined },
-    ]);
-    expect(changed(undefined, "public")).toEqual([
-      { kind: "repository_changed", hostRepoId: "1296269", closed: undefined },
-    ]);
-    expect(changed("privatized")).toEqual([
-      { kind: "repository_changed", hostRepoId: "1296269", closed: "private" },
-    ]);
-    expect(changed("deleted")).toEqual([
-      { kind: "repository_changed", hostRepoId: "1296269", closed: "gone" },
-    ]);
+    expect(changed("publicized")).toEqual(known(undefined));
+    expect(changed(undefined, "public")).toEqual(known(undefined));
+    expect(changed("privatized")).toEqual(known("private"));
+    expect(changed("deleted")).toEqual(known("gone"));
     expect(changed("created")).toEqual([]);
   });
 
@@ -234,44 +227,26 @@ describe("what a delivery ends", () => {
   });
 
   it("reads the payload from a form field too, which is the other way the host sends one", () => {
+    const form = (text: string) =>
+      deliver("push", bytes(text), { "content-type": "application/x-www-form-urlencoded" });
     const payload = JSON.stringify({ ref: "refs/heads/main", repository });
-    const body = new TextEncoder().encode(`payload=${encodeURIComponent(payload)}`);
-    const headers: Record<string, string> = {
-      "content-type": "application/x-www-form-urlencoded",
-      "x-github-event": "push",
-      "x-hub-signature-256": sign(body),
-    };
-    expect(events.read({ header: (name) => headers[name], body }).events).toEqual([
+    expect(form(`payload=${encodeURIComponent(payload)}`).events).toEqual([
       { kind: "refs_changed", hostRepoId: "1296269" },
     ]);
     // A form without the field, and a form whose field is not JSON.
     for (const text of ["other=1", "payload=", "payload=%7B"]) {
-      const bytes = new TextEncoder().encode(text);
-      expect(
-        problemOf(() =>
-          events.read({
-            header: (name) => ({ ...headers, "x-hub-signature-256": sign(bytes) })[name],
-            body: bytes,
-          }),
-        ),
-      ).toBe("malformed");
+      expect(problemOf(() => form(text))).toBe("malformed");
     }
   });
 
   it("nothing, for the many events that say nothing about refs or about who sees what", () => {
     for (const event of ["star", "issues", "pull_request", "installation_target", "meta"]) {
       // Not even read: what such a delivery holds does not matter.
-      const body = new TextEncoder().encode("not json at all");
-      const delivery = events.read({
-        header: (name) =>
-          name === "x-github-event"
-            ? event
-            : name === "x-hub-signature-256"
-              ? sign(body)
-              : undefined,
-        body,
+      expect(deliver(event, bytes("not json at all"))).toEqual({
+        id: undefined,
+        name: event,
+        events: [],
       });
-      expect(delivery).toEqual({ id: undefined, name: event, events: [] });
     }
   });
 });
@@ -279,9 +254,9 @@ describe("what a delivery ends", () => {
 describe("a delivery that cannot be read", () => {
   it("is refused when it does not name its event", () => {
     for (const name of [undefined, "", "Push", "push event", "x".repeat(65), "push\n"]) {
-      expect(
-        problemOf(() => read("push", { repository }, { "x-github-event": name as string })),
-      ).toBe("malformed");
+      expect(problemOf(() => read("push", { repository }, { "x-github-event": name }))).toBe(
+        "malformed",
+      );
     }
   });
 
@@ -316,26 +291,14 @@ describe("a delivery that cannot be read", () => {
   });
 
   it("is refused when it is not JSON, however it is not", () => {
-    const signed = (bytes: Uint8Array) =>
-      problemOf(() =>
-        events.read({
-          header: (name) =>
-            name === "x-github-event"
-              ? "push"
-              : name === "x-hub-signature-256"
-                ? sign(bytes)
-                : undefined,
-          body: bytes,
-        }),
-      );
-    const text = (value: string) => new TextEncoder().encode(value);
+    const push = (body: Uint8Array) => problemOf(() => deliver("push", body));
     // A form that does not say it is one is read as the JSON it is not.
-    expect(signed(text("payload=%7B%22repository%22%3A%7B%22id%22%3A1%7D%7D"))).toBe("malformed");
-    expect(signed(text(""))).toBe("malformed");
-    expect(signed(text('{"repository":{"id":1}'))).toBe("malformed");
+    expect(push(bytes("payload=%7B%22repository%22%3A%7B%22id%22%3A1%7D%7D"))).toBe("malformed");
+    expect(push(bytes(""))).toBe("malformed");
+    expect(push(bytes('{"repository":{"id":1}'))).toBe("malformed");
     // Bytes that are not text in the encoding JSON is written in.
-    expect(signed(new Uint8Array([0x7b, 0x22, 0xff, 0x22, 0x3a, 0x31, 0x7d]))).toBe("malformed");
+    expect(push(new Uint8Array([0x7b, 0x22, 0xff, 0x22, 0x3a, 0x31, 0x7d]))).toBe("malformed");
     // Nested deeper than anything the host sends.
-    expect(signed(text(`${"[".repeat(200_000)}${"]".repeat(200_000)}`))).toBe("malformed");
+    expect(push(bytes(`${"[".repeat(200_000)}${"]".repeat(200_000)}`))).toBe("malformed");
   });
 });
