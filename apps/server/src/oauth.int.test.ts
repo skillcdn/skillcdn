@@ -728,6 +728,8 @@ describe("tokens", () => {
       401,
     );
     expect((await exchange({}, basic)).status).toBe(200);
+    const secret = client.client_secret ?? "";
+    expect((await exchange({ client_id: clientId, client_secret: secret })).status).toBe(200);
   });
 });
 
@@ -965,6 +967,91 @@ describe("a client that identifies itself with a metadata document", () => {
       authorizeUrl({ client_id: id, redirect_uri: "https://client.example/callback" }),
     );
     expect(response.headers.get("location")).toBe("/oauth/consent?error=invalid_client");
+  });
+
+  /** A deployment at a clock of its own, and a client whose document says what `answer` says. */
+  function documented(answer: () => { body?: Record<string, unknown>; maxAgeMs?: number }) {
+    const id = `https://client.example/oauth/${randomBytes(6).toString("hex")}.json`;
+    const clock = movableClock();
+    let fetched = 0;
+    const h = harness({
+      clock,
+      fetchClientDocument: async () => {
+        fetched += 1;
+        const { body, maxAgeMs } = answer();
+        if (body === undefined) {
+          throw new Error("the document could not be fetched");
+        }
+        return { body: document({ client_id: id, ...body }), maxAgeMs };
+      },
+    });
+    const url = authorizeUrl({ client_id: id, redirect_uri: "https://client.example/callback" });
+    return {
+      h,
+      clock,
+      url,
+      fetched: () => fetched,
+      /** Whether the client is known when a browser comes with its request. */
+      known: async () =>
+        !(await h.request(url)).headers.get("location")?.endsWith("?error=invalid_client"),
+    };
+  }
+
+  const MINUTE_MS = 60_000;
+  it.each([
+    ["says nothing of it", undefined, 60],
+    ["says half an hour", 30, 30],
+    ["says not at all", 0, 5],
+    ["says ten days", 10 * 24 * 60, 24 * 60],
+  ])(
+    "is read anew once its copy is as old as it may be, where the document %s",
+    async (_, said, minutes) => {
+      const maxAgeMs = said === undefined ? {} : { maxAgeMs: said * MINUTE_MS };
+      const { clock, fetched, known } = documented(() => ({ body: {}, ...maxAgeMs }));
+      // Requests that come together have it fetched once.
+      expect(await Promise.all([known(), known()])).toEqual([true, true]);
+      expect(fetched()).toBe(1);
+      clock.advance(minutes * MINUTE_MS - 5_000);
+      expect(await known()).toBe(true);
+      expect(fetched()).toBe(1);
+      clock.advance(10_000);
+      expect(await known()).toBe(true);
+      expect(fetched()).toBe(2);
+    },
+  );
+
+  it("is who it was while its document cannot be read, which is tried once a minute at most", async () => {
+    let answers = false;
+    const { clock, fetched, known } = documented(() => (answers ? { body: {} } : {}));
+    // Never read, it is nobody; a second request does not have it fetched again at once.
+    expect([await known(), await known()]).toEqual([false, false]);
+    expect(fetched()).toBe(1);
+    clock.advance(MINUTE_MS);
+    answers = true;
+    expect(await known()).toBe(true);
+    expect(fetched()).toBe(2);
+
+    clock.advance(61 * MINUTE_MS);
+    answers = false;
+    expect([await known(), await known()]).toEqual([true, true]);
+    expect(fetched()).toBe(3);
+  });
+
+  it("is answered at no redirect URI its document names no more, though it did when it asked", async () => {
+    let moved = false;
+    const { h, clock, url } = documented(() => ({
+      body: moved ? { redirect_uris: ["https://client.example/elsewhere"] } : {},
+      maxAgeMs: 0,
+    }));
+    const cookie = await h.signIn("alice");
+    const sealed = await sealedOf(h, url, cookie);
+    moved = true;
+    clock.advance(6 * MINUTE_MS);
+    for (const approve of [true, false]) {
+      const answered = await decide(h, cookie, sealed, approve);
+      expect(answered.status).toBe(400);
+      expect(await codeOf(answered)).toBe("oauth.invalid_client");
+    }
   });
 
   it("is never fetched from a URL that is not a document's", async () => {
