@@ -791,7 +791,7 @@ describe("a token issued for an assertion", () => {
     const h = harness({ login });
     const maker = administrator(login);
     const issuer = await newIssuer();
-    await allow(h, maker, issuer);
+    const { cookie, grant } = await allow(h, maker, issuer);
     const { access_token } = await tokenOf(h, await assertion(issuer));
     expect((await mcp(h, SECRET, access_token)).status).toBe(200);
 
@@ -799,6 +799,16 @@ describe("a token issued for an assertion", () => {
       expect((await mcp(h, SECRET, access_token)).status).toBe(401);
       // Nor does the grant issue one for it: the name is not the repository it was made for.
       expect((await refusalOf(h, await assertion(issuer))).error).toBe("access_denied");
+      // And its maker neither turns it on for that one nor has it trust anyone.
+      const itself = `${AUTO_CONNECT}/${grant.id}`;
+      const another = { issuer: (await newIssuer()).url };
+      for (const asked of [
+        fromPage(h, cookie, "PATCH", itself, { enabled: true }),
+        fromPage(h, cookie, "POST", `${itself}/issuers`, another),
+      ]) {
+        expect((await asked).status).toBe(404);
+        expect(await codeOf(await asked)).toBe("mount.repo_not_found");
+      }
     });
     expect((await mcp(h, SECRET, access_token)).status).toBe(200);
   });
@@ -1025,13 +1035,7 @@ describe("auto-connect on a person's own pages", () => {
   it("makes, lists, changes and removes a grant, only from the deployment's pages", async () => {
     const h = harness();
     const cookie = await h.signIn(administrator(h.login));
-    // Not signed in, and from another origin.
     expect((await h.request(AUTO_CONNECT)).status).toBe(401);
-    const elsewhere = "https://elsewhere.example";
-    expect(
-      (await fromPage(h, cookie, "POST", AUTO_CONNECT, { address: SECRET }, elsewhere)).status,
-    ).toBe(403);
-
     const empty = await listOf(h, cookie);
     expect(empty).toEqual({
       items: [],
@@ -1047,6 +1051,23 @@ describe("auto-connect on a person's own pages", () => {
     expect(restAutoConnectItemSchema.parse(await same.json()).item.id).toBe(made.id);
     expect((await listOf(h, cookie)).items.map((item) => item.id)).toEqual([made.id]);
 
+    // No page of another origin changes anything, though it is their browser that asks.
+    const itself = `${AUTO_CONNECT}/${made.id}`;
+    for (const [method, path, body] of [
+      ["POST", AUTO_CONNECT, { address: OTHER }],
+      ["PATCH", itself, { enabled: true }],
+      ["POST", `${itself}/issuers`, { issuer: "https://idp.example/x" }],
+      ["DELETE", `${itself}/issuers/${randomUUID()}`, undefined],
+      ["DELETE", itself, undefined],
+    ] as const) {
+      for (const origin of ["https://elsewhere.example", null]) {
+        const response = await fromPage(h, cookie, method, path, body, origin);
+        expect(response.status, `${method} ${path}`).toBe(403);
+        expect(await codeOf(response)).toBe("auth.forbidden_origin");
+      }
+    }
+    expect((await listOf(h, cookie)).items).toEqual([made]);
+
     // Another person sees none of it, and changes none of it.
     const other = await h.signIn(administrator(h.login));
     expect((await listOf(h, other)).items).toEqual([]);
@@ -1054,6 +1075,7 @@ describe("auto-connect on a person's own pages", () => {
       ["PATCH", `${AUTO_CONNECT}/${made.id}`, { enabled: true }],
       ["DELETE", `${AUTO_CONNECT}/${made.id}`, undefined],
       ["POST", `${AUTO_CONNECT}/${made.id}/issuers`, { issuer: "https://idp.example/x" }],
+      ["DELETE", `${AUTO_CONNECT}/${made.id}/issuers/${randomUUID()}`, undefined],
       ["PATCH", `${AUTO_CONNECT}/not-an-id`, { enabled: true }],
     ] as const) {
       const response = await fromPage(h, other, method, path, body);
@@ -1252,6 +1274,39 @@ describe("only an administrator of the repository", () => {
     expect((await listOf(h, theirs)).items).toEqual([]);
   });
 
+  it("is not known while the host cannot be asked, and nothing is made, turned on or trusted", async () => {
+    const login = createFixtureLogin();
+    const h = harness({ login });
+    const maker = administrator(login);
+    const cookie = await h.signIn(maker);
+    const grant = await grantOf(h, cookie);
+    const { access_token } = await setupToken(h, cookie, OTHER);
+    const issuer = (await newIssuer()).url;
+
+    // Whether they read either repository is remembered; who administers it is asked every time.
+    login.unreachable(true);
+    for (const [method, path, body] of [
+      ["POST", AUTO_CONNECT, { address: OTHER }],
+      ["PATCH", `${AUTO_CONNECT}/${grant.id}`, { enabled: true }],
+      ["POST", `${AUTO_CONNECT}/${grant.id}/issuers`, { issuer }],
+    ] as const) {
+      const response = await fromPage(h, cookie, method, path, body);
+      expect(response.status, path).toBe(503);
+      expect(await codeOf(response), path).toBe("mount.unavailable");
+    }
+    const put = await putIssuer(h, access_token, issuer);
+    expect(put.status).toBe(503);
+    expect(await put.json()).toMatchObject({ error: "temporarily_unavailable" });
+    expect((await listOf(h, cookie)).items).toEqual([grant]);
+
+    // A host that no longer vouches for them ends their session instead.
+    login.unreachable(false);
+    login.revoke(maker);
+    const lost = await fromPage(h, cookie, "POST", AUTO_CONNECT, { address: OTHER });
+    expect(lost.status).toBe(401);
+    expect(await codeOf(lost)).toBe("auth.required");
+  });
+
   it("is what the maker of an assertion's grant still is, asked of the host once", async () => {
     const h = harness();
     const maker = administrator(h.login, ["secret-skills"]);
@@ -1268,6 +1323,9 @@ describe("only an administrator of the repository", () => {
     expect(await refusalOf(h, await assertion(issuer))).toEqual(NO_LONGER);
     h.login.people[maker]?.administers?.push("secret-skills");
     await tokenOf(h, await assertion(issuer));
+    // Nor is one the host no longer vouches for, though that they read it is remembered.
+    h.login.revoke(maker);
+    expect(await refusalOf(h, await assertion(issuer))).toEqual(NO_LONGER);
   });
 
   it("is nobody where the git host does not say who administers a repository", async () => {
