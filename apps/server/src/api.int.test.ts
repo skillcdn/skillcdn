@@ -1036,6 +1036,25 @@ describe("while a commit is being indexed", () => {
     await snapshots.idle();
     expect((await snapshots.ready(mount, 0)).status).toBe("ready");
   });
+
+  it("hands the commit back when its process stops, for another to index at once", async () => {
+    const host = createFixtureHost("handed-back");
+    const release = host.holdTrees();
+    const stopping = harness({ host });
+    const address = `/gh/acme/single-skill@${fixtureCommits("handed-back").main}`;
+    expect((await mountOf(stopping, address)).index.status).toBe("indexing");
+    await vi.waitFor(() => expect(host.calls.getTree).toBe(1));
+    const closed = stopping.snapshots.close();
+    release();
+    await closed;
+    expect(stopping.logs.at(-1)?.msg).toBe("indexing interrupted; the snapshot was handed back");
+
+    // Its claim would have held for a minute, and a request would have waited for that long.
+    const next = harness({ host });
+    expect((await call(await next.connect(address), "browse_repo", {})).text).toContain("SKILL.md");
+    // The one that stops starts nothing more.
+    expect(host.calls.getTree).toBe(2);
+  });
 });
 
 describe("when indexing fails", () => {
