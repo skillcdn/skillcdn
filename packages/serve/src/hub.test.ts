@@ -1,9 +1,17 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
-import { RequestLimitedError } from "@skillcdn/core";
+import {
+  type HubItem,
+  type HubResult,
+  MCP_RESULT_MAX_BYTES,
+  parseAddress,
+  type RepoPath,
+  RequestLimitedError,
+  serializedResultBytes,
+} from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
 import { createHubServer, type HubServerOptions } from "./hub.js";
 import { SURFACE_TTL_MS } from "./mount.js";
-import { clientAt, kept, listed, type Revision, readingTool } from "./testing/client.js";
+import { clientAt, kept, listed, type Revision, readingTool, textOf } from "./testing/client.js";
 import { SERVER, SILENT } from "./testing/pack.js";
 
 // What a client is told to keep of what the root of a deployment says of itself: its
@@ -72,6 +80,55 @@ describe("what the tool of the root says of itself", () => {
       expect(tool.title, tool.name).toMatch(/\S/);
       expect(tool.annotations, tool.name).toEqual(readingTool(tool.title));
     }
+  });
+});
+
+describe("a search whose results are more than an answer holds", () => {
+  /** Twenty skills of packs of their own, each in a folder whose name has `chars` characters. */
+  const found = (chars: number): HubResult => ({
+    query: "ads",
+    packs: 20,
+    items: Array.from({ length: 20 }, (_, at): HubItem => {
+      const address = parseAddress(`/gh/acme/pack-${at}`);
+      if (!address.ok) throw new Error("no address");
+      const directory = "광고".repeat(chars / 2) as RepoPath;
+      return {
+        address: address.value,
+        repository: `acme/pack-${at}`,
+        item: {
+          kind: "skill",
+          path: `${directory}/SKILL.md` as RepoPath,
+          name: "ads",
+          directory,
+          description: "Writes ads.",
+          files: [],
+          moreFiles: 0,
+          translations: {},
+        },
+      };
+    }),
+  });
+
+  it("answers the first of them, within the bound of an answer", async () => {
+    const packsIn = async (result: HubResult): Promise<string[]> => {
+      const client = await clientOf({ search: async () => result });
+      const answer = await client.callTool({
+        name: "search_packs",
+        arguments: { query: "ads", limit: 20 },
+      });
+      await client.close();
+      expect(answer.isError ?? false).toBe(false);
+      expect(serializedResultBytes({ content: answer.content })).toBeLessThanOrEqual(
+        MCP_RESULT_MAX_BYTES,
+      );
+      return [...new Set(textOf(answer).match(/acme\/pack-\d+/g))];
+    };
+    const all = found(2).items.map((item) => item.repository);
+    expect(await packsIn(found(2))).toEqual(all);
+    const cut = await packsIn(found(400));
+    expect(cut.length).toBeGreaterThan(0);
+    expect(cut).toEqual(all.slice(0, cut.length));
+    expect(cut.length).toBeLessThan(all.length);
   });
 });
 

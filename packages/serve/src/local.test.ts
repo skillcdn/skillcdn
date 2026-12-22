@@ -24,7 +24,7 @@ import {
   localNames,
   serveOverStdio,
 } from "./local.js";
-import { clientAppOf } from "./rest.js";
+import { clientAppOf, rawFileHeaders } from "./rest.js";
 import { clientAt, type Revision, textOf } from "./testing/client.js";
 import {
   mountAt,
@@ -734,6 +734,22 @@ describe("the bytes of a file served from a machine (ADR-0077)", () => {
       "1 image, read as text where the document describes them:\n- docs/images/a.png: A figure",
     );
     await client.close();
+  });
+
+  it.each([
+    ["요금.md", `filename="__.md"; filename*=UTF-8''%EC%9A%94%EA%B8%88.md`],
+    [
+      'a"; filename="b.exe',
+      `filename="a_; filename=_b.exe"; filename*=UTF-8''a%22%3B%20filename%3D%22b.exe`,
+    ],
+    [
+      "a\r\nset-cookie: b",
+      `filename="a__set-cookie: b"; filename*=UTF-8''a%0D%0Aset-cookie%3A%20b`,
+    ],
+  ])("names the file %j in one header, which the name says nothing else in", (name, named) => {
+    const headers = new Headers(rawFileHeaders(`docs/${name}` as RepoPath, 1));
+    expect(headers.get("content-disposition")).toBe(`attachment; ${named}`);
+    expect(headers.has("set-cookie")).toBe(false);
   });
 
   it("sends the reader to the source where it has no bytes to send", async () => {

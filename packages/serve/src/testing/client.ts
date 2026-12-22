@@ -2,7 +2,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import type { IndexOutcome } from "@skillcdn/core";
 import * as z from "zod";
-import { createMountServer } from "../tools.js";
+import { createMountServer, type ServeLogger } from "../tools.js";
 import { readerOf, SERVER, SILENT, type TestMount } from "./pack.js";
 
 // An MCP client of a server in this process: what it asks reaches the server's `fetch` and no
@@ -40,6 +40,7 @@ export async function clientOfMount(
     readonly revision?: Revision;
     /** What the reader is handed in place of the mount's own outcome. */
     readonly index?: () => Promise<IndexOutcome>;
+    readonly logger?: ServeLogger;
   },
 ): Promise<Client> {
   const reader = readerOf(options.index);
@@ -47,7 +48,7 @@ export async function clientOfMount(
     createMountServer(mount, {
       reader,
       clock: { now: () => new Date(options.now) },
-      logger: SILENT,
+      logger: options.logger ?? SILENT,
       indexWaitMs: 0,
       server: SERVER,
       surfaceTtlMs: options.surfaceTtlMs,
