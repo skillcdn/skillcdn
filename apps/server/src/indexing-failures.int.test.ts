@@ -13,7 +13,8 @@ import { addressOf, mountService } from "./testing/mounts.js";
 // What indexing does when it fails (ADR-0158): a failure no retry mends is not tried again for
 // the same commit under the same reading rules, however long after; one that passes with time
 // is tried again when its backoff is up; and one that runs past its time is ended, its slot
-// given back, and tried again as one that may pass with time.
+// given back, and tried again as one that may pass with time. And what a process does that stops,
+// or is asked for more than it may index at once, while an indexing is only about to start.
 
 let testDatabase: TestDatabase;
 
@@ -26,7 +27,10 @@ afterAll(async () => {
 });
 
 /** Mounts and indexing over `gitHost`, on a clock the test moves. */
-function setup(gitHost: GitHost, options: { readonly timeoutMs?: number } = {}) {
+function setup(
+  gitHost: GitHost,
+  options: { readonly timeoutMs?: number; readonly newLeaseOwner?: () => string } = {},
+) {
   const clock = standingClock();
   const { database } = testDatabase;
   const mounts = mountService(database, gitHost, { clock });
@@ -40,7 +44,7 @@ function setup(gitHost: GitHost, options: { readonly timeoutMs?: number } = {}) 
     limits: INDEX_LIMITS,
     concurrency: 1,
     leaseMs: 60_000,
-    newLeaseOwner: randomUUID,
+    newLeaseOwner: options.newLeaseOwner ?? randomUUID,
     pollMs: 20,
     timeoutMs: options.timeoutMs,
   });
@@ -133,5 +137,62 @@ describe("an indexing that fails", () => {
     expect((await s.snapshots.ready(mount, 0)).status).toBe("failed");
     s.later(60_000);
     expect((await s.snapshots.ready(mount, 10_000)).status).toBe("ready");
+  });
+});
+
+describe("an indexing that is only about to start", () => {
+  it("is handed back by a process that stops while it claims the commit", async () => {
+    const host = createFixtureHost("stops-at-the-claim");
+    let closed: Promise<void> | undefined;
+    const stopping = setup(host, {
+      newLeaseOwner: () => {
+        // The signal arrives once the claim is on its way.
+        queueMicrotask(() => {
+          closed = stopping.snapshots.close();
+        });
+        return "the process that stops";
+      },
+    });
+    const mount = await stopping.mountOf(
+      `/gh/acme/single-skill@${fixtureCommits("stops-at-the-claim").main}`,
+    );
+    await stopping.snapshots.warm(mount);
+    await closed;
+    // Nothing goes on once it is closed, over a database that is closed next.
+    expect(host.calls.getTree).toBe(0);
+    // The claim would have held for a minute; another process indexes the commit at once.
+    expect((await setup(host).snapshots.ready(mount, 5000)).status).toBe("ready");
+  });
+
+  it("is waited for by a process that stops before the claim, and starts nothing", async () => {
+    const host = createFixtureHost("stops-before-the-claim");
+    const { snapshots, mountOf } = setup(host);
+    const mount = await mountOf(
+      `/gh/acme/single-skill@${fixtureCommits("stops-before-the-claim").main}`,
+    );
+    let over = false;
+    void snapshots.warm(mount).then(() => {
+      over = true;
+    });
+    await snapshots.close();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(over).toBe(true);
+    expect(host.calls.getTree).toBe(0);
+  });
+
+  it("takes its slot before it claims, so that starts at once keep to the bound", async () => {
+    const host = createFixtureHost("starts-at-once");
+    const release = host.holdTrees();
+    const { snapshots, mountOf } = setup(host);
+    const commit = fixtureCommits("starts-at-once").main;
+    const mounts = await Promise.all(
+      ["single-skill", "multi-skill", "hostile"].map((repo) =>
+        mountOf(`/gh/acme/${repo}@${commit}`),
+      ),
+    );
+    await Promise.all(mounts.map((mount) => snapshots.warm(mount)));
+    release();
+    await snapshots.idle();
+    expect(host.calls.getTree).toBe(1);
   });
 });

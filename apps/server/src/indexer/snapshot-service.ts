@@ -135,6 +135,7 @@ function sleep(milliseconds: number): Promise<void> {
  */
 export class SnapshotService {
   readonly #options: SnapshotServiceOptions;
+  /** What holds a slot, by snapshot: from before its claim until its indexing has ended. */
   readonly #running = new Map<string, { done: Promise<void>; abort: AbortController }>();
   /** The starts in flight: a snapshot row being made or claimed, before anything runs for it. */
   readonly #starting = new Set<Promise<SnapshotRecord>>();
@@ -346,13 +347,16 @@ export class SnapshotService {
     }
   }
 
-  /** Stops claiming, aborts what is running and hands the rows back for another process. */
+  /**
+   * Stops claiming, aborts what is running and hands the rows back for another process. Resolves
+   * when nothing is on its way any more, so that the database may be closed.
+   */
   async close(): Promise<void> {
     this.#closing = true;
     for (const { abort } of this.#running.values()) {
       abort.abort(new DOMException("shutting down", "AbortError"));
     }
-    await Promise.allSettled([...this.#running.values()].map(({ done }) => done));
+    await this.idle();
   }
 
   async #ensureStarted(mount: Mount, indexed?: OnIndexed): Promise<SnapshotRecord> {
@@ -388,12 +392,17 @@ export class SnapshotService {
     }
     const scope = { accountId: snapshot.accountId, snapshotId: snapshot.id };
     const owner = this.#options.newLeaseOwner();
-    const claimed = await claimSnapshot(database, scope, owner, clock.now(), leaseMs);
-    if (claimed === undefined) {
-      return snapshot;
-    }
+    const claim = claimSnapshot(database, scope, owner, clock.now(), leaseMs);
     const abort = new AbortController();
-    const done = this.#index(mount, scope, owner, abort.signal, indexed)
+    const done = claim
+      .then(
+        (claimed) =>
+          claimed === undefined
+            ? undefined
+            : this.#index(mount, scope, owner, abort.signal, indexed),
+        // A claim that failed is told to whoever asked for it, below.
+        () => undefined,
+      )
       .catch((error: unknown) => {
         // Indexing records its own failures. Whatever still escapes, such as the database going
         // away while a failure is recorded, must not become an unhandled rejection.
@@ -405,8 +414,10 @@ export class SnapshotService {
       .finally(() => {
         this.#running.delete(snapshot.id);
       });
+    // Before the claim is through, and with nothing awaited since the look at the slots: the slot
+    // is taken for whoever starts next, and a process that stops meanwhile aborts this as well.
     this.#running.set(snapshot.id, { done, abort });
-    return claimed;
+    return (await claim) ?? snapshot;
   }
 
   async #index(
@@ -448,6 +459,8 @@ export class SnapshotService {
 
     try {
       const work = (async () => {
+        // The process may have been told to stop while the claim was on its way.
+        bounded.throwIfAborted();
         const index = await buildSnapshotIndex({
           gitHost,
           blobStore,
