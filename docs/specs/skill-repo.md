@@ -474,7 +474,8 @@ For each skill the reader takes the first of these that says something:
 
 1. A license file in the skill's directory: `LICENSE`, `LICENSE.md`, `LICENSE-MIT`, `LICENCE`, `COPYING`, `UNLICENSE` and the like, the plainest name when there are several.
 2. The skill's `license` field.
-   `MIT`, `Apache-2.0`, `CC-BY-4.0`, `GPL-3.0-or-later` and the usual ways of writing them are recognized; `MIT OR Apache-2.0` is as closed as its most closed part; a field that only points at a file (`See LICENSE`, `In LICENSE.md`, `docs/terms.md`) is skipped, and one that says anything else (`In-house use only`) is a text the reader does not know.
+   The identifiers of the SPDX License List are recognized for the licenses that the Open Source Initiative approved or the Free Software Foundation calls free (`MIT`, `GPL-3.0-or-later`), and for those of Creative Commons, with the usual ways of writing them.
+   `MIT OR Apache-2.0` is as closed as its most closed part, and an exception (`WITH LLVM-exception`) closes nothing; a field that only points at a file (`See LICENSE`, `In LICENSE.md`, `docs/terms.md`) is skipped, and one that says anything else (`In-house use only`) is a text the reader does not know.
 3. The `license` field of each manifest between the skill and the repository root, nearest first.
 4. The repository's license file.
 5. The root manifest's `license` field.

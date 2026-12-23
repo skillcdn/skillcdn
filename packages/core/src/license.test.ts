@@ -109,6 +109,57 @@ describe("classifyLicenseText", () => {
     ],
     ["BSL-1.0", "Boost Software License - Version 1.0 - August 17th, 2003"],
     ["OFL-1.1", "This Font Software is licensed under the SIL Open Font License, Version 1.1."],
+    [
+      "PostgreSQL",
+      "PostgreSQL Database Management System\n\nPortions Copyright (c) 1996-2026, PostgreSQL Global Development Group\n\nPermission to use, copy, modify, and distribute this software and its documentation for any purpose, without fee, and without a written agreement is hereby granted, provided that the above copyright notice and this paragraph and the following two paragraphs appear in all copies.",
+    ],
+    [
+      "curl",
+      "COPYRIGHT AND PERMISSION NOTICE\n\nCopyright (c) 1996 - 2026, Daniel Stenberg, and many contributors. All rights reserved.\n\nPermission to use, copy, modify, and distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.\n\nExcept as contained in this notice, the name of a copyright holder shall not be used in advertising or otherwise to promote the sale of this Software.",
+    ],
+    [
+      "ISC",
+      "Permission to use, copy, modify, and distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.",
+    ],
+    [
+      "HPND",
+      "Permission to use, copy, modify, and distribute this software and its documentation for any purpose and without fee is hereby granted, provided that the above copyright notice appear in all copies and that both that copyright notice and this permission notice appear in supporting documentation.",
+    ],
+    ["MPL-1.1", "MOZILLA PUBLIC LICENSE\nVersion 1.1\n\n1. Definitions."],
+    [
+      "LGPL-2.0",
+      "GNU LIBRARY GENERAL PUBLIC LICENSE\nVersion 2, June 1991\n\nThe ordinary GNU General Public License covers the rest.",
+    ],
+    ["Artistic-2.0", "The Artistic License 2.0\n\nCopyright (c) 2000-2006, The Perl Foundation."],
+    [
+      "Artistic-1.0",
+      'The "Artistic License"\n\nPreamble\n\nThe intent of this document is to state the conditions under which a Package may be copied.',
+    ],
+    // Each names the licenses it goes together with, or parts of itself, further on.
+    [
+      "EUPL-1.2",
+      "EUROPEAN UNION PUBLIC LICENCE v. 1.2\n\nCompatible Licences: GNU General Public License (GPL) v. 2, v. 3, Mozilla Public Licence (MPL) v. 2.",
+    ],
+    ["NCSA", `University of Illinois/NCSA Open Source License\n\n${MIT}`],
+    [
+      "GFDL-1.3",
+      "GNU Free Documentation License\nVersion 1.3, 3 November 2008\n\nrelease under the GNU General Public License.",
+    ],
+    [
+      "CDDL-1.0",
+      "COMMON DEVELOPMENT AND DISTRIBUTION LICENSE (CDDL) Version 1.0\n\n1. Definitions.",
+    ],
+    ["MulanPSL-2.0", "Mulan Permissive Software License\uff0cVersion 2 (Mulan PSL v2)"],
+    ["UPL-1.0", "The Universal Permissive License (UPL), Version 1.0"],
+    ["PHP-3.01", "The PHP License, version 3.01\nCopyright (c) The PHP Group."],
+    ["LPPL-1.3c", "The LaTeX Project Public License\n\nLPPL Version 1.3c 2008-05-04"],
+    [
+      "OSL-3.0",
+      "This Open Software License applies to any work with this notice: Licensed under the Open Software License version 3.0",
+    ],
+    ["ODbL-1.0", "ODC Open Database License (ODbL)\n\nPreamble"],
+    ["ODC-By-1.0", "ODC Attribution License (ODC-By)\n\nPreamble"],
+    ["PDDL-1.0", "ODC Public Domain Dedication and Licence (PDDL)\n\nPreamble"],
   ])("recognizes %s as one that allows copies to be passed on", (name, text) => {
     expect(classifyLicenseText(text)).toEqual({ kind: "permissive", name });
   });
@@ -228,6 +279,8 @@ describe("classifyLicenseText", () => {
       "distribution ",
       "only for a ",
       "cc-by ",
+      "mozilla public license ",
+      "permission to use, copy, modify, ",
       "a",
     ]) {
       const text = words.repeat(Math.ceil(MAX_LICENSE_TEXT_LENGTH / words.length));
@@ -241,8 +294,16 @@ describe("classifyLicenseText", () => {
       name: undefined,
     });
     expect(classifyLicenseText("")).toEqual({ kind: "restrictive", name: undefined });
-    // A number some license has is not that license.
-    expect(classifyLicenseText("Acme Source Terms, Version 2.0").kind).toBe("restrictive");
+    // A number some license has is not that license, nor are the plain words of its title, nor
+    // a permission that begins as an open one does and is for some purposes alone.
+    for (const text of [
+      "Acme Source Terms, Version 2.0",
+      "Acme Open Software License 1.0",
+      "A public license of Acme's own, such as the Mozilla Public License",
+      "Permission to use, copy, modify, and distribute this software and its documentation for educational, research, and not-for-profit purposes, without fee and without a signed licensing agreement, is hereby granted.",
+    ]) {
+      expect(classifyLicenseText(text).kind, text).toBe("restrictive");
+    }
     const late = `${"x ".repeat(MAX_LICENSE_TEXT_LENGTH)}${MIT}`;
     expect(classifyLicenseText(late).kind).toBe("restrictive");
     expect(classifyLicenseText(`${MIT}\n${"y".repeat(MAX_LICENSE_TEXT_LENGTH)}`).name).toBe("MIT");
@@ -280,6 +341,20 @@ describe("classifyLicenseField", () => {
     ["CC0-1.0", "CC0-1.0"],
     ["Public domain", "CC0-1.0"],
     ["MIT OR Apache-2.0", "MIT / Apache-2.0"],
+    ["(MIT OR Apache-2.0)", "MIT / Apache-2.0"],
+    ["Apache-2.0 WITH LLVM-exception", "Apache-2.0"],
+    ["(GPL-2.0-only WITH Classpath-exception-2.0) OR MIT", "GPL-2.0 / MIT"],
+    ["GPL-3.0+", "GPL-3.0"],
+    ["Unlicense", "Unlicense"],
+    ["The Unlicense", "Unlicense"],
+    // The licenses of the SPDX list that are open, in whatever case they are written.
+    ["curl", "curl"],
+    ["postgresql", "PostgreSQL"],
+    ["EUPL-1.2", "EUPL-1.2"],
+    ["MPL-1.1", "MPL-1.1"],
+    ["Python-2.0", "Python-2.0"],
+    ["GFDL-1.3-only", "GFDL-1.3"],
+    ["NCSA", "NCSA"],
   ])("reads %s as permissive %s", (value, name) => {
     expect(classifyLicenseField(at, value)).toEqual({ kind: "permissive", name, source: at });
   });
@@ -295,6 +370,8 @@ describe("classifyLicenseField", () => {
     ["FSL-1.1-MIT", "FSL-1.1-MIT"],
     ["FSL-1.0-Apache-2.0", "FSL-1.1"],
     ["MIT AND Commons-Clause", "MIT / Commons-Clause"],
+    ["MIT WITH Commons-Clause", "MIT / Commons-Clause"],
+    ["(MIT AND Proprietary)", "MIT / Proprietary"],
     ["Ask Acme first", "Ask Acme first"],
     ["In-house use only", "In-house use only"],
     ["Per our agreement, no redistribution", "Per our agreement, no redistribution"],

@@ -165,6 +165,15 @@ interface OpenText {
 }
 
 const always = (name: string) => (): string => name;
+/** The version a text names right after `title`, as a part of the identifier. */
+const versionAfter = (title: string, id: string) => {
+  const versioned = new RegExp(`\\b${title}\\b[^.\\d]{0,40}\\.? ?(\\d(?:\\.\\d{1,2}[a-c]?)?)\\b`);
+  return (text: string): string | undefined => {
+    const version = versioned.exec(text)?.[1];
+    if (version === undefined) return undefined;
+    return `${id}-${version}${version.includes(".") ? "" : ".0"}`;
+  };
+};
 const where = (phrase: string, name: string) => (text: string) =>
   text.includes(phrase) ? name : undefined;
 
@@ -177,8 +186,17 @@ const OPEN_TEXTS: readonly OpenText[] = [
     name: always("MIT"),
   },
   {
-    says: /\bpermission to use, copy, modify, and\/or distribute this software for any purpose with or without fee is hereby granted\b/g,
-    name: (t) => (t.includes("provided that the above copyright notice") ? "ISC" : "0BSD"),
+    says: /\bpermission to use, copy, modify,? and(?:\/or)? distribute this software (?:and its documentation )?for any purpose,? (?:with or |and )?without fee,? (?:and without a written agreement )?is hereby granted\b/g,
+    name: (t) =>
+      t.includes("without a written agreement")
+        ? "PostgreSQL"
+        : t.includes("supporting documentation")
+          ? "HPND"
+          : t.includes("the name of a copyright holder shall not be used in advertising")
+            ? "curl"
+            : t.includes("provided that the above copyright notice")
+              ? "ISC"
+              : "0BSD",
   },
   {
     says: /\bredistribution and use in source and binary forms, with or without modification, are permitted\b/g,
@@ -194,18 +212,16 @@ const OPEN_TEXTS: readonly OpenText[] = [
     name: always("Unlicense"),
   },
   { says: /\bcc0 1\.0 universal\b|\bcreative commons zero\b/g, name: always("CC0-1.0") },
-  {
-    says: /\bmozilla public license\b/g,
-    name: (t) => (/\b(?:version|v\.) 2\.0\b/.test(t) ? "MPL-2.0" : undefined),
-  },
+  { says: /\bmozilla public license\b/g, name: versionAfter("mozilla public license", "MPL") },
   {
     says: /\beclipse public license\b/g,
     name: (t) => (t.includes("2.0") ? "EPL-2.0" : "EPL-1.0"),
   },
   { says: /\bgnu affero general public license\b/g, name: always("AGPL-3.0") },
   {
-    says: /\bgnu lesser general public license\b/g,
-    name: (t) => (t.includes("version 3") ? "LGPL-3.0" : "LGPL-2.1"),
+    says: /\bgnu (?:lesser|library) general public license\b/g,
+    name: (t) =>
+      !t.includes("gnu lesser") ? "LGPL-2.0" : t.includes("version 3") ? "LGPL-3.0" : "LGPL-2.1",
   },
   {
     says: /\bgnu general public license\b/g,
@@ -214,11 +230,67 @@ const OPEN_TEXTS: readonly OpenText[] = [
   { says: /\baltered source versions must be plainly marked as such\b/g, name: always("Zlib") },
   { says: /\bboost software license\b/g, name: always("BSL-1.0") },
   { says: /\bdo what the fuck you want to public license\b/g, name: always("WTFPL") },
-  { says: /\bartistic license\b/g, name: where("2.0", "Artistic-2.0") },
+  {
+    says: /\bartistic license\b/g,
+    name: (t) =>
+      t.includes("artistic license 2.0")
+        ? "Artistic-2.0"
+        : t.includes('the "artistic license"')
+          ? "Artistic-1.0"
+          : undefined,
+  },
   { says: /\bpostgresql license\b/g, name: always("PostgreSQL") },
   { says: /\bpython software foundation license\b/g, name: always("PSF-2.0") },
   { says: /\bsil open font license\b/g, name: always("OFL-1.1") },
   { says: /\bblue oak model license\b/g, name: always("BlueOak-1.0.0") },
+  { says: /\buniversity of illinois\/ncsa open source license\b/g, name: always("NCSA") },
+  { says: /\bthe universal permissive license\b/g, name: always("UPL-1.0") },
+  { says: /\bmicrosoft public license\b/g, name: always("MS-PL") },
+  { says: /\bmicrosoft reciprocal license\b/g, name: always("MS-RL") },
+  { says: /\bthe php license, version\b/g, name: versionAfter("the php license", "PHP") },
+  {
+    says: /\bw3c(?:\u00ae)? software (?:and document )?notice and license\b/g,
+    name: always("W3C"),
+  },
+  {
+    says: /\bmulan permissive software license\b/g,
+    name: versionAfter("mulan permissive software license", "MulanPSL"),
+  },
+  {
+    says: /\blicensed under the academic free license version\b/g,
+    name: versionAfter("academic free license", "AFL"),
+  },
+  {
+    says: /\blicensed under the open software license version\b/g,
+    name: versionAfter("open software license", "OSL"),
+  },
+  {
+    says: /\bcommon development and distribution license\b/g,
+    name: versionAfter("common development and distribution license", "CDDL"),
+  },
+  { says: /\bcommon public license\b/g, name: versionAfter("common public license", "CPL") },
+  {
+    says: /\beducational community license\b/g,
+    name: versionAfter("educational community license", "ECL"),
+  },
+  {
+    says: /\beuropean union public licence\b/g,
+    name: versionAfter("european union public licence", "EUPL"),
+  },
+  {
+    says: /\bgnu free documentation license\b/g,
+    name: versionAfter("gnu free documentation license", "GFDL"),
+  },
+  {
+    says: /\blatex project public license\b/g,
+    name: versionAfter("latex project public license", "LPPL"),
+  },
+  { says: /\bopen database license\b/g, name: always("ODbL-1.0") },
+  {
+    says: /\bopen data commons attribution license\b|\bodc attribution license\b/g,
+    name: always("ODC-By-1.0"),
+  },
+  { says: /\bpublic domain dedication and licen[cs]e\b/g, name: always("PDDL-1.0") },
   { says: new RegExp(CREATIVE_COMMONS, "g"), name: (t) => creativeCommons(t)?.name },
 ];
 
@@ -281,52 +353,59 @@ export function classifyLicenseFile(path: RepoPath, text: string | undefined): L
   };
 }
 
-/** Declared identifiers, as authors write them, to what they mean. */
+/**
+ * The licenses of the SPDX License List of 2026-11-25 that the Open Source Initiative approved or
+ * the Free Software Foundation calls free: each of them allows copies to be passed on. The
+ * Creative Commons ones are read by their letters below; `-only` and `-or-later` are left out.
+ */
+const OPEN_IDS = `
+  0BSD AAL AFL-1.1 AFL-1.2 AFL-2.0 AFL-2.1 AFL-3.0 AGPL-3.0 ALGLIB-Documentation Apache-1.0
+  Apache-1.1 Apache-2.0 APL-1.0 APSL-1.0 APSL-1.1 APSL-1.2 APSL-2.0 Artistic-1.0
+  Artistic-1.0-cl8 Artistic-1.0-Perl Artistic-2.0 BitTorrent-1.1 BlueOak-1.0.0 BSD-1-Clause
+  BSD-2-Clause BSD-2-Clause-Patent BSD-3-Clause BSD-3-Clause-Clear BSD-3-Clause-LBNL
+  BSD-3-Clause-Open-MPI BSD-4-Clause BSD-ask-to-endorse BSL-1.0 CAL-1.0
+  CAL-1.0-Combined-Work-Exception CATOSL-1.1 CC0-1.0 CDDL-1.0 CDDL-1.1 CECILL-2.0 CECILL-2.1
+  CECILL-B CECILL-C CERN-OHL-P-2.0 CERN-OHL-S-2.0 CERN-OHL-W-2.0 ClArtistic CNRI-Python
+  CNRI-Python-GPL-Compatible Condor-1.1 CPAL-1.0 CPL-1.0 CUA-OPL-1.0 curl ECL-1.0 ECL-2.0
+  EFL-1.0 EFL-2.0 Entessa EPL-1.0 EPL-2.0 EUDatagrid EUPL-1.1 EUPL-1.2 Fair Frameworx-1.0 FSFAP
+  FTL GFDL-1.1 GFDL-1.2 GFDL-1.3 gnuplot GPL-2.0 GPL-3.0 HPND ICU IJG iMatix Imlib2 Intel IPA
+  IPL-1.0 ISC Jam LGPL-2.0 LGPL-2.1 LGPL-3.0 LiLiQ-P-1.1 LiLiQ-R-1.1 LiLiQ-Rplus-1.1 LPL-1.0
+  LPL-1.02 LPPL-1.2 LPPL-1.3a LPPL-1.3c MirOS MIT MIT-0 MIT-Modern-Variant Motosoto MPL-1.0
+  MPL-1.1 MPL-2.0 MPL-2.0-no-copyleft-exception MS-PL MS-RL MulanPSL-2.0 Multics NASA-1.3 Naumen
+  NCSA NGPL Nokia NOSL NPL-1.0 NPL-1.1 NPOSL-3.0 NTP OCLC-2.0 ODbL-1.0 OFL-1.0 OFL-1.1
+  OFL-1.1-no-RFN OFL-1.1-RFN OGTSL OLDAP-2.3 OLDAP-2.7 OLDAP-2.8 OLFL-1.3 OpenSSL OSC-1.0
+  OSET-PL-2.1 OSL-1.0 OSL-1.1 OSL-2.0 OSL-2.1 OSL-3.0 PHP-3.0 PHP-3.01 PostgreSQL Python-2.0
+  Python-2.0.1 QPL-1.0 RPL-1.1 RPL-1.5 RPSL-1.0 RSCPL Ruby SGI-B-2.0 SimPL-2.0 SISSL Sleepycat
+  SMLNJ SPL-1.0 UCL-1.0 Unicode-3.0 Unicode-DFS-2016 Unlicense UPL-1.0 Vim VSL-1.0 W3C
+  W3C-20150513 Watcom-1.0 WordNet WTFPL X11 XFree86-1.1 xinetd Xnet YPL-1.1 Zend-2.0 Zimbra-1.3
+  Zlib ZPL-2.0 ZPL-2.1
+`;
+
+/** Declared identifiers, in lower case, to what they mean: the open ones, then what authors write. */
 const KNOWN_IDS: ReadonlyMap<string, Recognized> = new Map([
-  ["mit", permissive("MIT")],
-  ["mit-0", permissive("MIT-0")],
-  ["x11", permissive("X11")],
-  ["isc", permissive("ISC")],
-  ["0bsd", permissive("0BSD")],
+  ...OPEN_IDS.trim()
+    .split(/\s+/)
+    .map((id): [string, Recognized] => [id.toLowerCase(), permissive(id)]),
   ["bsd", permissive("BSD-3-Clause")],
   ["bsd-2", permissive("BSD-2-Clause")],
-  ["bsd-2-clause", permissive("BSD-2-Clause")],
   ["bsd-3", permissive("BSD-3-Clause")],
-  ["bsd-3-clause", permissive("BSD-3-Clause")],
-  ["bsd-4-clause", permissive("BSD-4-Clause")],
   ["apache", permissive("Apache-2.0")],
   ["apache-2", permissive("Apache-2.0")],
-  ["apache-2.0", permissive("Apache-2.0")],
   ["apache2", permissive("Apache-2.0")],
-  ["unlicense", permissive("Unlicense")],
   ["cc0", permissive("CC0-1.0")],
-  ["cc0-1.0", permissive("CC0-1.0")],
   ["public-domain", permissive("CC0-1.0")],
   ["cc-by", permissive("CC-BY-4.0")],
   ["cc-by-sa", permissive("CC-BY-SA-4.0")],
   ["mpl", permissive("MPL-2.0")],
-  ["mpl-2.0", permissive("MPL-2.0")],
-  ["epl-1.0", permissive("EPL-1.0")],
-  ["epl-2.0", permissive("EPL-2.0")],
   ["gpl", permissive("GPL-3.0")],
-  ["gpl-2.0", permissive("GPL-2.0")],
   ["gplv2", permissive("GPL-2.0")],
-  ["gpl-3.0", permissive("GPL-3.0")],
   ["gplv3", permissive("GPL-3.0")],
   ["lgpl", permissive("LGPL-3.0")],
-  ["lgpl-2.1", permissive("LGPL-2.1")],
-  ["lgpl-3.0", permissive("LGPL-3.0")],
   ["agpl", permissive("AGPL-3.0")],
-  ["agpl-3.0", permissive("AGPL-3.0")],
-  ["zlib", permissive("Zlib")],
   ["boost", permissive("BSL-1.0")],
-  ["bsl-1.0", permissive("BSL-1.0")],
-  ["wtfpl", permissive("WTFPL")],
-  ["artistic-2.0", permissive("Artistic-2.0")],
-  ["postgresql", permissive("PostgreSQL")],
-  ["ofl-1.1", permissive("OFL-1.1")],
   ["psf-2.0", permissive("PSF-2.0")],
-  ["blueoak-1.0.0", permissive("BlueOak-1.0.0")],
+  ["odc-by-1.0", permissive("ODC-By-1.0")],
+  ["pddl-1.0", permissive("PDDL-1.0")],
   ["proprietary", restrictive("Proprietary")],
   ["confidential", restrictive("Proprietary")],
   ["all-rights-reserved", restrictive("All rights reserved")],
@@ -342,15 +421,15 @@ const KNOWN_IDS: ReadonlyMap<string, Recognized> = new Map([
   ["polyform-noncommercial-1.0.0", restrictive("PolyForm-Noncommercial-1.0.0")],
 ]);
 
-/** `MIT License`, `Apache License 2.0`, `GPL-3.0-or-later` and `the MIT` all name known ids. */
+/** `MIT License`, `Apache License 2.0`, `GPL-3.0-or-later`, `GPL-3.0+`, `the MIT`: known ids all. */
 function normalizeId(part: string): string {
   return part
     .trim()
     .toLowerCase()
     .replace(/[\s_]+/g, "-")
     .replace(/^the-/, "")
-    .replace(/-?licen[cs]e(?=-\d|$)/, "")
-    .replace(/-?(?:only|or-later)$/, "")
+    .replace(/(?:^|-)licen[cs]e(?=-\d|$)/, "")
+    .replace(/(?:-(?:only|or-later)|\+)$/, "")
     .replace(/-v(\d)/, "-$1")
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "");
@@ -389,7 +468,12 @@ export function classifyLicenseField(path: RepoPath, value: string): LicenseFact
     return undefined;
   }
   if (declared.length > 120) return { ...classifyLicenseText(declared), source: path };
-  const parts = declared.split(/\s+(?:or|and|with)\s+|\s*\/\s*/i).filter((part) => part.length > 0);
+  const parts = declared
+    // `(MIT OR Apache-2.0)`, and `Apache-2.0 WITH LLVM-exception`: an exception allows more.
+    .replace(/[()]/g, " ")
+    .replace(/\swith\s+[\w.-]+-exception(?:-[\d.]+)?(?=\s|$)/gi, "")
+    .split(/\s+(?:or|and|with)\s+|\s*\/\s*/i)
+    .filter((part) => part.trim().length > 0);
   const recognized = parts.map(recognizeId);
   if (recognized.every((part) => part !== undefined)) {
     const names = recognized.map((part) => part.name).filter((name) => name !== undefined);
