@@ -218,6 +218,8 @@ packages/
   serve/      the MCP surface and the REST address routes as a library over a reader
   cli/        the skillcdn command: check a pack, read one as an agent gets it, serve a directory   bin
   brand/      the pictures of the brand as files, under the trademark policy    no code
+tests/
+  browser/    the flows only a browser shows, against the server and the pages as built    Vitest + playwright-core
 apps/server/fixtures/.repositories/  test-only repository fixtures
 deploy/       Dockerfile, the compose bundle and its scripts, the contract for whoever operates the image
 docs/         architecture, specs, guides, ADRs, roadmap

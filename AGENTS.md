@@ -35,9 +35,10 @@ Public repository hygiene
 ```
 apps/server   the single deployable; roles: api | worker | migrate | check | purge
 apps/web      optional web UI; REST only
-packages/     core (pure domain logic and ports), db, github, indexer, inference, reader, client, serve, cli, brand
+packages/     core (pure logic and ports), db, github, indexer, inference, reader, client, serve, cli, brand
 deploy/       Dockerfile, compose bundle, the contract for whoever operates the image
-docs/         architecture (an index and a page per area), specs, ADRs, roadmap, guides, this agreement's pages
+tests/browser what only a browser shows
+docs/         architecture, specs, ADRs, roadmap, guides, agreement pages
 ```
 
 Dependencies point inward only, and `core` imports nothing from the workspace and nothing from Node. A package can only import what its own `package.json` declares, and only from another package's entry point (never `@skillcdn/x/src/...`). `docs/architecture/workspaces.md` says what each workspace is for and what it may import; changing those edges needs an ADR.
@@ -48,7 +49,7 @@ Run everything from the repository root through pnpm. Do not use `npm`, `npx` or
 
 | Task | Command |
 |---|---|
-| **Verify everything (run before every commit)** | `pnpm check` (needs the local PostgreSQL) |
+| **Verify everything (run before every commit)** | `pnpm check` (needs PostgreSQL and a browser) |
 | Local PostgreSQL | `docker compose -f deploy/compose.dev.yaml up -d` |
 | One package | `pnpm turbo run test --filter=@skillcdn/core` |
 | One test file | `pnpm --filter @skillcdn/core exec vitest run src/address.test.ts` (build upstream packages first) |

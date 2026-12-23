@@ -17,7 +17,7 @@
 | Jobs | pg-boss. Retries, deduplication keys and schedules without a separate broker. |
 | Blob storage | The `blobs` table of PostgreSQL, behind the blob-store port; an implementation over S3-compatible storage is planned behind the same port ([ADR-0004](../adr/deploy.md)). |
 | Logging | pino, JSON to stdout. |
-| Quality | Biome (lint and format), Vitest, gitleaks. |
+| Quality | Biome (lint and format), Vitest, `playwright-core` for the few tests that need a browser ([ADR-0197](../adr/repository.md)), gitleaks. |
 | Web | Vite + React, plain CSS with design tokens, no component library. Pages that should be found are prerendered once per language at build time. |
 | Delivery | One multi-stage Dockerfile (Debian slim, non-root, arm64 first). CI builds the image and exercises it on every change, and the release workflow publishes the image of each release for two platforms ([ADR-0087](../adr/deploy.md)). A deployment's registries, pipelines and rollout are outside this repository ([ADR-0008](../adr/repository.md)). |
 

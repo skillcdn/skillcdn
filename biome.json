@@ -80,7 +80,7 @@
       }
     },
     {
-      "includes": ["**/*.int.test.ts"],
+      "includes": ["**/*.int.test.ts", "tests/browser/src/testing/setup.ts"],
       "linter": {
         "rules": {
           "style": {

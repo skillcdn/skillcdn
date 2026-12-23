@@ -63,3 +63,12 @@ There is no index and no status: the headings are the index, and `pnpm check` ho
 Why: a record that is never edited spreads a decision that moves over a chain of records whose notes of what still holds drift apart, and makes a change write a record, an index row and the status of older records beside the specification.
 Rejected: a file for each decision with its changes folded in, since behaviour stays written twice and the folder stays several times the size; an index made by a script, since the headings already are one; dropping the numbers, since code cites them.
 Spec: [README.md](README.md); [docs/agreement/docs.md](../agreement/docs.md).
+
+## ADR-0197: What only a browser shows is tested in a real one, by Vitest and as part of `pnpm check`
+
+`tests/browser` is a private workspace that starts the server and the pages as they are built, the way a deployment does, and uses them as a person would.
+`playwright-core` drives the browser from Vitest, which stays the one test runner, and the browser is one the machine has; without one the tests fail.
+It holds a handful of flows, and whatever its pages leave on the browser's console fails them.
+Why: the other tests stop at the server's answer and at the markup of a page, so nothing held what a browser makes of both, such as what it keeps of a session that ended; and what is not part of the one gate is not run.
+Rejected: the test runner that comes with the tool, a second one to learn; a browser downloaded with the packages, by an install script; Vitest's browser mode, whose test lives in one page and can neither leave it nor open another; a simulated DOM, which has no history, focus order or content policy; a job of its own in CI, or a skip where no browser is, since both let a failure go by unseen.
+Spec: [code.md](../agreement/code.md), "Testing"; [workspaces.md](../architecture/workspaces.md), "Workspaces and boundaries".

@@ -1,0 +1,21 @@
+{
+  "name": "@skillcdn/browser-tests",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The few flows that only a real browser can hold, against the server and the pages as they are built.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@skillcdn/db": "workspace:*",
+    "@skillcdn/server": "workspace:*",
+    "@skillcdn/web": "workspace:*",
+    "@types/node": "catalog:",
+    "playwright-core": "^1.66.1",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

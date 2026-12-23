@@ -37,6 +37,11 @@ Part of the working agreement ([`AGENTS.md`](../../AGENTS.md)): read it before y
 - A change that replaces a behavior takes the old behavior's tests out with it.
 - What several test files set up lives in the workspace's `src/testing/`, which its build leaves out (`apps/web/testing/` for the web UI, whose `src/` is published).
 - A new case is seen failing once, on the code without the change or on a deliberate break.
+- A browser test (`tests/browser`, [ADR-0197](../adr/repository.md)) is for what exists in a browser alone: what Back or another tab brings back, where the focus is, what a second press sends, what the console says.
+  That is rare: a rule, a sentence or the markup of a page is held by a faster test of its workspace.
+  It does what a person does and waits for what the page then shows, never for time, and no failure is tried again.
+  It opens the Chrome or Edge of the machine, or the executable `TEST_BROWSER` names.
+  Without a browser these tests fail; they do not skip.
 - Git-host calls are tested against recorded fixtures.
   CI makes no live calls to third parties.
 - Every parser needs hostile-input cases: traversal, oversized input, deep nesting, malformed encodings.
