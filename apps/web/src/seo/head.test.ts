@@ -151,6 +151,25 @@ describe("buildHead", () => {
       results(0),
       undefined,
       { search: { ...enough, ranking: { meaning: true, reranked: false, words: false } } },
+      // Found for somebody who may read a private pack (ADR-0180): theirs alone to see.
+      {
+        search: {
+          ...enough,
+          items: enough.items.map((found, at) =>
+            at === 1
+              ? {
+                  ...found,
+                  pack: {
+                    kind: "documents" as const,
+                    verified: true,
+                    skills: 0,
+                    visibility: "private" as const,
+                  },
+                }
+              : found,
+          ),
+        },
+      },
     ]) {
       const head = buildHead(route, "en", ORIGIN, data);
       expect(head.indexable).toBe(false);

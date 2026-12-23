@@ -353,7 +353,7 @@ The page of an address and a page of the documentation name a card the server dr
 [`src/seo/head.ts`](src/seo/head.ts): title, description, canonical and alternate URLs, the social-preview tags and the structured data (the site as one organization with its search as a search action, the application, the first clip of the showcase where there is one, and the questions;
 the page of a term as a page of results; a page of the documentation as an article with its breadcrumbs, and with where its Markdown is, as `<link rel="alternate" type="text/markdown">`).
 A page has one `<title>`, the head's: the mark names the site with a label, and the build fails on a page with another count.
-The page of a term is offered to search engines once it has `SEARCH_INDEX_MIN_RESULTS` results, and says `noindex` otherwise.
+The page of a term is offered to search engines once it has `SEARCH_INDEX_MIN_RESULTS` results, none of them in a private pack, and says `noindex` otherwise.
 `renderLlmsTxt` in [`src/entry-server.tsx`](src/entry-server.tsx) writes `llms.txt` from the same words, with where the documentation is a pack right after what the site is and the documentation listed as Markdown, the sections of a split page under it;
 `renderLlmsGuidesTxt` writes the guides alone into `llms-guides.txt`, which a test keeps under 100,000 bytes, and `renderLlmsFullTxt` writes every page into `llms-full.txt`, a split one whole ([ADR-0189](../../docs/adr/docs-site.md)).
 The words themselves live in `meta` in the language packs; `meta.landing.about` is the one plain sentence that says what SkillCDN is.

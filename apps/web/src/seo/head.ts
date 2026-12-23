@@ -133,7 +133,9 @@ function indexablePathOf(route: Route, data: PageData | undefined): string | und
         ? PATHS.search
         : data?.search !== undefined &&
             data.search.items.length >= SEARCH_INDEX_MIN_RESULTS &&
-            data.search.ranking?.words !== false
+            data.search.ranking?.words !== false &&
+            // What only some people may see is nobody's to find.
+            data.search.items.every((found) => found.pack?.visibility !== "private")
           ? searchHref(route.term)
           : undefined;
     case "legal":
