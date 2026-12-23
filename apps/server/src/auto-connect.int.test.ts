@@ -1307,6 +1307,27 @@ describe("only an administrator of the repository", () => {
     expect(await codeOf(lost)).toBe("auth.required");
   });
 
+  it("approves express setup only while the host says who they are", async () => {
+    const login = createFixtureLogin();
+    const h = harness({ login });
+    const maker = administrator(login);
+    const cookie = await h.signIn(maker);
+    await backOf(await approveSetup(h, cookie));
+
+    // That they read it is remembered; who administers it is asked every time.
+    login.unreachable(true);
+    const unknown = await approveSetup(h, cookie);
+    expect(unknown.status).toBe(503);
+    expect(await codeOf(unknown)).toBe("mount.unavailable");
+
+    // Nor does what is remembered stand once the host no longer vouches for them.
+    login.unreachable(false);
+    login.revoke(maker);
+    const closed = await approveSetup(h, cookie);
+    expect(closed.status).toBe(403);
+    expect(await codeOf(closed)).toBe("oauth.not_visible");
+  });
+
   it("is what the maker of an assertion's grant still is, asked of the host once", async () => {
     const h = harness();
     const maker = administrator(h.login, ["secret-skills"]);

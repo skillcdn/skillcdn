@@ -421,6 +421,7 @@ The app sets a grant up from its own pages, with one approval of an administrato
    An ordinary request is never granted it, whatever it asks for.
 2. **The consent page** names the repository the `resource` is an address of, and says what approval does: members of the organization whose issuer the app sends will read the repository through apps, as the person approving, until they remove it, and the issuers their grant of it trusts now are replaced.
    Only an administrator of the repository at the git host approves: someone who cannot open it is refused as in [the flow](#the-flow), someone who can and does not administer it with `403 oauth.not_administrator`, and a repository everyone reads with `400 oauth.public_repository`.
+   While the host cannot say who administers it, nobody approves: `503 mount.unavailable`.
    The answer goes back with `iss`, as every answer does.
 3. `POST /oauth/token` with the code answers `access_token` (`scdn_setup_`), `token_type: "Bearer"`, `expires_in: 300`, `scope: "ema_issuer:manage"` and `ema_setup_endpoint`, `<origin>/oauth/trusted-issuer`, without a refresh token.
    This token is taken nowhere else, and no other token is taken there.

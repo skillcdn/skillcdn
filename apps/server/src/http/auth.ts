@@ -1297,6 +1297,73 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
     }
   });
 
+  const notVisible = (c: Context<AppEnv>): Response =>
+    c.json(
+      errorBody(
+        "oauth.not_visible",
+        "This account cannot open the address, or there is nothing at it.",
+      ),
+      403,
+    );
+  const hostNotAsked = (c: Context<AppEnv>, retryAfterSeconds?: number): Response => {
+    if (retryAfterSeconds !== undefined) {
+      c.header("retry-after", String(retryAfterSeconds));
+    }
+    return c.json(
+      errorBody("mount.unavailable", "The git host could not be asked. Try again in a moment."),
+      503,
+    );
+  };
+
+  /**
+   * Why the person's approval of a request is not taken, or nothing when the git host says now
+   * that it may be. Nothing is allowed for an address its person cannot open, and a connection
+   * that cannot work fails here, where the person is, instead of answering "not found" to every
+   * call afterwards. The refusal is one for a repository that is somebody else's and for a name
+   * that is nothing, and without an answer from the git host nothing is allowed either.
+   */
+  const approvalRefusal = async (
+    c: Context<AppEnv>,
+    user: UserRecord,
+    sealed: string,
+  ): Promise<Response | undefined> => {
+    const { address, scope } = await authorization.describe(sealed);
+    if (!scope.includes(AUTO_CONNECT_SETUP_SCOPE)) {
+      const visible = await dependencies.canSee(address, user);
+      if (visible === undefined) {
+        return hostNotAsked(c);
+      }
+      return visible ? undefined : notVisible(c);
+    }
+    // Express setup is for a repository that is not public, as anyone reads one that is, and
+    // only an administrator of it at the git host approves it.
+    const opened = await openRepository(address, user);
+    if (opened.status === "unknown") {
+      return hostNotAsked(c, opened.retryAfterSeconds);
+    }
+    if (opened.status === "closed") {
+      return notVisible(c);
+    }
+    if (opened.isPublic) {
+      return c.json(
+        errorBody(
+          "oauth.public_repository",
+          "A public repository is read without auto-connect, by anyone.",
+        ),
+        400,
+      );
+    }
+    return opened.administers
+      ? undefined
+      : c.json(
+          errorBody(
+            "oauth.not_administrator",
+            "Only an administrator of the repository at the git host sets up auto-connect for it.",
+          ),
+          403,
+        );
+  };
+
   app.post(
     REST_ROUTES.decision,
     bodyLimit({
@@ -1317,55 +1384,10 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
       }
       try {
         if (parsed.data.approve) {
-          // Nothing is allowed for an address its person cannot open, and a connection that
-          // cannot work fails here, where the person is, instead of answering "not found" to
-          // every call afterwards. The refusal is one for a repository that is somebody else's
-          // and for a name that is nothing, and without an answer from the git host nothing is
-          // allowed either.
-          const { address, scope } = await authorization.describe(parsed.data.request);
-          if (scope.includes(AUTO_CONNECT_SETUP_SCOPE)) {
-            // Express setup is for a repository that is not public, as anyone reads one that
-            // is, and only an administrator of it at the git host approves it.
-            const opened = await openRepository(address, user);
-            if (opened.status === "open" && opened.isPublic) {
-              c.header("cache-control", "no-store");
-              return c.json(
-                errorBody(
-                  "oauth.public_repository",
-                  "A public repository is read without auto-connect, by anyone.",
-                ),
-                400,
-              );
-            }
-            if (opened.status === "open" && !opened.administers) {
-              c.header("cache-control", "no-store");
-              return c.json(
-                errorBody(
-                  "oauth.not_administrator",
-                  "Only an administrator of the repository at the git host sets up auto-connect for it.",
-                ),
-                403,
-              );
-            }
-          }
-          const visible = await dependencies.canSee(address, user);
-          if (visible !== true) {
+          const refusal = await approvalRefusal(c, user, parsed.data.request);
+          if (refusal !== undefined) {
             c.header("cache-control", "no-store");
-            return visible === undefined
-              ? c.json(
-                  errorBody(
-                    "mount.unavailable",
-                    "The git host could not be asked. Try again in a moment.",
-                  ),
-                  503,
-                )
-              : c.json(
-                  errorBody(
-                    "oauth.not_visible",
-                    "This account cannot open the address, or there is nothing at it.",
-                  ),
-                  403,
-                );
+            return refusal;
           }
         }
         const redirect = await authorization.decide(parsed.data.request, user, parsed.data.approve);
