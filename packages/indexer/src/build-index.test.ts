@@ -1214,6 +1214,46 @@ describe("licenses (ADR-0026)", () => {
     });
   });
 
+  it("serves a skill as closed as a shared page it carries, and says which page that is", async () => {
+    const RESERVED = "Copyright (c) 2026 Acme. All rights reserved.";
+    const includes = (page: string) => `license: MIT\nskillcdn:\n  include: [${page}]\n`;
+    const result = await index({
+      LICENSE: RESERVED,
+      "SKILLCDN.md": manifest("", "documents: [docs]\n"),
+      "docs/brand.md": "House rules.",
+      "open/SKILLCDN.md": manifest("", "documents: [docs]\nlicense: Apache-2.0\n"),
+      "open/docs/style.md": "Style.",
+      "open/carries-closed/SKILL.md": skill("Carries.", includes("/docs/brand.md")),
+      "open/carries-open/SKILL.md": skill("Carries.", includes("/open/docs/style.md")),
+      "open/own-notes/SKILL.md": skill("Its own.", includes("notes.md")),
+      "open/own-notes/notes.md": "Notes.",
+      "closed/SKILL.md": skill("Closed anyway.", "skillcdn:\n  include: [/docs/brand.md]\n"),
+    });
+    const closed = result.byPath.get("open/carries-closed/SKILL.md");
+    // The document it is served as holds the page, for the mounts that serve it whole.
+    expect(closed).toMatchObject({
+      licenseKind: "restrictive",
+      frontMatter: {
+        include: ["docs/brand.md"],
+        licenseFact: { kind: "restrictive", name: "All rights reserved", source: "LICENSE" },
+        warnings: expect.arrayContaining([
+          "described only, unless the repository is verified: the skill includes docs/brand.md, a page under a license that keeps it at its source, All rights reserved (LICENSE)",
+        ]),
+      },
+    });
+    expect(closed?.digest).toBeDefined();
+    for (const open of ["open/carries-open/SKILL.md", "open/own-notes/SKILL.md"]) {
+      expect(result.byPath.get(open), open).toMatchObject({
+        licenseKind: "permissive",
+        frontMatter: { licenseFact: { name: "MIT", source: open } },
+      });
+    }
+    // One that is closed by itself says nothing of the page.
+    const itself = result.byPath.get("closed/SKILL.md");
+    expect(itself?.licenseKind).toBe("restrictive");
+    expect(itself?.frontMatter?.warnings.join()).not.toContain("docs/brand.md");
+  });
+
   it("falls back to the root manifest's field, and says when there is none", async () => {
     const declared = await index({
       "SKILLCDN.md": manifest("", "documents: []\nlicense: Apache-2.0\n"),

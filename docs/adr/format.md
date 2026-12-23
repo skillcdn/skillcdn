@@ -34,8 +34,8 @@ Spec: [skill-repo.md](../specs/skill-repo.md), "The repository manifest: `SKILLC
 
 ## ADR-0026, ADR-0062: Serving follows the license and the operator's lists, and a private repository is served in full
 
-The license a skill carries decides how a public mount serves it: permissive in full with its notice, restrictive or unrecognized described only with a link to its source, none in full with the provenance notice and never featured.
-A verified repository is served in full on its default branch alone, and a private one in full on every ref, by its visibility at the request, without being verified.
+The license of a skill, or of a shared page it includes, decides how a public mount serves it: permissive in full with its notice, restrictive or unrecognized described only with a link to its source, none in full with the provenance notice and never featured.
+A verified repository is served in full on its default branch alone, a private one on every ref, by its visibility at the request.
 The operator keeps verified, featured and blocked repositories in one table behind the admin API: a blocked one answers like one that does not exist, the deny list is the default `Entitlements`, the sitemap and the explorer follow the lists, never how much a repository is used, and `purge` removes what was indexed of a repository.
 Where to ask about content is each deployment's to configure.
 Why: serving a public repository passes its content on to whoever holds the address, which a license that forbids copies forbids; the people a private one is served to have it at the host already.

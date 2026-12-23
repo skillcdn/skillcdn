@@ -481,6 +481,8 @@ For each skill the reader takes the first of these that says something:
 5. The root manifest's `license` field.
 
 Files outside the skills follow the same list from step 3.
+A skill that includes a [shared page](#shared-pages) under a restrictive license is served under the page's license, whatever its own says, since it is served as one document with the page in it: the skill's warnings name the page, and an author who means the page to travel gives its area a license that lets it.
+The rules of the manifests above a skill travel with it whatever license the manifests are under, since that is what they are written for.
 A license is **permissive** when it allows copies to be passed on with its notice: the usual open-source licenses, public-domain dedications and Creative Commons Attribution, ShareAlike included; copyleft conditions bind what the reader does next, not the serving.
 It is **restrictive** when it reserves all rights, forbids redistribution or derivatives, allows non-commercial use only (in words, or in the letters of a short name or a deed's address: `CC BY-NC 4.0`, `/licenses/by-nc-sa/4.0/`), or is a text the reader does not know, which is the safe mistake; a license file that cannot be read, or is over 64 KiB, counts as unrecognized.
 A text is read as the license it names itself, not as one it quotes.

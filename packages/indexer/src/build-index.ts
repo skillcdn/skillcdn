@@ -16,6 +16,7 @@ import {
   DEFAULT_DOCUMENT_DIRECTORIES,
   DomainError,
   decodeText,
+  describeLicense,
   describeListingProblem,
   describeOmittedFile,
   documentDerivation,
@@ -1161,6 +1162,26 @@ export async function buildSnapshotIndex(options: BuildIndexOptions): Promise<Sn
     manifestFields: manifestFieldsAbove(ROOT_PATH),
     rootFile: licenseFacts.get(ROOT_PATH),
   });
+  /**
+   * The first shared page of a skill that is under a restrictive license. The skill is served as
+   * one document with the page in it, so it is as closed as the page, whatever its own license
+   * says: the author is told which page that is.
+   */
+  const closedPageOf = (
+    directory: RepoPath,
+    skill: IndexEntry,
+  ): { readonly path: RepoPath; readonly license: LicenseFact } | undefined => {
+    for (const include of skill.frontMatter?.include ?? []) {
+      const path = include as RepoPath;
+      if (isWithinRepoPath(directory, path)) continue;
+      const license = resolveLicense({
+        manifestFields: manifestFieldsAbove(parentDirectory(path)),
+        rootFile: licenseFacts.get(ROOT_PATH),
+      });
+      if (license.kind === "restrictive") return { path, license };
+    }
+    return undefined;
+  };
 
   // Round three: every served file of a skill the skills extension may list, whatever its kind,
   // so that each has a digest, then the document each such skill is served as (ADR-0025). A
@@ -1331,7 +1352,9 @@ export async function buildSnapshotIndex(options: BuildIndexOptions): Promise<Sn
   const silenced = new Set<RepoPath>();
   for (const { directory, skill, problem, detail, document, omitted } of listings) {
     const frontMatter = skill.frontMatter ?? { metadata: {}, warnings: [] };
-    const license = licenseOf(directory, skill);
+    const own = licenseOf(directory, skill);
+    const closed = own.kind === "restrictive" ? undefined : closedPageOf(directory, skill);
+    const license = closed?.license ?? own;
     // A copy that is listed once, and a hidden skill next to visible ones, leave search too.
     const searchable = skill.searchable && problem !== "duplicate" && problem !== "hidden";
     if (!searchable) silenced.add(directory);
@@ -1348,6 +1371,11 @@ export async function buildSnapshotIndex(options: BuildIndexOptions): Promise<Sn
           ...omitted.map((file) =>
             describeOmittedFile({ ...file, limit: limits.maxReadableFileBytes }),
           ),
+          ...(closed === undefined
+            ? []
+            : [
+                `described only, unless the repository is verified: the skill includes ${closed.path}, a page under a license that keeps it at its source, ${describeLicense(closed.license)}`,
+              ]),
           ...(problem === undefined ? [] : [describeListingProblem(problem, detail)]),
         ],
         ...(problem === undefined ? {} : { unlisted: problem }),
