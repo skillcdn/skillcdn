@@ -69,10 +69,11 @@ export function resolveLanguage(
 /**
  * The same location in another language. The default language has no parameter, so every page
  * has exactly one URL per language, and the default language's URL is the clean one that links
- * inside the app use.
+ * inside the app use. The location of a page may begin with several slashes, which as a link
+ * would name another site or nothing at all: the link begins with one.
  */
 export function withLanguage(href: string, language: Language): string {
-  const url = new URL(href, "http://relative.invalid");
+  const url = new URL(href.replace(/^[/\\]+/, "/"), "http://relative.invalid");
   if (language === DEFAULT_LANGUAGE) {
     url.searchParams.delete(LANGUAGE_PARAM);
   } else {

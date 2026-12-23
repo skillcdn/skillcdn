@@ -114,9 +114,16 @@ describe("the language of a URL", () => {
   it("stays on this site, whatever the address of the page begins with", () => {
     // The path of `https://skills.example//elsewhere.example/a` is what the links are made from,
     // and as a link of its own it would be another site's address.
-    for (const language of LANGUAGES) {
-      expect(withLanguage("//elsewhere.example/a", language)).toMatch(/^\/a(\?lang=ko)?$/);
-      expect(withLanguage("/\\elsewhere.example/a", language)).toMatch(/^\/a(\?lang=ko)?$/);
+    for (const [path, link] of [
+      ["//elsewhere.example/a", "/elsewhere.example/a"],
+      ["/\\elsewhere.example/a", "/elsewhere.example/a"],
+      ["//", "/"],
+      ["///", "/"],
+      ["//[", "/["],
+      ["//a b/", "/a%20b/"],
+    ] as const) {
+      expect(withLanguage(path, "en"), path).toBe(link);
+      expect(withLanguage(path, "ko"), path).toBe(`${link}?lang=ko`);
     }
   });
 });
