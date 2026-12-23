@@ -11,7 +11,7 @@ import {
 import { stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   CORNER,
   generationOf,
@@ -27,6 +27,21 @@ import {
 // moves, the one before kept beside its manifest; a manifest is believed only while it says what
 // is on disk; a withdrawn tree is kept apart; and what a process that stopped half-way left is
 // mended.
+
+/** Where the file system lets nothing be moved to, for as long as a test says. */
+const refusing = vi.hoisted(() => new Set<string>());
+vi.mock("node:fs/promises", async (original) => {
+  const real = await original<typeof import("node:fs/promises")>();
+  return {
+    ...real,
+    rename: async (from: string, to: string) => {
+      if (refusing.has(to)) {
+        throw Object.assign(new Error("the disk failed"), { code: "EIO" });
+      }
+      await real.rename(from, to);
+    },
+  };
+});
 
 const PACK = { owner: "acme", name: "handbook" };
 const roots: string[] = [];
@@ -279,6 +294,50 @@ describe("the server's corner of the directory of packs", () => {
       code: "busy",
     });
     await untouched();
+  });
+
+  it("keeps its note while the pack is in neither place, so that a later start moves it back", async () => {
+    const { store, root } = await storeOf();
+    const place = join(root, "acme", "handbook");
+    const first = await staged(store, { "SKILLCDN.md": "one" });
+    await store.swap(PACK, first.tree, first.manifest, undefined);
+    const second = await staged(store, { "SKILLCDN.md": "two" });
+    refusing.add(place);
+    await expect(
+      store.swap(PACK, second.tree, second.manifest, first.manifest),
+    ).rejects.toMatchObject({ code: "EIO" });
+    refusing.delete(place);
+    expect(await store.inPlace(PACK)).toBeUndefined();
+    expect(await swapUnderWay(root, PACK)).toBe(true);
+
+    const next = new PackStore({ root, clock: { now: () => new Date() } });
+    await next.prepare();
+    expect((await next.inPlace(PACK))?.manifest).toEqual(first.manifest);
+    expect(await next.versions(PACK)).toEqual([]);
+    expect(await swapUnderWay(root, PACK)).toBe(false);
+  });
+
+  it("takes the pack up again when it is published once more, over the note it kept", async () => {
+    const { store, root } = await storeOf();
+    const place = join(root, "acme", "handbook");
+    const first = await staged(store, { "SKILLCDN.md": "one" });
+    await store.swap(PACK, first.tree, first.manifest, undefined);
+    const second = await staged(store, { "SKILLCDN.md": "two" });
+    refusing.add(place);
+    // The second time nothing is in place to be replaced, and what the note says stands.
+    for (const replaced of [first.manifest, undefined]) {
+      await expect(store.swap(PACK, second.tree, second.manifest, replaced)).rejects.toMatchObject({
+        code: "EIO",
+      });
+      expect(
+        JSON.parse(readFileSync(join(root, CORNER, "swapping", "acme", "handbook.json"), "utf8")),
+      ).toEqual({ version: first.manifest.id });
+    }
+    refusing.delete(place);
+    await store.swap(PACK, second.tree, second.manifest, undefined);
+    expect((await store.inPlace(PACK))?.manifest).toEqual(second.manifest);
+    expect(await store.versions(PACK)).toEqual([first.manifest]);
+    expect(await swapUnderWay(root, PACK)).toBe(false);
   });
 
   it("leaves nothing among the withdrawn when there was no tree to move there", async () => {

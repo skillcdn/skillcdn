@@ -261,6 +261,12 @@ export class PackStore {
   readonly #root: string;
   readonly #clock: Clock;
   readonly #newSuffix: () => string;
+  /**
+   * The notes of the packs this process moved a tree of out and none in. Such a note stays when
+   * the swap ends, since it alone says where the tree is: `sweep` moves it back by it, and the
+   * next swap of the pack goes on under it.
+   */
+  readonly #stranded = new Set<string>();
 
   constructor(options: PackStoreOptions) {
     this.#root = resolve(options.root);
@@ -376,6 +382,7 @@ export class PackStore {
         await rm(kept, { recursive: true, force: true });
       }
     }
+    this.#stranded.delete(note);
     await rm(note, { force: true });
   }
 
@@ -477,29 +484,48 @@ export class PackStore {
     }
   }
 
-  /** Makes the note that the pack's tree is being exchanged; `busy` when one stands already. */
+  /**
+   * Makes the note that the pack's tree is being exchanged, which names the version the tree in
+   * place becomes; `busy` when one stands already that this process did not leave behind.
+   */
   async #note(pack: PackName, version: string | null): Promise<string> {
     const note = swapNotePath(this.#root, pack);
+    const said = JSON.stringify({ version });
     await mkdir(join(note, ".."), { recursive: true });
     try {
-      await writeFile(note, JSON.stringify({ version }), { flag: "wx" });
+      await writeFile(note, said, { flag: "wx" });
+      this.#stranded.delete(note);
     } catch (error) {
-      if (codeOf(error) === "EEXIST") {
+      if (codeOf(error) !== "EEXIST") {
+        throw error;
+      }
+      if (!this.#stranded.has(note)) {
         throw new PackStoreError("busy", "the tree of the pack is being exchanged", {
           cause: error,
         });
       }
-      throw error;
+      if (version !== null) {
+        // A tree came into place by other means meanwhile, and is the one to move back now.
+        await writeWhole(note, said);
+        this.#stranded.delete(note);
+      }
     }
     return note;
+  }
+
+  /** Takes a note away at the end of what it was made for, unless the pack's tree is stranded. */
+  async #drop(note: string): Promise<void> {
+    if (!this.#stranded.has(note)) {
+      await rm(note, { force: true });
+    }
   }
 
   /**
    * Puts a tree in place of the one that is there, at once: the tree in place moves to the
    * versions, beside `replaced`, its manifest, and `tree` moves into place; when the second move
-   * fails the first is undone. `tree` is on the directory's file system: a staged upload, or a
-   * kept version. Rejects with `busy`, nothing changed, when the file system holds a tree fast
-   * for longer than the moves are tried.
+   * fails the first is undone, and when that fails too the note stays. `tree` is on the
+   * directory's file system: a staged upload, or a kept version. Rejects with `busy` when the file
+   * system holds a tree fast for longer than the moves are tried.
    */
   async swap(
     pack: PackName,
@@ -522,16 +548,19 @@ export class PackStore {
           await rm(kept, { recursive: true, force: true });
           throw error;
         }
+        this.#stranded.add(note);
       }
       try {
         await move(tree, place);
       } catch (error) {
         if (kept !== undefined) {
           await move(join(kept, "tree"), place);
+          this.#stranded.delete(note);
           await rm(kept, { recursive: true, force: true });
         }
         throw error;
       }
+      this.#stranded.delete(note);
       await this.#writeCurrent(pack, manifest);
     } catch (error) {
       if (HELD.has(codeOf(error) ?? "")) {
@@ -541,7 +570,7 @@ export class PackStore {
       }
       throw error;
     } finally {
-      await rm(note, { force: true });
+      await this.#drop(note);
     }
   }
 
@@ -600,6 +629,7 @@ export class PackStore {
         await rm(removed, { recursive: true, force: true });
         throw error;
       }
+      this.#stranded.delete(note);
       await rm(currentPath(this.#root, pack), { force: true });
     } catch (error) {
       if (HELD.has(codeOf(error) ?? "")) {
@@ -609,7 +639,7 @@ export class PackStore {
       }
       throw error;
     } finally {
-      await rm(note, { force: true });
+      await this.#drop(note);
     }
   }
 }
