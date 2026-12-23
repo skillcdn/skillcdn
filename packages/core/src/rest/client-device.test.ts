@@ -290,6 +290,12 @@ describe("what a session says of its browser", () => {
     }
   });
 
+  it("takes no name for one it knows that only a plain object answers to", () => {
+    expect(
+      factsOf(undefined, { brands: '"constructor";v="1"', platform: '"constructor"' }),
+    ).toEqual({ ...NOTHING, browser: "constructor", browserVersion: "1" });
+  });
+
   it("reads a text nobody cut no further than it would have been kept", () => {
     const past = (text: string, length: number): string => `${" ".repeat(length)}${text}`;
     expect(

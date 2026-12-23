@@ -66,30 +66,30 @@ export function browserSaidOf(headers: RequestHeaders): BrowserSaid {
  * The brands of `sec-ch-ua` a browser family is known by, in lower case. `HeadlessChrome` is the
  * brand of a Chrome built to run without a window, which is Chrome here as in a user agent.
  */
-const BRAND_FAMILIES: Readonly<Record<string, string>> = {
-  "google chrome": "Chrome",
-  headlesschrome: "Chrome",
-  "microsoft edge": "Edge",
-  opera: "Opera",
-  "opera gx": "Opera",
-  brave: "Brave",
-  "samsung internet": "Samsung Internet",
-  vivaldi: "Vivaldi",
-  whale: "Whale",
-  yabrowser: "Yandex Browser",
-  chromium: "Chromium",
-};
+const BRAND_FAMILIES: ReadonlyMap<string, string> = new Map([
+  ["google chrome", "Chrome"],
+  ["headlesschrome", "Chrome"],
+  ["microsoft edge", "Edge"],
+  ["opera", "Opera"],
+  ["opera gx", "Opera"],
+  ["brave", "Brave"],
+  ["samsung internet", "Samsung Internet"],
+  ["vivaldi", "Vivaldi"],
+  ["whale", "Whale"],
+  ["yabrowser", "Yandex Browser"],
+  ["chromium", "Chromium"],
+]);
 
 /** The platforms `sec-ch-ua-platform` names, in lower case. */
-const HINT_PLATFORMS: Readonly<Record<string, string>> = {
-  windows: "Windows",
-  macos: "macOS",
-  linux: "Linux",
-  android: "Android",
-  ios: "iOS",
-  "chrome os": "ChromeOS",
-  "chromium os": "ChromeOS",
-};
+const HINT_PLATFORMS: ReadonlyMap<string, string> = new Map([
+  ["windows", "Windows"],
+  ["macos", "macOS"],
+  ["linux", "Linux"],
+  ["android", "Android"],
+  ["ios", "iOS"],
+  ["chrome os", "ChromeOS"],
+  ["chromium os", "ChromeOS"],
+]);
 
 /** One brand of the list, `"Name";v="1"`: the name and the version, each a quoted string. */
 const BRAND = /"((?:[^"\\]|\\.){0,64})"\s*;\s*v\s*=\s*"((?:[^"\\]|\\.){0,32})"/g;
@@ -121,7 +121,7 @@ function browserOfBrands(brands: string | undefined): Named | undefined {
       continue;
     }
     const version = MAJOR.exec(unquoted(match[2] ?? ""))?.[0] ?? null;
-    const family = BRAND_FAMILIES[name.toLowerCase()];
+    const family = BRAND_FAMILIES.get(name.toLowerCase());
     if (family === "Chromium") {
       engine ??= { name: family, version };
       continue;
@@ -255,7 +255,7 @@ export function deviceFactsOf(said: BrowserSaid): DeviceFacts {
   const hinted =
     stated === undefined
       ? undefined
-      : HINT_PLATFORMS[stated.trim().replace(/^"|"$/g, "").toLowerCase()];
+      : HINT_PLATFORMS.get(stated.trim().replace(/^"|"$/g, "").toLowerCase());
   const platform = hinted ?? fromAgent?.name ?? null;
   const agrees = fromAgent !== undefined && fromAgent.name === platform;
   // A system of desks is a desktop; elsewhere a browser that asks for the mobile pages is on a

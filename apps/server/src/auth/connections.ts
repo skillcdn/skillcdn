@@ -77,14 +77,14 @@ const COMMAND_AGENT =
   /^skillcdn-cli\/(\d{1,4}(?:\.\d{1,4}){0,3}(?:[-+][0-9A-Za-z.-]{1,32})?) \(node [^;()]{1,32}; ([a-z0-9]{1,16})\)$/;
 
 /** The systems the runtime names, as people call them. */
-const COMMAND_PLATFORMS: Readonly<Record<string, string>> = {
-  win32: "Windows",
-  darwin: "macOS",
-  linux: "Linux",
-  android: "Android",
-  freebsd: "FreeBSD",
-  openbsd: "OpenBSD",
-};
+const COMMAND_PLATFORMS: ReadonlyMap<string, string> = new Map([
+  ["win32", "Windows"],
+  ["darwin", "macOS"],
+  ["linux", "Linux"],
+  ["android", "Android"],
+  ["freebsd", "FreeBSD"],
+  ["openbsd", "OpenBSD"],
+]);
 
 /** The command a request to connect named itself as, where it named itself as one. */
 export interface ConnectCommand {
@@ -107,7 +107,7 @@ export function connectCommandOf(userAgent: string | undefined): ConnectCommand 
   const [, version, platform] = match;
   return {
     version: version === undefined || version === "0" ? null : version,
-    platform: COMMAND_PLATFORMS[platform ?? ""] ?? null,
+    platform: COMMAND_PLATFORMS.get(platform ?? "") ?? null,
   };
 }
 

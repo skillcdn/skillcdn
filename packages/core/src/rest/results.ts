@@ -1,4 +1,4 @@
-import { type Address, parseAddress } from "../address.js";
+import { type Address, canonicalName, parseAddress } from "../address.js";
 import type { LicenseFact } from "../license.js";
 import { parseRepoPath, type RepoPath, ROOT_PATH } from "../repo-path.js";
 import type { SkillTranslation } from "../skill-manifest.js";
@@ -92,10 +92,11 @@ export function addressOfMount(mount: RestMount): Address {
   if (parsed.ok) {
     return parsed.value;
   }
+  const { host, owner, name } = mount.repository;
   return {
-    host: mount.repository.host,
-    owner: mount.repository.owner,
-    repo: mount.repository.name,
+    host,
+    owner: canonicalName(host, owner),
+    repo: canonicalName(host, name),
     ref: mount.ref === null ? undefined : { kind: "name", name: mount.ref },
     path: pathOf(mount.path) ?? ROOT_PATH,
   };

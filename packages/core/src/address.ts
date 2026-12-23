@@ -92,6 +92,11 @@ const HOST_NAMING_RULES: Record<AddressHost, HostNamingRules> = {
   },
 };
 
+/** An owner's or a repository's name as an address of the host spells it. */
+export function canonicalName(host: AddressHost, name: string): string {
+  return HOST_NAMING_RULES[host].caseInsensitive ? name.toLowerCase() : name;
+}
+
 function fail(code: AddressErrorCode, message: string): Result<Address, AddressError> {
   return err({ code, message });
 }
@@ -190,8 +195,8 @@ export function parseAddress(input: string): Result<Address, AddressError> {
 
   return ok({
     host,
-    owner: rules.caseInsensitive ? owner.toLowerCase() : owner,
-    repo: rules.caseInsensitive ? repo.toLowerCase() : repo,
+    owner: canonicalName(host, owner),
+    repo: canonicalName(host, repo),
     ref,
     path: path.value,
   });
@@ -244,9 +249,8 @@ export function parseOwnerPath(input: string): OwnerPath | undefined {
   if (!isGitHostKey(host)) {
     return undefined;
   }
-  const rules = HOST_NAMING_RULES[host];
-  return rules.owner.test(owner)
-    ? { host, owner: rules.caseInsensitive ? owner.toLowerCase() : owner }
+  return HOST_NAMING_RULES[host].owner.test(owner)
+    ? { host, owner: canonicalName(host, owner) }
     : undefined;
 }
 

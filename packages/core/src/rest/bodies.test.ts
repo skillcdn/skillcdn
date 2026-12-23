@@ -194,8 +194,18 @@ describe("the mounts body", () => {
     expect(readBack(swapped(restMount, "broken/SKILL.md", "../SKILL.md")).diagnostics).toEqual([]);
     const nameless = readBack(swapped(restMount, "SKILLCDN.md", "../SKILLCDN.md")).manifest;
     expect(nameless).toMatchObject({ name: "Acme skills", path: undefined });
-    expect(addressOfMount({ ...restMount, address: "nowhere" })).toMatchObject({
+    const builtFor = (host: "gh" | "local") =>
+      addressOfMount({
+        ...restMount,
+        repository: { ...restMount.repository, host, owner: "Acme", name: "Skills" },
+        address: "nowhere",
+      });
+    // Spelled as an address of the host is: a directory is found by its name as written.
+    expect(builtFor("local")).toMatchObject({ host: "local", owner: "Acme", repo: "Skills" });
+    expect(builtFor("gh")).toMatchObject({
       host: "gh",
+      owner: "acme",
+      repo: "skills",
       ref: { kind: "name", name: "main" },
       path: "",
     });

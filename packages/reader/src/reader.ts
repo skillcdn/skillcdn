@@ -211,37 +211,37 @@ export type { Resource, ResourceEntry, SkillEntry, SkillsPage } from "@skillcdn/
 /** Skills per page of `skills/list`; a page is a whole number of entries. */
 const SKILLS_PAGE_SIZE = 20;
 
-const MIME_TYPES: Readonly<Record<string, string>> = {
-  md: "text/markdown",
-  markdown: "text/markdown",
-  mdx: "text/markdown",
-  json: "application/json",
-  yaml: "application/yaml",
-  yml: "application/yaml",
-  txt: "text/plain",
-  csv: "text/csv",
-  html: "text/html",
-  xml: "application/xml",
-  js: "text/javascript",
-  mjs: "text/javascript",
-  ts: "text/x-typescript",
-  py: "text/x-python",
-  sh: "application/x-sh",
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  svg: "image/svg+xml",
-  webp: "image/webp",
-  pdf: "application/pdf",
-};
+const MIME_TYPES: ReadonlyMap<string, string> = new Map([
+  ["md", "text/markdown"],
+  ["markdown", "text/markdown"],
+  ["mdx", "text/markdown"],
+  ["json", "application/json"],
+  ["yaml", "application/yaml"],
+  ["yml", "application/yaml"],
+  ["txt", "text/plain"],
+  ["csv", "text/csv"],
+  ["html", "text/html"],
+  ["xml", "application/xml"],
+  ["js", "text/javascript"],
+  ["mjs", "text/javascript"],
+  ["ts", "text/x-typescript"],
+  ["py", "text/x-python"],
+  ["sh", "application/x-sh"],
+  ["png", "image/png"],
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+  ["gif", "image/gif"],
+  ["svg", "image/svg+xml"],
+  ["webp", "image/webp"],
+  ["pdf", "application/pdf"],
+]);
 
 /** A media type from the extension, else by whether the bytes are text. */
 function mimeTypeOf(path: RepoPath, isText: boolean): string {
   const name = path.slice(path.lastIndexOf("/") + 1);
   const dot = name.lastIndexOf(".");
   const extension = dot < 0 ? "" : name.slice(dot + 1).toLowerCase();
-  return MIME_TYPES[extension] ?? (isText ? "text/plain" : "application/octet-stream");
+  return MIME_TYPES.get(extension) ?? (isText ? "text/plain" : "application/octet-stream");
 }
 
 const MAX_LISTED_SKILL_FILES = 50;

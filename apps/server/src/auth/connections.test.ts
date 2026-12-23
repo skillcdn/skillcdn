@@ -20,10 +20,12 @@ describe("a request to connect", () => {
       platform: "macOS",
     });
     // A build that knows no version of its own, on a system nobody listed.
-    expect(connectCommandOf("skillcdn-cli/0 (node 22.11.0; sunos)")).toEqual({
-      version: null,
-      platform: null,
-    });
+    for (const system of ["sunos", "constructor"]) {
+      expect(connectCommandOf(`skillcdn-cli/0 (node 22.11.0; ${system})`), system).toEqual({
+        version: null,
+        platform: null,
+      });
+    }
   });
 
   it("is nobody's in particular for anything else", () => {
