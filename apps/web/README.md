@@ -207,7 +207,7 @@ Each of their lists, which the server bounds, shows its first ten rows and a but
 ### The browse page and the deployment's own packs
 
 [`src/pages/explore.tsx`](src/pages/explore.tsx), at `/explore` beside a landing and at `/` where the deployment shows none ([ADR-0168](../../docs/adr/installation.md)):
-the search box, the featured packs, then the packs of the deployment's own directory under their owners ([`own-packs.tsx`](src/pages/own-packs.tsx), from `GET /api/v1/packs`, a page at a time, a featured pack never twice), and the box that opens a repository where there is a git host.
+the search box, the featured packs, then the packs of the deployment's own directory under their owners ([`own-packs.tsx`](src/pages/own-packs.tsx), from `GET /api/v1/packs`, a page at a time, a featured pack never twice, and the failure said where the list could not be had), and the box that opens a repository where there is a git host.
 Without a landing its words are the plain ones (`browse` in the language packs) and the header and the footer lead to nothing beside a landing.
 `/local/<owner>` is the page of an owner of such packs, in the same file; the server answers it `404` where the request may read none.
 

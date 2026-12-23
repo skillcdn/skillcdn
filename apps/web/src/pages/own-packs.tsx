@@ -88,7 +88,8 @@ function More(props: { readonly more: OwnPacksState["more"] }) {
  * the owner's page. A pack the operator features is shown with the featured ones and not again
  * here, and the heading says "other" where that is so. Where there is nothing to list the page
  * says why: no pack is in the directory yet, or the packs here may be private (ADR-0180), as the
- * listing says. Where the installation keeps accounts (ADR-0172), a visitor is offered signing
+ * listing says; a listing that could not be had is not an empty one, and is said and asked for
+ * again. Where the installation keeps accounts (ADR-0172), a visitor is offered signing
  * in, under the packs everyone reads too where a pack may be private, and a member no grant
  * covers a pack for is told who decides what they read.
  */
@@ -104,8 +105,15 @@ export function OwnPacks(props: {
   const { session } = useSession();
   const openSignIn = useSignInDialog();
   const { packs, featured, settled } = props;
-  if (features.packs === "none" || packs.first.state === "error") {
+  if (features.packs === "none") {
     return null;
+  }
+  if (packs.first.state === "error") {
+    return (
+      <section className={styles.section}>
+        <ErrorCallout error={packs.first.error} onRetry={packs.first.reload} />
+      </section>
+    );
   }
   if (packs.first.state === "loading") {
     return (

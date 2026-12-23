@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { markupOf } from "../../testing/page.js";
 import { ACCOUNT, signedIn, signedOut } from "../../testing/people.js";
+import { ApiError } from "../api/client.js";
 import type { Session } from "../auth/session.js";
 import type { SiteFeatures } from "../features.js";
 import { messagesFor } from "../i18n/index.js";
@@ -75,6 +76,27 @@ describe("the browse page with nothing to list", () => {
     expect(html).not.toContain(t.browse.member.title);
     expect(html).not.toContain(t.browse.token.title);
   });
+
+  it.each(LANGUAGES)(
+    "says that the packs could not be had, and offers to ask again, in %s",
+    (language) => {
+      const t = messagesFor(language);
+      const error = new ApiError(503, "unavailable", "Try again.");
+      const failed: OwnPacksState = {
+        ...EMPTY,
+        first: { state: "error", error, reload: () => undefined },
+      };
+      const html = markupOf(<OwnPacks packs={failed} featured={[]} settled={true} />, {
+        language,
+        session: MEMBER,
+        features: { gitHost: false, packs: "token" },
+      });
+      expect(html).toContain(t.errors.title);
+      expect(html).toContain(`>${t.common.retry}</button>`);
+      expect(html).not.toContain(t.browse.member.title);
+      expect(html).not.toContain(t.browse.empty.title);
+    },
+  );
 
   it("says nothing of grants where everyone reads the packs", () => {
     const t = messagesFor("en");
