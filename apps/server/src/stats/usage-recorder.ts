@@ -95,7 +95,8 @@ export function normalizeClientApp(name: unknown): string {
  * connections, tool calls, skill loads and file reads, and nothing about who made them; and for
  * the deployment as a whole, the same counts over every repository, public or not, which name no
  * repository. Totals are additive in the database, so every process reports on its own, and a
- * lost report loses a few seconds of counts, no more.
+ * lost report loses a few seconds of counts, no more: a client in it is written when it comes
+ * back, and a day that is over is folded by a later report.
  *
  * Distinct clients are counted without keeping addresses: a client is written as a keyed hash of
  * its address under the key of its day (UTC), per public repository and once for the deployment,
@@ -120,6 +121,7 @@ export class UsageRecorder implements UsageStats {
   #rememberedDay: UsageDay | undefined;
   /** The app names written down today; past the bound, an app is `OTHER_APP`. */
   #apps = new Set<string>();
+  /** The day before which every day is folded, once a fold of it went through. */
   #foldedBefore: UsageDay | undefined;
 
   constructor(options: UsageRecorderOptions) {
@@ -188,16 +190,12 @@ export class UsageRecorder implements UsageStats {
     const serviceClients = this.#serviceClients;
     this.#serviceClients = new Map();
     const today = usageDayOf(this.#options.clock.now());
-    // Days that are over are folded once per day by every process; a fold with nothing to move
-    // costs one statement.
-    const fold = this.#foldedBefore !== today;
-    this.#foldedBefore = today;
     if (
       increments.length === 0 &&
       serviceIncrements.length === 0 &&
       clients.size === 0 &&
       serviceClients.size === 0 &&
-      !fold
+      this.#foldedBefore === today
     ) {
       return this.#writing;
     }
@@ -219,11 +217,22 @@ export class UsageRecorder implements UsageStats {
         if (serviceIncrements.length > 0) {
           await addServiceUsage(database, serviceIncrements, now);
         }
-        if (fold) {
+        // Days that are over are folded once per day by every process; a fold with nothing to
+        // move costs one statement.
+        if (this.#foldedBefore !== today) {
           await foldUsageClients(database, today, now);
           await foldServiceUsageClients(database, today, now);
+          this.#foldedBefore = today;
         }
       } catch (error) {
+        // What may not have been written is not remembered as written. A client that was written
+        // after all costs a row that the database ignores.
+        for (const key of clients.keys()) {
+          this.#remembered.delete(key);
+        }
+        for (const key of serviceClients.keys()) {
+          this.#serviceRemembered.delete(key);
+        }
         logger.warn(
           {
             err: error,

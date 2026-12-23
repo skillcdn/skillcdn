@@ -1,11 +1,18 @@
 import { ROOT_PATH } from "@skillcdn/core";
-import { createDatabase, getRepoUsage, getServiceUsage, listTopRepositories } from "@skillcdn/db";
+import {
+  createDatabase,
+  type Database,
+  getRepoUsage,
+  getServiceUsage,
+  listTopRepositories,
+} from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as z from "zod";
 import type { Mount } from "./mounts/mount-service.js";
 import { OTHER_APP, UsageRecorder } from "./stats/usage-recorder.js";
 import { standingClock } from "./testing/clock.js";
+import { type DatabaseLine, databaseLine } from "./testing/database-line.js";
 import { createFixtureHost, fixtureCommits } from "./testing/fixture-host.js";
 import { createHarness } from "./testing/harness.js";
 import { recordingLogger } from "./testing/logs.js";
@@ -26,7 +33,7 @@ const DAY = "2026-07-04";
 const noonOf = (day: string): string => `${day}T12:00:00Z`;
 
 /** What counts for a deployment, on a clock that stands at noon of `day` until a test moves it. */
-function recorder(day = DAY, options: { maxBuffered?: number } = {}) {
+function recorder(day = DAY, options: { maxBuffered?: number; database?: Database } = {}) {
   const { logger, lines } = recordingLogger();
   const clock = standingClock(noonOf(day));
   const { database } = testDatabase;
@@ -309,5 +316,56 @@ describe("usage statistics", () => {
     expect(apps.find((total) => total.subject === OTHER_APP)?.count).toBe(1);
     expect(apps.find((total) => total.subject === "")?.count).toBe(1);
     expect(apps.find((total) => total.subject === "app 200")).toBeUndefined();
+  });
+});
+
+describe("usage statistics over a database that was away for a moment", () => {
+  let line: DatabaseLine;
+  beforeAll(async () => {
+    line = await databaseLine(testDatabase);
+  });
+  afterAll(async () => {
+    await line?.close();
+  });
+  /** What is written while the database is away, which is then back. */
+  const lose = async (stats: UsageRecorder): Promise<void> => {
+    await line.cut();
+    await stats.flush();
+    await line.restore();
+  };
+
+  it("fold the clients of a day that is over once it is back", async () => {
+    const day = "2026-08-01";
+    const { stats, nextDay } = recorder(day, { database: line.database });
+    stats.client(await mountOfSingleSkill(), "10.0.0.1");
+    await stats.flush();
+    nextDay();
+    await lose(stats);
+    expect(await serviceUsage(day)).toEqual([]);
+    await stats.flush();
+    expect(await serviceUsage(day, "client")).toMatchObject([{ count: 1 }]);
+    expect(await repoUsage("single-skill", day)).toMatchObject([{ metric: "client", count: 1 }]);
+    await stats.close();
+  });
+
+  it("count a client that comes back after what was written of it was lost", async () => {
+    const day = "2026-08-10";
+    const { stats, nextDay } = recorder(day, { database: line.database });
+    const mount = await mountOfSingleSkill();
+    await stats.flush();
+    stats.client(mount, "10.0.0.2", "an app");
+    await lose(stats);
+    // Once it is written, a client that comes again is not a new one.
+    for (const _again of [1, 2]) {
+      stats.client(mount, "10.0.0.2", "an app");
+      await stats.flush();
+    }
+    nextDay();
+    await stats.close();
+    expect(await serviceUsage(day, "client", "client_app")).toMatchObject([
+      { metric: "client", count: 1 },
+      { metric: "client_app", subject: "an app", count: 1 },
+    ]);
+    expect(await repoUsage("single-skill", day)).toMatchObject([{ metric: "client", count: 1 }]);
   });
 });
