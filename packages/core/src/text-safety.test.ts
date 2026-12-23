@@ -13,6 +13,8 @@ describe("hasForbiddenCodePoint", () => {
       `Ships ${character(0x1f680)} fast`,
       `Loves ${character(0x2764)}${character(0xfe0f)} and ${character(0x2600)}${character(0xfe0e)}`,
       `${character(0x8fbb)}${character(0xe0100)}`,
+      // A Mongolian letter in one of its forms.
+      `${character(0x182d)}${character(0x180b)}`,
       "",
     ]) {
       expect(hasForbiddenCodePoint(text), text).toBe(false);
@@ -44,6 +46,13 @@ describe("hasForbiddenCodePoint", () => {
     ["a word joiner", 0x2060],
     ["a pop directional isolate", 0x2069],
     ["the first of the tags", 0xe0000],
+    ["an Arabic letter mark, which changes the direction", 0x61c],
+    ["a Khmer vowel nobody sees", 0x17b4],
+    ["a deprecated format character", 0x206a],
+    ["the last of them", 0x206f],
+    ["a shorthand format control", 0x1bca0],
+    ["the beginning of a musical beam", 0x1d173],
+    ["a code point set aside for characters nobody sees", 0xe0fff],
   ])("refuses %s, which a reader does not see", (_, point) => {
     expect(hasForbiddenCodePoint(`ad${character(point)}copy`)).toBe(true);
   });
@@ -52,7 +61,7 @@ describe("hasForbiddenCodePoint", () => {
     const heart = `${character(0x2764)}${character(0xfe0f)}`;
     expect(hasForbiddenCodePoint(`${heart}${character(0xfe0f)}`)).toBe(true);
     expect(hasForbiddenCodePoint(`a${character(0xe0100)}${character(0xe0101)}b`)).toBe(true);
-    for (const selector of [0xfe00, 0xfe0f, 0xe0100, 0xe01ef]) {
+    for (const selector of [0x180b, 0xfe00, 0xfe0f, 0xe0100, 0xe01ef]) {
       expect(hasForbiddenCodePoint(`${character(selector)}a`), String(selector)).toBe(true);
     }
   });

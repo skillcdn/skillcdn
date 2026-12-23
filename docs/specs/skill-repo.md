@@ -579,7 +579,7 @@ Everything in a repo is untrusted input:
   Explicit tags, aliases, duplicate keys, non-string keys and a second document are errors.
   Front-matter is at most 16,384 characters, nests mappings and sequences at most 16 levels deep, its own mapping the first, and a manifest is at most 262,144 characters.
 - Front-matter fields are validated against the table above.
-  Text that carries control or invisible characters is rejected, never cleaned up: zero-width and direction-changing characters, soft hyphens, blank fillers, tags, and a variation selector that follows another or nothing; one that follows a character, as in an emoji, is part of it.
+  Text that carries control or invisible characters is rejected, never cleaned up: zero-width and direction-changing characters, soft hyphens, blank fillers, tags and whatever else Unicode says is not to be seen (`Default_Ignorable_Code_Point`), and a variation selector that follows another or nothing; one that follows a character, as in an emoji, is part of it.
 - Paths from manifests must stay within their declared repository scope.
   Canonical paths returned to clients are repository-root paths.
   Symlinks are not followed.
