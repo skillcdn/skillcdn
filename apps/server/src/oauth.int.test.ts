@@ -12,7 +12,9 @@ import {
 import { PROVENANCE_NOTICE, restGrantsSchema } from "@skillcdn/core";
 import { countUnusedOAuthClients } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
+import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { OAuthClients } from "./auth/oauth/clients.js";
 import { movableClock } from "./testing/clock.js";
 import { createFixtureHost } from "./testing/fixture-host.js";
 import { createFixtureLogin, FIXTURE_INSTALL_URL } from "./testing/fixture-login.js";
@@ -1017,6 +1019,40 @@ describe("a client that identifies itself with a metadata document", () => {
       clock.advance(10_000);
       expect(await known()).toBe(true);
       expect(fetched()).toBe(2);
+    },
+  );
+
+  it.each([
+    ["was stored", true],
+    ["could not be read", false],
+  ])(
+    "is not fetched again by a request that looked before its document %s and came to it after",
+    async (_, readable) => {
+      const id = `https://client.example/oauth/${randomBytes(6).toString("hex")}.json`;
+      const held = Promise.withResolvers<void>();
+      const waits = [held.promise];
+      let fetched = 0;
+      const clients = new OAuthClients({
+        database: testDatabase.database,
+        clock: movableClock(),
+        logger: pino({ level: "silent" }),
+        fetchDocument: async () => {
+          fetched += 1;
+          if (!readable) {
+            throw new Error("the document could not be fetched");
+          }
+          return { body: document({ client_id: id }), maxAgeMs: undefined };
+        },
+        // Between looking a client up and having its document fetched: the first one stays here.
+        rateLimits: { admit: async () => waits.shift() },
+      });
+      const late = clients.find(id);
+      await vi.waitFor(() => expect(waits).toEqual([]));
+      const found = await clients.find(id);
+      expect(found?.name).toBe(readable ? "Document client" : undefined);
+      held.resolve();
+      expect(await late).toEqual(found);
+      expect(fetched).toBe(1);
     },
   );
 

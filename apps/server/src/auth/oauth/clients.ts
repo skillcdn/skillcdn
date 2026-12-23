@@ -247,16 +247,11 @@ export class OAuthClients {
     if (clientId.length === 0 || clientId.length > MAX_CLIENT_ID_LENGTH) {
       return undefined;
     }
-    const { database, clock } = this.#options;
-    const known = await findOAuthClient(database, clientId);
+    const known = await findOAuthClient(this.#options.database, clientId);
     if (!isDocumentClientId(clientId)) {
       return known?.source === "registration" ? known : undefined;
     }
-    const now = clock.now().getTime();
-    if (known?.freshUntil !== undefined && known.freshUntil.getTime() > now) {
-      return known;
-    }
-    if ((this.#failed.get(clientId) ?? 0) > now) {
+    if (this.#stands(clientId, known)) {
       return known;
     }
     // A document never seen, which nobody is fetching: this request has it fetched and stored,
@@ -267,7 +262,7 @@ export class OAuthClients {
     }
     let fetching = this.#fetching.get(clientId);
     if (fetching === undefined) {
-      fetching = this.#readDocument(clientId, known).finally(() => {
+      fetching = this.#readDocument(clientId).finally(() => {
         this.#fetching.delete(clientId);
       });
       this.#fetching.set(clientId, fetching);
@@ -275,15 +270,24 @@ export class OAuthClients {
     return fetching;
   }
 
+  /** Whether what is known of a client by its document is the answer, without fetching it now. */
+  #stands(clientId: string, known: OAuthClientRecord | undefined): boolean {
+    const now = this.#options.clock.now().getTime();
+    return (known?.freshUntil?.getTime() ?? 0) > now || (this.#failed.get(clientId) ?? 0) > now;
+  }
+
   /**
    * Fetches the document a client identifies itself with and stores what it says. A document
    * that cannot be read leaves the copy that was read before standing, when there is one.
    */
-  async #readDocument(
-    clientId: string,
-    known: OAuthClientRecord | undefined,
-  ): Promise<OAuthClientRecord | undefined> {
+  async #readDocument(clientId: string): Promise<OAuthClientRecord | undefined> {
     const { database, clock, logger, fetchDocument } = this.#options;
+    // Looked up again: the request that came here may have looked before another one's fetch
+    // was over, and come after it, and what that one was told stands for both.
+    const known = await findOAuthClient(database, clientId);
+    if (this.#stands(clientId, known)) {
+      return known;
+    }
     try {
       // A document never seen before is one more client nobody has used yet, and when there
       // is no room for one, nothing is fetched for it either.
