@@ -1,10 +1,11 @@
 // `@skillcdn/core/rest` (ADR-0140): the contracts of the REST API alone, its routes, the schemas
 // of what it answers and is sent, and their types, for a program that starts often and checks
 // answers of the API. It loads the mini build of zod, which the schemas are made of, and neither
-// the full build nor yaml. The bodies made from a reader's answers (`mountBody` and the rest)
+// the full build nor yaml. `readUpTo` is beside them for whoever reads an answer. The bodies made from a reader's answers (`mountBody` and the rest)
 // stay in the main entry point, with the renderers they share. Every name here is also exported
 // by the main entry point, from the same module, so a schema from either is the same schema.
 
+export { type ByteStream, readUpTo } from "../bytes.js";
 export {
   ACCOUNT_PAGE_PATH,
   ACCOUNT_PASSWORD_MAX_LENGTH,

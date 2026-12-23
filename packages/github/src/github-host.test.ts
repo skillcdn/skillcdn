@@ -5,6 +5,7 @@ import { createGitHubHost, type GitHubHostOptions } from "./github-host.js";
 import type { FetchLike } from "./http.js";
 import {
   BASE_URL,
+  brokenOff,
   failureOf,
   fixture,
   HOST_OPTIONS,
@@ -400,6 +401,22 @@ describe("failures", () => {
     const missing = replay();
     await failureOf(host(missing.fetchLike).getRepository({ ...repo, repo: "does-not-exist" }));
     expect(missing.seen).toHaveLength(1);
+  });
+
+  it("asks again when a reply breaks off while it is read, and calls it a host that is away", async () => {
+    let asked = 0;
+    const breaking = async () => {
+      asked += 1;
+      return brokenOff(200);
+    };
+    const error = await failureOf(host(breaking, { attempts: 3 }).getRepository(repo));
+    expect(error.kind).toBe("transient");
+    expect(asked).toBe(3);
+  });
+
+  it("goes by the status of a refusal whose body breaks off", async () => {
+    const refused = await failureOf(host(async () => brokenOff(404)).getRepository(repo));
+    expect(refused.kind).toBe("not_found");
   });
 
   it("never follows a redirect that leaves the configured origin", async () => {

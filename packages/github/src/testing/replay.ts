@@ -62,6 +62,13 @@ export function replay(
   return { fetchLike, seen };
 }
 
+/** A reply whose body breaks off, as one does when its connection is lost. */
+export const brokenOff = (status: number): Response =>
+  new Response(
+    new ReadableStream({ start: (controller) => controller.error(new TypeError("terminated")) }),
+    { status },
+  );
+
 export function json(
   status: number,
   body: unknown,

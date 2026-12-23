@@ -34,7 +34,7 @@ export {
   BRAND_WORDMARK_PATH,
 } from "./brand.js";
 export { browseCatalogFiles, type CatalogFile, folderOverview } from "./browse-tree.js";
-export { decodeText } from "./bytes.js";
+export { type ByteStream, decodeText, readUpTo } from "./bytes.js";
 export {
   CONTEXT_BLOCK_REACH,
   type ContextCut,

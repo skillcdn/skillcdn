@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { connectGitHub, createGitHubHost, type GitHubHostOptions } from "./github-host.js";
 import { createGitHubLogin, githubWebUrl } from "./github-login.js";
 import type { FetchLike } from "./http.js";
-import { failureOf, HOST_OPTIONS, json, replay } from "./testing/replay.js";
+import { brokenOff, failureOf, HOST_OPTIONS, json, replay } from "./testing/replay.js";
 
 // The app's own endpoints cannot be recorded without a registered app, and a person's without
 // a person: their replies are written here by hand, in the shape the host documents and trimmed
@@ -489,6 +489,13 @@ describe("signing in", () => {
   ] as const)("answers a token endpoint that misbehaves as what it is", async (reply, kind) => {
     const { fetchLike } = replay({ [TOKEN]: reply });
     expect((await failureOf(login(fetchLike).refresh("ghr_x"))).kind).toBe(kind);
+  });
+
+  it("calls a token endpoint whose answer breaks off a host that is away", async () => {
+    for (const status of [200, 503]) {
+      const error = await failureOf(login(async () => brokenOff(status)).refresh("ghr_x"));
+      expect(error.kind, String(status)).toBe("transient");
+    }
   });
 
   it("asks who a person is, and what they can see, with their own credential", async () => {

@@ -16,7 +16,7 @@ import {
   type GitHubConnection,
   type GitHubHostOptions,
 } from "./github-host.js";
-import { type RequestCredential, readBody } from "./http.js";
+import { dropBody, type RequestCredential, readBody } from "./http.js";
 import { decodeJson } from "./json.js";
 
 export interface GitHubLoginOptions extends GitHubHostOptions {
@@ -154,22 +154,21 @@ export function createGitHubLogin(
       throw new GitHostError("transient", "the git host could not be reached", { cause: error });
     }
     if (response.status === 429 || response.status >= 500) {
-      await response.body?.cancel();
+      await dropBody(response);
       throw new GitHostError(
         response.status === 429 ? "rate_limited" : "transient",
         `the git host answered ${response.status}`,
       );
     }
     const issuedAt = now();
-    const bytes = response.ok ? await readBody(response, MAX_TOKEN_REPLY_BYTES) : undefined;
-    if (bytes === undefined) {
-      await response.body?.cancel();
+    if (!response.ok) {
+      await dropBody(response);
       throw new GitHostError(
         "invalid",
         `the git host rejected the token request (${response.status})`,
       );
     }
-    const reply = decodeJson(bytes, tokenReplySchema);
+    const reply = decodeJson(await readBody(response, MAX_TOKEN_REPLY_BYTES), tokenReplySchema);
     if ("error" in reply) {
       // The code names what is wrong and is not a secret; the description may quote the request.
       const code = reply.error.slice(0, 64).replaceAll(/[^a-z_]/g, "");

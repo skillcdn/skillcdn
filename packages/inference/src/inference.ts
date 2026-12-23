@@ -1,4 +1,4 @@
-import { cutToTokens, DomainError } from "@skillcdn/core";
+import { cutToTokens, DomainError, readUpTo } from "@skillcdn/core";
 
 // What the two inference adapters share (ADR-0064, ADR-0065): one JSON call to a server the
 // operator named, with the credential it may want, bounded in time and in what it may answer; a
@@ -223,35 +223,6 @@ export interface InferenceCall {
 /** How much of what a server said in refusing is kept in the error, for the log. */
 const REFUSAL_EXCERPT = 200;
 
-/** Reads a body up to `maxBytes`, then stops: `content-length` is a hint, not a promise. */
-async function readText(response: Response, maxBytes: number): Promise<string | undefined> {
-  if (response.body === null) {
-    return "";
-  }
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  const reader = response.body.getReader();
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
-    }
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel();
-      return undefined;
-    }
-    chunks.push(value);
-  }
-  const body = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(body);
-}
-
 /** One line of what the server said, with nothing in it that a log should not carry. */
 function excerpt(text: string): string {
   const line = text.replace(/[\p{C}\s]+/gu, " ").trim();
@@ -275,14 +246,15 @@ function unanswered(call: InferenceCall, error: unknown): InferenceError {
   );
 }
 
-/** The answer read as {@link readText} reads it, within the time of the call. */
+/** The answer as text, or nothing when it holds more than `maxBytes`, within the time of the call. */
 async function readAnswer(
   call: InferenceCall,
   response: Response,
   maxBytes: number,
 ): Promise<string | undefined> {
   try {
-    return await readText(response, maxBytes);
+    const bytes = await readUpTo(response.body, maxBytes);
+    return bytes === undefined ? undefined : new TextDecoder().decode(bytes);
   } catch (error) {
     throw unanswered(call, error);
   }

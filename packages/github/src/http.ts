@@ -1,4 +1,4 @@
-import { GitHostError } from "@skillcdn/core";
+import { GitHostError, readUpTo } from "@skillcdn/core";
 
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -69,36 +69,23 @@ function sleep(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
-/** Reads a body up to `maxBytes`, then stops: `content-length` is a hint, not a promise. */
-export async function readBody(
-  response: Response,
-  maxBytes: number,
-): Promise<Uint8Array | undefined> {
-  if (response.body === null) {
-    return new Uint8Array();
+/** A reply's body, bounded; one that breaks off midway is a host that could not be reached. */
+export async function readBody(response: Response, maxBytes: number): Promise<Uint8Array> {
+  let body: Uint8Array | undefined;
+  try {
+    body = await readUpTo(response.body, maxBytes);
+  } catch (error) {
+    throw new GitHostError("transient", "the git host stopped answering", { cause: error });
   }
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  const reader = response.body.getReader();
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
-    }
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel();
-      return undefined;
-    }
-    chunks.push(value);
-  }
-  const body = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
+  if (body === undefined) {
+    throw new GitHostError("invalid", "the git host sent more data than allowed");
   }
   return body;
+}
+
+/** Lets go of a body nobody reads. One that has broken off already has nothing to let go of. */
+export async function dropBody(response: Response): Promise<void> {
+  await response.body?.cancel().catch(() => undefined);
 }
 
 function retryAfterSeconds(headers: Headers, nowSeconds: number): number | undefined {
@@ -207,7 +194,7 @@ export class GitHubHttp {
     if (response.status >= 200 && response.status < 300) {
       return response;
     }
-    await response.body?.cancel();
+    await dropBody(response);
     throw failure(response, request.notFoundStatuses ?? [], request.credential);
   }
 
@@ -227,12 +214,9 @@ export class GitHubHttp {
         );
         if (response.status >= 200 && response.status < 300) {
           const read = await readBody(response, request.maxBytes ?? DEFAULT_MAX_BYTES);
-          if (read === undefined) {
-            throw new GitHostError("invalid", "the git host sent more data than allowed");
-          }
           return { status: response.status, headers: response.headers, body: read };
         }
-        await response.body?.cancel();
+        await dropBody(response);
         throw failure(response, request.notFoundStatuses ?? [], request.credential);
       } catch (error) {
         const retryable = error instanceof GitHostError && error.kind === "transient";
@@ -268,9 +252,6 @@ export class GitHubHttp {
     }
     if (response.status >= 200 && response.status < 300) {
       const body = await readBody(response, request.maxBytes ?? DEFAULT_MAX_BYTES);
-      if (body === undefined) {
-        throw new GitHostError("invalid", "the git host sent more data than allowed");
-      }
       const reply = { status: response.status, headers: response.headers, body };
       const etag = response.headers.get("etag");
       if (conditional && etag !== null) {
@@ -279,7 +260,7 @@ export class GitHubHttp {
       return reply;
     }
 
-    await response.body?.cancel();
+    await dropBody(response);
     throw failure(response, request.notFoundStatuses ?? [], request.credential);
   }
 
@@ -329,7 +310,7 @@ export class GitHubHttp {
       if (![301, 302, 303, 307, 308].includes(response.status)) {
         return response;
       }
-      await response.body?.cancel();
+      await dropBody(response);
       // The target may carry a short-lived credential in its query, so it is never logged or
       // put into an error.
       const location = response.headers.get("location");
