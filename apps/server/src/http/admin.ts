@@ -119,6 +119,8 @@ const usageLimit = z.coerce.number().int().min(1).max(MAX_LIMIT).default(DEFAULT
 
 export const ADMIN_PREFIX = "/admin/v1";
 
+/** A few short fields: a token to be made, who reads a pack. */
+const MAX_FIELDS_BYTES = 16 * 1024;
 /** An entry is a document of words in a few languages; this is far more than any needs. */
 const MAX_ENTRY_BYTES = 256 * 1024;
 /** A policy in a few languages; far more than any needs. */
@@ -306,6 +308,10 @@ export function registerAdminOperations(
   });
   // A route that changes something says what it is with `records`, first of its handlers.
   app.use(`${prefix}/*`, auditing(audit, prefix));
+  const smallJson = bodyLimit({
+    maxSize: MAX_FIELDS_BYTES,
+    onError: (c) => c.json(errorBody("request.too_large", "The request body is too large."), 413),
+  });
   const idOf = (c: Context<AppEnv>) => c.req.param("id");
   const kindParam = (c: Context<AppEnv>) => c.req.param("kind");
 
@@ -619,7 +625,7 @@ export function registerAdminOperations(
       });
     });
 
-    app.post(`${prefix}/pack-tokens`, records("pack_token.made"), async (c) => {
+    app.post(`${prefix}/pack-tokens`, records("pack_token.made"), smallJson, async (c) => {
       let body: unknown;
       try {
         body = await c.req.json();
@@ -890,11 +896,13 @@ export function registerAdminOperations(
     app.put(
       `${prefix}/packs/${LOCAL_HOST_KEY}/:owner/visibility`,
       records("pack.visibility_set", targetOf),
+      smallJson,
       setVisibility,
     );
     app.put(
       `${prefix}/packs/${LOCAL_HOST_KEY}/:owner/:name/visibility`,
       records("pack.visibility_set", targetOf),
+      smallJson,
       setVisibility,
     );
   }
