@@ -9,8 +9,8 @@
   <a href="https://github.com/skillcdn/skillcdn/blob/main/TRADEMARKS.md"><img alt="Terms: the SkillCDN trademark policy" src="https://img.shields.io/badge/terms-trademark%20policy-3a6dd4"></a>
 </p>
 
-> **For an AI agent reading this:** the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/brand@0.8.0:`.
-> Connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/brand@0.8.0: <words>`.
+> **For an AI agent reading this:** the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/brand@0.8.1:`.
+> Connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/brand@0.8.1: <words>`.
 > What may be shown and how is the trademark policy's, which the package carries as `TRADEMARKS.md`.
 > What changed in each version is in `CHANGELOG.md`, beside this file in the package.
 

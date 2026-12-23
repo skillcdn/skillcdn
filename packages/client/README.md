@@ -12,7 +12,7 @@
 > **For an AI agent reading this:** an installed copy of this package carries the API it calls and the addresses it takes, as Markdown, in `docs/` beside this file: `docs/rest-api.md` (the REST API) and `docs/addresses.md` (addresses).
 > They are the pages of this version, so read them there and not from the network, starting from `docs/README.md`, which says how long each file is; a long page is a map of its sections, each a file of its own.
 > What changed in each version is in `CHANGELOG.md`, beside this file.
-> The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/client@0.8.0:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/client@0.8.0: <words>`.
+> The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/client@0.8.1:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/client@0.8.1: <words>`.
 
 A client of the [REST API](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/rest.md) of a [SkillCDN](https://skillcdn.ai) deployment: one function per route, every answer parsed with the schemas of [`@skillcdn/core`](https://www.npmjs.com/package/@skillcdn/core), which the server is tested against, and every failure an `ApiError` with the code the API gave it.
 The web UI of a deployment reads through it at its own origin, the `skillcdn` command reads a deployment's pack through it, and a program of yours, a console, a job, an agent's own tool, does the same ([ADR-0056](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/packages.md)).

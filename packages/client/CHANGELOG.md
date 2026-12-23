@@ -1,5 +1,15 @@
 # @skillcdn/client
 
+## 0.8.1
+
+### Patch Changes
+
+- [`d859767`](https://github.com/skillcdn/skillcdn/commit/d859767f9c254f6774dd6ff743fc76898d835bf2) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The client reads an answer up to `maxBodyBytes` and no further. An answer that did not say how long it was, as every chunked one, was read whole into memory and measured afterwards; the bound counts bytes now, as its name says, and no longer characters.
+  
+  `@skillcdn/core` exports `readUpTo`, which reads a body up to a number of bytes, from the main entry point and from `@skillcdn/core/rest`.
+- Updated dependencies [[`0cce782`](https://github.com/skillcdn/skillcdn/commit/0cce782b89a11211a50b0d95a6d8d948a6302df3), [`2eee198`](https://github.com/skillcdn/skillcdn/commit/2eee198b23f65e033ca69f2dbf2e516d267a3f81), [`d859767`](https://github.com/skillcdn/skillcdn/commit/d859767f9c254f6774dd6ff743fc76898d835bf2), [`ee8f8e2`](https://github.com/skillcdn/skillcdn/commit/ee8f8e210de0c63061378eae0ddc8aaaf785f50b), [`ae7d7e5`](https://github.com/skillcdn/skillcdn/commit/ae7d7e5401df6dcdb7b416dd3752f194b9659eee)]:
+  - @skillcdn/core@0.8.1
+
 ## 0.8.0
 
 ### Patch Changes

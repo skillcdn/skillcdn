@@ -1,6 +1,6 @@
 {
   "name": "@skillcdn/inference",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "The adapters of the common embeddings and reranking APIs, for the search by meaning of SkillCDN: one call shape for the inference servers a deployment or a person runs, bounded in time and in flight.",
   "license": "Apache-2.0",
   "homepage": "https://skillcdn.ai/docs/self-hosting",

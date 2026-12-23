@@ -1,6 +1,6 @@
 {
   "name": "@skillcdn/reader",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "The reads of SkillCDN: what the MCP tools, the REST API and the skillcdn command answer from an index, wherever the index is kept.",
   "license": "Apache-2.0",
   "homepage": "https://skillcdn.ai/docs/tools",
