@@ -5,7 +5,13 @@ import { Client } from "pg";
 import { createDatabase, type Database, drizzleOf, poolOf } from "./client.js";
 import { migrateDatabase } from "./migrate.js";
 import { HEAD_PART } from "./queries/vectors.js";
-import { partVectors, sectionHalves, sectionVectors, snapshots } from "./schema.js";
+import {
+  connectRequests,
+  partVectors,
+  sectionHalves,
+  sectionVectors,
+  snapshots,
+} from "./schema.js";
 
 // Support for integration tests, here and in other workspaces: `@skillcdn/db/testing`.
 
@@ -26,6 +32,16 @@ export interface TestDatabase {
 }
 
 /**
+ * How many test databases are migrated at once, over every process that tests against a server.
+ * A database is migrated in one transaction, which holds near a thousand locks at its end, and a
+ * server has room for some 6,400 with its defaults: the test files of two packages that begin
+ * together ran it out of them ("out of shared memory").
+ */
+const MIGRATED_AT_ONCE = 4;
+/** The first half of the advisory locks that count them, in the database `adminUrl` names. */
+const MIGRATING_TESTS = 5_434_100;
+
+/**
  * Creates a database of its own for one test file and migrates it with the real migrations, so
  * files run in parallel without seeing each other. `adminUrl` needs the right to create databases.
  */
@@ -40,17 +56,22 @@ export async function createTestDatabase(adminUrl: string): Promise<TestDatabase
       { cause: error },
     );
   }
-  try {
-    // Identifiers cannot be bound as parameters; escaping is the supported way to pass one.
-    await admin.query(`create database ${admin.escapeIdentifier(name)}`);
-  } finally {
-    await admin.end();
-  }
-
   const url = new URL(adminUrl);
   url.pathname = `/${name}`;
   const connectionString = url.href;
-  await migrateDatabase(connectionString);
+  try {
+    // Identifiers cannot be bound as parameters; escaping is the supported way to pass one.
+    await admin.query(`create database ${admin.escapeIdentifier(name)}`);
+    await admin.query("select pg_advisory_lock($1, pg_backend_pid() % $2)", [
+      MIGRATING_TESTS,
+      MIGRATED_AT_ONCE,
+    ]);
+    await migrateDatabase(connectionString);
+  } finally {
+    // Closing the session releases the advisory lock.
+    await admin.end();
+  }
+
   const database = createDatabase({ connectionString, maxConnections: 4 });
 
   return {
@@ -94,6 +115,30 @@ export async function holdIndexEntries(database: Database): Promise<() => Promis
       client.release();
     }
   };
+}
+
+/**
+ * For a test of how many commands may wait to be let in (ADR-0059): `count` of them that began
+ * at `now`, stored by one statement. Begun one by one they would queue for the connections of
+ * the pool, for longer than one is waited for where the machine is busy.
+ */
+export async function fillConnectRequests(
+  database: Database,
+  count: number,
+  { now, expiresAt }: { readonly now: Date; readonly expiresAt: Date },
+): Promise<void> {
+  await drizzleOf(database)
+    .insert(connectRequests)
+    .values(
+      Array.from({ length: count }, (_, at) => ({
+        code: `FULL-${at}`,
+        secretHash: `full-${at}`,
+        address: "/gh/acme/skills",
+        agent: "An agent",
+        expiresAt,
+        createdAt: now,
+      })),
+    );
 }
 
 /**

@@ -8,8 +8,13 @@ import {
   restConnectViewSchema,
   restRepoTokensSchema,
 } from "@skillcdn/core";
-import { createConnectRequest, deleteExpiredConnectRequests } from "@skillcdn/db";
-import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
+import { deleteExpiredConnectRequests } from "@skillcdn/db";
+import {
+  createTestDatabase,
+  DEV_DATABASE_URL,
+  fillConnectRequests,
+  type TestDatabase,
+} from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CONNECT_REQUEST_TTL_MS, MAX_WAITING_CONNECT_REQUESTS } from "./auth/connections.js";
 import { MAX_REPO_TOKENS_PER_USER } from "./auth/repo-tokens.js";
@@ -132,21 +137,10 @@ describe("beginning a connection", () => {
     const h = harness({ clock });
     const now = clock.now();
     const expiresAt = new Date(now.getTime() + CONNECT_REQUEST_TTL_MS);
-    const waiting = Array.from({ length: MAX_WAITING_CONNECT_REQUESTS - 1 }, (_, index) =>
-      createConnectRequest(
-        testDatabase.database,
-        {
-          code: `FULL-${index}`,
-          secretHash: `full-${index}`,
-          address: SECRET,
-          agent: "An agent",
-          expiresAt,
-          now,
-        },
-        MAX_WAITING_CONNECT_REQUESTS,
-      ),
-    );
-    await Promise.all(waiting);
+    await fillConnectRequests(testDatabase.database, MAX_WAITING_CONNECT_REQUESTS - 1, {
+      now,
+      expiresAt,
+    });
     try {
       const last = await started(h);
       const refused = await begin(h, { address: SECRET, agent: "An agent" });
