@@ -97,10 +97,8 @@ export interface Credentials {
 
 export const EMPTY_CREDENTIALS: Credentials = { logins: [] };
 
-/** How many deployments one machine may be signed in to: far more than anyone has. */
-export const MAX_LOGINS = 100;
-/** How large the file may be before it is not read: far above a hundred logins. */
-const MAX_FILE_BYTES = 64 * 1024;
+/** How large the file may be, in bytes: room for hundreds of logins with the longest tokens. */
+export const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_TOKEN_LENGTH = 1024;
 
 export interface CredentialStore {
@@ -109,19 +107,24 @@ export interface CredentialStore {
    * so that the command stops and never writes over what it did not understand.
    */
   load(): Promise<Credentials | undefined>;
-  /** Keeps the credentials, whole, and answers where. */
+  /**
+   * Keeps the credentials, whole, and answers where. Those that make a larger file than `load`
+   * reads are a `CredentialsError`, and the file stays as it was.
+   */
   save(credentials: Credentials): Promise<string>;
 }
 
 export class CredentialsError extends Error {
-  readonly code: "credentials.malformed" | "credentials.too_large";
+  readonly code: "credentials.malformed" | "credentials.too_large" | "credentials.full";
   readonly path: string;
 
   constructor(code: CredentialsError["code"], path: string) {
     super(
-      code === "credentials.too_large"
-        ? `The credentials file ${path} is larger than the command reads.`
-        : `The credentials file ${path} could not be read as one.`,
+      {
+        "credentials.malformed": `The credentials file ${path} could not be read as one.`,
+        "credentials.too_large": `The credentials file ${path} is larger than the command reads.`,
+        "credentials.full": `The credentials file ${path} has no room for another login: forget one that is not used with skillcdn logout.`,
+      }[code],
     );
     this.name = "CredentialsError";
     this.code = code;
@@ -171,7 +174,7 @@ export function parseCredentials(json: unknown): Credentials | undefined {
     return undefined;
   }
   const { logins } = json as { readonly logins?: unknown };
-  if (!Array.isArray(logins) || logins.length > MAX_LOGINS) {
+  if (!Array.isArray(logins)) {
     return undefined;
   }
   const read: Login[] = [];
@@ -300,7 +303,6 @@ export function createFileStore(directory: string, pid: number): CredentialStore
       return parsed;
     },
     async save(credentials) {
-      await mkdir(directory, { recursive: true, mode: 0o700 });
       const file = {
         version: 1,
         logins: credentials.logins.map((login) => ({
@@ -311,10 +313,15 @@ export function createFileStore(directory: string, pid: number): CredentialStore
           since: login.since,
         })),
       };
+      const text = `${JSON.stringify(file, null, 2)}\n`;
+      if (Buffer.byteLength(text) > MAX_FILE_BYTES) {
+        throw new CredentialsError("credentials.full", path);
+      }
+      await mkdir(directory, { recursive: true, mode: 0o700 });
       // Written beside the file and moved over it in one step, so that a command that stops
       // half-way leaves the file as it was, whole.
       const draft = `${path}.${pid}.tmp`;
-      await writeFile(draft, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
+      await writeFile(draft, text, { mode: 0o600 });
       await rename(draft, path);
       // The mode above applies to a file made now; one that was there keeps its own, so it is set again.
       await chmod(path, 0o600).catch(() => undefined);

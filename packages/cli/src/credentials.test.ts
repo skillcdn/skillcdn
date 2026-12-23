@@ -7,7 +7,7 @@ import {
   defaultConfigDir,
   type Login,
   loginAt,
-  MAX_LOGINS,
+  MAX_FILE_BYTES,
 } from "./credentials.js";
 import { newDirectory } from "./testing/pack.js";
 import { run } from "./testing/run.js";
@@ -86,7 +86,6 @@ describe("the file the tokens are kept in", () => {
       JSON.stringify({ logins: [{ ...login, repository: "gh/acme/skills" }] }),
     ],
     ["a right nobody gives", JSON.stringify({ logins: [{ ...login, may: "administer" }] })],
-    ["a login too many", JSON.stringify({ logins: Array(MAX_LOGINS + 1).fill(login) })],
   ])("is not read where it holds %s", async (_what, text) => {
     const { directory, file, store: kept } = await store();
     await mkdir(directory, { recursive: true });
@@ -97,14 +96,38 @@ describe("the file the tokens are kept in", () => {
     });
   });
 
-  it("is not read past the size of a hundred logins", async () => {
+  it("is not read past the most it may hold", async () => {
     const { directory, file, store: kept } = await store();
     await mkdir(directory, { recursive: true });
     const text = JSON.stringify({ logins: [login] });
-    await writeFile(file, text.padEnd(64 * 1024));
+    await writeFile(file, text.padEnd(MAX_FILE_BYTES));
     expect(await kept.load()).toEqual({ logins: [{ ...login, since: undefined }] });
-    await writeFile(file, text.padEnd(64 * 1024 + 1));
+    await writeFile(file, text.padEnd(MAX_FILE_BYTES + 1));
     await expect(kept.load()).rejects.toMatchObject({ code: "credentials.too_large" });
+  });
+
+  it("takes logins as long as it can read them again, and says when it is full", async () => {
+    const { file, store: kept } = await store();
+    const longest = (count: number): Login[] =>
+      Array.from({ length: count }, (_, at) => ({
+        url: `https://packs-${at}.example`,
+        token: "t".repeat(1024),
+        since: undefined,
+      }));
+    await kept.save({ logins: longest(500) });
+    const { code } = await run(["login", "--url", URL_AT, "--token-stdin"], {
+      store: kept,
+      readStdin: async () => TOKEN,
+    });
+    expect(code).toBe(0);
+    expect((await kept.load())?.logins).toHaveLength(501);
+
+    const before = await readFile(file, "utf8");
+    await expect(kept.save({ logins: longest(1000) })).rejects.toMatchObject({
+      code: "credentials.full",
+      path: file,
+    });
+    expect(await readFile(file, "utf8")).toBe(before);
   });
 
   it("stops a login and a logout where it cannot be read, and stays as it was", async () => {

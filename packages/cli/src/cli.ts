@@ -1799,6 +1799,8 @@ async function loginCommand(args: readonly string[], io: CliIo): Promise<number>
     );
   }
   const store = io.store ?? createMemoryStore();
+  // A file that cannot be read is said now, before a person is asked for a token to put in it.
+  await store.load();
   const now = (): Date => io.now?.() ?? new Date();
   /** Keeps the token, and says where, and which token kept for the same place it replaces. */
   const keep = async (
