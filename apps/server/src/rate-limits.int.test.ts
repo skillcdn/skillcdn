@@ -373,8 +373,12 @@ describe("a request that starts an indexing", () => {
   it("is taken so many times from one client, which reads on what is indexed", async () => {
     const host = createFixtureHost("limited-indexing");
     const h = harness("index=1/3600", { host, ttlMs: 0 });
+    // Known to this file from another commit, it may be answered from that one until its own is
+    // indexed (ADR-0068): the count is taken once it is.
     await indexed(h, "single-skill", HERE);
+    await h.snapshots.idle();
     const trees = host.calls.getTree;
+    expect(trees).toBe(1);
 
     // A second repository would be a second indexing: refused over REST, and over MCP by the
     // tool, in a sentence, while the server still says what it is.
