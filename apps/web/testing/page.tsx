@@ -32,7 +32,7 @@ export function markupOf(node: ReactNode, around: Around = {}): string {
       <FeaturesContext value={{ ...DEFAULT_FEATURES, ...around.features }}>
         <LocationProvider initial={{ pathname: "/", search: "", ...around.location }}>
           <SessionContext
-            value={{ session, refresh: () => undefined, signOut: async () => undefined }}
+            value={{ session, turn: 0, refresh: () => undefined, signOut: async () => undefined }}
           >
             <LegalLinksContext value={around.legal}>
               <InitialDataContext value={around.data ?? {}}>

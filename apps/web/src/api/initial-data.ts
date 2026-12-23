@@ -22,46 +22,45 @@ export const InitialDataContext = createContext<InitialData>({});
 /**
  * Whether the page may still take the answers it was rendered with. They are the server's for
  * the location it rendered, as it answered whoever was signed in, a private repository's among
- * them: once the page is at another location, or the person who was signed in is not, a page
- * that asks for something asks the server again, so that nothing is shown from memory that the
- * server would not answer now, coming back to the page or after signing out.
+ * them: once the page is at another location, or somebody else is signed in, or nobody any more,
+ * a page that asks for something asks the server again, so that nothing is shown from memory
+ * that the server would not answer now.
  */
 export interface InitialDataHold {
   /** The location the page was rendered at: its path and query. */
   readonly rendered: string;
   /** The answers may still be used; once not, never again. */
   readonly given: boolean;
-  /** Someone has been signed in since the page was loaded. */
-  readonly signedIn: boolean;
 }
 
-export const holdInitialData = (rendered: string): InitialDataHold => ({
-  rendered,
-  given: true,
-  signedIn: false,
-});
+export const holdInitialData = (rendered: string): InitialDataHold => ({ rendered, given: true });
 
-/** The hold at `here`, with someone signed in now or not; the same object when nothing changed. */
+/**
+ * The hold at `here`, in this turn of who is signed in (`Signed`), of which the first is the
+ * one the page was rendered in; the same object when nothing changed.
+ */
 export function nextInitialDataHold(
   hold: InitialDataHold,
   here: string,
-  signedInNow: boolean,
+  turn: number,
 ): InitialDataHold {
-  const given = hold.given && here === hold.rendered && !(hold.signedIn && !signedInNow);
-  const signedIn = hold.signedIn || signedInNow;
-  return given === hold.given && signedIn === hold.signedIn
-    ? hold
-    : { rendered: hold.rendered, given, signedIn };
+  const given = hold.given && here === hold.rendered && turn === 0;
+  return given === hold.given ? hold : { rendered: hold.rendered, given };
 }
 
 export const INITIAL_DATA_ELEMENT_ID = "skillcdn-data";
 
-/** What the page carries for the browser, or nothing when it carries nothing readable. */
-export function readInitialData(): InitialData {
+/**
+ * Takes what the page carries for the browser out of it, or nothing when it carries nothing
+ * readable. It does not stay in the document, where it would outlast the page it is of and the
+ * session it was answered in.
+ */
+export function takeInitialData(): InitialData {
   const element = document.getElementById(INITIAL_DATA_ELEMENT_ID);
   if (element === null) {
     return {};
   }
+  element.remove();
   try {
     const parsed: unknown = JSON.parse(element.textContent ?? "");
     return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)

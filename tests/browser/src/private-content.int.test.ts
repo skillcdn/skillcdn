@@ -1,6 +1,6 @@
 import type { Page } from "playwright-core";
 import { describe, expect, inject } from "vitest";
-import { menuOf, operator, person, signIn, signOut } from "./testing/accounts.js";
+import { menuOf, operator, type Person, person, signIn, signOut } from "./testing/accounts.js";
 import { it } from "./testing/browser.js";
 import { PRIVATE_FILE, PRIVATE_FOLDER, PRIVATE_PACK, SECRET } from "./testing/packs.js";
 
@@ -14,10 +14,21 @@ const at = (path: string): string => `${inject("accounts")}${path}`;
 const said = async (page: Page): Promise<string> =>
   `${await page.title()}\n${await page.locator("body").innerText()}`;
 
-/** The words of the private pack that a page says. */
-async function secretsOn(page: Page): Promise<string[]> {
-  const words = await said(page);
-  return Object.values(SECRET).filter((secret) => words.includes(secret));
+/** The words of the private pack that `text` holds. */
+const secretsIn = (text: string): string[] =>
+  Object.values(SECRET).filter((secret) => text.includes(secret));
+
+/** Those a page says. */
+const secretsOn = async (page: Page): Promise<string[]> => secretsIn(await said(page));
+
+/** Someone who may read the private pack, signed in, on the page of its folder. */
+async function readerOf(page: Page): Promise<Person> {
+  const reader = await person({ reads: [PRIVATE_PACK] });
+  await page.goto(at(DOCS));
+  await signIn(page, reader);
+  await page.goto(at(PRIVATE_FOLDER));
+  await page.getByRole("link", { name: "docs/crossing.md" }).waitFor();
+  return reader;
 }
 
 /** The page of a pack that is not there, which is what anyone else is shown of a private one. */
@@ -30,10 +41,7 @@ describe("after signing out", () => {
     browser,
     page,
   }) => {
-    const reader = await person({ reads: [PRIVATE_PACK] });
-    await page.goto(at(DOCS));
-    await signIn(page, reader);
-    await page.goto(at(PRIVATE_FOLDER));
+    const reader = await readerOf(page);
     await page.getByRole("link", { name: "docs/crossing.md" }).click();
     await page.waitForURL(at(PRIVATE_FILE));
     await menuOf(page, reader).waitFor();
@@ -64,6 +72,21 @@ describe("after signing out", () => {
     expect(await secretsOn(other)).toEqual([]);
   });
 
+  it.for([
+    { what: "the front page", path: "/" },
+    { what: "the results of a search", path: "/search/ford" },
+  ])("$what lists a private pack no more", async ({ path }, { page }) => {
+    const reader = await readerOf(page);
+    await page.goto(at(path));
+    await menuOf(page, reader).waitFor();
+    await page.getByRole("main").getByText(SECRET.title).first().waitFor();
+    await signOut(page, reader);
+    // Neither to be seen nor left in the document the server sent.
+    await expect
+      .poll(async () => secretsIn(`${await said(page)}\n${await page.content()}`))
+      .toEqual([]);
+  });
+
   it("the account pages show nobody, Back to them included", async ({ page }) => {
     const reader = await person();
     await page.goto(at(DOCS));
@@ -79,20 +102,29 @@ describe("after signing out", () => {
   });
 });
 
-describe("after an administrator ended the session", () => {
-  it("the pages that were open show nothing more of a private pack", async ({ page }) => {
-    const reader = await person({ reads: [PRIVATE_PACK] });
-    await page.goto(at(DOCS));
+describe("after signing in over a page", () => {
+  it.for([
+    { what: "the page of a private pack", path: PRIVATE_PACK },
+    { what: "the front page", path: "/" },
+  ])("$what shows what the person may read", async ({ path }, { page }) => {
+    const reader = await readerOf(page);
+    await signOut(page, reader);
+    await page.goto(at(path));
     await signIn(page, reader);
-    await page.goto(at(PRIVATE_FOLDER));
-    await page.getByRole("link", { name: "docs/crossing.md" }).waitFor();
+    await page.getByRole("main").getByText(SECRET.title).first().waitFor();
+  });
+});
+
+describe("after an administrator ended the session", () => {
+  it("the first thing a page is refused leaves nothing of a private pack on it", async ({
+    page,
+  }) => {
+    const reader = await readerOf(page);
     await operator("POST", `/accounts/${reader.id}/disable`);
     await page.getByRole("link", { name: "docs/crossing.md" }).click();
-    await page.getByText("It does not exist, or it is private.").waitFor();
-    expect(await secretsOn(page)).not.toContain(SECRET.file);
-    await page.reload();
     await notFound(page).waitFor();
     expect(await secretsOn(page)).toEqual([]);
+    expect(await menuOf(page, reader).count()).toBe(0);
   });
 
   it("the account pages ask to sign in, one the browser kept for Back included", async ({

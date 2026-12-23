@@ -1,7 +1,6 @@
 import { formatAddress, type RestUser } from "@skillcdn/core";
 import { type ComponentType, useCallback, useEffect, useMemo, useState } from "react";
 import type { ApiError } from "../../api/client.js";
-import { useSession } from "../../auth/session.js";
 import { Container } from "../../components/ui.js";
 import { useI18n } from "../../i18n/index.js";
 import { Link } from "../../navigation.js";
@@ -39,7 +38,6 @@ const SECTIONS: Record<ManageSection, ComponentType> = {
 export function ManagePage(props: ManagePageProps) {
   const { language } = useI18n();
   const w = useManageWords();
-  const { refresh } = useSession();
   const { view, origin, user } = props;
   const [refused, setRefused] = useState(false);
 
@@ -50,13 +48,6 @@ export function ManagePage(props: ManagePageProps) {
     setRefused(true);
     return true;
   }, []);
-  // Whoever was signed in no longer is, or no longer administers: the header is told as well.
-  useEffect(() => {
-    if (refused) {
-      refresh();
-    }
-  }, [refused, refresh]);
-
   useEffect(() => {
     const nothing = buildHead({ name: "not-found" }, language, origin);
     applyHead(refused ? nothing : { ...nothing, title: w.metaTitle, description: "" });

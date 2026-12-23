@@ -5,7 +5,7 @@ import {
   type RestMount,
   type RestSkill,
 } from "@skillcdn/core";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { pageOfMount, track, useAnalyticsPage } from "../analytics.js";
 import { ApiError, api } from "../api/client.js";
 import { resourceKeys } from "../api/keys.js";
@@ -465,20 +465,6 @@ export function MountPage(props: MountPageProps) {
   );
   const [skill, setSkill] = useState<RestSkill | undefined>(undefined);
   const loaded = mount.state === "ready" ? mount.value : undefined;
-
-  // What a private repository shows was answered for the person who was signed in. Once they
-  // sign out the address is asked again, as anyone, and the page shows what anyone is shown.
-  const { session } = useSession();
-  const signedIn = session.status === "user";
-  const wasSignedIn = useRef(signedIn);
-  const forOne = loaded?.repository.visibility === "private";
-  // biome-ignore lint/correctness/useExhaustiveDependencies: who is signed in is the trigger
-  useEffect(() => {
-    if (wasSignedIn.current && !signedIn && forOne) {
-      mount.reload();
-    }
-    wasSignedIn.current = signedIn;
-  }, [signedIn]);
 
   // The head says what this view shows, once it knows: the same head the server writes.
   useEffect(() => {

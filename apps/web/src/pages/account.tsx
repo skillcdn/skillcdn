@@ -99,22 +99,6 @@ const profileHref = (user: RestUser): string | undefined =>
     : ownerHref({ host: user.host, owner: user.login.toLowerCase() });
 
 /**
- * A session that ended somewhere else (signed out in another tab, or the git host took the
- * sign-in back) shows here as a refusal. Asking again who is signed in puts the page in the
- * state it is really in, with the way to sign in again.
- */
-function useEndedSession(refused: boolean): void {
-  const { refresh } = useSession();
-  useEffect(() => {
-    if (refused) {
-      refresh();
-    }
-  }, [refused, refresh]);
-}
-
-const isRefusal = (error: ApiError | undefined): boolean => error?.status === 401;
-
-/**
  * The sections an account of the installation has (ADR-0171): what stands on a git host, its
  * private repositories, the apps and tokens of its people and auto-connect, is not there; the
  * tokens of its agents are, where the server holds packs of its own (ADR-0178).
@@ -376,7 +360,6 @@ function Repositories({ user }: SectionProps) {
   const listed = useResource(resourceKeys.myRepositories(user.login), (signal) =>
     api.myRepositories(signal),
   );
-  useEndedSession(listed.state === "error" && isRefusal(listed.error));
   const installUrl = listed.state === "ready" ? listed.value.installUrl : null;
   return (
     <>
@@ -472,7 +455,6 @@ function Apps({ user }: SectionProps) {
   const [removing, setRemoving] = useState<string>();
   const [removed, setRemoved] = useState(false);
   const [failure, setFailure] = useState<ApiError>();
-  useEndedSession((grants.state === "error" && isRefusal(grants.error)) || isRefusal(failure));
   const page = useFirstShown(grants.state === "ready" ? grants.value.items : [], ROWS_PAGE);
 
   const remove = (id: string) => {
@@ -657,7 +639,6 @@ function Sessions({ user }: SectionProps) {
   const [working, setWorking] = useState(false);
   const [said, setSaid] = useState("");
   const [failure, setFailure] = useState<ApiError>();
-  useEndedSession((sessions.state === "error" && isRefusal(sessions.error)) || isRefusal(failure));
 
   /** Ends sessions; once they ended, says so and reads the list again. No question is asked first. */
   const end = (work: () => Promise<unknown>, done: string) => {
@@ -892,7 +873,6 @@ function LocalTokens({ user, origin }: SectionProps) {
   const [ending, setEnding] = useState<string>();
   const [ended, setEnded] = useState(false);
   const [failure, setFailure] = useState<ApiError>();
-  useEndedSession((tokens.state === "error" && isRefusal(tokens.error)) || isRefusal(failure));
 
   const listed = tokens.state === "ready" ? tokens.value : undefined;
   const grants = listed?.grants ?? [];
@@ -1212,11 +1192,6 @@ function RepositoryTokens({ user, origin }: SectionProps) {
   const [removing, setRemoving] = useState<string>();
   const [removed, setRemoved] = useState(false);
   const [failure, setFailure] = useState<ApiError>();
-  useEndedSession(
-    (tokens.state === "error" && isRefusal(tokens.error)) ||
-      (mine.state === "error" && isRefusal(mine.error)) ||
-      isRefusal(failure),
-  );
   const page = useFirstShown(tokens.state === "ready" ? tokens.value.items : [], ROWS_PAGE);
 
   // The page of a private repository sends people here with its address, which is then the
@@ -1504,11 +1479,6 @@ function AutoConnect({ user }: SectionProps) {
   const [working, setWorking] = useState(false);
   const [said, setSaid] = useState("");
   const [failure, setFailure] = useState<ApiError>();
-  useEndedSession(
-    (grants.state === "error" && isRefusal(grants.error)) ||
-      (mine.state === "error" && isRefusal(mine.error)) ||
-      isRefusal(failure),
-  );
 
   const held = grants.state === "ready" ? grants.value.items : [];
   const issuerLimit = grants.state === "ready" ? grants.value.issuerLimit : 0;

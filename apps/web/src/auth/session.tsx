@@ -2,13 +2,15 @@ import type { RestUser } from "@skillcdn/core";
 import {
   createContext,
   type ReactNode,
+  startTransition,
   useCallback,
   useContext,
   useEffect,
   useMemo,
+  useReducer,
   useState,
 } from "react";
-import { ApiError, api } from "../api/client.js";
+import { ApiError, api, onRefusal } from "../api/client.js";
 import { readSignIn, type SignInWay } from "../site.js";
 
 // Who is signed in on this browser. Everything that depends on a person hangs off this one
@@ -25,8 +27,39 @@ export type Session =
   | { readonly status: "anonymous"; readonly signsInWith: SignInWay }
   | { readonly status: "user"; readonly user: RestUser };
 
-export interface SessionValue {
+/** Who is signed in, and how often that has become somebody else while the page was open. */
+export interface Signed {
   readonly session: Session;
+  /**
+   * Grows whenever the person signed in is another one than before, or nobody any more, or
+   * somebody at last. What a page holds was answered for the person it was asked for, so the
+   * app starts the page afresh with every turn (app.tsx) and no page has to think of it.
+   */
+  readonly turn: number;
+}
+
+/** The person a session is of: `null` for nobody, `undefined` while it is not known. */
+function personOf(session: Session): string | null | undefined {
+  switch (session.status) {
+    case "unknown":
+      return undefined;
+    case "user":
+      return `${session.user.host} ${session.user.login}`;
+    default:
+      return null;
+  }
+}
+
+/** What is known once `session` is. Learning it for the first time is no turn. */
+export function nextSigned(known: Signed, session: Session): Signed {
+  const before = personOf(known.session);
+  const same = before === undefined || before === personOf(session);
+  return { session, turn: same ? known.turn : known.turn + 1 };
+}
+
+const NOT_ASKED: Signed = { session: { status: "unknown" }, turn: 0 };
+
+export interface SessionValue extends Signed {
   /** Asks again who is signed in, after something that may have changed it. */
   readonly refresh: () => void;
   /** Ends the session on this browser. Resolves once the server has forgotten it. */
@@ -35,7 +68,7 @@ export interface SessionValue {
 
 /** Provided by `SessionProvider`; a test provides it directly to render a page for someone. */
 export const SessionContext = createContext<SessionValue>({
-  session: { status: "unknown" },
+  ...NOT_ASKED,
   refresh: () => undefined,
   signOut: async () => undefined,
 });
@@ -68,12 +101,12 @@ export function onPageRestored(page: EventTarget, restored: () => void): () => v
 
 /**
  * Asks the server who is signed in, once the page is up, and again when the browser brings the
- * page back out of its cache. The server renders every page without knowing, so that one
- * document serves everyone; the first render in the browser matches it, and the answer arrives
- * after.
+ * page back out of its cache and when somebody signed in is refused something: their session
+ * may have ended elsewhere. The server renders every page without knowing, so that one document
+ * serves everyone; the first render in the browser matches it, and the answer arrives after.
  */
 export function SessionProvider(props: { readonly children: ReactNode }) {
-  const [session, setSession] = useState<Session>({ status: "unknown" });
+  const [{ session, turn }, setSession] = useReducer(nextSigned, NOT_ASKED);
   const [asked, setAsked] = useState(0);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `asked` is the trigger
@@ -85,32 +118,36 @@ export function SessionProvider(props: { readonly children: ReactNode }) {
     }
     const anonymous: Session = { status: "anonymous", signsInWith: way };
     const controller = new AbortController();
+    const learn = (answer: Session) => {
+      if (!controller.signal.aborted) {
+        // A transition, since the script of the page may still be on its way: anything more
+        // urgent would take away what the server rendered of it and show it as loading.
+        startTransition(() => setSession(answer));
+      }
+    };
     api.me(controller.signal).then(
-      (me) => {
-        if (!controller.signal.aborted) {
-          setSession(me.user === null ? anonymous : { status: "user", user: me.user });
-        }
-      },
-      (error: unknown) => {
-        if (controller.signal.aborted) {
-          return;
-        }
-        // A server that does not know the question is one where nobody signs in. Anything else
-        // is a server in trouble: the page works as it does for a visitor who is not signed in.
-        setSession(
+      (me) => learn(me.user === null ? anonymous : { status: "user", user: me.user }),
+      // A server that does not know the question is one where nobody signs in. Anything else
+      // is a server in trouble: the page works as it does for a visitor who is not signed in.
+      (error: unknown) =>
+        learn(
           error instanceof ApiError && error.status === 404 ? { status: "disabled" } : anonymous,
-        );
-      },
+        ),
     );
     return () => controller.abort();
   }, [asked]);
 
   const refresh = useCallback(() => setAsked((count) => count + 1), []);
   useEffect(() => onPageRestored(window, refresh), [refresh]);
+  const signedIn = session.status === "user";
+  useEffect(() => (signedIn ? onRefusal(refresh) : undefined), [signedIn, refresh]);
   const signOut = useCallback(async () => {
     await api.signOut();
     setSession({ status: "anonymous", signsInWith: readSignIn() ?? "host" });
   }, []);
-  const value = useMemo(() => ({ session, refresh, signOut }), [session, refresh, signOut]);
+  const value = useMemo(
+    () => ({ session, turn, refresh, signOut }),
+    [session, turn, refresh, signOut],
+  );
   return <SessionContext.Provider value={value}>{props.children}</SessionContext.Provider>;
 }

@@ -231,7 +231,7 @@ function Routed(props: {
   // (src/analytics.ts). A sign-in that left from this tab has completed when the person is
   // back signed in; one that did not complete is forgotten.
   useAnalyticsPage(pageOfRoute(route), props.origin, language);
-  const { session } = useSession();
+  const { session, turn } = useSession();
   useEffect(() => {
     if (session.status === "user") {
       if (takeSignInStart()) {
@@ -276,7 +276,9 @@ function Routed(props: {
           {props.shell ? (
             placeholder
           ) : (
-            <Suspense fallback={placeholder}>
+            // A page starts afresh when somebody else is signed in than before, or nobody any
+            // more: whatever it holds was answered for the person it was asked for.
+            <Suspense key={turn} fallback={placeholder}>
               {pageOf(route, props.origin, props.pages, sitePages)}
             </Suspense>
           )}
@@ -290,15 +292,15 @@ const NO_INITIAL_DATA: InitialData = {};
 
 /**
  * The answers the page was rendered with, for as long as they are still the page's to show: at
- * the location it was rendered at, and while whoever was signed in still is (`InitialDataHold`).
+ * the location it was rendered at, and until somebody else is signed in (`InitialDataHold`).
  * Kept from one render to the next, so that a page that comes back asks again.
  */
 function HeldInitialData(props: { readonly data: InitialData; readonly children: ReactNode }) {
   const location = useLocation();
-  const { session } = useSession();
+  const { turn } = useSession();
   const here = `${location.pathname}${location.search}`;
   const [hold, setHold] = useState(() => holdInitialData(here));
-  const next = nextInitialDataHold(hold, here, session.status === "user");
+  const next = nextInitialDataHold(hold, here, turn);
   if (next !== hold) {
     setHold(next);
   }

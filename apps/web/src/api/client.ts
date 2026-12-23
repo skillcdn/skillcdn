@@ -8,7 +8,37 @@ import type { Address, LegalDocumentKind, OwnerPath } from "@skillcdn/core";
 
 export { ApiError };
 
-const client = createClient({ baseUrl: "" });
+/** What the server answers to a question that is not, or no longer, the asker's to ask. */
+const REFUSALS: ReadonlySet<number> = new Set([401, 403, 404]);
+const toldOfRefusals = new Set<() => void>();
+
+/**
+ * Tells `refused` whenever the server refuses something these pages asked for: a session that
+ * ended elsewhere shows here as a refusal, and nothing else tells the page. Returns the way to
+ * stop listening.
+ */
+export function onRefusal(refused: () => void): () => void {
+  toldOfRefusals.add(refused);
+  return () => {
+    toldOfRefusals.delete(refused);
+  };
+}
+
+const client = createClient({
+  baseUrl: "",
+  fetch: async (input, init) => {
+    const response = await fetch(input, init);
+    if (REFUSALS.has(response.status)) {
+      for (const refused of toldOfRefusals) {
+        refused();
+      }
+    }
+    return response;
+  },
+});
+
+/** Asks who is signed in, which is what a refusal leads to: its own tells nobody. */
+const sessionClient = createClient({ baseUrl: "" });
 
 /** The client whole, for a page of an installation's own, which reads what it likes (ADR-0099). */
 export const restClient = client;
@@ -21,7 +51,7 @@ export const manageApi = client.manage;
 
 export const api = {
   /** Whoever is signed in on this browser, or nobody. */
-  me: (signal: AbortSignal) => client.me(signal),
+  me: (signal: AbortSignal) => sessionClient.me(signal),
   myRepositories: (signal: AbortSignal) => client.myRepositories(signal),
   myGrants: (signal: AbortSignal) => client.myGrants(signal),
   removeGrant: (id: string) => client.removeGrant(id),

@@ -166,9 +166,11 @@ The page remounts it per language, since the board's words become its state.
 
 ### Who is signed in
 
-[`src/auth/session.tsx`](src/auth/session.tsx): one context for the whole app, asked from `GET /api/v1/me` once the page is up, and again when the browser brings a page back as it was left (its back-forward cache), since someone may have signed in or out since.
+[`src/auth/session.tsx`](src/auth/session.tsx): one context for the whole app, asked from `GET /api/v1/me` once the page is up.
+It is asked again when the browser brings a page back as it was left (its back-forward cache), and when the server refuses something to somebody signed in: they may have signed in or out elsewhere since.
 Its states are `unknown` (what the server renders, and the browser until it has asked), `disabled` (nobody can sign in here: nothing about signing in is shown), `anonymous`, which says how one signs in here (at the git host, or with an email and a password where the installation keeps accounts of its own), and `user`.
 Anything that depends on a person reads `useSession()`; the server never renders for a person, so every page is one document for everyone.
+What a page holds was answered for one person, so the page that is open starts afresh whenever the person signed in is another one, or nobody any more (`turn`, the key of the page in `src/app.tsx`): no page watches for it.
 Whether signing in exists arrives as a meta tag the server writes.
 [`user-menu.tsx`](src/components/user-menu.tsx) is the header's end of it: the button that opens the sign-in dialog, or the person's picture, or the first letter of an account with none, with their pages behind it.
 
@@ -395,7 +397,8 @@ a self-contained bundle of `src/entry-server.tsx` that renders pages to HTML (`d
 The explorer view of an address is rendered by the server per request: it calls `renderAddressPage` from the render module with the language, the origin, the URL, what the deployment has (`features`:
 the sections of the landing, whether the search is there, whether there is a git host and how the packs of the deployment's own directory are read, which the server also writes into the head of every page for the browser to read,
 [ADR-0075](../../docs/adr/web.md)) and the answers the page would ask the REST API for, and the page carries those answers in a JSON element (`#skillcdn-data`) so that the browser hydrates instead of loading them again (`src/api/initial-data.ts`, `src/api/use-resource.ts`).
-Those answers are the page's at the location it was rendered at and for whoever was signed in then, a private repository's among them: once the page moves to another location, or the person signed in signs out, nothing is taken from them any more, and a page that asks again asks the server.
+Those answers are the page's at the location it was rendered at and for whoever was signed in then, a private repository's among them: once the page moves to another location, or somebody else is signed in, or nobody any more, nothing is taken from them, and a page that asks again asks the server.
+The browser takes the element out of the document as it reads it.
 The page of a search term goes through `renderSearchPage` with the results the same way, and `renderSitePage` renders a page of the build per request where the deployment's features differ from what the build prerendered.
 The head of that page (`src/seo/head.ts`) says whether it may be indexed: the overview of an address without a ref and one skill are; a ref, a file, a search or an index that is not ready are not.
 The front page is rendered the same way, through `renderLandingPage` with the operator's showcase, empty or not; `renderLlmsTxt` takes the showcase too.
@@ -483,7 +486,7 @@ Tests fail until they all agree.
 - **No secrets in the client.**
   Everything in a browser bundle is public.
 - **What is one person's is not rendered for search engines or kept.**
-  The page of a private repository, the account pages, the administrators' pages and the consent page say `noindex`; the page of a private repository names no social preview; and when a person signs out, a private repository on screen is asked for again as anyone would.
+  The page of a private repository, the account pages, the administrators' pages and the consent page say `noindex`; the page of a private repository names no social preview; and when a person signs out, the page on screen starts afresh and asks for everything as anyone would.
 - **No business model in the UI**: no plans, prices or checkout (root `AGENTS.md`, rule 6).
 
 ## Analytics

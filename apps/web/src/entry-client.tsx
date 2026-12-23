@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot, hydrateRoot } from "react-dom/client";
-import { readInitialData } from "./api/initial-data.js";
+import { takeInitialData } from "./api/initial-data.js";
 import { App } from "./app.js";
 import { readSiteFeatures } from "./features.js";
 import {
@@ -38,7 +38,7 @@ if (forced !== undefined) {
 const preferred =
   forced ?? preferredLanguage(storedLanguage(), navigator.languages ?? [navigator.language]);
 const language = resolveLanguage(location.search, preferred);
-const initialData = readInitialData();
+const initialData = takeInitialData();
 const app = (
   <StrictMode>
     <App

@@ -6,9 +6,9 @@ import { test as base, expect, inject } from "vitest";
 // looks at: a policy that was violated, a render that did not match the server's, an error
 // nobody caught.
 //
-// A page is at rest once its header says whether someone is signed in: until then what the
-// server rendered may give way to "Loading…" and come back. A test that reads a whole page, and
-// not one sentence it waits for, waits for the header first.
+// A page is at rest once its header says whether someone is signed in: until then it does not
+// know whom it is for. A test that reads a whole page, and not one sentence it waits for, waits
+// for the header first.
 
 /** An answer the server gave on purpose, which the browser notes as a failed load. */
 const REFUSAL = /^Failed to load resource: the server responded with a status of 40[134] /;
