@@ -1,5 +1,29 @@
 # @skillcdn/core
 
+## 0.8.1
+
+### Patch Changes
+
+- [`0cce782`](https://github.com/skillcdn/skillcdn/commit/0cce782b89a11211a50b0d95a6d8d948a6302df3) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A license text that reserves its content is read as restrictive, whatever license it names for a part. `Proprietary. All rights reserved. Third-party parts are under the Apache License, Version 2.0.` was read as Apache-2.0, and an unverified public repository under it was served in full; it is now described only. The same holds for a text that forbids passing its content on or allows personal, internal, evaluation or non-commercial use only, for one that turns into an open license later, and for the older Creative Commons deeds that say `NoDerivs`. A `license` field that says `constructor` is a text the reader does not know.
+  
+  A permissive text goes by the license it names first: the text of the GPL was called AGPL or LGPL, which it mentions further on, and that of the SIL Open Font License was called MIT. The license of the Python Software Foundation is recognized.
+  
+  An index is read again under these rules (`INDEX_VERSION` 25) when its commit is next asked for; until then the one that is kept is served.
+
+- [`2eee198`](https://github.com/skillcdn/skillcdn/commit/2eee198b23f65e033ca69f2dbf2e516d267a3f81) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A word of someone else's choosing is looked up only among what a table holds. A file of a skill named `notes.constructor` had a function for its media type, and a browser that called itself `constructor` one for its name.
+  
+  The address built for a `mounts` answer that names none is canonical, as every parsed one is.
+
+- [`d859767`](https://github.com/skillcdn/skillcdn/commit/d859767f9c254f6774dd6ff743fc76898d835bf2) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The client reads an answer up to `maxBodyBytes` and no further. An answer that did not say how long it was, as every chunked one, was read whole into memory and measured afterwards; the bound counts bytes now, as its name says, and no longer characters.
+  
+  `@skillcdn/core` exports `readUpTo`, which reads a body up to a number of bytes, from the main entry point and from `@skillcdn/core/rest`.
+
+- [`ee8f8e2`](https://github.com/skillcdn/skillcdn/commit/ee8f8e210de0c63061378eae0ddc8aaaf785f50b) Thanks [@samo-lucid](https://github.com/samo-lucid)! - Every character Unicode says a reader is shown nothing for is refused in an address, a path, a ref, a name and a description. The Arabic letter mark, the deprecated format characters U+206A to U+206F, two Khmer vowels and the controls of shorthand and of musical notation went through. A Mongolian letter with the selector of its form is accepted as before, and a selector that follows nothing or another one is refused.
+
+- [`ae7d7e5`](https://github.com/skillcdn/skillcdn/commit/ae7d7e5401df6dcdb7b416dd3752f194b9659eee) Thanks [@samo-lucid](https://github.com/samo-lucid)! - Every license of the SPDX License List that the Open Source Initiative approved or the Free Software Foundation calls free is recognized in a `license` field. `Unlicense`, `EUPL-1.2`, `NCSA`, `MPL-1.1` and `Python-2.0` were texts the reader did not know, so a skill under one was described only in an unverified public repository; so were `(MIT OR Apache-2.0)`, `GPL-3.0+` and `Apache-2.0 WITH LLVM-exception`, for the way they are written.
+  
+  More license texts are recognized: those of PostgreSQL and curl, the ISC license in its older words, the Historical Permission Notice, MPL 1.x, CDDL, CPL, EUPL, GFDL, LPPL, NCSA, UPL, Mulan PSL, the Microsoft public licenses, the PHP license, W3C, AFL, OSL, ECL, the first Artistic License, and the Open Data Commons licenses. A text goes by its own name where it was called by that of a license it mentions, as the EUPL was called GPL.
+
 ## 0.8.0
 
 ### Minor Changes

@@ -12,7 +12,7 @@
 > **For an AI agent reading this:** an installed copy of this package carries the reads it answers, as Markdown, in `docs/` beside this file: `docs/tools.md` (what an agent gets over MCP).
 > It is the page of this version, so read it there and not from the network, starting from `docs/README.md`, which says how long each file is; a long page is a map of its sections, each a file of its own.
 > What changed in each version is in `CHANGELOG.md`, beside this file.
-> The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/reader@0.8.0:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/reader@0.8.0: <words>`.
+> The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/reader@0.8.1:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/reader@0.8.1: <words>`.
 
 The reads of [SkillCDN](https://skillcdn.ai) as code:
 a folder browsed, a search, a skill assembled from its rules, body and included files and cut into pages, a file read by pages, and what the MCP skills extension lists and serves, each as the data the [tools](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/tools.md) and the [REST API](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/rest.md) answer with.

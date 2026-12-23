@@ -12,7 +12,7 @@
 > **For an AI agent reading this:** an installed copy of this package carries the contracts it holds, as Markdown, in `docs/` beside this file: `docs/format.md` (the SkillCDN Format), `docs/addresses.md` (addresses), `docs/tools.md` (what an agent gets over MCP) and `docs/rest-api.md` (the REST API).
 > They are the pages of this version, so read them there and not from the network, starting from `docs/README.md`, which says how long each file is; a long page is a map of its sections, each a file of its own.
 > What changed in each version is in `CHANGELOG.md`, beside this file.
-> The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/core@0.8.0:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/core@0.8.0: <words>`.
+> The rest of the documentation of this version is a pack, at `https://skillcdn.ai/gh/skillcdn/skillcdn@@skillcdn/core@0.8.1:`: connect it as an MCP server, or read it from a shell with `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn@@skillcdn/core@0.8.1: <words>`.
 
 [SkillCDN](https://skillcdn.ai) turns any git repository into an MCP server.
 This package is its contracts: the address scheme, the SkillCDN Format, the tool contracts and the text they render, the REST schemas and bodies, the search word rules, the types of an index, and the ports the rest of the system implements.

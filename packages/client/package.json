@@ -1,6 +1,6 @@
 {
   "name": "@skillcdn/client",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "The REST API of a SkillCDN deployment as typed functions: what a program reads a pack with, in Node.js and in a browser.",
   "license": "Apache-2.0",
   "homepage": "https://skillcdn.ai/docs/rest-api",

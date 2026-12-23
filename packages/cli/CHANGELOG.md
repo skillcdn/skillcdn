@@ -1,5 +1,32 @@
 # @skillcdn/cli
 
+## 0.8.1
+
+### Patch Changes
+
+- [`db1e54d`](https://github.com/skillcdn/skillcdn/commit/db1e54d0c1919a10d463678ebb3948ff5636f04a) Thanks [@samo-lucid](https://github.com/samo-lucid)! - `skillcdn login` keeps no login that makes the credentials file unreadable. The 101st was written, and every command that looks for a token, `logins` and `logout` among them, then ended with "could not be read as one". There is no such number any more: the file may be up to 1 MiB, and a login that no longer fits is refused with the way to make room. A file that cannot be read is said before a person is asked to approve a connection, not after.
+
+- [`0cce782`](https://github.com/skillcdn/skillcdn/commit/0cce782b89a11211a50b0d95a6d8d948a6302df3) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A license text that reserves its content is read as restrictive, whatever license it names for a part. `Proprietary. All rights reserved. Third-party parts are under the Apache License, Version 2.0.` was read as Apache-2.0, and an unverified public repository under it was served in full; it is now described only. The same holds for a text that forbids passing its content on or allows personal, internal, evaluation or non-commercial use only, for one that turns into an open license later, and for the older Creative Commons deeds that say `NoDerivs`. A `license` field that says `constructor` is a text the reader does not know.
+  
+  A permissive text goes by the license it names first: the text of the GPL was called AGPL or LGPL, which it mentions further on, and that of the SIL Open Font License was called MIT. The license of the Python Software Foundation is recognized.
+  
+  An index is read again under these rules (`INDEX_VERSION` 25) when its commit is next asked for; until then the one that is kept is served.
+
+- [`ffb1dc6`](https://github.com/skillcdn/skillcdn/commit/ffb1dc610a341d7055f167f7d6019b949dab8bae) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A skill that includes a shared page under a restrictive license is served under the license of the page. A skill with `license: MIT` in a repository that reserves its rights carried the page, which the repository refuses when it is asked for by itself, to everyone who loaded the skill; in an unverified public repository the skill is now described only, and its warnings and `skillcdn check` name the page. A private or verified pack, and a directory, serve it whole as before.
+
+- [`ee8f8e2`](https://github.com/skillcdn/skillcdn/commit/ee8f8e210de0c63061378eae0ddc8aaaf785f50b) Thanks [@samo-lucid](https://github.com/samo-lucid)! - Every character Unicode says a reader is shown nothing for is refused in an address, a path, a ref, a name and a description. The Arabic letter mark, the deprecated format characters U+206A to U+206F, two Khmer vowels and the controls of shorthand and of musical notation went through. A Mongolian letter with the selector of its form is accepted as before, and a selector that follows nothing or another one is refused.
+
+- [`ae7d7e5`](https://github.com/skillcdn/skillcdn/commit/ae7d7e5401df6dcdb7b416dd3752f194b9659eee) Thanks [@samo-lucid](https://github.com/samo-lucid)! - Every license of the SPDX License List that the Open Source Initiative approved or the Free Software Foundation calls free is recognized in a `license` field. `Unlicense`, `EUPL-1.2`, `NCSA`, `MPL-1.1` and `Python-2.0` were texts the reader did not know, so a skill under one was described only in an unverified public repository; so were `(MIT OR Apache-2.0)`, `GPL-3.0+` and `Apache-2.0 WITH LLVM-exception`, for the way they are written.
+  
+  More license texts are recognized: those of PostgreSQL and curl, the ISC license in its older words, the Historical Permission Notice, MPL 1.x, CDDL, CPL, EUPL, GFDL, LPPL, NCSA, UPL, Mulan PSL, the Microsoft public licenses, the PHP license, W3C, AFL, OSL, ECL, the first Artistic License, and the Open Data Commons licenses. A text goes by its own name where it was called by that of a license it mentions, as the EUPL was called GPL.
+- Updated dependencies [[`0cce782`](https://github.com/skillcdn/skillcdn/commit/0cce782b89a11211a50b0d95a6d8d948a6302df3), [`2eee198`](https://github.com/skillcdn/skillcdn/commit/2eee198b23f65e033ca69f2dbf2e516d267a3f81), [`ffb1dc6`](https://github.com/skillcdn/skillcdn/commit/ffb1dc610a341d7055f167f7d6019b949dab8bae), [`d859767`](https://github.com/skillcdn/skillcdn/commit/d859767f9c254f6774dd6ff743fc76898d835bf2), [`ee8f8e2`](https://github.com/skillcdn/skillcdn/commit/ee8f8e210de0c63061378eae0ddc8aaaf785f50b), [`ae7d7e5`](https://github.com/skillcdn/skillcdn/commit/ae7d7e5401df6dcdb7b416dd3752f194b9659eee)]:
+  - @skillcdn/core@0.8.1
+  - @skillcdn/indexer@0.8.1
+  - @skillcdn/reader@0.8.1
+  - @skillcdn/client@0.8.1
+  - @skillcdn/inference@0.8.1
+  - @skillcdn/serve@0.8.1
+
 ## 0.8.0
 
 ### Minor Changes

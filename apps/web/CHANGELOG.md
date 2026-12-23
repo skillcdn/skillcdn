@@ -1,5 +1,33 @@
 # @skillcdn/web
 
+## 0.8.1
+
+### Patch Changes
+
+- [`b2c4cb7`](https://github.com/skillcdn/skillcdn/commit/b2c4cb7da0c81bf594fd5d180ce10a2c610a3ae2) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The page of a skill that is described only, as its license keeps its content, no longer says that the skill has no supporting files: they are kept back with its text. The license in the header of a pack is set as text where it is words, `None declared`, and as code where it is a name.
+
+- [`7d7fa8d`](https://github.com/skillcdn/skillcdn/commit/7d7fa8dd3c90ae57e20087825a9b7a6b90aa8d04) Thanks [@samo-lucid](https://github.com/samo-lucid)! - When the grant of a private pack is taken away while its page is open, the first thing the server refuses puts "Pack not found" in place of the pack, its name and its description.
+
+- [`2f3436d`](https://github.com/skillcdn/skillcdn/commit/2f3436d1b5573a1a842044070121269f1d8194d2) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A page of somebody signed in asks the server who they are once for as many refusals as come together, and after the server has confirmed them not again for a minute unless it answers `401`. A server that cannot say leaves the page as it is, where the page was shown as signed out and asked for everything on it again. The page of a repository no longer asks who administers it for an account of the installation, whom the git host does not know.
+
+- [`b3dc79c`](https://github.com/skillcdn/skillcdn/commit/b3dc79cf8ea6db25254c0d9b5b8d051412918dc8) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A page shows what the person signed in now may read. After signing out, the front page, the page of an owner and the results of a search no longer keep the names, descriptions and sentences of private packs on the screen; after signing in with an email and a password over a page, it shows the packs the person may read without a reload; and when a session ended elsewhere, the first thing the server refuses puts the whole page in the state it is in, the menu in the header included. The answers a page was rendered with are taken out of the document as they are read.
+  
+  A page the server rendered no longer gives way to "Loading…" for a moment when its script arrives after the answer to who is signed in.
+
+- [`5166723`](https://github.com/skillcdn/skillcdn/commit/5166723d7a73c14b61a80d55a0da3138d3a64d0d) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The page of a search that found something in a private pack is not offered to search engines.
+
+- [`b9b7b55`](https://github.com/skillcdn/skillcdn/commit/b9b7b551252c70bc77e1930d55018bff5b695eca) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A location that begins with several slashes, `https://<deployment>//`, is answered with a page. The links to the page in the other languages could not be made for it, and the page failed to render.
+
+- [`6592236`](https://github.com/skillcdn/skillcdn/commit/6592236c5a7899aa1a348a27e212139d29a5ff74) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The browse page says that something went wrong where the packs of the installation could not be loaded, and offers to try again, where it showed nothing.
+
+- [`c6b6fdf`](https://github.com/skillcdn/skillcdn/commit/c6b6fdf7d9f59c8d6dc0f4bfaa1ef88900c63cc3) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The documentation the package carries, and the pages `skillcdn-web build` makes from it, lead to the files of the package's own version: a link into the repository names the tag of the release, `@skillcdn/web@<version>`, and no longer the main branch. A page of an installation that links to a decision or to a source file shows what held when its version was made, and the link still leads somewhere after the file moves. The other packages have done so since 0.8.0; this one carried the documentation as its sources, whose links the build makes, and was left out.
+  
+  The pages built in a checkout of the repository, and those of the image, lead to the main branch as before.
+- Updated dependencies [[`0cce782`](https://github.com/skillcdn/skillcdn/commit/0cce782b89a11211a50b0d95a6d8d948a6302df3), [`2eee198`](https://github.com/skillcdn/skillcdn/commit/2eee198b23f65e033ca69f2dbf2e516d267a3f81), [`d859767`](https://github.com/skillcdn/skillcdn/commit/d859767f9c254f6774dd6ff743fc76898d835bf2), [`ee8f8e2`](https://github.com/skillcdn/skillcdn/commit/ee8f8e210de0c63061378eae0ddc8aaaf785f50b), [`ae7d7e5`](https://github.com/skillcdn/skillcdn/commit/ae7d7e5401df6dcdb7b416dd3752f194b9659eee)]:
+  - @skillcdn/core@0.8.1
+  - @skillcdn/client@0.8.1
+  - @skillcdn/brand@0.8.1
+
 ## 0.8.0
 
 ### Patch Changes
