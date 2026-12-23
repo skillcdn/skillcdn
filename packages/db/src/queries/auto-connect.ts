@@ -1,5 +1,6 @@
 import { and, count, eq, inArray, lte, ne, type SQL, sql } from "drizzle-orm";
 import { type Database, drizzleOf } from "../client.js";
+import { lockUser } from "../locks.js";
 import {
   accounts,
   autoConnectGrants,
@@ -60,11 +61,6 @@ type GrantRow = Omit<AutoConnectGrantRecord, "issuers" | "lastUsedAt"> & {
 };
 
 type Executor = Pick<ReturnType<typeof drizzleOf>, "select">;
-
-/** Makes the changes of one user's grants wait for each other within a transaction. */
-async function lockUser(tx: Executor, userId: string): Promise<void> {
-  await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("no key update");
-}
 
 /** The grants with their issuers, in the order given. */
 async function withIssuers(

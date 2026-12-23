@@ -1,5 +1,6 @@
 import { and, eq, gt, isNull, lt, lte, notExists, notInArray, or, sql } from "drizzle-orm";
 import { type Database, drizzleOf } from "../client.js";
+import { lockUser } from "../locks.js";
 import {
   accounts,
   autoConnectGrants,
@@ -241,6 +242,7 @@ export async function createOAuthGrant(
   limits: { readonly grantsPerUser: number },
 ): Promise<string> {
   return drizzleOf(database).transaction(async (tx) => {
+    await lockUser(tx, grant.userId);
     const [row] = await tx
       .insert(oauthGrants)
       .values({ ...grant, expiresAt: tokens.refreshExpiresAt })

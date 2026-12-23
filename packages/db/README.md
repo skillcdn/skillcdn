@@ -14,6 +14,7 @@ src/
   schema.ts      Drizzle table definitions (one file: drizzle-kit reads it directly)
   client.ts      pool construction from a connection string passed in by the caller
   migrate.ts     applies migrations and installs the job queue's schema; reports whether the schema is current
+  locks.ts       the locks that make changes wait for each other where no row they write would
   jobs.ts        the job queue (pg-boss) in its own schema: queues, jobs, schedules and counts, for the roles
   queries/       typed query functions, the only public way to reach the data
   eval/          the measurement of the search across packs on a database filled to a deployment's shape (`eval:hub`)
@@ -322,6 +323,8 @@ How it behaves:
   The first marks it rotated and inserts the next pair; another within the caller's grace gets a pair of its own; one after it deletes the grant, and the tokens with it.
   A grant keeps only its newest pairs, as many as the caller says, and a user only their most recently used grants (`createOAuthGrant`): what a signed-in person can insert is bounded.
   `countUnusedOAuthClients` lets the caller bound the clients nobody has used, which anyone can insert.
+- **A bound on what people make holds when several are made at once**: an insert that first counts what is there takes a lock before the count (`src/locks.ts`), so that the next one counts what this one wrote.
+  Under a bound of one user it is the user's row, as for repository tokens, grants and auto-connect grants; under a bound of the installation, which no row stands for, an advisory lock, as for accounts and pack tokens.
 - **What a user may read under a name** (`findReadableRepo`) is one query from the user's side, alias and permission joined: it finds nothing for a name that is nothing and for a repository the user was never let see alike.
 - **Forgetting a user's access** (`forgetUserAccess`) deletes their codes, grants, tokens and remembered answers together and ends their sessions: what stands on a credential goes when the credential does.
   The sessions are kept as past sign-ins that ended by `access`, or deleted where the caller keeps none.

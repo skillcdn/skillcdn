@@ -159,6 +159,15 @@ describe("an account of the installation", () => {
     expect(await findLocalCredential(database, "over@example.test")).toBeUndefined();
   });
 
+  it("keeps to the bound when several are made at once", async () => {
+    const held = await countLocalAccounts(database);
+    const made = await atOnce(database, [1, 2, 3, 4], (number) =>
+      attempt(`at-once-${number}@example.test`, {}, held + 1),
+    );
+    expect(made.filter(({ status }) => status === "limit")).toHaveLength(3);
+    expect(await countLocalAccounts(database)).toBe(held + 1);
+  });
+
   it("stores an email in lower case only", async () => {
     await expect(attempt("Upper@example.test")).rejects.toThrow();
   });
@@ -580,6 +589,20 @@ describe("the tokens an account makes (ADR-0178)", () => {
     );
     expect(made.filter((outcome) => outcome === "maker_limit")).toHaveLength(4);
     expect(await listPackTokensMadeBy(database, account.user.id, now)).toHaveLength(1);
+  });
+
+  it("keep to the bound of the installation, whoever makes them at once", async () => {
+    const makers = [
+      null,
+      (await make("maker-at-once@example.test")).user.id,
+      (await make("another-at-once@example.test")).user.id,
+    ];
+    const held = await countPackTokens(database, now);
+    const made = await atOnce(database, makers, (maker) =>
+      createPackToken(database, token(maker, `at once by ${maker}`), { all: held + 1 }),
+    );
+    expect(made.filter((outcome) => outcome === "limit")).toHaveLength(2);
+    expect(await countPackTokens(database, now)).toBe(held + 1);
   });
 
   it("are a page at a time, newest first, after the one a page ended at, by their label", async () => {

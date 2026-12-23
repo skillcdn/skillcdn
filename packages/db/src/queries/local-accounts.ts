@@ -1,6 +1,7 @@
 import { LOCAL_HOST_KEY } from "@skillcdn/core";
 import { and, asc, count, eq, gt, ilike, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { type Database, type Drizzle, drizzleOf } from "../client.js";
+import { lockInstallation } from "../locks.js";
 import { accountGrants, accounts, localAccounts, users } from "../schema.js";
 import { endUserSessions, type SessionEnd, type UserRecord } from "./users.js";
 
@@ -203,6 +204,7 @@ export async function createLocalAccount(
   const { now } = input;
   try {
     return await drizzleOf(database).transaction(async (tx) => {
+      await lockInstallation(tx, "localAccounts");
       const [held] = await tx.select({ count: sql<number>`count(*)::integer` }).from(localAccounts);
       if ((held?.count ?? 0) >= limit) {
         throw new Refused("limit");

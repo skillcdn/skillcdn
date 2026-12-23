@@ -120,8 +120,11 @@ const toRecord = (row: RecordRow): ConnectRequestRecord => ({
 
 /**
  * Stores a request. An unauthenticated route is bounded: with `limit` requests that have not
- * expired, nothing is stored and the answer is `undefined`. A code or a secret hash a live row
- * holds already fails the insert, as the unique keys say.
+ * expired, nothing is stored and the answer is `undefined`. The bound only keeps the table from
+ * growing without end, so requests that come at once may pass it by as many as run at once: a
+ * lock would have a burst from anyone wait with a connection of the pool each, and the rest of
+ * the server with it. A code or a secret hash a live row holds already fails the insert, as the
+ * unique keys say.
  */
 export async function createConnectRequest(
   database: Database,

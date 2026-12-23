@@ -57,7 +57,7 @@ import {
   touchRepoToken,
   touchSession,
 } from "./index.js";
-import { entry, indexCommit, NO_ID, savedRepository, unique } from "./testing/fixtures.js";
+import { atOnce, entry, indexCommit, NO_ID, savedRepository, unique } from "./testing/fixtures.js";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "./testing.js";
 
 let testDatabase: TestDatabase;
@@ -664,6 +664,26 @@ describe("grants and their tokens", () => {
     expect(await findOAuthAccess(database, others.accessHash, T0)).toBeDefined();
   });
 
+  it("keep to the bound of their user when several are allowed at once", async () => {
+    const user = await signedIn();
+    const client = await registered();
+    await atOnce(database, ["one", "two", "three", "four"], (repo) =>
+      createOAuthGrant(
+        database,
+        {
+          userId: user.id,
+          oauthClientId: client.id,
+          address: `/gh/acme/${repo}`,
+          resource: `https://skills.example/gh/acme/${repo}`,
+          scope: "read",
+        },
+        pair(),
+        { grantsPerUser: 1 },
+      ),
+    );
+    expect(await listOAuthGrants(database, user.id, T0)).toHaveLength(1);
+  });
+
   it("are listed for their user, newest first, and taken back by nobody else", async () => {
     const { user, client, grantId, tokens } = await granted();
     const other = await signedIn();
@@ -912,6 +932,16 @@ describe("repository tokens", () => {
     ).toBeDefined();
     const other = await signedIn();
     expect(await createRepoToken(database, input(other.id, repo.repoId), 1)).toBeDefined();
+  });
+
+  it("keep to the bound of their maker when several are made at once", async () => {
+    const user = await signedIn();
+    const repo = await privateRepo();
+    const made = await atOnce(database, [1, 2, 3, 4], () =>
+      createRepoToken(database, input(user.id, repo.repoId), 1),
+    );
+    expect(made.filter((record) => record !== undefined)).toHaveLength(1);
+    expect(await listRepoTokens(database, user.id, T0)).toHaveLength(1);
   });
 
   it("are removed once they have expired, and go with everything else their maker had", async () => {

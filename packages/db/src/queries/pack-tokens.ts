@@ -14,6 +14,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { type Database, drizzleOf } from "../client.js";
+import { lockInstallation } from "../locks.js";
 import { accountGrants, localAccounts, packTokens, users } from "../schema.js";
 import { type AccountRole, containing, type GrantScope } from "./local-accounts.js";
 
@@ -108,14 +109,8 @@ export async function createPackToken(
 ): Promise<PackTokenRecord | "limit" | "maker_limit"> {
   const madeBy = input.madeBy ?? null;
   return drizzleOf(database).transaction(async (tx) => {
-    // Two tokens made at once by one account would each count the other out: its row is held.
-    if (madeBy !== null) {
-      await tx
-        .select({ userId: localAccounts.userId })
-        .from(localAccounts)
-        .where(eq(localAccounts.userId, madeBy))
-        .for("update");
-    }
+    // One lock for both bounds: no other token is made between either count and the insert.
+    await lockInstallation(tx, "packTokens");
     const [held] = await tx.select({ count: count() }).from(packTokens).where(live(input.now));
     if ((held?.count ?? 0) >= limits.all) {
       return "limit" as const;

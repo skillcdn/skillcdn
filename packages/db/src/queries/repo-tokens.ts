@@ -1,5 +1,6 @@
 import { and, count, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
 import { type Database, drizzleOf } from "../client.js";
+import { lockUser } from "../locks.js";
 import { accounts, repoTokens, users } from "../schema.js";
 import { toUser, type UserRecord, userColumns } from "./users.js";
 
@@ -70,6 +71,7 @@ export async function createRepoToken(
   limit: number,
 ): Promise<RepoTokenRecord | undefined> {
   return drizzleOf(database).transaction(async (tx) => {
+    await lockUser(tx, input.userId);
     const [held] = await tx
       .select({ count: count() })
       .from(repoTokens)

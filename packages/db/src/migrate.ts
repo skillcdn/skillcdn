@@ -6,13 +6,12 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
 import { type Database, drizzleOf } from "./client.js";
 import { installJobQueue } from "./jobs.js";
+import { LOCK_KEYS } from "./locks.js";
 
 // Generated SQL ships next to the compiled code: <package>/migrations beside <package>/dist.
 const MIGRATIONS_FOLDER = fileURLToPath(new URL("../migrations", import.meta.url));
 const MIGRATIONS_SCHEMA = "drizzle";
 const MIGRATIONS_TABLE = "__drizzle_migrations";
-/** Arbitrary constant: serializes migration runs that start at the same time. */
-const MIGRATION_LOCK_KEY = 5_434_001;
 /**
  * The first line of a migration that depends on the `vector` extension (ADR-0064). Such a
  * migration makes its tables where the extension is and nothing where it is not, and is written
@@ -165,7 +164,7 @@ export async function migrateDatabase(
   });
   await client.connect();
   try {
-    await client.query("select pg_advisory_lock($1)", [MIGRATION_LOCK_KEY]);
+    await client.query("select pg_advisory_lock($1)", [LOCK_KEYS.migration]);
     // A concurrent build waits for the transactions that were open when it began and keeps
     // nobody waiting meanwhile, so it is given the time the lock timeout would cut short.
     await client.query("set lock_timeout = 0");
