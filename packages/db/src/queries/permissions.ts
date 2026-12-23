@@ -12,24 +12,6 @@ export interface RepoPermissionScope {
   readonly repoId: string;
 }
 
-export interface RepoPermission {
-  readonly allowed: boolean;
-  /** When the host gave this answer. */
-  readonly checkedAt: Date;
-}
-
-export async function findRepoPermission(
-  database: Database,
-  scope: RepoPermissionScope,
-): Promise<RepoPermission | undefined> {
-  const [row] = await drizzleOf(database)
-    .select({ allowed: repoPermissions.allowed, checkedAt: repoPermissions.checkedAt })
-    .from(repoPermissions)
-    .where(and(eq(repoPermissions.userId, scope.userId), eq(repoPermissions.repoId, scope.repoId)))
-    .limit(1);
-  return row;
-}
-
 export interface ReadableRepo {
   /** The repository the name means, as last recorded, with when the name was last confirmed. */
   readonly repo: RepoAliasRecord;

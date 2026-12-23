@@ -30,7 +30,6 @@ import {
   findOAuthClient,
   findReadableRepo,
   findRepoByAlias,
-  findRepoPermission,
   findRepoTokenAccess,
   findSession,
   findUser,
@@ -743,21 +742,20 @@ describe("the permission cache", () => {
     const user = await signedIn();
     const repo = await privateRepo();
     const scope = { userId: user.id, repoId: repo.repoId };
-    expect(await findRepoPermission(database, scope)).toBeUndefined();
+    const saidYesAt = async () =>
+      (await findReadableRepo(database, { userId: user.id, alias: repo.alias }))?.checkedAt;
+    expect(await saidYesAt()).toBeUndefined();
     await saveRepoPermission(database, scope, true, T0);
-    expect(await findRepoPermission(database, scope)).toEqual({ allowed: true, checkedAt: T0 });
-    await saveRepoPermission(database, scope, false, minutes(2));
-    expect(await findRepoPermission(database, scope)).toEqual({
-      allowed: false,
-      checkedAt: minutes(2),
-    });
-    // Another user's answer is not this one's.
-    const other = await signedIn();
-    expect(await findRepoPermission(database, { ...scope, userId: other.id })).toBeUndefined();
+    expect(await saidYesAt()).toEqual(T0);
+    await saveRepoPermission(database, scope, false, minutes(1));
+    expect(await saidYesAt()).toBeUndefined();
+    await saveRepoPermission(database, scope, true, minutes(2));
+    expect(await saidYesAt()).toEqual(minutes(2));
 
     expect(await deleteStaleRepoPermissions(database, minutes(2))).toBe(0);
+    expect(await saidYesAt()).toEqual(minutes(2));
     expect(await deleteStaleRepoPermissions(database, minutes(3))).toBeGreaterThanOrEqual(1);
-    expect(await findRepoPermission(database, scope)).toBeUndefined();
+    expect(await saidYesAt()).toBeUndefined();
   });
 });
 
@@ -945,11 +943,11 @@ describe("what an event of the git host ends", () => {
     expect(await deleteRepoPermissionsOf(database, [])).toBe(0);
     expect(await deleteRepoPermissionsOf(database, [first.repoId, second.repoId])).toBe(4);
     for (const user of [alice, bob]) {
-      const answer = ({ repoId }: { repoId: string }) =>
-        findRepoPermission(database, { userId: user.id, repoId });
+      const answer = ({ alias }: Awaited<ReturnType<typeof privateRepo>>) =>
+        findReadableRepo(database, { userId: user.id, alias });
       expect(await answer(first)).toBeUndefined();
       expect(await answer(second)).toBeUndefined();
-      expect(await answer(third)).toMatchObject({ allowed: true });
+      expect(await answer(third)).toMatchObject({ checkedAt: T0 });
     }
   });
 

@@ -33,7 +33,7 @@ export interface IndexedRepository {
     | undefined;
 }
 
-/** A skill that can be found: what `countEntries` counts for the root of a repository. */
+/** A skill that can be found. */
 const DISCOVERABLE_SKILL = and(
   eq(indexEntries.kind, "skill"),
   eq(indexEntries.visible, true),

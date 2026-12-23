@@ -13,7 +13,6 @@ import {
   addOperatorRepository,
   announceRepoRefs,
   claimSnapshot,
-  countEntries,
   countLexemes,
   countRepositoriesToIndex,
   createBlobStore,
@@ -35,19 +34,13 @@ import {
   findMissingRepo,
   findRepoByAlias,
   findRepoByHostId,
-  findSkills,
   findSnapshotOfCommit,
-  getEntry,
-  getLegalDocument,
-  getManifest,
   getOperatorMedia,
   getSchemaStatus,
   getSnapshot,
   getSnapshotDiagnostics,
   listAliasIndexStates,
   listAliasNamesOfHost,
-  listDirectory,
-  listEntries,
   listLegalDocuments,
   listMovingRefs,
   listOperatorImages,
@@ -57,7 +50,6 @@ import {
   listReposOfHostAccount,
   listShowcaseEntries,
   listShowcaseOrganizations,
-  listSkillFiles,
   markRepositoryNotPublic,
   migrateDatabase,
   purgeRepository,
@@ -81,6 +73,7 @@ import {
   saveMissingRepo,
   saveRepository,
   searchEntries,
+  servedEntries,
   writeSnapshotIndex,
 } from "./index.js";
 import { blobs, repoRefs, snapshots } from "./schema.js";
@@ -115,6 +108,10 @@ const readySnapshot = async (entries: IndexEntry[], bodies: Record<string, strin
 /** A search as the reader asks it: the words of the query, read with the English rules. */
 const search = (scope: SnapshotScope, mountPath: string, query: string, limit?: number) =>
   searchEntries(database, scope, mountPath, queryLexemes(query), limit);
+
+/** The paths of what an index serves, in their order. */
+const servedPaths = async (scope: SnapshotScope) =>
+  (await servedEntries(database, scope)).map((entry) => entry.path);
 
 describe("migrations", () => {
   it("reports the schema as current after migrating, and migrating again is a no-op", async () => {
@@ -663,7 +660,7 @@ describe("snapshot lifecycle", () => {
       indexVersion: 1,
     });
     expect(await getSnapshotDiagnostics(database, scope)).toEqual(diagnostics);
-    expect(await getEntry(database, scope, "a.md")).toMatchObject({ path: "a.md" });
+    expect(await servedPaths(scope)).toEqual(["a.md"]);
     expect(await claimSnapshot(database, scope, "second", minutes(60), 60_000)).toBeUndefined();
   });
 
@@ -843,10 +840,12 @@ describe("search", () => {
     expect(inSkills.length).toBeGreaterThan(0);
 
     // "docs" must not match "docs_extra", and "%" and "_" are not wildcards.
-    const inDocs = await listEntries(database, scope, "docs", 10);
-    expect(inDocs.map((result) => result.path)).toEqual(["docs/releasing.md"]);
-    expect(await listEntries(database, scope, "doc%", 10)).toEqual([]);
-    expect(await listEntries(database, scope, "docs_extr_", 10)).toEqual([]);
+    const under = async (mountPath: string) =>
+      (await search(scope, mountPath, "notes", 10)).map((result) => result.path);
+    expect(await under("docs")).toEqual(["docs/releasing.md"]);
+    expect(await under("docs_extra")).toEqual(["docs_extra/100%_notes.md"]);
+    expect(await under("doc%")).toEqual([]);
+    expect(await under("docs_extr_")).toEqual([]);
   });
 
   it("returns nothing for queries without usable words, and survives hostile ones", async () => {
@@ -897,89 +896,10 @@ describe("search", () => {
     expect(ranked.map((row) => row.path)).toEqual(["codes/b.md", "codes/a.md", "codes/c.md"]);
   });
 
-  it("lists skills before documents and leaves unsearchable files out", async () => {
-    const listed = await listEntries(database, scope, "", 10);
-    expect(listed.map((result) => result.path)).toEqual([
-      "skills/incident-review/SKILL.md",
-      "skills/release-notes/SKILL.md",
-      "docs/releasing.md",
-      "docs_extra/100%_notes.md",
-      "skills/release-notes/references/style.md",
-    ]);
-  });
-
-  it("lists and counts skills and documents separately, inside the mounted path", async () => {
-    const skills = await listEntries(database, scope, "", 10, "skills");
-    expect(skills.map((result) => result.path)).toEqual([
-      "skills/incident-review/SKILL.md",
-      "skills/release-notes/SKILL.md",
-    ]);
-    const documents = await listEntries(database, scope, "", 2, "documents");
-    expect(documents.map((result) => result.path)).toEqual([
-      "docs/releasing.md",
-      "docs_extra/100%_notes.md",
-    ]);
-    // A skill's own files are not documents of the mount: they come with the skill.
-    const standalone = await listEntries(database, scope, "", 10, "documents_outside_skills");
-    expect(standalone.map((result) => result.path)).toEqual([
-      "docs/releasing.md",
-      "docs_extra/100%_notes.md",
-    ]);
-    expect(await countEntries(database, scope, "")).toEqual({ skills: 2, documents: 2 });
-    expect(await countEntries(database, scope, "skills/release-notes")).toEqual({
-      skills: 1,
-      documents: 0,
-    });
-    expect(
-      await listEntries(database, scope, "skills/release-notes", 10, "documents_outside_skills"),
-    ).toEqual([]);
-    expect(await countEntries(database, scope, "nowhere")).toEqual({ skills: 0, documents: 0 });
-  });
-
-  it("finds a skill by name, by name in another case, and by directory", async () => {
-    const found = async (name: string, directory?: string, mountPath = "") =>
-      (await findSkills(database, scope, mountPath, { name, directory }, 5)).map(
-        (skill) => skill.name,
-      );
-    expect(await found("release-notes")).toEqual(["release-notes"]);
-    expect(await found("incident-review")).toEqual(["Incident-Review"]);
-    expect(await found("skills/incident-review", "skills/incident-review")).toEqual([
-      "Incident-Review",
-    ]);
-    expect(await found("release-notes", undefined, "docs")).toEqual([]);
-  });
-
-  it("lists a directory: subdirectories first, then files with their sizes", async () => {
-    expect(await listDirectory(database, scope, "", 10)).toEqual([
-      { path: "docs", kind: "directory", size: null },
-      { path: "docs_extra", kind: "directory", size: null },
-      { path: "skills", kind: "directory", size: null },
-    ]);
-    const skill = await listDirectory(database, scope, "skills/release-notes", 10);
-    expect(skill.map((entry) => [entry.path, entry.kind])).toEqual([
-      ["skills/release-notes/references", "directory"],
-      ["skills/release-notes/scripts", "directory"],
-      ["skills/release-notes/SKILL.md", "file"],
-    ]);
-    expect(typeof skill[2]?.size).toBe("number");
-    expect(await listDirectory(database, scope, "skills/release-notes", 2)).toHaveLength(2);
-    expect(await listDirectory(database, scope, "nowhere", 10)).toEqual([]);
-    expect(await listDirectory(database, scope, "docs/releasing.md", 10)).toEqual([]);
-  });
-
-  it("lists the supporting files of a skill without its manifest", async () => {
-    expect(await listSkillFiles(database, scope, "skills/release-notes", 10)).toEqual([
-      "skills/release-notes/references/style.md",
-      "skills/release-notes/scripts/collect.sh",
-    ]);
-    expect(await listSkillFiles(database, scope, "skills/release-notes", 1)).toHaveLength(1);
-  });
-
   it("does not show another account the entries", async () => {
     const stranger = { ...scope, accountId: NO_ID };
     expect(await search(stranger, "", "release", 10)).toEqual([]);
-    expect(await listEntries(database, stranger, "", 10)).toEqual([]);
-    expect(await getEntry(database, stranger, "docs/releasing.md")).toBeUndefined();
+    expect(await servedPaths(stranger)).toEqual([]);
   });
 });
 
@@ -1065,20 +985,6 @@ describe("a repository manifest", () => {
     );
   });
 
-  it("is found from the mounted directory or the nearest one above it", async () => {
-    expect((await getManifest(database, scope, ""))?.path).toBe("SKILLCDN.md");
-    expect((await getManifest(database, scope, "skills"))?.path).toBe("SKILLCDN.md");
-    expect((await getManifest(database, scope, "packages/a"))?.path).toBe("packages/a/SKILLCDN.md");
-    expect((await getManifest(database, scope, "packages/a/deep/er"))?.path).toBe(
-      "packages/a/SKILLCDN.md",
-    );
-    expect(await getManifest(database, scope, "packages/b")).toMatchObject({
-      path: "SKILLCDN.md",
-      name: "Acme playbooks",
-      frontMatter: { documents: ["docs"] },
-    });
-  });
-
   it("keeps what it leaves out away from every query", async () => {
     // README.md says "releasing" too, and is left out. The document is named for the word and
     // the skill only says it: the words rank a skill as they rank a document (ADR-0095).
@@ -1086,20 +992,12 @@ describe("a repository manifest", () => {
       "docs/releasing.md",
       "skills/release-notes/SKILL.md",
     ]);
-    expect((await listEntries(database, scope, "", 10)).map((r) => r.path)).toEqual([
-      "skills/release-notes/SKILL.md",
-      "docs/releasing.md",
-    ]);
-    expect(await countEntries(database, scope, "")).toEqual({ skills: 1, documents: 1 });
-    expect(await getEntry(database, scope, "README.md")).toBeUndefined();
-    expect(await getEntry(database, scope, "scripts/check.mjs")).toBeUndefined();
-    // The manifest itself is readable, though never listed by find.
-    expect((await getEntry(database, scope, "SKILLCDN.md"))?.kind).toBe("manifest");
-    expect((await listDirectory(database, scope, "", 10)).map((child) => child.path)).toEqual([
-      "docs",
-      "packages",
-      "skills",
+    // The manifest itself is served, though no search returns it.
+    expect(await servedPaths(scope)).toEqual([
       "SKILLCDN.md",
+      "docs/releasing.md",
+      "packages/a/SKILLCDN.md",
+      "skills/release-notes/SKILL.md",
     ]);
   });
 });
@@ -1416,14 +1314,12 @@ describe("the deployment's own pages", () => {
         texts: { ...texts, ko: { title: "이용약관", body: "친절하세요." } },
       }),
     ).toBe("updated");
-    expect(await getLegalDocument(database, "privacy")).toBeUndefined();
-    expect(await getLegalDocument(database, "terms")).toMatchObject({
-      kind: "terms",
-      revised: "2026-10-01",
-      texts: { en: texts.en, ko: { title: "이용약관" } },
-    });
-    expect((await listLegalDocuments(database)).map((document) => document.kind)).toEqual([
-      "terms",
+    expect(await listLegalDocuments(database)).toMatchObject([
+      {
+        kind: "terms",
+        revised: "2026-10-01",
+        texts: { en: texts.en, ko: { title: "이용약관" } },
+      },
     ]);
     expect(await removeLegalDocument(database, "terms")).toBe(true);
     expect(await removeLegalDocument(database, "terms")).toBe(false);
@@ -1456,7 +1352,7 @@ describe("purging a repository", () => {
     expect(await findCachedRef(database, repo, "")).toBeUndefined();
     expect(await store.read("shared-body")).toBe("shared");
     expect(await store.read("own-body")).toBeUndefined();
-    expect(await getEntry(database, kept, "keep.md")).toBeDefined();
+    expect(await servedPaths(kept)).toEqual(["keep.md"]);
     expect(await findRepoByAlias(database, repo.alias)).toBeDefined();
   });
 

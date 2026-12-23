@@ -28,18 +28,6 @@ export async function listLegalDocuments(database: Database): Promise<LegalDocum
   return drizzleOf(database).select(columns).from(legalDocuments).orderBy(asc(legalDocuments.kind));
 }
 
-export async function getLegalDocument(
-  database: Database,
-  kind: LegalDocumentKind,
-): Promise<LegalDocumentRecord | undefined> {
-  const [found] = await drizzleOf(database)
-    .select(columns)
-    .from(legalDocuments)
-    .where(eq(legalDocuments.kind, kind))
-    .limit(1);
-  return found;
-}
-
 export interface LegalDocumentInput {
   readonly kind: LegalDocumentKind;
   readonly revised: string | null;

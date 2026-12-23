@@ -104,20 +104,8 @@ export {
   tierOfSnapshot,
 } from "./queries/embeddings.js";
 export {
-  countEntries,
   countLexemes,
-  type DirectoryListing,
-  type EntryListing,
   type EntryRecord,
-  findSkills,
-  getEntry,
-  getManifest,
-  getSkillsAt,
-  listDirectory,
-  listEntries,
-  listListedSkills,
-  listSkillFiles,
-  listSkillResources,
   searchEntries,
   servedEntries,
 } from "./queries/entries.js";
@@ -145,7 +133,6 @@ export {
 } from "./queries/images.js";
 export { createIndexStore } from "./queries/index-store.js";
 export {
-  getLegalDocument,
   type LegalDocumentInput,
   type LegalDocumentRecord,
   listLegalDocuments,
@@ -251,9 +238,7 @@ export {
   deleteRepoPermissionsOf,
   deleteStaleRepoPermissions,
   findReadableRepo,
-  findRepoPermission,
   type ReadableRepo,
-  type RepoPermission,
   type RepoPermissionScope,
   saveRepoPermission,
 } from "./queries/permissions.js";

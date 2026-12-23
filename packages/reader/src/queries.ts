@@ -7,8 +7,7 @@ import {
 import { compareByteOrder, sortedByPath } from "./order.js";
 
 // What the reader asks of the served entries of an index, as questions over the list the store
-// answers with (`IndexStore.entries`): the same answers the deployment's database gave to the
-// same questions in SQL, so that an index in memory reads as one in PostgreSQL does.
+// answers with (`IndexStore.entries`), so that an index in memory reads as one in PostgreSQL does.
 
 /** Whether `path` is under `mountPath`, which the empty path makes everything. */
 const underPath = (path: string, mountPath: string): boolean =>
@@ -22,38 +21,24 @@ const ownedBySkillIn = (entry: IndexEntry, mountPath: string): boolean =>
   entry.skillDir !== undefined &&
   (mountPath.length === 0 || entry.skillDir === mountPath || underPath(entry.skillDir, mountPath));
 
-/**
- * What to list: skills, every document, or only the documents that do not belong to a skill
- * inside the mount.
- */
-export type EntryListing = "skills" | "documents" | "documents_outside_skills";
+/** What to list: skills, or the documents that do not belong to a skill inside the mount. */
+export type EntryListing = "skills" | "documents_outside_skills";
 
-/**
- * What a mount offers when nobody asked for anything in particular: skills first, then
- * documents, each in path order. `only` narrows it.
- */
+/** What a mount offers when nobody asked for anything in particular, in path order. */
 export function listEntries(
   entries: readonly IndexEntry[],
   mountPath: string,
   limit: number,
-  only?: EntryListing,
+  what: EntryListing,
 ): IndexEntry[] {
   const wanted = (entry: IndexEntry): boolean =>
-    only === undefined
-      ? true
-      : only === "skills"
-        ? entry.kind === "skill"
-        : only === "documents"
-          ? entry.kind !== "skill"
-          : entry.kind !== "skill" && !ownedBySkillIn(entry, mountPath);
-  return entries
-    .filter((entry) => underPath(entry.path, mountPath) && findable(entry) && wanted(entry))
-    .sort(
-      (a, b) =>
-        (a.kind === "skill" ? 0 : 1) - (b.kind === "skill" ? 0 : 1) ||
-        compareByteOrder(a.path, b.path),
-    )
-    .slice(0, limit);
+    what === "skills"
+      ? entry.kind === "skill"
+      : entry.kind !== "skill" && !ownedBySkillIn(entry, mountPath);
+  return sortedByPath(
+    entries.filter((entry) => underPath(entry.path, mountPath) && findable(entry) && wanted(entry)),
+    (entry) => entry.path,
+  ).slice(0, limit);
 }
 
 /** How many skills, and how many documents outside the skills, `listEntries` would return without a limit. */
