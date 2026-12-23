@@ -9,6 +9,8 @@ export interface Person {
   readonly id: string;
   readonly email: string;
   readonly password: string;
+  /** What they were given to read, by the ids of the grants. */
+  readonly grants: readonly string[];
 }
 
 /** What a request answered, or an error that says what it was answered with. */
@@ -44,7 +46,10 @@ export async function person(
     email,
     role: more.role ?? "member",
     grants: (more.reads ?? []).map((address) => ({ address, may: "read" })),
-  })) as { readonly password: string; readonly item: { readonly id: string } };
+  })) as {
+    readonly password: string;
+    readonly item: { readonly id: string; readonly grants: readonly { readonly id: string }[] };
+  };
   const origin = inject("accounts");
   await answered(
     await fetch(`${origin}/auth/local/password`, {
@@ -53,7 +58,14 @@ export async function person(
       body: JSON.stringify({ email, current: handed, password }),
     }),
   );
-  return { id: item.id, email, password };
+  return { id: item.id, email, password, grants: item.grants.map((grant) => grant.id) };
+}
+
+/** Takes away what `who` may read, as an administrator does: their session goes on. */
+export async function takeGrants(who: Person): Promise<void> {
+  for (const grant of who.grants) {
+    await operator("DELETE", `/accounts/${who.id}/grants/${grant}`);
+  }
 }
 
 /** Fills in and sends the form to sign in with that `place` holds. */

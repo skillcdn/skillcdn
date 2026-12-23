@@ -6,7 +6,7 @@ import {
   type RestSkill,
   type RestUser,
 } from "@skillcdn/core";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { pageOfMount, track, useAnalyticsPage } from "../analytics.js";
 import { ApiError, api } from "../api/client.js";
 import { resourceKeys } from "../api/keys.js";
@@ -41,6 +41,7 @@ import { LicenseValue } from "./license.js";
 import styles from "./mount.module.css";
 import { MountFile } from "./mount-file.js";
 import { MountOverview } from "./mount-overview.js";
+import { MountGoneContext } from "./mount-part-error.js";
 import { MountSkill } from "./mount-skill.js";
 
 /** A small label, then the value in the code face, or in the text face for a value that is words. */
@@ -459,13 +460,30 @@ export function MountPage(props: MountPageProps) {
   const landing = hasLanding(features);
   // Asked again while the commit is being indexed, and while its documents are being embedded,
   // so that the page shows the search catching up.
-  const mount = useResource(
-    resourceKeys.mount(address),
+  const key = resourceKeys.mount(address);
+  const asked = useResource(
+    key,
     (signal) => api.mount(address, signal),
     (value) =>
       value.index.status === "indexing" ||
       (value.index.status === "ready" && value.index.search?.embedding?.status === "in_progress"),
   );
+  // A part of the page that is told that nothing is at the address any more, since a grant was
+  // taken away or the pack made private while the page was open, was told what the page as a
+  // whole would be: it says so, and nothing is asked of the server for it.
+  const [gone, setGone] = useState<{ readonly key: string; readonly error: ApiError }>();
+  const onGone = useCallback((error: ApiError) => setGone({ key, error }), [key]);
+  const mount =
+    gone?.key === key
+      ? {
+          state: "error" as const,
+          error: gone.error,
+          reload: () => {
+            setGone(undefined);
+            asked.reload();
+          },
+        }
+      : asked;
   const [skill, setSkill] = useState<RestSkill | undefined>(undefined);
   const loaded = mount.state === "ready" ? mount.value : undefined;
 
@@ -553,13 +571,15 @@ export function MountPage(props: MountPageProps) {
                 {address.host === LOCAL_HOST_KEY ? t.mount.truncatedPack : t.mount.truncated}
               </Callout>
             )}
-            <MountBody
-              address={address}
-              view={view}
-              mount={mount.value}
-              stalled={mount.stalled}
-              onSkill={setSkill}
-            />
+            <MountGoneContext value={onGone}>
+              <MountBody
+                address={address}
+                view={view}
+                mount={mount.value}
+                stalled={mount.stalled}
+                onSkill={setSkill}
+              />
+            </MountGoneContext>
           </>
         )}
       </div>

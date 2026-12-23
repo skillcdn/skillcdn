@@ -15,7 +15,6 @@ import { ApiError, api } from "../api/client.js";
 import { resourceKeys } from "../api/keys.js";
 import { useMorePages } from "../api/use-more-pages.js";
 import { useResource } from "../api/use-resource.js";
-import { ErrorCallout } from "../components/error-callout.js";
 import { Badge, Button, Callout, EmptyState, Skeleton } from "../components/ui.js";
 import { useI18n } from "../i18n/index.js";
 import { skillDescription, skillTitle } from "../i18n/repository-text.js";
@@ -23,6 +22,7 @@ import { appHref, Link, navigate } from "../navigation.js";
 import { mountHref } from "../router.js";
 import { licenseLabel } from "./license.js";
 import styles from "./mount.module.css";
+import { PartError } from "./mount-part-error.js";
 import { contentHref, MountPath } from "./mount-path.js";
 
 type ReadyIndex = Extract<RestMount["index"], { status: "ready" }>;
@@ -230,7 +230,7 @@ function LoadMore(props: {
     <>
       {more.error !== undefined && (
         <>
-          <ErrorCallout error={more.error} onRetry={() => more.loadMore(cursor)} />
+          <PartError error={more.error} onRetry={() => more.loadMore(cursor)} />
           <p>
             <Button
               onClick={() => {
@@ -273,7 +273,7 @@ function SearchResults(props: {
     return page;
   });
   if (found.state === "loading") return <Skeleton lines={4} label={t.common.loading} />;
-  if (found.state === "error") return <ErrorCallout error={found.error} onRetry={found.reload} />;
+  if (found.state === "error") return <PartError error={found.error} onRetry={found.reload} />;
   if (found.value.status === "failed") {
     return (
       <Callout tone="warning" title={t.mount.failed.title}>
@@ -362,7 +362,7 @@ function BrowseResults(props: {
     return page;
   });
   if (found.state === "loading") return <Skeleton lines={4} label={t.common.loading} />;
-  if (found.state === "error") return <ErrorCallout error={found.error} onRetry={found.reload} />;
+  if (found.state === "error") return <PartError error={found.error} onRetry={found.reload} />;
   if (found.value.status === "failed") {
     return (
       <Callout tone="warning" title={t.mount.failed.title}>

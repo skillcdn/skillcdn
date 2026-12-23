@@ -5,7 +5,6 @@ import { resourceKeys } from "../api/keys.js";
 import { useResource } from "../api/use-resource.js";
 import { CodeBlock } from "../components/code-block.js";
 import controls from "../components/controls.module.css";
-import { ErrorCallout } from "../components/error-callout.js";
 import { Markdown } from "../components/markdown.js";
 import { Button, Skeleton } from "../components/ui.js";
 import { useI18n } from "../i18n/index.js";
@@ -13,6 +12,7 @@ import { Link } from "../navigation.js";
 import { mountHref } from "../router.js";
 import { hostOpenUrl, hostRawUrl } from "./host-links.js";
 import styles from "./mount.module.css";
+import { PartError } from "./mount-part-error.js";
 import { contentHref, MountPath, parentDirectory } from "./mount-path.js";
 
 const MARKDOWN_FILE = /\.(md|markdown)$/i;
@@ -163,7 +163,7 @@ export function MountFile(props: {
     return (
       <div className={styles.stack}>
         {back}
-        <ErrorCallout error={first.error} onRetry={first.reload} />
+        <PartError error={first.error} onRetry={first.reload} />
         {elsewhere && (
           <p>
             <a href={hostOpenUrl(mount, path)} target="_blank" rel="noopener noreferrer">
@@ -243,7 +243,7 @@ export function MountFile(props: {
           {t.file.showing(answer.offset, last.offset + last.content.length, last.totalLength)}
         </p>
       )}
-      {more.error !== undefined && <ErrorCallout error={more.error} onRetry={loadNext} />}
+      {more.error !== undefined && <PartError error={more.error} onRetry={loadNext} />}
       {last.nextOffset !== null && (
         <p>
           <Button onClick={loadNext} disabled={more.loading}>

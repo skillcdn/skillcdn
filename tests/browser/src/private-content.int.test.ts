@@ -1,6 +1,14 @@
 import type { Page } from "playwright-core";
 import { describe, expect, inject } from "vitest";
-import { menuOf, operator, type Person, person, signIn, signOut } from "./testing/accounts.js";
+import {
+  menuOf,
+  operator,
+  type Person,
+  person,
+  signIn,
+  signOut,
+  takeGrants,
+} from "./testing/accounts.js";
 import { it } from "./testing/browser.js";
 import { PRIVATE_FILE, PRIVATE_FOLDER, PRIVATE_PACK, SECRET } from "./testing/packs.js";
 
@@ -112,6 +120,19 @@ describe("after signing in over a page", () => {
     await page.goto(at(path));
     await signIn(page, reader);
     await page.getByRole("main").getByText(SECRET.title).first().waitFor();
+  });
+});
+
+describe("after an administrator took the grant of a pack away", () => {
+  it("the first thing refused leaves nothing of the pack on its page, and the person signed in", async ({
+    page,
+  }) => {
+    const reader = await readerOf(page);
+    await takeGrants(reader);
+    await page.getByRole("link", { name: "docs/crossing.md" }).click();
+    await notFound(page).waitFor();
+    await expect.poll(() => secretsOn(page)).toEqual([]);
+    expect(await menuOf(page, reader).count()).toBe(1);
   });
 });
 

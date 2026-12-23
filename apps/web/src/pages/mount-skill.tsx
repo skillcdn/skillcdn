@@ -4,7 +4,6 @@ import { ApiError, api } from "../api/client.js";
 import { resourceKeys } from "../api/keys.js";
 import { useMorePages } from "../api/use-more-pages.js";
 import { useResource } from "../api/use-resource.js";
-import { ErrorCallout } from "../components/error-callout.js";
 import { Markdown } from "../components/markdown.js";
 import { Badge, Button, Callout, Skeleton } from "../components/ui.js";
 import { useI18n } from "../i18n/index.js";
@@ -14,6 +13,7 @@ import { mountHref } from "../router.js";
 import { hostRawUrl } from "./host-links.js";
 import { LicenseValue } from "./license.js";
 import styles from "./mount.module.css";
+import { PartError } from "./mount-part-error.js";
 import { contentHref, MountPath, parentDirectory } from "./mount-path.js";
 
 type ReadySkill = Extract<RestSkill, { status: "ready" }>;
@@ -59,7 +59,7 @@ export function MountSkill(props: {
     return (
       <div className={styles.stack}>
         {back}
-        <ErrorCallout error={answer.error} onRetry={answer.reload} />
+        <PartError error={answer.error} onRetry={answer.reload} />
         {answer.error.directories.length > 0 && (
           <ul className={styles.list}>
             {answer.error.directories.map((directory) => (
@@ -232,7 +232,7 @@ export function MountSkill(props: {
       {last.complete === false && <Callout tone="warning">{t.skill.incomplete}</Callout>}
       {more.error !== undefined && (
         <>
-          <ErrorCallout error={more.error} onRetry={() => more.loadMore(last.nextCursor ?? null)} />
+          <PartError error={more.error} onRetry={() => more.loadMore(last.nextCursor ?? null)} />
           <p>
             <Button
               onClick={() => {
