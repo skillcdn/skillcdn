@@ -256,7 +256,8 @@ export function MountSkill(props: {
       <section>
         <h3 className={styles.subheading}>{t.skill.files}</h3>
         {skill.files.length === 0 ? (
-          <p className={styles.note}>{t.skill.noFiles}</p>
+          // Of one that is described only, the files are kept back like the text.
+          !described && <p className={styles.note}>{t.skill.noFiles}</p>
         ) : (
           <ul className={styles.files}>
             {skill.files.map((file) => (

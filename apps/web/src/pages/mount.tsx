@@ -236,7 +236,7 @@ function MountHeader(props: {
             )}
             {mount.path !== "" && <Fact label={t.mount.path}>{mount.path}</Fact>}
             {mount.index.status === "ready" && mount.index.license !== undefined && (
-              <Fact label={t.mount.license}>
+              <Fact label={t.mount.license} plain={mount.index.license.name === null}>
                 <LicenseValue license={mount.index.license} mount={mount} />
               </Fact>
             )}

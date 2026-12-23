@@ -1,4 +1,4 @@
-import { type Address, parseAddress, type RestMount } from "@skillcdn/core";
+import { type Address, parseAddress, type RestLicense, type RestMount } from "@skillcdn/core";
 import { describe, expect, it } from "vitest";
 import { buttonOf } from "../../testing/document.js";
 import { REPOSITORY_MOUNT, REVIEW_SKILL } from "../../testing/packs.js";
@@ -119,6 +119,40 @@ describe("a page served from another index than the newest commit's", () => {
   });
 });
 
+describe("the license of a pack", () => {
+  const at = address("/gh/acme/skills");
+  const page = (license: RestLicense): string =>
+    markupOf(
+      <MountPage
+        origin="https://skills.example"
+        address={at}
+        view={{ kind: "overview", query: undefined }}
+      />,
+      {
+        language: "ko",
+        data: {
+          [resourceKeys.mount(at)]: {
+            ready: { ...REPOSITORY_MOUNT, index: { ...REPOSITORY_MOUNT.index, license } },
+          },
+        },
+      },
+    );
+
+  it("is code where it is a name, and the visitor's words where there is none", () => {
+    const { licenseNone, licenseUnrecognized } = messagesFor("ko").skill;
+    const html = (kind: RestLicense["kind"], name: string | null) =>
+      page({ kind, name, source: null });
+    expect(html("permissive", "MIT")).toContain("<code>MIT</code>");
+    for (const [shown, words] of [
+      [html("none", null), licenseNone],
+      [html("restrictive", null), licenseUnrecognized],
+    ] as const) {
+      expect(shown).toContain(`>${words}</span>`);
+      expect(shown).not.toContain(`<code>${words}`);
+    }
+  });
+});
+
 describe("the page of a skill", () => {
   const at = address("/gh/acme/skills");
   const PATH = "review/SKILL.md";
@@ -138,6 +172,7 @@ describe("the page of a skill", () => {
           ...skill,
           body: "The steps of a review.",
           ruleChain: [{ path: "SKILLCDN.md", body: "The rules of the house.", truncated: false }],
+          files: [],
           serving: { license, full: false, sourceUrl },
         },
       },
@@ -147,6 +182,10 @@ describe("the page of a skill", () => {
     expect(shown).toContain(`href="${sourceUrl}"`);
     expect(shown).not.toContain("The steps of a review.");
     expect(shown).not.toContain("The rules of the house.");
+    // Its files are kept back with its text, which is not to say that there are none.
+    const words = messagesFor("en").skill;
+    expect(shown).not.toContain(words.noFiles);
+    expect(shown).toContain(words.browseFiles);
   });
 
   it("offers each skill a name stands for, where it stands for more than one", () => {
