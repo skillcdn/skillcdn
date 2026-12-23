@@ -1,4 +1,4 @@
-import type { Clock } from "@skillcdn/core";
+import { type Clock, readUpTo } from "@skillcdn/core";
 
 // Pictures the server fetches from the git host: the owner's, drawn into a social preview
 // (ADR-0032) and served as the icon of an address's MCP server (specs/tools.md). Fetched without
@@ -7,9 +7,11 @@ import type { Clock } from "@skillcdn/core";
 /** The most bytes a picture may have; an avatar is a fraction of it. */
 const MAX_PICTURE_BYTES = 2 * 1024 * 1024;
 const TIMEOUT_MS = 5_000;
-/** How long a fetched picture is kept, and how many: an account's picture rarely changes. */
+/** How long an answer is kept, and how many: an account's picture rarely changes. */
 const KEEP_MS = 24 * 60 * 60 * 1000;
 const MAX_KEPT = 512;
+/** How long a host that failed to answer is not asked again: a failure is not an answer. */
+const RETRY_MS = 60 * 1000;
 
 type Fetch = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -49,35 +51,39 @@ export class PictureFetcher {
 
   async #load(url: string): Promise<Uint8Array | undefined> {
     let bytes: Uint8Array | undefined;
+    let keepMs = KEEP_MS;
     try {
-      const response = await this.#fetch(url, {
-        redirect: "follow",
-        credentials: "omit",
-        headers: { accept: "image/*" },
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
-      const type = (response.headers.get("content-type") ?? "").toLowerCase();
-      const length = Number(response.headers.get("content-length") ?? "0");
-      if (response.ok && type.startsWith("image/") && length <= MAX_PICTURE_BYTES) {
-        const body = new Uint8Array(await response.arrayBuffer());
-        bytes = body.byteLength <= MAX_PICTURE_BYTES ? body : undefined;
-      } else {
-        await response.body?.cancel();
-      }
+      bytes = await this.#ask(url);
     } catch {
-      bytes = undefined;
+      keepMs = RETRY_MS;
     }
-    this.#remember(url, bytes);
-    return bytes;
-  }
-
-  #remember(url: string, bytes: Uint8Array | undefined): void {
-    // A miss is remembered too, so that a host that has no picture is not asked again at once.
     for (const [oldest] of this.#kept) {
       if (this.#kept.size < MAX_KEPT) break;
       this.#kept.delete(oldest);
     }
-    this.#kept.set(url, { bytes, until: this.#clock.now().getTime() + KEEP_MS });
+    this.#kept.set(url, { bytes, until: this.#clock.now().getTime() + keepMs });
+    return bytes;
+  }
+
+  /** The picture, or nothing when the host answers that there is none. Rejects when it fails to answer. */
+  async #ask(url: string): Promise<Uint8Array | undefined> {
+    const response = await this.#fetch(url, {
+      redirect: "follow",
+      credentials: "omit",
+      headers: { accept: "image/*" },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    const { status, headers, body } = response;
+    const type = (headers.get("content-type") ?? "").toLowerCase();
+    const length = Number(headers.get("content-length") ?? "0");
+    if (response.ok && type.startsWith("image/") && length <= MAX_PICTURE_BYTES) {
+      return readUpTo(body, MAX_PICTURE_BYTES);
+    }
+    await body?.cancel();
+    if (status === 429 || status >= 500) {
+      throw new Error(`the host of the picture answered ${status}`);
+    }
+    return undefined;
   }
 }
 

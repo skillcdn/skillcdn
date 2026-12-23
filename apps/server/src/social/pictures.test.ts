@@ -6,6 +6,7 @@ const bytes = (...values: number[]) => new Uint8Array(values);
 
 const AVATAR = "https://avatars.git.test/u/42";
 const MAX_BYTES = 2 * 1024 * 1024;
+const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
 const image = (body: Uint8Array<ArrayBuffer> | string, headers: Record<string, string> = {}) =>
   new Response(body, { headers: { "content-type": "image/png", ...headers } });
@@ -48,17 +49,58 @@ describe("a picture of the git host", () => {
       ["a page", () => image("<html>", { "content-type": "text/html" })],
       ["a refusal", () => new Response("no", { status: 404 })],
     ] as const) {
-      const { pictures, asked } = fetcher(answer);
+      const { pictures, asked, clock } = fetcher(answer);
       expect(await pictures.get(AVATAR), what).toBeUndefined();
-      // Nothing is an answer too: the host is not asked again at once.
+      // Nothing is an answer too: it is kept as long as a picture is.
+      clock.advance(DAY_MS - 1);
       expect(await pictures.get(AVATAR), what).toBeUndefined();
       expect(asked, what).toHaveLength(1);
     }
   });
 
-  it("is nothing where the host does not answer, or where the URL is not https", async () => {
-    const away = fetcher(() => Promise.reject(new TypeError("fetch failed")));
-    expect(await away.pictures.get(AVATAR)).toBeUndefined();
+  it("is read no further than it may hold when its answer names no length", async () => {
+    let sent = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 1;
+        controller.enqueue(new Uint8Array(MAX_BYTES / 2));
+        if (sent === 64) controller.close();
+      },
+    });
+    const { pictures } = fetcher(
+      () => new Response(endless, { headers: { "content-type": "image/png" } }),
+    );
+    expect(await pictures.get(AVATAR)).toBeUndefined();
+    // The one that passes the bound, and the one a stream has ready behind it.
+    expect(sent).toBeLessThanOrEqual(4);
+  });
+
+  it.each([
+    ["does not answer", () => Promise.reject(new TypeError("fetch failed"))],
+    ["is out of order", () => new Response("no", { status: 503 })],
+    ["is asked too often", () => new Response("no", { status: 429 })],
+    [
+      "breaks its answer off",
+      () =>
+        new Response(
+          new ReadableStream({ start: (controller) => controller.error(new Error("reset")) }),
+          { headers: { "content-type": "image/png" } },
+        ),
+    ],
+  ] as const)("is asked for again in a minute when the host %s", async (_what, failure) => {
+    let failing = true;
+    const { pictures, asked, clock } = fetcher(() => (failing ? failure() : image(bytes(1))));
+    expect(await pictures.get(AVATAR)).toBeUndefined();
+    failing = false;
+    // Not at once: a host that is down is not asked for every request.
+    clock.advance(MINUTE_MS - 1);
+    expect(await pictures.get(AVATAR)).toBeUndefined();
+    expect(asked).toHaveLength(1);
+    clock.advance(1);
+    expect(await pictures.get(AVATAR)).toEqual(bytes(1));
+  });
+
+  it("is nothing where the URL is not https", async () => {
     const plain = fetcher(() => image("x"));
     expect(await plain.pictures.get("http://avatars.git.test/u/42")).toBeUndefined();
     expect(plain.asked).toEqual([]);
