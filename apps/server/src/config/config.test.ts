@@ -233,6 +233,7 @@ describe("loadConfig", () => {
       "https://skills.example.com/app",
       "https://skills.example.com/?x=1",
       "https://user@skills.example.com",
+      "https://:secret@skills.example.com",
     ]);
   });
 

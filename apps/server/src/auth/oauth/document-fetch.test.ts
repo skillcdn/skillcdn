@@ -101,6 +101,7 @@ describe("where a client's metadata document is fetched from", () => {
     "http://client.example/client.json",
     "https://client.example:8443/client.json",
     "https://somebody@client.example/client.json",
+    "https://:secret@client.example/client.json",
     "https://127.0.0.1/client.json",
     "https://169.254.169.254/latest/meta-data",
     // The same machine, as a URL also spells it.

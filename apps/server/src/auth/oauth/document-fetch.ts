@@ -117,7 +117,8 @@ function maxAgeOf(header: string | undefined): number | undefined {
 
 export const fetchPublicDocument: DocumentFetcher = (url) =>
   new Promise((resolve, reject) => {
-    if (url.protocol !== "https:" || url.port !== "" || url.username !== "") {
+    const credentials = url.username !== "" || url.password !== "";
+    if (url.protocol !== "https:" || url.port !== "" || credentials) {
       reject(new DocumentFetchError("a document is fetched over https on the default port"));
       return;
     }

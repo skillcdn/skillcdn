@@ -310,7 +310,8 @@ const environmentSchema = z.object({
         return true;
       }
       const url = new URL(value);
-      return url.pathname === "/" && url.search === "" && url.hash === "" && url.username === "";
+      const credentials = url.username !== "" || url.password !== "";
+      return url.pathname === "/" && url.search === "" && url.hash === "" && !credentials;
     }, "must be an origin such as https://skills.example.com, without a path")
     .transform((value) => new URL(value).origin)
     .optional(),
