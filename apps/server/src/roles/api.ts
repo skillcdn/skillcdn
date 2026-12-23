@@ -65,6 +65,7 @@ import { PackVisibility } from "../directory/pack-visibility.js";
 import { HostEvents } from "../events/host-events.js";
 import { type AppAccounts, type AppAuth, createApp, createOperatorApp } from "../http/app.js";
 import { createClientAddressResolver } from "../http/client-address.js";
+import { stopOf } from "../http/listener-stop.js";
 import type { AppEnv } from "../http/request-context.js";
 import { boundRequestTime, isPublishRequest } from "../http/request-time.js";
 import { loadWebBundle, type WebBundle, WebBundleError } from "../http/web.js";
@@ -755,6 +756,15 @@ export interface RunningApi {
   shutdown(signal: string): Promise<void>;
 }
 
+/** One listener of the role. */
+interface Listener {
+  readonly port: number;
+  /** Takes no new connection and ends each there is once its answer is out. */
+  stop(): Promise<void>;
+  /** Cuts off what is still open. */
+  cut(): void;
+}
+
 /** One listener of the role: an app on a port of the configured host, once it listens. */
 async function listen(
   app: Hono<AppEnv>,
@@ -762,7 +772,8 @@ async function listen(
   http: Config["http"],
   /** Where packs are published here (ADR-0173): how long an upload may take to arrive. */
   uploadTimeoutMs?: number,
-): Promise<ReturnType<typeof serve>> {
+): Promise<Listener> {
+  // Without options of its own for another protocol, what the adapter makes is a server of HTTP/1.
   const server = serve({
     fetch: app.fetch,
     hostname: http.host,
@@ -776,9 +787,10 @@ async function listen(
       requestTimeout: Math.max(http.requestTimeoutMs, uploadTimeoutMs ?? 0),
       headersTimeout: Math.min(http.requestTimeoutMs, 60_000),
     },
-  });
+  }) as Server;
+  const stop = stopOf(server);
   if (uploadTimeoutMs !== undefined && uploadTimeoutMs > http.requestTimeoutMs) {
-    boundRequestTime(server as Server, {
+    boundRequestTime(server, {
       timeoutMs: http.requestTimeoutMs,
       exempt: isPublishRequest,
     });
@@ -787,7 +799,12 @@ async function listen(
     server.once("listening", resolve);
     server.once("error", reject);
   });
-  return server;
+  const address = server.address();
+  return {
+    port: typeof address === "object" && address !== null ? address.port : port,
+    stop,
+    cut: () => server.closeAllConnections(),
+  };
 }
 
 /**
@@ -1028,14 +1045,14 @@ export async function startApi(config: Config, logger: Logger): Promise<RunningA
     isShuttingDown: () => shuttingDown,
   });
 
-  const servers = [await listen(app, config.http.port, config.http, publish?.timeoutMs)];
+  const listeners = [await listen(app, config.http.port, config.http, publish?.timeoutMs)];
   logger.info({ host: config.http.host, port: config.http.port }, "api listening");
   if (operator !== undefined && config.admin.port !== undefined) {
     try {
-      servers.push(await listen(operator, config.admin.port, config.http));
+      listeners.push(await listen(operator, config.admin.port, config.http));
     } catch (error) {
       // Not half a role: without the operator's listener the other one does not stay up.
-      servers[0]?.close();
+      void listeners[0]?.stop();
       throw error;
     }
     logger.info(
@@ -1046,14 +1063,6 @@ export async function startApi(config: Config, logger: Logger): Promise<RunningA
     logger.info("ADMIN_PORT is set without ADMIN_TOKEN: there is no admin API to answer there");
   }
 
-  /** Stops one listener: no new connections, the idle ones closed, the busy ones left to finish. */
-  const closed = (server: (typeof servers)[number]): Promise<void> =>
-    new Promise<void>((resolve) => {
-      server.close(() => resolve());
-      if ("closeIdleConnections" in server) {
-        server.closeIdleConnections();
-      }
-    });
   let stopped: Promise<void> | undefined;
   const shutdown = (signal: string): Promise<void> => {
     stopped ??= (async () => {
@@ -1062,16 +1071,14 @@ export async function startApi(config: Config, logger: Logger): Promise<RunningA
       // Whatever is still open when the grace period ends is cut off.
       const force = setTimeout(() => {
         logger.warn("grace period over; closing open connections");
-        for (const server of servers) {
-          if ("closeAllConnections" in server) {
-            server.closeAllConnections();
-          }
+        for (const listener of listeners) {
+          listener.cut();
         }
       }, config.http.shutdownGraceMs);
       force.unref();
 
       // Stop accepting, let requests in flight finish, hand unfinished indexing back, close.
-      await Promise.all(servers.map(closed));
+      await Promise.all(listeners.map((listener) => listener.stop()));
       clearTimeout(force);
       await snapshots.close();
       await jobs?.stop({ timeoutMs: 5000 });
@@ -1082,12 +1089,8 @@ export async function startApi(config: Config, logger: Logger): Promise<RunningA
     })();
     return stopped;
   };
-  const portOf = (server: (typeof servers)[number] | undefined): number | undefined => {
-    const address = server?.address();
-    return typeof address === "object" && address !== null ? address.port : undefined;
-  };
   return {
-    ports: { main: portOf(servers[0]) ?? config.http.port, operator: portOf(servers[1]) },
+    ports: { main: listeners[0]?.port ?? config.http.port, operator: listeners[1]?.port },
     shutdown,
   };
 }

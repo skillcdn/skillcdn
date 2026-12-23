@@ -64,10 +64,8 @@ async function started(settings: Readonly<Record<string, string>> = {}) {
 async function answering(repo: string, graceSeconds: number) {
   const { api, lines } = await started({ SHUTDOWN_GRACE_SECONDS: String(graceSeconds) });
   const origin = `http://127.0.0.1:${api.ports.main}`;
-  // Over a connection the client does not keep: a kept one stays open after its answer.
-  const waiting = fetch(`${origin}/api/v1/mounts/gh/acme/${repo}`, {
-    headers: { connection: "close" },
-  });
+  // Over a connection the client would keep, as a proxy in front does.
+  const waiting = fetch(`${origin}/api/v1/mounts/gh/acme/${repo}`);
   // Whatever becomes of it, a test looks at it only once the role has ended.
   waiting.catch(() => {});
   await asked.promise;
@@ -107,6 +105,8 @@ describe("the api role, told to stop while it answers", () => {
     const answer = await waiting;
     expect(answer.status).toBe(404);
     expect(await answer.json()).toMatchObject({ error: { code: "mount.repo_not_found" } });
+    // And the last over its connection, which would bring the next request here otherwise.
+    expect(answer.headers.get("connection")).toBe("close");
     await stopped;
     expect(lines.at(-1)?.msg).toBe("shutdown complete");
     expect(lines.map((line) => line.msg)).not.toContain(CUT_OFF);
