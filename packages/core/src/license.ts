@@ -74,25 +74,27 @@ interface Recognized {
 const permissive = (name: string): Recognized => ({ kind: "permissive", name });
 const restrictive = (name: string | undefined): Recognized => ({ kind: "restrictive", name });
 
+/** Where a text names a version of a Creative Commons license, in words, letters or an address. */
+const CREATIVE_COMMONS =
+  /\battribution\b[^.]{0,80}?(\d\.\d)\b|\bcc[- ]by\b[^.]{0,40}?(\d\.\d)\b|\blicenses\/by(?:-(?:nc|nd|sa))*\/(\d\.\d)\b/;
+
 /**
  * A Creative Commons license by what its text says it allows, in words (`NonCommercial`) or in the
  * letters of its short name and of the address of its deed (`CC BY-NC 4.0`,
  * `/licenses/by-nc-sa/4.0/`). A term any of them names is one the text has.
  */
 function creativeCommons(text: string): Recognized | undefined {
-  const version =
-    /\battribution\b[^.]{0,80}?(\d\.\d)\b/.exec(text) ??
-    /\bcc[- ]by\b[^.]{0,40}?(\d\.\d)\b/.exec(text) ??
-    /\blicenses\/by(?:-(?:nc|nd|sa))*\/(\d\.\d)\b/.exec(text);
-  if (version === null) return undefined;
+  const found = CREATIVE_COMMONS.exec(text);
+  if (found === null) return undefined;
+  const version = found[1] ?? found[2] ?? found[3];
   const letters = Array.from(
     text.matchAll(/\b(?:cc[- ]|licenses\/)by((?:-(?:nc|nd|sa))+)/g),
-    (found) => found[1],
+    (match) => match[1],
   ).join("");
   const nc = /\bnon-?commercial\b/.test(text) || letters.includes("-nc");
-  const nd = /\bno-?derivative/.test(text) || letters.includes("-nd");
+  const nd = /\bno-?deriv/.test(text) || letters.includes("-nd");
   const sa = /\bshare-?alike\b/.test(text) || letters.includes("-sa");
-  const name = `CC-BY${nc ? "-NC" : ""}${nd ? "-ND" : ""}${sa ? "-SA" : ""}-${version[1]}`;
+  const name = `CC-BY${nc ? "-NC" : ""}${nd ? "-ND" : ""}${sa ? "-SA" : ""}-${version}`;
   return nc || nd ? restrictive(name) : permissive(name);
 }
 
@@ -115,83 +117,144 @@ function functionalSource(text: string): Recognized | undefined {
 }
 
 /**
- * The licenses the reader knows by their text, tried in this order. The licenses that keep
- * copies at the source come first, because such a text often quotes one that does not: the
- * license it turns into later (the Functional Source License and the Business Source License
- * both name one), or the license a condition is added to (the Commons Clause). A text is the
- * license it names itself, not the one it quotes. The reservation of all rights comes last,
- * since the copyright line of a permissive text says it too.
+ * The licenses that keep copies at the source. A text that names one of them is closed, whatever
+ * else it names: such a text often quotes a license that does not, the one it turns into later
+ * (the Functional Source License and the Business Source License) or the one a condition is
+ * added to (the Commons Clause).
  */
-const KNOWN_TEXTS: readonly ((text: string) => Recognized | undefined)[] = [
+const CLOSED_TEXTS: readonly ((text: string) => Recognized | undefined)[] = [
   functionalSource,
   has("business source license", restrictive("BUSL-1.1")),
   has("server side public license", restrictive("SSPL-1.0")),
   (t) => (/\belastic license (?:2\.0|v2)\b/.test(t) ? restrictive("Elastic-2.0") : undefined),
   has("polyform noncommercial", restrictive("PolyForm-Noncommercial-1.0.0")),
   has("commons clause", restrictive("Commons-Clause")),
-  (t) =>
-    t.includes("apache license") && t.includes("version 2.0")
-      ? permissive("Apache-2.0")
-      : undefined,
-  has("mit no attribution", permissive("MIT-0")),
-  has(
-    "permission is hereby granted, free of charge, to any person obtaining a copy",
-    permissive("MIT"),
-  ),
-  (t) =>
-    t.includes(
-      "permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted",
-    )
-      ? permissive(t.includes("provided that the above copyright notice") ? "ISC" : "0BSD")
-      : undefined,
-  (t) =>
-    t.includes(
-      "redistribution and use in source and binary forms, with or without modification, are permitted",
-    )
-      ? permissive(
-          t.includes("advertising materials")
-            ? "BSD-4-Clause"
-            : t.includes("neither the name")
-              ? "BSD-3-Clause"
-              : "BSD-2-Clause",
-        )
-      : undefined,
-  has(
-    "this is free and unencumbered software released into the public domain",
-    permissive("Unlicense"),
-  ),
-  (t) =>
-    t.includes("cc0 1.0 universal") || t.includes("creative commons zero")
-      ? permissive("CC0-1.0")
-      : undefined,
-  (t) =>
-    t.includes("mozilla public license") && (t.includes("version 2.0") || t.includes("v. 2.0"))
-      ? permissive("MPL-2.0")
-      : undefined,
-  (t) =>
-    t.includes("eclipse public license")
-      ? permissive(t.includes("2.0") ? "EPL-2.0" : "EPL-1.0")
-      : undefined,
-  has("gnu affero general public license", permissive("AGPL-3.0")),
-  (t) =>
-    t.includes("gnu lesser general public license")
-      ? permissive(t.includes("version 3") ? "LGPL-3.0" : "LGPL-2.1")
-      : undefined,
-  (t) =>
-    t.includes("gnu general public license")
-      ? permissive(t.includes("version 3") ? "GPL-3.0" : "GPL-2.0")
-      : undefined,
-  has("altered source versions must be plainly marked as such", permissive("Zlib")),
-  has("boost software license", permissive("BSL-1.0")),
-  has("do what the fuck you want to public license", permissive("WTFPL")),
-  (t) =>
-    t.includes("artistic license") && t.includes("2.0") ? permissive("Artistic-2.0") : undefined,
-  has("postgresql license", permissive("PostgreSQL")),
-  has("sil open font license", permissive("OFL-1.1")),
-  has("blue oak model license", permissive("BlueOak-1.0.0")),
-  creativeCommons,
-  has("all rights reserved", restrictive("All rights reserved")),
+  has("grant of future license", restrictive(undefined)),
+  (t) => {
+    const found = creativeCommons(t);
+    return found?.kind === "restrictive" ? found : undefined;
+  },
+  (t) => (PROPRIETARY.test(t) ? restrictive("Proprietary") : undefined),
+  (t) => (RESERVED.some((words) => words.test(t)) ? restrictive(undefined) : undefined),
 ];
+
+/** A text that calls itself, or what it is of, proprietary: in its title, a sentence or a word. */
+const PROPRIETARY =
+  /^[^.]{0,80}?\bproprietary\b|[.:;*#>"] ?(?:proprietary|confidential)\b|\b(?:software|code|repository|project|package|skill|document|file|content|material|work|this|these)s? (?:is|are) (?:strictly |the )?(?:proprietary|confidential)\b|\bproprietary (?:and|&) confidential\b|\bconfidential (?:and|&) proprietary\b/;
+
+/**
+ * Words by which a text of its owner's own refuses what an open license allows: passing copies
+ * on, or any use but some. The open licenses the reader knows hold none of them, as their texts
+ * were tried: what those forbid is said with its exception (`except as expressly provided`).
+ */
+const RESERVED: readonly RegExp[] = [
+  /(?<!\bas a consequence you )\b(?:may|must|shall|can) ?not (?:be )?(?:[a-z-]+(?:, (?:or |and )?| or | and |\/)){0,10}(?:re-?)?(?:distribut|cop(?:y|ied)\b|reproduc|sell\b|sold\b|publish|share)(?![^.]{0,160}?\b(?:except|other than|unless|so as to|under any other|any technological|by itself))/,
+  /\b(?:(?:re-?)?distribution|copying|reproduction|duplication|resale|commercial use|publication)\b[^.]{0,80}?\b(?:is|are) (?:\w+ly |hereby )?(?:prohibited|forbidden|not (?:permitted|allowed|authorized))\b/,
+  /\bno (?:part|portion) of (?:this|the|these)\b[^.]{0,80}? may be\b|\bno (?:redistribution|copying|commercial use)\b/,
+  /\b(?:personal|internal|private|non-?commercial|evaluation|educational|academic|research)\b[^.;]{0,60}?\b(?:use|purposes?) only\b/,
+  /\b(?:only|solely|exclusively) for (?:[\w,-]+ ){0,6}?(?:personal|internal|private|non-?commercial|evaluation|educational|academic|research) (?:[\w,-]+ ){0,5}?(?:use|purposes?)\b/,
+  /\b(?:may|must|shall|can) ?not (?:be )?used?\b[^.;]{0,80}?\bcommercial/,
+  /\bunauthori[sz]ed (?:use|copying|reproduction|distribution|duplication|disclosure)\b/,
+];
+
+interface OpenText {
+  /** What the text of the license says, or the name it is called by. */
+  readonly says: RegExp;
+  /** Which of the family it is; `undefined` for a version the reader does not know. */
+  readonly name: (text: string) => string | undefined;
+}
+
+const always = (name: string) => (): string => name;
+const where = (phrase: string, name: string) => (text: string) =>
+  text.includes(phrase) ? name : undefined;
+
+/** The licenses that allow copies to be passed on, by their text or their name. */
+const OPEN_TEXTS: readonly OpenText[] = [
+  { says: /\bapache license\b/g, name: where("version 2.0", "Apache-2.0") },
+  { says: /\bmit no attribution\b/g, name: always("MIT-0") },
+  {
+    says: /\bpermission is hereby granted, free of charge, to any person obtaining a copy\b/g,
+    name: always("MIT"),
+  },
+  {
+    says: /\bpermission to use, copy, modify, and\/or distribute this software for any purpose with or without fee is hereby granted\b/g,
+    name: (t) => (t.includes("provided that the above copyright notice") ? "ISC" : "0BSD"),
+  },
+  {
+    says: /\bredistribution and use in source and binary forms, with or without modification, are permitted\b/g,
+    name: (t) =>
+      t.includes("advertising materials")
+        ? "BSD-4-Clause"
+        : t.includes("neither the name")
+          ? "BSD-3-Clause"
+          : "BSD-2-Clause",
+  },
+  {
+    says: /\bthis is free and unencumbered software released into the public domain\b/g,
+    name: always("Unlicense"),
+  },
+  { says: /\bcc0 1\.0 universal\b|\bcreative commons zero\b/g, name: always("CC0-1.0") },
+  {
+    says: /\bmozilla public license\b/g,
+    name: (t) => (/\b(?:version|v\.) 2\.0\b/.test(t) ? "MPL-2.0" : undefined),
+  },
+  {
+    says: /\beclipse public license\b/g,
+    name: (t) => (t.includes("2.0") ? "EPL-2.0" : "EPL-1.0"),
+  },
+  { says: /\bgnu affero general public license\b/g, name: always("AGPL-3.0") },
+  {
+    says: /\bgnu lesser general public license\b/g,
+    name: (t) => (t.includes("version 3") ? "LGPL-3.0" : "LGPL-2.1"),
+  },
+  {
+    says: /\bgnu general public license\b/g,
+    name: (t) => (t.includes("version 3") ? "GPL-3.0" : "GPL-2.0"),
+  },
+  { says: /\baltered source versions must be plainly marked as such\b/g, name: always("Zlib") },
+  { says: /\bboost software license\b/g, name: always("BSL-1.0") },
+  { says: /\bdo what the fuck you want to public license\b/g, name: always("WTFPL") },
+  { says: /\bartistic license\b/g, name: where("2.0", "Artistic-2.0") },
+  { says: /\bpostgresql license\b/g, name: always("PostgreSQL") },
+  { says: /\bpython software foundation license\b/g, name: always("PSF-2.0") },
+  { says: /\bsil open font license\b/g, name: always("OFL-1.1") },
+  { says: /\bblue oak model license\b/g, name: always("BlueOak-1.0.0") },
+  { says: new RegExp(CREATIVE_COMMONS, "g"), name: (t) => creativeCommons(t)?.name },
+];
+
+const OF_PARTS = /\b(?:third[- ]party|bundled|vendored|dependenc(?:y|ies)|(?:parts|portions) of)\b/;
+/** How far back the sentence is read that a license is named in. */
+const MAX_SENTENCE_LENGTH = 300;
+
+/** Whether the sentence that leads to `at` speaks of parts the text's owner took in. */
+function namedForParts(text: string, at: number): boolean {
+  const before = text.slice(Math.max(0, at - MAX_SENTENCE_LENGTH), at);
+  return OF_PARTS.test(before.slice(before.lastIndexOf(". ") + 1));
+}
+
+/**
+ * The open license a text names first, and as its own: the text of a license names the related
+ * ones further on (that of the GPL names the LGPL and the AGPL), and a file goes on to the
+ * notices of what it was made with. Once a text has reserved all rights, what follows its first
+ * word on third parties is theirs.
+ */
+function openLicense(text: string): Recognized | undefined {
+  const reserved = text.indexOf("all rights reserved");
+  const theirs = reserved < 0 ? -1 : text.slice(reserved).search(/\b(?:third[- ]party|bundled)\b/);
+  let end = theirs < 0 ? text.length : reserved + theirs;
+  let found: string | undefined;
+  for (const { says, name } of OPEN_TEXTS) {
+    for (const { index } of text.slice(0, end).matchAll(says)) {
+      if (namedForParts(text, index)) continue;
+      const named = name(text);
+      if (named === undefined) break;
+      found = named;
+      end = index;
+      break;
+    }
+  }
+  return found === undefined ? undefined : permissive(found);
+}
 
 function normalizeText(text: string): string {
   return text.slice(0, MAX_LICENSE_TEXT_LENGTH).toLowerCase().replace(/\s+/g, " ");
@@ -200,11 +263,14 @@ function normalizeText(text: string): string {
 /** What a license text allows: one of the licenses the reader knows, or restrictive. */
 export function classifyLicenseText(text: string): Recognized {
   const normalized = normalizeText(text);
-  for (const recognize of KNOWN_TEXTS) {
+  for (const recognize of CLOSED_TEXTS) {
     const found = recognize(normalized);
     if (found !== undefined) return found;
   }
-  return restrictive(undefined);
+  return (
+    openLicense(normalized) ??
+    restrictive(normalized.includes("all rights reserved") ? "All rights reserved" : undefined)
+  );
 }
 
 /** A license file as found: an unreadable one is one the reader does not recognize. */
@@ -216,64 +282,65 @@ export function classifyLicenseFile(path: RepoPath, text: string | undefined): L
 }
 
 /** Declared identifiers, as authors write them, to what they mean. */
-const KNOWN_IDS: Readonly<Record<string, Recognized>> = {
-  mit: permissive("MIT"),
-  "mit-0": permissive("MIT-0"),
-  x11: permissive("X11"),
-  isc: permissive("ISC"),
-  "0bsd": permissive("0BSD"),
-  bsd: permissive("BSD-3-Clause"),
-  "bsd-2": permissive("BSD-2-Clause"),
-  "bsd-2-clause": permissive("BSD-2-Clause"),
-  "bsd-3": permissive("BSD-3-Clause"),
-  "bsd-3-clause": permissive("BSD-3-Clause"),
-  "bsd-4-clause": permissive("BSD-4-Clause"),
-  apache: permissive("Apache-2.0"),
-  "apache-2": permissive("Apache-2.0"),
-  "apache-2.0": permissive("Apache-2.0"),
-  apache2: permissive("Apache-2.0"),
-  unlicense: permissive("Unlicense"),
-  cc0: permissive("CC0-1.0"),
-  "cc0-1.0": permissive("CC0-1.0"),
-  "public-domain": permissive("CC0-1.0"),
-  "cc-by": permissive("CC-BY-4.0"),
-  "cc-by-sa": permissive("CC-BY-SA-4.0"),
-  mpl: permissive("MPL-2.0"),
-  "mpl-2.0": permissive("MPL-2.0"),
-  "epl-1.0": permissive("EPL-1.0"),
-  "epl-2.0": permissive("EPL-2.0"),
-  gpl: permissive("GPL-3.0"),
-  "gpl-2.0": permissive("GPL-2.0"),
-  gplv2: permissive("GPL-2.0"),
-  "gpl-3.0": permissive("GPL-3.0"),
-  gplv3: permissive("GPL-3.0"),
-  lgpl: permissive("LGPL-3.0"),
-  "lgpl-2.1": permissive("LGPL-2.1"),
-  "lgpl-3.0": permissive("LGPL-3.0"),
-  agpl: permissive("AGPL-3.0"),
-  "agpl-3.0": permissive("AGPL-3.0"),
-  zlib: permissive("Zlib"),
-  boost: permissive("BSL-1.0"),
-  "bsl-1.0": permissive("BSL-1.0"),
-  wtfpl: permissive("WTFPL"),
-  "artistic-2.0": permissive("Artistic-2.0"),
-  postgresql: permissive("PostgreSQL"),
-  "ofl-1.1": permissive("OFL-1.1"),
-  "blueoak-1.0.0": permissive("BlueOak-1.0.0"),
-  proprietary: restrictive("Proprietary"),
-  confidential: restrictive("Proprietary"),
-  "all-rights-reserved": restrictive("All rights reserved"),
-  arr: restrictive("All rights reserved"),
-  unlicensed: restrictive("All rights reserved"),
-  none: restrictive("All rights reserved"),
-  "busl-1.1": restrictive("BUSL-1.1"),
-  "sspl-1.0": restrictive("SSPL-1.0"),
-  "commons-clause": restrictive("Commons-Clause"),
-  "elastic-2.0": restrictive("Elastic-2.0"),
-  "fsl-1.1-alv2": restrictive("FSL-1.1-ALv2"),
-  "fsl-1.1-mit": restrictive("FSL-1.1-MIT"),
-  "polyform-noncommercial-1.0.0": restrictive("PolyForm-Noncommercial-1.0.0"),
-};
+const KNOWN_IDS: ReadonlyMap<string, Recognized> = new Map([
+  ["mit", permissive("MIT")],
+  ["mit-0", permissive("MIT-0")],
+  ["x11", permissive("X11")],
+  ["isc", permissive("ISC")],
+  ["0bsd", permissive("0BSD")],
+  ["bsd", permissive("BSD-3-Clause")],
+  ["bsd-2", permissive("BSD-2-Clause")],
+  ["bsd-2-clause", permissive("BSD-2-Clause")],
+  ["bsd-3", permissive("BSD-3-Clause")],
+  ["bsd-3-clause", permissive("BSD-3-Clause")],
+  ["bsd-4-clause", permissive("BSD-4-Clause")],
+  ["apache", permissive("Apache-2.0")],
+  ["apache-2", permissive("Apache-2.0")],
+  ["apache-2.0", permissive("Apache-2.0")],
+  ["apache2", permissive("Apache-2.0")],
+  ["unlicense", permissive("Unlicense")],
+  ["cc0", permissive("CC0-1.0")],
+  ["cc0-1.0", permissive("CC0-1.0")],
+  ["public-domain", permissive("CC0-1.0")],
+  ["cc-by", permissive("CC-BY-4.0")],
+  ["cc-by-sa", permissive("CC-BY-SA-4.0")],
+  ["mpl", permissive("MPL-2.0")],
+  ["mpl-2.0", permissive("MPL-2.0")],
+  ["epl-1.0", permissive("EPL-1.0")],
+  ["epl-2.0", permissive("EPL-2.0")],
+  ["gpl", permissive("GPL-3.0")],
+  ["gpl-2.0", permissive("GPL-2.0")],
+  ["gplv2", permissive("GPL-2.0")],
+  ["gpl-3.0", permissive("GPL-3.0")],
+  ["gplv3", permissive("GPL-3.0")],
+  ["lgpl", permissive("LGPL-3.0")],
+  ["lgpl-2.1", permissive("LGPL-2.1")],
+  ["lgpl-3.0", permissive("LGPL-3.0")],
+  ["agpl", permissive("AGPL-3.0")],
+  ["agpl-3.0", permissive("AGPL-3.0")],
+  ["zlib", permissive("Zlib")],
+  ["boost", permissive("BSL-1.0")],
+  ["bsl-1.0", permissive("BSL-1.0")],
+  ["wtfpl", permissive("WTFPL")],
+  ["artistic-2.0", permissive("Artistic-2.0")],
+  ["postgresql", permissive("PostgreSQL")],
+  ["ofl-1.1", permissive("OFL-1.1")],
+  ["psf-2.0", permissive("PSF-2.0")],
+  ["blueoak-1.0.0", permissive("BlueOak-1.0.0")],
+  ["proprietary", restrictive("Proprietary")],
+  ["confidential", restrictive("Proprietary")],
+  ["all-rights-reserved", restrictive("All rights reserved")],
+  ["arr", restrictive("All rights reserved")],
+  ["unlicensed", restrictive("All rights reserved")],
+  ["none", restrictive("All rights reserved")],
+  ["busl-1.1", restrictive("BUSL-1.1")],
+  ["sspl-1.0", restrictive("SSPL-1.0")],
+  ["commons-clause", restrictive("Commons-Clause")],
+  ["elastic-2.0", restrictive("Elastic-2.0")],
+  ["fsl-1.1-alv2", restrictive("FSL-1.1-ALv2")],
+  ["fsl-1.1-mit", restrictive("FSL-1.1-MIT")],
+  ["polyform-noncommercial-1.0.0", restrictive("PolyForm-Noncommercial-1.0.0")],
+]);
 
 /** `MIT License`, `Apache License 2.0`, `GPL-3.0-or-later` and `the MIT` all name known ids. */
 function normalizeId(part: string): string {
@@ -291,7 +358,7 @@ function normalizeId(part: string): string {
 
 function recognizeId(part: string): Recognized | undefined {
   const id = normalizeId(part);
-  const known = KNOWN_IDS[id];
+  const known = KNOWN_IDS.get(id);
   if (known !== undefined) return known;
   if (/^cc-by(?:-(?:nc|nd|sa))*(?:-\d\.\d)?$/.test(id)) {
     const name = /-\d\.\d$/.test(id) ? id.toUpperCase() : `${id.toUpperCase()}-4.0`;

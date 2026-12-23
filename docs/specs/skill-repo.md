@@ -482,7 +482,10 @@ For each skill the reader takes the first of these that says something:
 Files outside the skills follow the same list from step 3.
 A license is **permissive** when it allows copies to be passed on with its notice: the usual open-source licenses, public-domain dedications and Creative Commons Attribution, ShareAlike included; copyleft conditions bind what the reader does next, not the serving.
 It is **restrictive** when it reserves all rights, forbids redistribution or derivatives, allows non-commercial use only (in words, or in the letters of a short name or a deed's address: `CC BY-NC 4.0`, `/licenses/by-nc-sa/4.0/`), or is a text the reader does not know, which is the safe mistake; a license file that cannot be read, or is over 64 KiB, counts as unrecognized.
-A text is read as the license it names itself, not as one it quotes: a source-available license that turns into a permissive one later (the Functional Source License, the Business Source License) and a permissive text with a condition added to it (the Commons Clause) are restrictive.
+A text is read as the license it names itself, not as one it quotes.
+The permissive license it names first is its own, except where the sentence speaks of third-party or bundled parts, or where the text has reserved all rights before it comes to them.
+A text that reserves its content in words of its own is restrictive, whatever license it names for a part: one that calls the content proprietary, forbids passing it on, or allows personal, internal, evaluation or non-commercial use only.
+So are a source-available license that turns into a permissive one later (the Functional Source License, the Business Source License) and a permissive text with a condition added to it (the Commons Clause).
 A repository that says nothing has **no license**.
 
 - A permissive skill is served in full, and results name the license and where it was found: `License: MIT (LICENSE)`.

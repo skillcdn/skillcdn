@@ -83,9 +83,20 @@ describe("classifyLicenseText", () => {
     ["Unlicense", "This is free and unencumbered software released into the public domain."],
     ["CC0-1.0", "CC0 1.0 Universal\n\nStatement of Purpose"],
     ["MPL-2.0", "Mozilla Public License Version 2.0\n\n1. Definitions"],
-    ["GPL-3.0", "GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007"],
-    ["GPL-2.0", "GNU GENERAL PUBLIC LICENSE\nVersion 2, June 1991"],
-    ["LGPL-3.0", "GNU LESSER GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007"],
+    // Each names its relatives further on: the text of a license is the one it names first.
+    [
+      "GPL-3.0",
+      "GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n\nSublicensing is not allowed; section 10 makes it unnecessary.\n\n13. Use with the GNU Affero General Public License.\n\nuse the GNU Lesser General Public License instead of this License.",
+    ],
+    [
+      "GPL-2.0",
+      "GNU GENERAL PUBLIC LICENSE\nVersion 2, June 1991\n\nYou may not copy, modify, sublicense, or distribute the Program except as expressly provided under this License.\n\nIf you cannot distribute so as to satisfy simultaneously your obligations under this License and any other pertinent obligations, then as a consequence you may not distribute the Program at all.\n\nuse the GNU Lesser General Public License instead of this License.",
+    ],
+    [
+      "LGPL-3.0",
+      "GNU LESSER GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n\nThis version incorporates the terms and conditions of version 3 of the GNU General Public License.",
+    ],
+    ["PSF-2.0", "PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2\n\n1. This LICENSE AGREEMENT is"],
     ["AGPL-3.0", "GNU AFFERO GENERAL PUBLIC LICENSE\nVersion 3, 19 November 2007"],
     [
       "CC-BY-4.0",
@@ -105,6 +116,7 @@ describe("classifyLicenseText", () => {
   it.each([
     ["CC-BY-NC-4.0", "Attribution-NonCommercial 4.0 International"],
     ["CC-BY-ND-4.0", "Attribution-NoDerivatives 4.0 International"],
+    ["CC-BY-ND-3.0", "Creative Commons Attribution-NoDerivs 3.0 Unported"],
     ["PolyForm-Noncommercial-1.0.0", "PolyForm Noncommercial License 1.0.0"],
     ["BUSL-1.1", "Business Source License 1.1"],
     ["SSPL-1.0", "Server Side Public License (SSPL) VERSION 1, OCTOBER 16, 2018"],
@@ -134,6 +146,93 @@ describe("classifyLicenseText", () => {
         `${MIT}\n\n"Commons Clause" License Condition v1.0\n\nThe Software is provided to you by the Licensor under the License, as defined below, subject to the following condition.`,
       ),
     ).toEqual({ kind: "restrictive", name: "Commons-Clause" });
+  });
+
+  it.each([
+    [
+      "Proprietary",
+      "Proprietary. All rights reserved. Third-party parts are under the Apache License, Version 2.0.",
+    ],
+    [
+      "Proprietary",
+      "This software and its documentation are confidential and proprietary to Acme. Some parts are under the GNU General Public License, version 3.",
+    ],
+    ["Proprietary", `Acme Proprietary License\n\nThird-party notices\n\n${MIT}`],
+    [
+      "All rights reserved",
+      "Copyright 2026 Acme. All rights reserved. This package has third-party components under the Mozilla Public License, Version 2.0.",
+    ],
+    [
+      "All rights reserved",
+      `Copyright (c) 2026 Acme, Inc. All rights reserved.\n\nThird-party software\n\n${MIT}`,
+    ],
+    [
+      undefined,
+      "You may not redistribute this software. The icons are under the MIT license: Permission is hereby granted, free of charge, to any person obtaining a copy of the icons.",
+    ],
+    [
+      undefined,
+      "The bundled fonts are licensed under the SIL Open Font License 1.1; ask Acme about the rest.",
+    ],
+    [
+      undefined,
+      "Use of these materials is governed by your agreement with Acme. You may not extract, reproduce, or distribute them. Parts of them are under the Apache License, Version 2.0.",
+    ],
+    [undefined, "Internal use only. Built on code under the Apache License, Version 2.0."],
+    [
+      undefined,
+      "Unauthorized copying of these files, via any medium, is strictly prohibited. zlib: Altered source versions must be plainly marked as such.",
+    ],
+    [
+      undefined,
+      "No part of this book may be reproduced in any form. Its code is under the Apache License, Version 2.0.",
+    ],
+    [undefined, `${MIT}\n\nThe software may be used for non-commercial purposes only.`],
+    [undefined, `${MIT}\n\nYou may not use the software for commercial purposes.`],
+    [
+      undefined,
+      "## Grant of Future License\n\nWe grant you an additional license under the GNU General Public License version 3 on the fourth anniversary.",
+    ],
+  ])(
+    "reads a text that keeps what it covers as closed (%s), whatever it names for parts: %s",
+    (name, text) => {
+      expect(classifyLicenseText(text)).toEqual({ kind: "restrictive", name });
+    },
+  );
+
+  it.each([
+    [
+      "Apache-2.0",
+      'Copyright 2026 Acme. All rights reserved.\n\nLicensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the License.',
+    ],
+    ["MIT", `Copyright (c) 2026 Acme. All rights reserved.\n\n${MIT}`],
+    ["MIT", `${MIT}\n\n## Third-party notices\n\n${BSD3}\n\nApache License, Version 2.0`],
+    [
+      "Apache-2.0",
+      "This is under the Apache License, Version 2.0. The name and the logo of Acme may not be used to endorse products made from it.",
+    ],
+    [
+      "Apache-2.0",
+      "The bundled fonts are under the SIL Open Font License. Everything else is under the Apache License, Version 2.0.",
+    ],
+  ])("reads the license of the text itself, %s, beside what else it says: %s", (name, text) => {
+    expect(classifyLicenseText(text)).toEqual({ kind: "permissive", name });
+  });
+
+  it("answers for a text made to be slow to read", () => {
+    for (const words of [
+      "third-party gnu general public license ",
+      "all rights reserved third-party apache license ",
+      "may not copy or ",
+      "may not a,",
+      "distribution ",
+      "only for a ",
+      "cc-by ",
+      "a",
+    ]) {
+      const text = words.repeat(Math.ceil(MAX_LICENSE_TEXT_LENGTH / words.length));
+      expect(classifyLicenseText(text).kind, words).toBe("restrictive");
+    }
   });
 
   it("treats what it does not recognize as restrictive, and looks at a bounded prefix", () => {
@@ -200,6 +299,9 @@ describe("classifyLicenseField", () => {
     ["In-house use only", "In-house use only"],
     ["Per our agreement, no redistribution", "Per our agreement, no redistribution"],
     ["Proprietary - terms in TERMS.md", "Proprietary - terms in TERMS.md"],
+    // The names a plain object answers to are not licenses.
+    ["constructor", "constructor"],
+    ["MIT / constructor", "MIT / constructor"],
   ])("reads %s as restrictive %s", (value, name) => {
     expect(classifyLicenseField(at, value)).toEqual({ kind: "restrictive", name, source: at });
   });

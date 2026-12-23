@@ -112,8 +112,10 @@ import { gitBlobHash, sha256Hex } from "./git-hash.js";
  *     the index whole unless it is a skill's links to Markdown files that were cut (ADR-0186).
  * 24: no line of a list item or of a quote is the first paragraph a document is described by:
  *     the line that carries an item on and an item's second paragraph are skipped with it.
+ * 25: a license text that reserves its content is restrictive whatever license it names for a
+ *     part, and a permissive one goes by the license it names first.
  */
-export const INDEX_VERSION = 24;
+export const INDEX_VERSION = 25;
 
 /**
  * The lowest version of the reading rules whose index is still served while the commit is
