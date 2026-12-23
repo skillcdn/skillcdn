@@ -221,27 +221,24 @@ describe("createClient", () => {
     });
   });
 
-  it("reads nothing of an answer that says it is longer than what is read", async () => {
+  it("reads an answer no further than what is read, whatever length it says it has", async () => {
     let read = 0;
-    const body = new ReadableStream<Uint8Array>(
+    const endless = new ReadableStream<Uint8Array>(
       {
         pull(controller) {
           read += 1;
           controller.enqueue(new Uint8Array(8));
-          controller.close();
+          if (read === 100) controller.close();
         },
       },
       { highWaterMark: 0 },
     );
-    const { client } = clientOver(
-      () => new Response(body, { headers: { "content-length": "17" } }),
-      { maxBodyBytes: 16 },
-    );
+    const { client } = clientOver(() => new Response(endless), { maxBodyBytes: 16 });
     await expect(client.mount(address("/gh/acme/skills"))).rejects.toMatchObject({
       code: "invalid_response",
       message: "The server answered more than is read.",
     });
-    expect(read).toBe(0);
+    expect(read).toBe(3);
   });
 
   it("says a server that goes away halfway through its answer stopped answering", async () => {

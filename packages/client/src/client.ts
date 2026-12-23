@@ -79,6 +79,7 @@ import {
   type RestShowcase,
   type RestSkill,
   type RestWithdrawn,
+  readUpTo,
   restAccountTokensSchema,
   restAuditEventsSchema,
   restAuthorizationDecisionSchema,
@@ -570,25 +571,16 @@ export function createClient(options: ClientOptions): SkillCdnClient {
     response: Response,
     signal: AbortSignal | undefined,
   ): Promise<{ readonly response: Response; readonly json: unknown }> => {
-    const declared = Number(response.headers.get("content-length") ?? "0");
-    if (declared > maxBodyBytes) {
-      await response.body?.cancel();
-      throw new ApiError(
-        response.status,
-        "invalid_response",
-        "The server answered more than is read.",
-      );
-    }
-    let text: string;
+    let bytes: Uint8Array | undefined;
     try {
-      text = await response.text();
+      bytes = await readUpTo(response.body, maxBodyBytes);
     } catch (error) {
       if (signal?.aborted === true) {
         throw error;
       }
       throw new ApiError(0, "network", "The server stopped answering.");
     }
-    if (text.length > maxBodyBytes) {
+    if (bytes === undefined) {
       throw new ApiError(
         response.status,
         "invalid_response",
@@ -597,7 +589,7 @@ export function createClient(options: ClientOptions): SkillCdnClient {
     }
     let json: unknown;
     try {
-      json = text.length === 0 ? undefined : JSON.parse(text);
+      json = bytes.length === 0 ? undefined : JSON.parse(new TextDecoder().decode(bytes));
     } catch {
       json = undefined;
     }
