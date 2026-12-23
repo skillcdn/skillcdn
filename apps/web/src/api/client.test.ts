@@ -25,7 +25,7 @@ describe("a refusal", () => {
     const refused = vi.fn();
     const stop = onRefusal(refused);
     await expect(api.featured(signal)).rejects.toMatchObject({ status });
-    expect(refused).toHaveBeenCalledTimes(told);
+    expect(refused.mock.calls).toEqual(told === 0 ? [] : [[status]]);
     stop();
     await expect(api.featured(signal)).rejects.toMatchObject({ status });
     expect(refused).toHaveBeenCalledTimes(told);

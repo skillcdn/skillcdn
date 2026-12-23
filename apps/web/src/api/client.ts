@@ -10,14 +10,14 @@ export { ApiError };
 
 /** What the server answers to a question that is not, or no longer, the asker's to ask. */
 const REFUSALS: ReadonlySet<number> = new Set([401, 403, 404]);
-const toldOfRefusals = new Set<() => void>();
+const toldOfRefusals = new Set<(status: number) => void>();
 
 /**
- * Tells `refused` whenever the server refuses something these pages asked for: a session that
- * ended elsewhere shows here as a refusal, and nothing else tells the page. Returns the way to
- * stop listening.
+ * Tells `refused` whenever the server refuses something these pages asked for, and with which
+ * status: a session that ended elsewhere shows here as a refusal, and nothing else tells the
+ * page. Returns the way to stop listening.
  */
-export function onRefusal(refused: () => void): () => void {
+export function onRefusal(refused: (status: number) => void): () => void {
   toldOfRefusals.add(refused);
   return () => {
     toldOfRefusals.delete(refused);
@@ -30,7 +30,7 @@ const client = createClient({
     const response = await fetch(input, init);
     if (REFUSALS.has(response.status)) {
       for (const refused of toldOfRefusals) {
-        refused();
+        refused(response.status);
       }
     }
     return response;

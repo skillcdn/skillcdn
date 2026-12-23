@@ -63,4 +63,21 @@ describe("the turn a page is in", () => {
     const known = sessions.reduce(nextSigned, { session: UNKNOWN, turn: 0 });
     expect(known).toEqual({ session: sessions.at(-1), turn });
   });
+
+  it.for<readonly [string, Session, Session]>([
+    ["the person signed in", signedIn(ACCOUNT), signedIn({ ...ACCOUNT })],
+    ["nobody", NOBODY, signedOut("local")],
+    ["a deployment nobody signs in at", { status: "disabled" }, { status: "disabled" }],
+  ])("renders nothing again for hearing of %s once more", ([, before, again]) => {
+    const known = nextSigned({ session: UNKNOWN, turn: 0 }, before);
+    expect(nextSigned(known, again)).toBe(known);
+  });
+
+  it("hears a change of what the person is, in the turn they are in", () => {
+    const known = nextSigned({ session: UNKNOWN, turn: 0 }, signedIn(ACCOUNT));
+    for (const changed of [{ role: "admin" as const }, { name: "Dana B." }, { avatar: "x" }]) {
+      const session = signedIn({ ...ACCOUNT, ...changed });
+      expect(nextSigned(known, session)).toEqual({ session, turn: 0 });
+    }
+  });
 });

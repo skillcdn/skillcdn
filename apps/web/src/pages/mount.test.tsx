@@ -25,12 +25,17 @@ const address = (written: string) => {
 
 describe("the way to have a pack indexed now", () => {
   it("is asked for on the page of a repository of a git host", () => {
-    expect(offersIndexNow(address("/gh/acme/skills"))).toBe(true);
-    expect(offersIndexNow(address("/gh/acme/skills@v1"))).toBe(true);
+    expect(offersIndexNow(address("/gh/acme/skills"), GIT_HOST_USER)).toBe(true);
+    expect(offersIndexNow(address("/gh/acme/skills@v1"), GIT_HOST_USER)).toBe(true);
   });
 
   it("is not asked for on the page of a pack of the directory", () => {
-    expect(offersIndexNow(address("/local/handbook/security"))).toBe(false);
+    expect(offersIndexNow(address("/local/handbook/security"), GIT_HOST_USER)).toBe(false);
+    expect(offersIndexNow(address("/local/handbook/security"), ACCOUNT)).toBe(false);
+  });
+
+  it("is not asked for an account of the installation, who is nobody at the git host", () => {
+    expect(offersIndexNow(address("/gh/acme/skills"), ACCOUNT)).toBe(false);
   });
 
   const ADMINISTERS: InitialResource = { ready: { administers: true } };

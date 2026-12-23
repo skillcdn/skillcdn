@@ -12,6 +12,7 @@ import {
 } from "react";
 import { ApiError, api, onRefusal } from "../api/client.js";
 import { readSignIn, type SignInWay } from "../site.js";
+import { sessionDoubt } from "./doubt.js";
 
 // Who is signed in on this browser. Everything that depends on a person hangs off this one
 // value: the menu in the header, the pages of the account, and what a page of a private
@@ -50,8 +51,14 @@ function personOf(session: Session): string | null | undefined {
   }
 }
 
-/** What is known once `session` is. Learning it for the first time is no turn. */
+/**
+ * What is known once `session` is. Learning it for the first time is no turn, and hearing what
+ * was known already changes nothing: what the page shows is not rendered again for it.
+ */
 export function nextSigned(known: Signed, session: Session): Signed {
+  if (JSON.stringify(session) === JSON.stringify(known.session)) {
+    return known;
+  }
   const before = personOf(known.session);
   const same = before === undefined || before === personOf(session);
   return { session, turn: same ? known.turn : known.turn + 1 };
@@ -99,18 +106,26 @@ export function onPageRestored(page: EventTarget, restored: () => void): () => v
   return () => page.removeEventListener("pageshow", shown);
 }
 
+/** One time of asking who is signed in: another object is another time. */
+interface Asked {
+  /** Because somebody signed in was refused something, to hear whether they still are. */
+  readonly inDoubt: boolean;
+}
+
 /**
  * Asks the server who is signed in, once the page is up, and again when the browser brings the
  * page back out of its cache and when somebody signed in is refused something: their session
- * may have ended elsewhere. The server renders every page without knowing, so that one document
- * serves everyone; the first render in the browser matches it, and the answer arrives after.
+ * may have ended elsewhere (doubt.ts says how often). Nothing is asked by a clock. The server
+ * renders every page without knowing, so that one document serves everyone; the first render in
+ * the browser matches it, and the answer arrives after.
  */
 export function SessionProvider(props: { readonly children: ReactNode }) {
   const [{ session, turn }, setSession] = useReducer(nextSigned, NOT_ASKED);
-  const [asked, setAsked] = useState(0);
+  const [asked, setAsked] = useState<Asked>({ inDoubt: false });
+  const [doubt] = useState(() => sessionDoubt());
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `asked` is the trigger
   useEffect(() => {
+    const { inDoubt } = asked;
     const way = readSignIn();
     if (way === undefined) {
       setSession({ status: "disabled" });
@@ -126,21 +141,44 @@ export function SessionProvider(props: { readonly children: ReactNode }) {
       }
     };
     api.me(controller.signal).then(
-      (me) => learn(me.user === null ? anonymous : { status: "user", user: me.user }),
-      // A server that does not know the question is one where nobody signs in. Anything else
-      // is a server in trouble: the page works as it does for a visitor who is not signed in.
-      (error: unknown) =>
-        learn(
-          error instanceof ApiError && error.status === 404 ? { status: "disabled" } : anonymous,
-        ),
+      (me) => {
+        learn(me.user === null ? anonymous : { status: "user", user: me.user });
+        if (inDoubt) {
+          doubt.settled(me.user !== null);
+        }
+      },
+      (error: unknown) => {
+        if (error instanceof ApiError && error.status === 404) {
+          // A server that does not know the question is one where nobody signs in.
+          learn({ status: "disabled" });
+        } else if (!inDoubt) {
+          // A server in trouble: the page works as it does for a visitor who is not signed in.
+          // Where it was only to confirm the person, they stay who they were: a page that
+          // started afresh would ask a server in trouble for everything on it again.
+          learn(anonymous);
+        }
+        if (inDoubt) {
+          doubt.settled(false);
+        }
+      },
     );
     return () => controller.abort();
-  }, [asked]);
+  }, [asked, doubt]);
 
-  const refresh = useCallback(() => setAsked((count) => count + 1), []);
+  const refresh = useCallback(() => setAsked({ inDoubt: false }), []);
   useEffect(() => onPageRestored(window, refresh), [refresh]);
   const signedIn = session.status === "user";
-  useEffect(() => (signedIn ? onRefusal(refresh) : undefined), [signedIn, refresh]);
+  useEffect(
+    () =>
+      signedIn
+        ? onRefusal((status) => {
+            if (doubt.worthAsking(status)) {
+              setAsked({ inDoubt: true });
+            }
+          })
+        : undefined,
+    [signedIn, doubt],
+  );
   const signOut = useCallback(async () => {
     await api.signOut();
     setSession({ status: "anonymous", signsInWith: readSignIn() ?? "host" });

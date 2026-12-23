@@ -4,6 +4,7 @@ import {
   LOCAL_HOST_KEY,
   type RestMount,
   type RestSkill,
+  type RestUser,
 } from "@skillcdn/core";
 import { type ReactNode, useEffect, useState } from "react";
 import { pageOfMount, track, useAnalyticsPage } from "../analytics.js";
@@ -67,18 +68,20 @@ function Fact(props: {
  */
 function IndexNow(props: { readonly address: Address; readonly onAsked: () => void }) {
   const user = useUser();
-  return user === undefined || !offersIndexNow(props.address) ? null : (
+  return user === undefined || !offersIndexNow(props.address, user) ? null : (
     <IndexNowFor {...props} login={user.login} />
   );
 }
 
 /**
- * Whether the page asks the server who may have the address indexed now: a repository of a git
- * host, whose administrators the host names. A pack of the deployment's own directory has none
- * there; it is the installation's, read now by its administrators from their own pages.
+ * Whether the page asks the server if `user` may have the address indexed now: a person of the
+ * git host the repository is at, which names its administrators. An account of the installation
+ * is nobody there, and a pack of the deployment's own directory has no administrator there: it is
+ * read now by those of the installation, from their own pages. Asked for either, the server would
+ * only refuse, on every page of a pack.
  */
-export function offersIndexNow(address: Address): boolean {
-  return address.host !== LOCAL_HOST_KEY;
+export function offersIndexNow(address: Address, user: RestUser): boolean {
+  return address.host !== LOCAL_HOST_KEY && address.host === user.host;
 }
 
 function IndexNowFor(props: {

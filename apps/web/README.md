@@ -168,6 +168,8 @@ The page remounts it per language, since the board's words become its state.
 
 [`src/auth/session.tsx`](src/auth/session.tsx): one context for the whole app, asked from `GET /api/v1/me` once the page is up.
 It is asked again when the browser brings a page back as it was left (its back-forward cache), and when the server refuses something to somebody signed in: they may have signed in or out elsewhere since.
+Nothing asks by a clock, and a refusal costs the server little ([`doubt.ts`](src/auth/doubt.ts)): one question for as many refusals as come together, and once a person is confirmed none for a minute, except after `401`, which nobody signed in is answered.
+An answer that says what was known renders nothing again, and a server that cannot confirm the person leaves the page as it is, so that a page asks a server in trouble for nothing twice.
 Its states are `unknown` (what the server renders, and the browser until it has asked), `disabled` (nobody can sign in here: nothing about signing in is shown), `anonymous`, which says how one signs in here (at the git host, or with an email and a password where the installation keeps accounts of its own), and `user`.
 Anything that depends on a person reads `useSession()`; the server never renders for a person, so every page is one document for everyone.
 What a page holds was answered for one person, so the page that is open starts afresh whenever the person signed in is another one, or nobody any more (`turn`, the key of the page in `src/app.tsx`): no page watches for it.
