@@ -12,6 +12,8 @@ Part of the working agreement ([`AGENTS.md`](../../AGENTS.md)): read it before y
 - **Configuration:** `process.env` is read only in `apps/server/src/config/` and in `packages/cli/src/bin.ts` (lint enforces it; integration tests and build scripts are exempt).
   Everything else receives typed config as an argument.
   Every tunable has a safe default.
+  A setting named after an outside service is there for the main integration of a major one, where no open convention does the same: today `OPENAI_APPS_CHALLENGE`, `GOOGLE_ANALYTICS_ID` and `GOOGLE_SITE_VERIFICATION`, whose names [a release keeps](../specs/stability.md).
+  Anything else an outside service needs is set at that service.
 - **Ports and adapters:** `core` defines interfaces (git host, blob store, index store, entitlements, usage sink, embedder, reranker, clock); adapters implement them; `apps/server` wires them together.
   Do not import an SDK outside its adapter.
 - **Errors:** throw `Error` subclasses with a stable `code`.
