@@ -1563,6 +1563,55 @@ describe("the process the build runs in (ADR-0106)", () => {
     expect(paused.diagnostics).toEqual(whole.diagnostics);
   });
 
+  /** Skills of a few words each, with what a test puts beside each of them. */
+  const skillsWith = (count: number, beside: (directory: string) => Record<string, string>) =>
+    Object.fromEntries(
+      Array.from({ length: count }, (_, at) => `s${String(at).padStart(3, "0")}`).flatMap(
+        (name) => [
+          [`skills/${name}/SKILL.md`, `---\nname: ${name}\ndescription: Does a thing.\n---\n`],
+          ...Object.entries(beside(`skills/${name}`)),
+        ],
+      ),
+    );
+
+  it.each([
+    {
+      what: "the license files of skills",
+      files: skillsWith(24, (directory) => ({
+        [`${directory}/LICENSE`]: `The terms of ${directory}.\n${"Do not copy it. ".repeat(3000)}`,
+      })),
+      // Each license file is read once, and two of them are more than a turn holds.
+      turns: 24 / 2,
+    },
+    {
+      what: "the documents skills are served as, with the rules above them",
+      files: {
+        "SKILLCDN.md": manifest("Keep to the rule of the office. ".repeat(1500)),
+        ...skillsWith(24, () => ({})),
+      },
+      // Each document carries the rules, two of them more than a turn holds, and is made and
+      // then listed.
+      turns: 24,
+    },
+    {
+      what: "the paths of a tree of many skills",
+      files: skillsWith(400, () => ({})),
+      // Every path is looked at for every skill, for its license file and for its files.
+      turns: Math.floor((2 * 400 * 400) / TEXT_PER_TURN),
+    },
+  ])("gives the process back through $what, and makes the same index", async ({ files, turns }) => {
+    let pauses = 0;
+    const paused = await index(files, {
+      pause: async () => {
+        pauses += 1;
+      },
+    });
+    expect(pauses).toBeGreaterThanOrEqual(turns);
+    const whole = await index(files);
+    expect(paused.entries).toEqual(whole.entries);
+    expect(paused.diagnostics).toEqual(whole.diagnostics);
+  });
+
   it("stops where it gave the process back, when it is told to", async () => {
     const stopping = new AbortController();
     let pauses = 0;

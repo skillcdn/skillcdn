@@ -665,16 +665,19 @@ export async function buildSnapshotIndex(options: BuildIndexOptions): Promise<Sn
   const startPages = new Set<RepoPath>();
   const skills = new Map<RepoPath, IndexEntry>();
   const documents = new Map<RepoPath, IndexEntry>();
-  /** The language the nearest manifest at or above a directory declares, as `language` inherits. */
-  const languageOf = (directory: RepoPath): string | undefined => {
-    let current = directory;
-    while (true) {
-      const language = manifests.get(repoManifestPath(current))?.frontMatter?.language;
-      if (language !== undefined) return language;
-      if (current.length === 0) return undefined;
-      current = parentDirectory(current);
+  /** The manifests that govern a directory, its own and those above it, nearest first. */
+  const manifestsOver = (directory: RepoPath): IndexEntry[] => {
+    const over: IndexEntry[] = [];
+    for (let current = directory; ; current = parentDirectory(current)) {
+      const manifest = manifests.get(repoManifestPath(current));
+      if (manifest !== undefined) over.push(manifest);
+      if (current.length === 0) return over;
     }
   };
+  /** The language the nearest manifest at or above a directory declares, as `language` inherits. */
+  const languageOf = (directory: RepoPath): string | undefined =>
+    manifestsOver(directory).find((manifest) => manifest.frontMatter?.language !== undefined)
+      ?.frontMatter?.language;
   /**
    * The search vector of an entry, built here once for every store (ADR-0063): the name and the
    * title, the description, the words of the path and the body, read with the word rules of
@@ -1139,6 +1142,8 @@ export async function buildSnapshotIndex(options: BuildIndexOptions): Promise<Sn
     );
     const candidate = chosen === undefined ? undefined : byCandidatePath.get(chosen);
     if (candidate !== undefined) licenseFiles.set(directory, candidate);
+    // Every path is looked at for every skill, here and where the files of a skill are gathered.
+    await breathe(candidates.length);
   }
   await fetchBodies(
     [...licenseFiles.values()].filter(
@@ -1151,21 +1156,17 @@ export async function buildSnapshotIndex(options: BuildIndexOptions): Promise<Sn
   );
   const licenseFacts = new Map<RepoPath, LicenseFact>();
   for (const [directory, { entry }] of licenseFiles) {
-    licenseFacts.set(directory, classifyLicenseFile(entry.path, texts.get(entry.hash)));
+    const text = texts.get(entry.hash);
+    licenseFacts.set(directory, classifyLicenseFile(entry.path, text));
+    await breathe(text?.length ?? 0);
   }
   /** The `license` fields of the manifests above a directory, nearest first. */
   const manifestFieldsAbove = (directory: RepoPath) =>
-    [...manifests.values()]
-      .filter(
-        (manifest) =>
-          manifest.frontMatter?.license !== undefined &&
-          isWithinRepoPath(parentDirectory(manifest.path as RepoPath), directory),
-      )
-      .sort((a, b) => b.path.length - a.path.length)
-      .map((manifest) => ({
-        path: manifest.path as RepoPath,
-        value: manifest.frontMatter?.license ?? "",
-      }));
+    manifestsOver(directory).flatMap(({ path, frontMatter }) =>
+      frontMatter?.license === undefined
+        ? []
+        : [{ path: path as RepoPath, value: frontMatter.license }],
+    );
   const licenseOf = (directory: RepoPath, skill: IndexEntry): LicenseFact =>
     resolveLicense({
       skillFile: licenseFacts.get(directory),
@@ -1253,6 +1254,7 @@ export async function buildSnapshotIndex(options: BuildIndexOptions): Promise<Sn
       detail: undefined,
       document: undefined,
     });
+    await breathe(candidates.length);
   }
   // A body is stored once per hash, so a file that several copies of a skill share spends the
   // byte budget once: counting it per copy marked a repository partial for content it holds.
@@ -1332,13 +1334,9 @@ export async function buildSnapshotIndex(options: BuildIndexOptions): Promise<Sn
   for (const listing of listings) {
     const text = texts.get(listing.skill.blobSha);
     if (text === undefined) continue;
-    const above = [...manifests.values()]
-      .filter(
-        (manifest) =>
-          manifest.frontMatter?.manifestError === undefined &&
-          isWithinRepoPath(parentDirectory(manifest.path as RepoPath), listing.directory),
-      )
-      .sort((a, b) => a.path.length - b.path.length);
+    const above = manifestsOver(listing.directory)
+      .filter((manifest) => manifest.frontMatter?.manifestError === undefined)
+      .reverse();
     const included = (listing.skill.frontMatter?.include ?? []).map((include) => {
       const path = include as RepoPath;
       const candidate = byCandidatePath.get(path);
@@ -1364,6 +1362,8 @@ export async function buildSnapshotIndex(options: BuildIndexOptions): Promise<Sn
     if (input === undefined) continue;
     const bytes = new TextEncoder().encode(assembleSkillDocument(input));
     listing.document = { digest: sha256Hex(bytes), size: bytes.byteLength };
+    // The document is read whole here, the rules above the skill and its pages with it.
+    await breathe(bytes.byteLength);
   }
   const listedSkills = new Map<string, IndexEntry>();
   /** The directories of the skills that leave search, and take their files with them. */
@@ -1401,6 +1401,7 @@ export async function buildSnapshotIndex(options: BuildIndexOptions): Promise<Sn
         licenseFact: license,
       },
     });
+    await breathe(document?.size ?? 0);
   }
 
   // A link's fragment names a section of the file it points to (ADR-0082): kept with the
