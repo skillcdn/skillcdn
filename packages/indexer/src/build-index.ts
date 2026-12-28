@@ -119,7 +119,9 @@ import { gitBlobHash, sha256Hex } from "./git-hash.js";
  *     passing the content on without a verb such as `may not`, is restrictive, and so is a
  *     `license` field that points elsewhere and keeps the content in its own words. What such
  *     words are said of decides, in a sentence, a label, a table or under a heading: the content
- *     is kept, a logo or a vendored package keeps nothing of it. The
+ *     is kept, a logo or a vendored package keeps nothing of it. A `license` field is read for
+ *     the names of licenses in words, the addresses of their pages, and a name beside the file
+ *     that holds its text (`MIT, see LICENSE`). The
  *     manifest at the root says where the pack is listed, `listings`, kept with it as written
  *     (ADR-0209).
  */

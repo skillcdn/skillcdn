@@ -582,7 +582,7 @@ describe("classifyLicenseField", () => {
     ["see proprietary terms; do not redistribute", "see proprietary terms; do not redistribute"],
     ["See LICENSE - do not redistribute", "See LICENSE - do not redistribute"],
     ["In LICENSE.md: non-commercial use only", "In LICENSE.md: non-commercial use only"],
-    ["Per the LICENSE file (CC BY-NC 4.0)", "Per the LICENSE file (CC BY-NC 4.0)"],
+    ["Per the LICENSE file (CC BY-NC 4.0)", "CC-BY-NC-4.0"],
     // An open license for a part, and all rights kept in the content.
     [
       "Code is Apache-2.0, skill content is all rights reserved",
@@ -593,6 +593,114 @@ describe("classifyLicenseField", () => {
     ["MIT / constructor", "MIT / constructor"],
   ])("reads %s as restrictive %s", (value, name) => {
     expect(classifyLicenseField(at, value)).toEqual({ kind: "restrictive", name, source: at });
+  });
+
+  it.each([
+    ["MIT", ["MIT License.", "The MIT License (MIT)", "MIT licensed", "License: MIT"]],
+    [
+      "MIT",
+      ["Licensed under the MIT license", "Open source (MIT)", "SPDX-License-Identifier: MIT"],
+    ],
+    // A name beside a word on where its text is,
+    ["MIT", ["MIT, see LICENSE", "MIT (see LICENSE)", "MIT (LICENSE)", "MIT; see ../LICENSE.txt"]],
+    ["MIT", ["MIT. LICENSE.txt has complete terms", "MIT - see the LICENSE file for details"]],
+    ["MIT", ["[MIT](LICENSE)", "MIT, full text in LICENSE", "MIT, see LICENSE in the root"]],
+    // or the address of the text, alone or beside it.
+    ["MIT", ["https://opensource.org/licenses/MIT", "https://spdx.org/licenses/MIT.html"]],
+    [
+      "MIT",
+      ["https://choosealicense.com/licenses/mit/", "MIT <https://opensource.org/license/mit>"],
+    ],
+    [
+      "MIT",
+      ["[MIT](https://opensource.org/licenses/MIT)", "MIT: https://opensource.org/licenses/MIT."],
+    ],
+    ["Apache-2.0", ["Apache License, Version 2.0", "Apache License Version 2.0", "Apache 2"]],
+    [
+      "Apache-2.0",
+      ["https://www.apache.org/licenses/LICENSE-2.0", "Apache-2.0 (Apache License 2.0)"],
+    ],
+    [
+      "Apache-2.0",
+      [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt",
+        "https://opensource.org/license/apache-2-0",
+      ],
+    ],
+    ["MIT / Apache-2.0", ["Dual MIT/Apache-2.0", "Dual-licensed under MIT or Apache-2.0"]],
+    [
+      "MIT / Apache-2.0",
+      ["MIT, Apache-2.0", "MIT & Apache-2.0", "MIT or Apache-2.0, at your option"],
+    ],
+    // The names the SPDX License List gives in words.
+    [
+      "GPL-3.0",
+      ["GNU General Public License v3.0 only", "GNU General Public License (GPL), version 3"],
+    ],
+    [
+      "GPL-3.0",
+      ["GPL v3", "GNU GPLv3", "GPL-3.0 or later", "https://www.gnu.org/licenses/gpl-3.0.en.html"],
+    ],
+    [
+      "LGPL-2.1",
+      ["GNU Lesser General Public License, version 2.1 or (at your option) any later version"],
+    ],
+    ["AGPL-3.0", ["GNU Affero General Public License v3.0 or later"]],
+    ["MPL-2.0", ["Mozilla Public License 2.0", "https://www.mozilla.org/en-US/MPL/2.0/"]],
+    ["BSD-3-Clause", ['BSD 3-Clause "New" or "Revised" License', "3-Clause BSD License"]],
+    ["CDDL-1.0", ["Common Development and Distribution License 1.0"]],
+    [
+      "CC0-1.0",
+      [
+        "Creative Commons Zero v1.0 Universal",
+        "https://creativecommons.org/publicdomain/zero/1.0/",
+      ],
+    ],
+    ["CC-BY-4.0", ["Creative Commons Attribution 4.0 International (CC BY 4.0)"]],
+    ["CC-BY-SA-4.0", ["Creative Commons Attribution Share Alike 4.0 International"]],
+    ["CC-BY-SA-4.0", ["https://creativecommons.org/licenses/by-sa/4.0/deed.en"]],
+  ])("reads %s from the ways it is written in: %s", (name, values) => {
+    for (const value of values) {
+      expect(classifyLicenseField(at, value), value).toEqual({
+        kind: "permissive",
+        name,
+        source: at,
+      });
+    }
+  });
+
+  it.each([
+    // A name and something beside it that the reader does not know,
+    "MIT, see EULA",
+    "MIT, see TERMS.md",
+    "MIT, see LICENSE-CONTENT",
+    "MIT, see LICENSE; the content is ours",
+    "MIT see LICENSE and TERMS",
+    "MIT (code only)",
+    "MIT for the code",
+    "MIT with attribution",
+    "MIT-style",
+    "Not MIT",
+    "MIT, source available",
+    // or a part that keeps the content.
+    "MIT, all rights reserved",
+    "MIT + Commons Clause",
+    "MIT, not for redistribution",
+    // The page of a license that keeps it, of none the reader knows, and of another site.
+    "https://creativecommons.org/licenses/by-nc/4.0/",
+    "https://opensource.org/licenses/Acme",
+    "https://opensource.org/licenses/LICENSE",
+    "https://acme.example/opensource.org/licenses/MIT",
+    "https://github.com/acme/handbook/blob/main/LICENSE",
+    "MIT, see https://acme.example/LICENSE",
+    "Creative Commons Attribution-NonCommercial 4.0 International",
+    "Creative Commons Attribution No Derivatives 4.0 International",
+    // Words around a name, and no name.
+    "Dual license",
+    "Version 2.0",
+    "()",
+  ])("reads a field that names an open license for a part, or none, as closed: %s", (value) => {
+    expect(classifyLicenseField(at, value)).toMatchObject({ kind: "restrictive", source: at });
   });
 
   it("defers to the next source when the field only points at a file", () => {
@@ -609,6 +717,10 @@ describe("classifyLicenseField", () => {
       "docs/terms.md",
       "See LICENSE.txt for the complete terms",
       "See the LICENSE file at the root of the repository",
+      "../LICENSE",
+      "(see LICENSE)",
+      "Complete terms in LICENSE.txt",
+      "LICENSE.txt has complete terms",
     ]) {
       expect(classifyLicenseField(at, value), value).toBeUndefined();
     }

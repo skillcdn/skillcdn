@@ -29,6 +29,8 @@ export const NO_LICENSE: LicenseFact = { kind: "none", name: undefined, source: 
 export const MAX_LICENSE_TEXT_LENGTH = 65_536;
 /** How much of a declared license text is kept when it is not recognized. */
 export const MAX_LICENSE_NAME_LENGTH = 80;
+/** The longest `license` field that is read as names; a longer one is read as a license text. */
+const MAX_FIELD_NAMES_LENGTH = 120;
 
 const LICENSE_FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   "",
@@ -406,8 +408,6 @@ const KNOWN_IDS: ReadonlyMap<string, Recognized> = new Map([
   ["cc-by-sa", permissive("CC-BY-SA-4.0")],
   ["mpl", permissive("MPL-2.0")],
   ["gpl", permissive("GPL-3.0")],
-  ["gplv2", permissive("GPL-2.0")],
-  ["gplv3", permissive("GPL-3.0")],
   ["lgpl", permissive("LGPL-3.0")],
   ["agpl", permissive("AGPL-3.0")],
   ["boost", permissive("BSL-1.0")],
@@ -429,23 +429,101 @@ const KNOWN_IDS: ReadonlyMap<string, Recognized> = new Map([
   ["polyform-noncommercial-1.0.0", restrictive("PolyForm-Noncommercial-1.0.0")],
 ]);
 
+/** The pages that hold the text of a license, without scheme and ending, to its identifier. */
+const LICENSE_PAGES: readonly (readonly [RegExp, string])[] = [
+  [/^(?:opensource|spdx)\.org\/licenses?\/([\w.+-]+)$/, "$1"],
+  [/^choosealicense\.com\/licenses\/([\w.-]+)$/, "$1"],
+  [/^gnu\.org\/(?:copyleft|licenses)\/(?:old-licenses\/)?([\w.-]+)$/, "$1"],
+  [/^apache\.org\/licenses\/license-([\d.]+)$/, "apache-$1"],
+  [/^mozilla\.org\/(?:[a-z-]+\/)?mpl\/([\d.]+)$/, "mpl-$1"],
+  [/^creativecommons\.org\/licenses\/([a-z-]+)\/([\d.]+)(?:\/(?:deed|legalcode))?$/, "cc-$1-$2"],
+  [/^creativecommons\.org\/publicdomain\/zero\/([\d.]+)(?:\/(?:deed|legalcode))?$/, "cc0-$1"],
+  [/^unlicense\.org$/, "unlicense"],
+];
+
+/**
+ * The names of licenses in words, as the SPDX License List and the git hosts write them, to the
+ * letters their identifiers begin with; the version stands behind either.
+ */
+const LONG_NAMES: readonly (readonly [RegExp, string])[] = [
+  [/\bgnu affero general public licen[cs]e\b/gi, "AGPL"],
+  [/\bgnu (?:lesser|library) general public licen[cs]e\b/gi, "LGPL"],
+  [/\bgnu general public licen[cs]e\b/gi, "GPL"],
+  [/\bgnu free documentation licen[cs]e\b/gi, "GFDL"],
+  [/\bgnu (?=[al]?gpl)/gi, ""],
+  [/\bmozilla public licen[cs]e\b/gi, "MPL"],
+  [/\beclipse public licen[cs]e\b/gi, "EPL"],
+  [/\beuropean union public licen[cs]e\b/gi, "EUPL"],
+  [/\bcommon development and distribution licen[cs]e\b/gi, "CDDL"],
+  [/\buniversal permissive licen[cs]e\b/gi, "UPL"],
+  [/\bacademic free licen[cs]e\b/gi, "AFL"],
+  [/\bopen software licen[cs]e\b/gi, "OSL"],
+  [/\bsil open font licen[cs]e\b/gi, "OFL"],
+  [/\bboost software licen[cs]e\b/gi, "BSL"],
+  [/\bblue oak model licen[cs]e\b/gi, "BlueOak"],
+  [/\bpython software foundation licen[cs]e\b/gi, "PSF"],
+  [/\bmicrosoft public licen[cs]e\b/gi, "MS-PL"],
+  [/\buniversity of illinois\/ncsa open source licen[cs]e\b/gi, "NCSA"],
+  [/\bzlib\/libpng\b/gi, "Zlib"],
+  [/\bmit no attribution\b/gi, "MIT-0"],
+  [/\bbsd zero clause\b/gi, "0BSD"],
+  [/\b([1-4])[- ]clause bsd\b/gi, "BSD-$1-Clause"],
+  [/\b(?:new|modified|revised) bsd\b/gi, "BSD-3-Clause"],
+  [/\b(?:simplified bsd|freebsd)\b/gi, "BSD-2-Clause"],
+  // `BSD 3-Clause "New" or "Revised" License`: the names of it that its number says already.
+  [
+    / ["\u201c](?:new|simplified|original)["\u201d](?: or ["\u201c](?:revised|old)["\u201d])?/gi,
+    "",
+  ],
+  [/\bcreative commons zero\b/gi, "CC0"],
+  [/\bcreative commons attribution\b/gi, "CC-BY"],
+  [/\bcreative commons (?=by\b)/gi, "CC-"],
+  [/(?<=\bcc[- ]by(?:-[a-z]{2}){0,2})[- ]non[- ]?commercial\b/gi, "-NC"],
+  [/(?<=\bcc[- ]by(?:-[a-z]{2}){0,2})[- ]no[- ]?deriv(?:ative)?s\b/gi, "-ND"],
+  [/(?<=\bcc[- ]by(?:-[a-z]{2}){0,2})[- ]share[- ]?alike\b/gi, "-SA"],
+];
+
+/** The license file a field points at beside the name it gives: `LICENSE`, `../LICENSE.txt`. */
+const LICENSE_FILE = String.raw`(?:\.{0,2}\/)?(?:[\w.-]{1,40}\/){0,5}(?:licen[cs]e|copying)(?:-(?:mit|apache|2\.0))?(?:\.(?:md|markdown|txt|rst))?(?: file)?`;
+const ONLY_A_LICENSE_FILE = new RegExp(`^${LICENSE_FILE}$`);
+const ITS_TERMS = `(?:the |its |more )?(?:full |complete )?(?:licen[cs]e )?(?:terms(?: of use)?|text|details|information)`;
+/**
+ * What a field says of where the terms are, which takes nothing from the name beside it: `see
+ * LICENSE`, `LICENSE.txt has complete terms`, `(LICENSE)`. Another file may hold other terms.
+ */
+const POINTER = new RegExp(
+  String.raw`\b(?:please )?(?:see|refer to|as in|as per|per|${ITS_TERMS} (?:are )?in|in) (?:the |our |its )?(?:full |included |accompanying |attached )?${LICENSE_FILE}(?: for ${ITS_TERMS})?(?: (?:at|in) the (?:repository )?root(?: of (?:the|this) repository)?)?(?![\w/-])|(?<!\S)${LICENSE_FILE} (?:has|contains|holds) ${ITS_TERMS}\b|\(${LICENSE_FILE}\)`,
+  "gi",
+);
+
+/** Words around the name of a license that say nothing of what it allows. */
+const PLAIN_WORDS: ReadonlySet<string> = new Set(
+  "dual dually licensed license licence licenses licences spdx identifier the of either both your choice at option under this skill is a an see".split(
+    " ",
+  ),
+);
+
 /** `MIT License`, `Apache License 2.0`, `GPL-3.0-or-later`, `GPL-3.0+`, `the MIT`: known ids all. */
 function normalizeId(part: string): string {
-  return part
-    .trim()
+  const words = part
     .toLowerCase()
-    .replace(/[\s_]+/g, "-")
-    .replace(/^the-/, "")
-    .replace(/(?:^|-)licen[cs]e(?=-\d|$)/, "")
+    .split(/[\s_"\u201c\u201d-]+/)
+    .filter((word) => word.length > 0);
+  while (PLAIN_WORDS.has(words[0] ?? "")) words.shift();
+  while (PLAIN_WORDS.has(words.at(-1) ?? "")) words.pop();
+  return words
+    .join("-")
+    .replace(/-licen[cs]e(?=-v?\d)/, "")
     .replace(/(?:-(?:only|or-later)|\+)$/, "")
-    .replace(/-v(\d)/, "-$1")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
+    .replace(/^([al]?gpl)v?(?=\d)/, "$1-")
+    .replace(/-v(?:ersion-)?(\d)/, "-$1")
+    .replace(/(\d)-(?:generic|international|universal|unported)$/, "$1");
 }
 
 function recognizeId(part: string): Recognized | undefined {
   const id = normalizeId(part);
-  const known = KNOWN_IDS.get(id);
+  // `GPL v3` and `Apache 2` leave out the zero.
+  const known = KNOWN_IDS.get(id) ?? KNOWN_IDS.get(`${id}.0`);
   if (known !== undefined) return known;
   if (/^cc-by(?:-(?:nc|nd|sa))*(?:-\d\.\d)?$/.test(id)) {
     const name = /-\d\.\d$/.test(id) ? id.toUpperCase() : `${id.toUpperCase()}-4.0`;
@@ -456,14 +534,60 @@ function recognizeId(part: string): Recognized | undefined {
   return undefined;
 }
 
+/** The identifier a license's own page stands for, or the address of any other as it is. */
+function idOfPage(url: string): string {
+  const page = url
+    .toLowerCase()
+    .replace(/^https?:\/\/(?:www\.)?/, "")
+    .replace(/[?#].*$/, "")
+    .replace(/(?:\.[a-z]{2})?(?:\.(?:html?|txt|php|[a-z]{2}))?\/?$/, "");
+  const known = LICENSE_PAGES.find(([pattern]) => pattern.test(page));
+  if (known === undefined) return url;
+  // The Open Source Initiative writes `apache-2-0` and `isc-license-txt`.
+  const id = page
+    .replace(...known)
+    .replace(/-license-txt$/, "")
+    .replace(/-(\d)-(\d)$/, "-$1.$2");
+  return recognizeId(id) === undefined ? url : id;
+}
+
+/**
+ * The names a field is made of, one a license: its identifiers, its names in words and the
+ * addresses of its page brought to one way of writing, without the words around them.
+ */
+function namesIn(declared: string): readonly string[] {
+  let names = declared;
+  for (const [pattern, name] of LONG_NAMES) names = names.replace(pattern, name);
+  return (
+    names
+      // `Apache-2.0 WITH LLVM-exception`: an exception allows more.
+      .replace(/\swith\s+[\w.-]+-exception(?:-[\d.]+)?(?=[\s)]|$)/gi, "")
+      .replace(/,? or (?:\(?at your option\)?,? )?(?:any )?(?:later|newer)(?: versions?)?\b/gi, "+")
+      // `License, Version 2.0`, `General Public License (GPL) v3`: the version is the name's.
+      .replace(/(?: \([A-Z]{2,5}\))?,? (?:[Vv]ersion )?(?=v?\d+(?:\.\d+)*(?![\w-]))/g, " ")
+      .replace(
+        /\b(?:available|distributed|released|published) under\b|\bthe terms of\b|\bopen[- ]source\b/gi,
+        " ",
+      )
+      .split(
+        /(?:^|\s+)(?:and\/or|or|and|with)\s+|[/|,;()[\]<>]|\s+[-\u2013\u2014+&]\s+|[:.](?=\s|$)/i,
+      )
+      .filter((part) => normalizeId(part).length > 0)
+  );
+}
+
 /**
  * What a `license` field declares. `undefined` when it declares nothing and points elsewhere
- * (`See LICENSE`), so that the next source speaks. An expression is as closed as its most closed
- * part; a text the reader does not know is restrictive, kept as written for the author to see.
+ * (`See LICENSE`), so that the next source speaks. A field of several names is as closed as its
+ * most closed one; a text the reader does not know, or knows a part of, is restrictive, kept as
+ * written for the author to see.
  */
 export function classifyLicenseField(path: RepoPath, value: string): LicenseFact | undefined {
-  const declared = value.trim();
-  if (declared.length === 0) return undefined;
+  const written = value.trim();
+  if (written.length === 0) return undefined;
+  const declared = written
+    .replace(/\s+/g, " ")
+    .replace(/\bhttps?:\/\/[^\s<>()[\],;"']*[^\s<>()[\],;"'.]/gi, idOfPage);
   const lower = declared.toLowerCase();
   // A field that points at a file: `See LICENSE`, `In LICENSE.md`, `docs/terms.md`. `In-house use
   // only` and `Proprietary - terms in TERMS.md` say something of their own, and so does a field
@@ -472,28 +596,28 @@ export function classifyLicenseField(path: RepoPath, value: string): LicenseFact
   const pointsElsewhere =
     /^(?:see|refer to)\b/.test(lower) ||
     /^(?:in|as in|per)\s+(?:the\s+)?(?:(?:licen[cs]e|copying)\b|\S+\.(?:md|txt)$)/.test(lower) ||
-    /^(?:licen[cs]e|copying)(?:\.(?:md|txt))?(?: file)?$/.test(lower) ||
+    ONLY_A_LICENSE_FILE.test(lower) ||
     /^\S+\.(?:md|txt)$/.test(lower);
   if (pointsElsewhere && !keepsContent(declared)) {
     return undefined;
   }
-  if (declared.length > 120) return { ...classifyLicenseText(declared), source: path };
-  const parts = declared
-    // `(MIT OR Apache-2.0)`, and `Apache-2.0 WITH LLVM-exception`: an exception allows more.
-    .replace(/[()]/g, " ")
-    .replace(/\swith\s+[\w.-]+-exception(?:-[\d.]+)?(?=\s|$)/gi, "")
-    .split(/\s+(?:or|and|with)\s+|\s*\/\s*/i)
-    .filter((part) => part.trim().length > 0);
-  const recognized = parts.map(recognizeId);
-  if (recognized.every((part) => part !== undefined)) {
-    const names = recognized.map((part) => part.name).filter((name) => name !== undefined);
+  if (written.length > MAX_FIELD_NAMES_LENGTH) {
+    return { ...classifyLicenseText(written), source: path };
+  }
+  const said = declared.replace(POINTER, " , ");
+  const names = namesIn(said);
+  if (names.length === 0 && said !== declared) return undefined;
+  const recognized = names.map(recognizeId);
+  if (recognized.length > 0 && recognized.every((name) => name !== undefined)) {
     return {
-      kind: recognized.some((part) => part.kind === "restrictive") ? "restrictive" : "permissive",
-      name: names.join(" / "),
+      kind: recognized.some((name) => name.kind === "restrictive") ? "restrictive" : "permissive",
+      name: [...new Set(recognized.map((found) => found.name))]
+        .filter((name) => name !== undefined)
+        .join(" / "),
       source: path,
     };
   }
-  return { kind: "restrictive", name: cutWhole(declared, MAX_LICENSE_NAME_LENGTH), source: path };
+  return { kind: "restrictive", name: cutWhole(written, MAX_LICENSE_NAME_LENGTH), source: path };
 }
 
 export interface LicenseSources {
