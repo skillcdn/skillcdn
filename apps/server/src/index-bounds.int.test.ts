@@ -1,4 +1,4 @@
-import { findSnapshotOfCommit, measureIndexes } from "@skillcdn/db";
+import { BODY_GONE, findSnapshotOfCommit, measureIndexes } from "@skillcdn/db";
 import {
   createTestDatabase,
   DEV_DATABASE_URL,
@@ -6,7 +6,7 @@ import {
   type TestDatabase,
 } from "@skillcdn/db/testing";
 import { INDEX_VERSION } from "@skillcdn/indexer";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { CAPACITY_READING_MS, INDEX_FULL } from "./indexer/capacity.js";
 import { KEEP_PASS_LIMIT } from "./indexer/snapshot-service.js";
 import { createIndexAhead, HOST_PAUSE_MS } from "./jobs/index-ahead.js";
@@ -14,11 +14,11 @@ import type { IndexJob } from "./jobs/queues.js";
 import { createWorker, type Worker } from "./jobs/worker.js";
 import { ADMIN, operator, operatorReads } from "./testing/accounts.js";
 import { movableClock, standingClock } from "./testing/clock.js";
-import { createFixtureHost, fixtureCommits } from "./testing/fixture-host.js";
+import { createFixtureHost, type FixtureHost, fixtureCommits } from "./testing/fixture-host.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 import { noLists, recordingQueue, workerConfig } from "./testing/jobs.js";
 import { recordingLogger } from "./testing/logs.js";
-import { addressOf, browseIn, mountOf, repoOf, servedFrom } from "./testing/mounts.js";
+import { addressOf, browseIn, mountOf, repoOf, servedFrom, skillIn } from "./testing/mounts.js";
 import { call } from "./testing/tool-text.js";
 
 // How much index a deployment keeps (ADR-0199), against the fixture git host. Of the commits no
@@ -152,6 +152,54 @@ describe("how many commits no ref points at are kept", () => {
     expect(await browseIn(d.h, address)).toEqual(before);
     // One is kept, as before: the commit read in between went in its turn.
     expect((await d.held()).snapshots).toBe(1);
+  });
+
+  it("finishes no index whose files went with another meanwhile, and builds it again", async () => {
+    const variant = "bounds-meanwhile";
+    const fixture = createFixtureHost(variant);
+    let hold: { readonly reached: () => void; readonly until: Promise<void> } | undefined;
+    const host: FixtureHost = {
+      ...fixture,
+      async readBlob(...args: Parameters<FixtureHost["readBlob"]>) {
+        if (hold !== undefined && args[0].repo === "multi-skill") {
+          hold.reached();
+          await hold.until;
+        }
+        return fixture.readBlob(...args);
+      },
+    };
+    const d = await deployment(variant, { host, indexKeep: { perRepository: 0, perAccount: 1 } });
+    const { release } = d.commits;
+    const skill = async (commit: string): Promise<string> =>
+      (await skillIn(d.h, `${MULTI}@${commit}`, "skills/incident-review/SKILL.md")).body;
+    await d.readPinned(MULTI, release);
+    const before = await skill(release);
+
+    // The next commit has every file of that one and one more, which the host is slow to give.
+    fixture.addFile("docs/new.md", "# New\n\nA page of the next commit.\n");
+    const next = fixture.push();
+    const held = Promise.withResolvers<void>();
+    const reached = Promise.withResolvers<void>();
+    hold = { reached: reached.resolve, until: held.promise };
+    expect((await mountOf(d.h, `${MULTI}@${next}`)).index.status).toBe("indexing");
+    await reached.promise;
+    // Meanwhile the index of the first goes, over what the account keeps, and its files with it.
+    d.clock.advance(1000);
+    await servedFrom(d.h, `${SINGLE}@${release}`, release);
+    await vi.waitFor(async () => {
+      expect(await d.stateOf("multi-skill", release)).toBeUndefined();
+    });
+    held.resolve();
+    hold = undefined;
+    await d.h.snapshots.idle();
+
+    expect((await mountOf(d.h, `${MULTI}@${next}`)).index).toEqual({
+      status: "failed",
+      errorCode: BODY_GONE,
+    });
+    d.clock.advance(31_000);
+    await d.readPinned(MULTI, next);
+    expect(await skill(next)).toBe(before);
   });
 
   it("removes a backlog a few at a time, so that no indexing removes without end", async () => {

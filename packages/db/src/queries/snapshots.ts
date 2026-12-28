@@ -1,7 +1,13 @@
-import type { LicenseFact, SnapshotDiagnostic, SnapshotIndex } from "@skillcdn/core";
+import {
+  DomainError,
+  type LicenseFact,
+  type SnapshotDiagnostic,
+  type SnapshotIndex,
+} from "@skillcdn/core";
 import { and, eq, lt, lte, or, sql } from "drizzle-orm";
-import { type Database, drizzleOf } from "../client.js";
-import { hubSnapshots, indexEntries, snapshotEmbeddings, snapshots } from "../schema.js";
+import { type Database, type Drizzle, drizzleOf } from "../client.js";
+import { shareInstallation } from "../locks.js";
+import { blobs, hubSnapshots, indexEntries, snapshotEmbeddings, snapshots } from "../schema.js";
 import { copyHubSnapshot } from "./hub.js";
 import type { RepoScope } from "./repos.js";
 
@@ -291,7 +297,9 @@ const ENTRY_BATCH_SIZE = 200;
 
 /**
  * Replaces the entries of a snapshot and marks it ready, in one transaction, so readers see
- * either no index or a complete one. Bodies must already be in the blob store. Returns false,
+ * either no index or a complete one. Bodies must already be in the blob store: where one the
+ * index was read from is there no longer, nothing is written and the call rejects with a
+ * `DomainError` of the code {@link BODY_GONE}, for the indexing to be done again. Returns false,
  * and writes nothing, when the claim named `owner` no longer holds the snapshot. `hub` says
  * whether the deployment searches across its packs, which is what the copy of the entries of a
  * snapshot it searches is for (ADR-0104).
@@ -372,8 +380,40 @@ export async function writeSnapshotIndex(
     if (hub) {
       await copyHubSnapshot(tx, scope.snapshotId);
     }
+    await holdBodies(tx, index);
     return true;
   });
+}
+
+/** Why an index was not written: a body it was read from is stored no longer. */
+export const BODY_GONE = "indexer.body_gone";
+
+/**
+ * Makes sure, as the last thing the writing of an index does, that every body it was read from
+ * is stored, and that none goes before the index is there to name it (ADR-0139): a body the
+ * indexing found stored may have been named by one other index, which went meanwhile. An entry
+ * whose body was read says its digest; of any other nothing was ever stored.
+ */
+async function holdBodies(tx: Drizzle, index: SnapshotIndex): Promise<void> {
+  const read = [
+    ...new Set(
+      index.entries.filter((entry) => entry.digest !== undefined).map((entry) => entry.blobSha),
+    ),
+  ];
+  if (read.length === 0) {
+    return;
+  }
+  await shareInstallation(tx, "bodies");
+  const { rows } = await tx.execute<{ gone: number }>(sql`
+    select count(*)::integer as gone from unnest(${sql.param(read)}::text[]) as body (sha)
+    where not exists (select 1 from ${blobs} where ${blobs.sha} = body.sha)`);
+  const gone = rows[0]?.gone ?? 0;
+  if (gone > 0) {
+    throw new DomainError(
+      BODY_GONE,
+      `${gone} of the ${read.length} bodies the index was read from went before it was written`,
+    );
+  }
 }
 
 export async function getSnapshotDiagnostics(

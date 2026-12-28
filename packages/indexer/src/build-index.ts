@@ -448,8 +448,11 @@ export async function buildSnapshotIndex(options: BuildIndexOptions): Promise<Sn
       texts.set(entry.hash, undefined);
       if (!missing.has(entry.hash)) {
         const stored = await blobStore.readBytes(entry.hash);
-        if (stored !== undefined) remember(entry.hash, stored);
-        return;
+        if (stored !== undefined) {
+          remember(entry.hash, stored);
+          return;
+        }
+        // The last index that named it went since the store was asked: as if it was never there.
       }
       let bytes: Uint8Array;
       try {

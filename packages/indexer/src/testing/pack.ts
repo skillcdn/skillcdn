@@ -45,6 +45,8 @@ export interface IndexOptions {
   readonly archiveBreaks?: GitHostErrorKind;
   /** What the blob store holds before the build: what an earlier one stored. */
   readonly stored?: ReadonlyMap<string, Uint8Array>;
+  /** Files whose bodies the store says it holds, and holds no longer once they are read. */
+  readonly removed?: readonly string[];
   readonly signal?: AbortSignal;
 }
 
@@ -96,6 +98,9 @@ export async function index(files: PackFiles, options: IndexOptions = {}) {
       : {}),
   };
   const stored = new Map(options.stored);
+  const removed = new Set(
+    entries.filter((entry) => options.removed?.includes(entry.path)).map((entry) => entry.hash),
+  );
   const blobStore: BlobStore = {
     async read(hash) {
       const body = stored.get(hash);
@@ -108,7 +113,7 @@ export async function index(files: PackFiles, options: IndexOptions = {}) {
       stored.set(hash, body);
     },
     async missing(hashes) {
-      return new Set(hashes.filter((hash) => !stored.has(hash)));
+      return new Set(hashes.filter((hash) => !stored.has(hash) && !removed.has(hash)));
     },
   };
   const result = await buildSnapshotIndex({

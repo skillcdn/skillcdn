@@ -165,4 +165,13 @@ describe("how the bodies are fetched for a pack that carries its originals (ADR-
     expect(second.archives).toBe(0);
     expect(second.fetched).toEqual([]);
   });
+
+  it("fetches a body the store said it held and no longer has when it is read", async () => {
+    const files = { "SKILLCDN.md": MANIFEST, ...pages };
+    const removed = ["SKILLCDN.md", "docs/page-3.md"];
+    const result = await index(files, { removed });
+    expect(result.fetched).toHaveLength(13);
+    expect(result.stored.size).toBe(13);
+    expect(result.entries).toEqual((await index(files)).entries);
+  });
 });

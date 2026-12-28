@@ -15,6 +15,7 @@ import {
   addOperatorRepository,
   addUsage,
   announceRepoRefs,
+  BODY_GONE,
   claimSnapshot,
   countLexemes,
   countRepositoriesToIndex,
@@ -83,6 +84,7 @@ import {
   servedEntries,
   writeSnapshotIndex,
 } from "./index.js";
+import { deleteUnreferencedBodies } from "./queries/blobs.js";
 import { blobs, repoRefs, snapshots } from "./schema.js";
 import {
   entry,
@@ -91,6 +93,7 @@ import {
   indexOf,
   minutes,
   NO_ID,
+  overlapping,
   savedRepository,
   T0,
 } from "./testing/fixtures.js";
@@ -675,6 +678,38 @@ describe("snapshot lifecycle", () => {
     expect(await claimSnapshot(database, scope, "second", minutes(60), 60_000)).toBeUndefined();
   });
 
+  it("is written only where the bodies it was read from are stored", async () => {
+    const store = createBlobStore(database);
+    const [read, other] = ["lifecycle-read", "lifecycle-other"];
+    const index = indexOf([
+      // Read whole, which is what a digest says: its body has to be there for whoever reads it.
+      entry({ path: "a.md", blobSha: read, digest: "a".repeat(64) }),
+      entry({ path: "b.md", blobSha: other, digest: "b".repeat(64) }),
+      // Listed and never fetched: nothing was stored of it.
+      entry({ path: "c.pdf", kind: "other", blobSha: "lifecycle-unread", searchable: false }),
+    ]);
+    await store.write(read, new TextEncoder().encode("# A\n"));
+    await store.write(other, new TextEncoder().encode("# B\n"));
+    const scope = await pendingSnapshot();
+    await claimSnapshot(database, scope, "first", T0, 60_000);
+
+    // The last index that named a body goes while this one is written: the write waits for it,
+    // finds the body gone, and leaves everything as it was, the claim with it.
+    await expect(
+      overlapping(
+        database,
+        (tx) => deleteUnreferencedBodies(tx, [read]),
+        () => writeSnapshotIndex(database, scope, "first", index, T0),
+      ),
+    ).rejects.toMatchObject({ code: BODY_GONE });
+    expect(await getSnapshot(database, scope)).toMatchObject({ status: "indexing", attempts: 1 });
+    expect(await servedPaths(scope)).toEqual([]);
+
+    await store.write(read, new TextEncoder().encode("# A\n"));
+    expect(await writeSnapshotIndex(database, scope, "first", index, T0)).toBe(true);
+    expect(await servedPaths(scope)).toEqual(["a.md", "b.md", "c.pdf"]);
+  });
+
   it("sends an index that older reading rules built back for a rebuild", async () => {
     const scope = await savedRepository(database);
     const commit = "e".repeat(40);
@@ -931,11 +966,14 @@ describe("the index store", () => {
       licenseKind: "restrictive",
     });
     const document = entry({ path: "docs/tides.md", title: "The tide tables" });
-    const scope = await readySnapshot([
-      skill,
-      document,
-      entry({ path: "drafts/tides.md", title: "Tides, withheld", visible: false }),
-    ]);
+    const scope = await readySnapshot(
+      [
+        skill,
+        document,
+        entry({ path: "drafts/tides.md", title: "Tides, withheld", visible: false }),
+      ],
+      { [skill.blobSha]: "# Tides\n" },
+    );
     const written = [{ ...document, listed: false }, skill];
     const store = createIndexStore(database, scope);
     expect(await store.entries()).toEqual(written);

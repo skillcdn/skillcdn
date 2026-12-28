@@ -343,6 +343,7 @@ export {
   type StoredOperatorMedia,
 } from "./queries/showcase.js";
 export {
+  BODY_GONE,
   claimSnapshot,
   ensureSnapshot,
   failSnapshot,

@@ -18,7 +18,8 @@ export const LOCK_KEYS = {
   /**
    * Which bodies an index names. Whoever removes the bodies nothing names any more takes it once
    * its entries are gone, so that of two that removed the last two entries of a body the second
-   * finds it named by nothing.
+   * finds it named by nothing; whoever writes an index shares it with the others that write one,
+   * once its entries are written, and then looks whether their bodies are there.
    */
   bodies: 5_434_005,
 } as const;
@@ -48,6 +49,14 @@ export async function tryLockInstallation(
     sql`select pg_try_advisory_xact_lock(${LOCK_KEYS[bound]}) as taken`,
   );
   return rows[0]?.taken === true;
+}
+
+/** Waits for those that hold {@link lockInstallation} of it, and keeps them out: never each other. */
+export async function shareInstallation(
+  tx: Pick<Drizzle, "execute">,
+  bound: "bodies",
+): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock_shared(${LOCK_KEYS[bound]})`);
 }
 
 /** Makes the transactions that insert under a bound of one user wait for each other. */

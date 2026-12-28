@@ -177,7 +177,7 @@ export async function atOnce<S, T>(
  */
 export async function overlapping<T>(
   database: Database,
-  first: (tx: Pick<Drizzle, "insert">) => Promise<unknown>,
+  first: (tx: Drizzle) => Promise<unknown>,
   second: () => Promise<T>,
 ): Promise<T> {
   const db = drizzleOf(database);
