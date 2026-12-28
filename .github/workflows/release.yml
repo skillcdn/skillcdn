@@ -12,15 +12,19 @@ name: Release
 # short-lived identity of its job, so that whoever installs it can check where it came from
 # (ADR-0162). Nothing is published from a commit whose checks did not pass: this workflow starts
 # on the same push as they do, and waits for their verdict before it packs (ADR-0207). A version
-# gets one release on the git host, with what the root changelog says of it (ADR-0208).
+# gets one release on the git host, with what the root changelog says of it (ADR-0208), once the
+# registry has its image. What a run that failed left undone after the packages, a tag, the image
+# or the release, the next run makes.
 
 on:
   push:
     branches: [main]
 
+# One run at a time, in the order of the pushes, and each of them runs: without the queue, a run
+# that waits is cancelled by the next one.
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  queue: max
 
 # Nothing by default; each job declares what it needs.
 permissions: {}
@@ -133,8 +137,6 @@ jobs:
     permissions:
       contents: write # the tags of the packages
       id-token: write # trusted publishing: the identity the registry checks
-    outputs:
-      published: ${{ steps.publish.outputs.published }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -148,9 +150,8 @@ jobs:
       # Runs `changeset publish --from-pack-dir`, which publishes each tarball with `pnpm publish`;
       # pnpm exchanges the job's identity for a short-lived registry token and attaches provenance.
       # It tags each package, which is what says that a version is published (the image below
-      # goes by the tag), and makes no release: a version has one, made by the job after this.
-      - id: publish
-        uses: changesets/action/publish@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+      # goes by the tag), and makes no release: a version has one, made by the last job.
+      - uses: changesets/action/publish@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
           pack-dir-artifact-id: ${{ needs.pack.outputs.pack-dir-artifact-id }}
           create-github-releases: false
@@ -158,17 +159,20 @@ jobs:
         env:
           npm_config_provenance: "true"
 
-  # One release for the version (ADR-0208): the packages and the image share it, and so do they
-  # share what is said of it, the section of the root changelog that the version commit wrote.
-  # A job of its own, so that a release that could not be made keeps nothing else from going on.
-  release:
-    name: The release of the version
-    needs: publish
-    if: needs.publish.outputs.published == 'true'
+  # The tags of what is published (ADR-0116). The job above tags what it published itself, so a run
+  # that ended between the registry and the tags would leave a release nothing after this knows
+  # of. This runs on every push and gives a published package without a tag the one it should
+  # have, at the commit its provenance names.
+  tags:
+    name: The tags of what is published
+    needs: [mode, publish]
+    # A job that needs a skipped one is skipped unless it says what it waits for, and so is every
+    # job after it: each of them says so. A fork publishes nothing.
+    if: ${{ !cancelled() && !github.event.repository.fork && needs.mode.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write # the release and its tag
+      contents: write # a tag that is missing
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -176,23 +180,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-      - name: Make the release, unless the version has one
+      - run: node scripts/tag-published.mjs
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' packages/cli/package.json | head -n 1)
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if gh release view "v$version" > /dev/null 2>&1; then
-            echo "The release v$version is there."
-            exit 0
-          fi
-          # The commit the packages were published from, which their tag names, and not the one
-          # of this run where a later run finished the publishing.
-          tag="refs/tags/@skillcdn/cli@$version"
-          commit=$(git ls-remote origin "$tag" "$tag^{}" | tail -n 1 | cut -f 1)
-          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
-          node scripts/release-notes.mjs --print "$version" > "$RUNNER_TEMP/notes.md"
-          gh release create "v$version" --title "$version" --notes-file "$RUNNER_TEMP/notes.md" --target "$commit"
+          GITHUB_TOKEN: ${{ github.token }}
 
   # The image of the release (ADR-0087, ADR-0116), in three jobs. They run after the publish where
   # there was one, and on every other push as well: the first asks which release this commit is
@@ -201,10 +191,8 @@ jobs:
   # the release and not from the one pushed.
   image-plan:
     name: Which image is missing
-    needs: [mode, publish]
-    # A job that needs a skipped one is skipped unless it says what it waits for, and so is every
-    # job after it: each of the three says so. A fork publishes no image.
-    if: ${{ !cancelled() && !github.event.repository.fork && needs.mode.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
+    needs: tags
+    if: ${{ !cancelled() && needs.tags.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -384,3 +372,48 @@ jobs:
           # The record of where the image is kept, for the artifact pages of an organization,
           # would need a permission more, and nothing here reads it.
           create-storage-record: false
+
+  # One release for the version (ADR-0208): the packages and the image share it, and so do they
+  # share what is said of it, the section of the root changelog that the version commit wrote. It
+  # comes last, once the registry has the image too, because whoever reads of a release installs
+  # it; and like the image it is asked for on every push, so that a release that could not be made
+  # is made by the next one.
+  release:
+    name: The release of the version
+    needs: [image-plan, image]
+    if: ${{ !cancelled() && needs.image-plan.result == 'success' && needs.image-plan.outputs.commit != '' && (needs.image.result == 'success' || (needs.image.result == 'skipped' && needs.image-plan.outputs.build == 'false')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # the release and its tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Make the release, unless the version has one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.image-plan.outputs.version }}
+          COMMIT: ${{ needs.image-plan.outputs.commit }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          # Up to 0.8.0 each package had a release of its own, under its tag, and those stay the
+          # releases of their versions.
+          for made in "v$VERSION" "@skillcdn/cli@$VERSION"; do
+            if gh release view "$made" > /dev/null 2>&1; then
+              echo "The release $made is there."
+              exit 0
+            fi
+          done
+          node scripts/release-notes.mjs --print "$VERSION" > "$RUNNER_TEMP/notes.md"
+          # The tag is made first and by itself, at the commit the packages were published from:
+          # the git host makes no release for the token of a job at a commit whose workflows are
+          # not those of `main`, unless the tag is there already.
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" > /dev/null 2>&1; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$COMMIT" > /dev/null
+          fi
+          gh release create "v$VERSION" --title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag

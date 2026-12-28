@@ -5,11 +5,12 @@ on:
   push:
     branches: [main]
 
-# Every push to main may ship, so every commit on main gets its own verdict: a newer push does
-# not cancel the run of the one before it, which a deployment pinned to that commit waits for.
-# On any other ref the newest push is the only one that matters.
+# Every push to main may ship, so every commit on main gets its own verdict, which a deployment
+# pinned to that commit waits for, and so does a release. It is a group of its own: in a group
+# that is shared, a run that waits for the one before it is cancelled by the next, whatever
+# `cancel-in-progress` says. On any other ref the newest push is the only one that matters.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # Least privilege. CI never needs secrets, so pull requests from forks are safe to run.

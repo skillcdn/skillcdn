@@ -21,4 +21,6 @@ Two that touch the lockfile conflict; see [Dependencies](code.md#dependencies).
 The published packages and the server share one version ([ADR-0058](../adr/packages.md), [ADR-0208](../adr/packages.md)).
 The release workflow opens one pull request that bumps every one of them to the next version, with the changelogs of the ones that changed and the section of the version in the root `CHANGELOG.md`; merging it publishes the packages to npm, with provenance, once the checks of the merged commit have passed ([ADR-0207](../adr/deploy.md)), and makes the one release of the version on the git host.
 What a release may change is [what a release keeps](../specs/stability.md): read it before a changeset says `minor`.
+From the merge of that pull request until the release is on the git host, push nothing.
+A job of that run that fails is mended by `Re-run failed jobs` of the same run: a push that carries a changeset would propose the next version, and this one would never be published.
 Nobody publishes by hand, except a maintainer who holds a new package's name with a placeholder `0.0.0` before its first release ([ADR-0102](../adr/packages.md)).

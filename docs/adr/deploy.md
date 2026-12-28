@@ -46,7 +46,7 @@ Spec: [deploy/README.md](../../deploy/README.md), "The inference server and the 
 
 When the packages of a release are published, the same workflow builds the image from their commit and pushes it to the container registry of the repository's own host, under the version the packages share and as `latest`, with the token of its job and no stored secret.
 Each platform is built on a hosted runner of that platform and pushed without a name, and a job of its own names both together, so a tag never means one platform.
-Every run asks whether the release its commit is of has its image and builds a missing one from the commit of the release; a version the registry has is never built again.
+Every run makes what the release its commit is of still lacks, from the commit of that release: tags, image and page on the git host; a version the registry has is never built again.
 The server workspace is versioned with the packages and never published (ADR-0208), and a deployment may still pin a green commit and build the image itself; how an installation is made from the image is decided in ADR-0115.
 Why: trying the product should not take a clone and a toolchain; a build under emulation is the one part of a release that runs on something other than what it is for, and a job with one chance leaves a failed release without its image.
 Rejected: an image for every commit of `main`, one deployment's cadence where a self-hoster wants releases; running a failed image job again by hand, which waits for someone to notice.
