@@ -190,4 +190,37 @@ describe("what a restrictive license keeps at its source (ADR-0026)", () => {
     expect(kept).toMatchObject({ kind: "document", title: "The lodge" });
     expect(kept).not.toHaveProperty("match");
   });
+
+  it("is looked up among the skills and manifests of an index once, however many paths are asked about", async () => {
+    const asked = searchedPack([
+      ...FILES,
+      ...Array.from({ length: 12 }, (_, at) => ({
+        path: `docs/page-${at}.md`,
+        kind: "markdown" as const,
+        body: "# A page\n\nHow the lodge is kept.\n",
+      })),
+    ]);
+    let reads = 0;
+    const entries = asked.index.entries.map((entry) => {
+      const { frontMatter, ...rest } = entry;
+      return entry.kind !== "skill"
+        ? entry
+        : {
+            ...rest,
+            get frontMatter() {
+              reads += 1;
+              return frontMatter;
+            },
+          };
+    });
+    const reader = readerOver(createMemoryIndex({ ...asked, index: { ...asked.index, entries } }));
+    const readsOf = async (limit: number): Promise<number> => {
+      const before = reads;
+      const found = await findIn(reader, mountOf(ADDRESS), { query: "kept", limit });
+      expect(found.items).toHaveLength(limit);
+      return reads - before;
+    };
+    const one = await readsOf(1);
+    expect(await readsOf(12)).toBeLessThanOrEqual(one);
+  });
 });

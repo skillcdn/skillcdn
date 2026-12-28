@@ -565,6 +565,8 @@ function toFindItem(mount: MountContext, row: IndexEntry): FindItem | undefined 
 export class Reader<M extends MountContext = MountContext> {
   readonly #dependencies: ReaderDependencies<M>;
   readonly #entries = new Map<string, Promise<readonly IndexEntry[]>>();
+  /** What the entries of an index say about licenses, for as long as those entries are kept. */
+  readonly #licensed = new WeakMap<readonly IndexEntry[], readonly LicensedEntry[]>();
   /**
    * The bodies fetched and found not to be text, by hash: their bytes are not kept (ADR-0077),
    * so this is what keeps the next read of one from fetching it again.
@@ -664,15 +666,27 @@ export class Reader<M extends MountContext = MountContext> {
     return browseCatalogFiles(await this.#catalogFiles(index), path);
   }
 
-  /** What the entries of an index say about licenses, as the rule of `core` reads them. */
-  async #licensedEntries(index: ReadableIndex): Promise<LicensedEntry[]> {
-    return (await this.#entriesOf(index)).map((row) => ({
-      path: row.path,
-      kind: row.kind,
-      license: row.frontMatter?.license,
-      skillDir: row.skillDir,
-      licenseFact: row.frontMatter?.licenseFact,
-    }));
+  /**
+   * What the entries of an index say about licenses, as the rule of `core` reads them: its
+   * skills and its manifests. Gathered once for the entries, since a search asks for the
+   * license of every document it names and of those it looks into.
+   */
+  async #licensedEntries(index: ReadableIndex): Promise<readonly LicensedEntry[]> {
+    const entries = await this.#entriesOf(index);
+    let licensed = this.#licensed.get(entries);
+    if (licensed === undefined) {
+      licensed = entries
+        .filter((row) => row.kind === "skill" || row.kind === "manifest")
+        .map((row) => ({
+          path: row.path,
+          kind: row.kind,
+          license: row.frontMatter?.license,
+          skillDir: row.skillDir,
+          licenseFact: row.frontMatter?.licenseFact,
+        }));
+      this.#licensed.set(entries, licensed);
+    }
+    return licensed;
   }
 
   /** The license of the skill that owns a path, when one does. */
