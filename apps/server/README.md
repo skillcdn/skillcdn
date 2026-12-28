@@ -118,7 +118,9 @@ src/
                  people sign in with: /auth/*, /api/v1/me/*, the consent page's two questions, and
                  the OAuth endpoints with their metadata; browser-guard.ts says what a browser may
                  be used for (ADR-0177): the CORS of every route and the names the deployment
-                 answers under, from what browser-rules.ts reads of the settings
+                 answers under, from what browser-rules.ts reads of the settings; security-txt.ts
+                 is where a security report goes, as the settings say it and as the file of
+                 RFC 9116 that /.well-known/security.txt answers
   operator/      the operator's lists, the landing showcase with its uploads, the pictures of
                  addresses, and the deployment's own pages (ADR-0026, ADR-0028, ADR-0029, ADR-0031);
                  entitlements.ts puts the blocked list in front of whatever else decides

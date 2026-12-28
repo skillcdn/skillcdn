@@ -16,6 +16,8 @@ ALL /.well-known/oauth-protected-resource/* (passes on): git-host
 GET /.well-known/oauth-protected-resource/*: git-host
 GET /.well-known/openai-apps-challenge: git-host
 HEAD /.well-known/openai-apps-challenge: git-host
+GET /.well-known/security.txt: git-host
+HEAD /.well-known/security.txt: git-host
 ALL /admin/v1/* (passes on): git-host, admin-port
 GET /admin/v1/accounts: admin-port
 POST /admin/v1/accounts: admin-port

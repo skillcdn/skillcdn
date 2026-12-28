@@ -643,6 +643,26 @@ describe("a server with a web build", () => {
     expect(none.headers.get("content-type")).toBe("text/html; charset=utf-8");
   });
 
+  it("answers where a security report goes as plain text where a page would be, and with the page of nothing without a contact", async () => {
+    const path = "/.well-known/security.txt";
+    const given = createHarness(testDatabase, {
+      web,
+      securityContact: { contacts: ["mailto:security@example.com"], policy: undefined },
+    });
+    for (const method of ["GET", "HEAD"]) {
+      const response = await given.request(path, { method, headers: BROWSER });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+      expect(await response.text()).toMatch(
+        method === "GET" ? /^Contact: mailto:security@example\.com\nExpires: \S+\n$/ : /^$/,
+      );
+    }
+
+    const none = await createHarness(testDatabase, { web }).request(path, { headers: BROWSER });
+    expect(none.status).toBe(404);
+    expect(none.headers.get("content-type")).toBe("text/html; charset=utf-8");
+  });
+
   it("shows a crawler what it already holds of a public repository, and starts nothing for it", async () => {
     const host = createFixtureHost("web-crawler");
     const h = createHarness(testDatabase, { web, host, ttlMs: 0 });

@@ -38,6 +38,7 @@ describe("the routes of a deployment", () => {
       events: createGitHubEvents({ secret: "s".repeat(40) }),
       adminToken: ADMIN,
       openaiAppsChallenge: "t".repeat(20),
+      securityContact: { contacts: ["mailto:security@example.com"], policy: undefined },
     });
     const closed = createHarness(testDatabase, {
       gitHosts: "none",

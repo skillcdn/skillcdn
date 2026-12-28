@@ -141,6 +141,7 @@ import {
   repositoryCard,
   searchCacheControl,
 } from "./rest.js";
+import { SECURITY_TXT_PATH, type SecurityContact, securityTxt } from "./security-txt.js";
 import {
   type AddressData,
   bytesResponse,
@@ -250,6 +251,11 @@ export interface AppDependencies {
    * `/.well-known/openai-apps-challenge`. Left out, nothing is there.
    */
   readonly openaiAppsChallenge?: string | undefined;
+  /**
+   * Where a security report goes, as the operator said it, answered as the file of RFC 9116 at
+   * `/.well-known/security.txt`. Left out, nothing is there.
+   */
+  readonly securityContact?: SecurityContact | undefined;
   /**
    * The tokens of the packs of the deployment's directory (ADR-0088, ADR-0173), which read a
    * private pack among them. Left out, as without a directory, every pack of one is served to
@@ -527,6 +533,27 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
         "cache-control": "no-store",
         "x-content-type-options": "nosniff",
       }),
+    );
+  }
+
+  // Where a security report goes (RFC 9116): the operator's contacts as the file the RFC
+  // describes, written for every request, since it says until when it holds from the moment it
+  // was asked for; so nobody keeps the answer. It is the same for everyone and reads nothing:
+  // no session, no address, nothing that is counted for a client or as the use of a pack. Where
+  // it is, it says from the origin the operator named, never from the name a request was
+  // addressed to. Without a contact the path is like any other that is nothing.
+  const { securityContact } = dependencies;
+  if (securityContact !== undefined) {
+    app.on(["GET", "HEAD"], SECURITY_TXT_PATH, (c) =>
+      c.body(
+        securityTxt(securityContact, { publicUrl: tools.publicUrl, now: tools.clock.now() }),
+        200,
+        {
+          "content-type": "text/plain; charset=utf-8",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+        },
+      ),
     );
   }
 

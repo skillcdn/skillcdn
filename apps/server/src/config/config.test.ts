@@ -454,6 +454,49 @@ describe("loadConfig", () => {
     ]);
   });
 
+  it("takes where a security report goes, and refuses what is no contact", () => {
+    expect(load().securityContact).toBeUndefined();
+    expect(load({ SECURITY_CONTACT: "mailto:security@example.com" }).securityContact).toEqual({
+      contacts: ["mailto:security@example.com"],
+      policy: undefined,
+    });
+    expect(
+      load({
+        SECURITY_CONTACT: "https://example.com/security, mailto:security@example.com",
+        SECURITY_POLICY: "https://example.com/policy",
+      }).securityContact,
+    ).toEqual({
+      contacts: ["https://example.com/security", "mailto:security@example.com"],
+      policy: "https://example.com/policy",
+    });
+    // Each line of the file is written from these as they stand: a link over TLS or an address
+    // to write to, and nothing that would be read as more than one.
+    expect(problemsOf({ SECURITY_CONTACT: "security@example.com" }).problems).toEqual([
+      "SECURITY_CONTACT: must be at most 10 URIs separated by commas, each beginning with mailto: or https://, such as mailto:security@example.com,https://example.com/security",
+    ]);
+    expectRefused("SECURITY_CONTACT", [
+      "http://example.com/security",
+      "tel:+1-201-555-0123",
+      "mailto:security@example.com,example.com",
+      `mailto:security@example.com${String.fromCodePoint(10)}Contact: mailto:other@example.org`,
+    ]);
+    const contact = { SECURITY_CONTACT: "mailto:security@example.com" };
+    expect(
+      problemsOf({ ...contact, SECURITY_POLICY: "http://example.com/policy" }).problems,
+    ).toEqual([
+      "SECURITY_POLICY: must be one URI beginning with https://, such as https://example.com/security",
+    ]);
+    expectRefused(
+      "SECURITY_POLICY",
+      ["mailto:security@example.com", "example.com/policy"],
+      contact,
+    );
+    // A policy alone would be said nowhere: the file is not there without a contact.
+    expect(problemsOf({ SECURITY_POLICY: "https://example.com/policy" }).problems).toEqual([
+      "SECURITY_POLICY: read only with SECURITY_CONTACT",
+    ]);
+  });
+
   it("keeps the answers of the search across packs, bounds it, and lists the terms and the sections of the front page", () => {
     const plain = load();
     expect(plain.hub).toMatchObject({

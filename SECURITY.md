@@ -10,6 +10,7 @@ Include what you found, how to reproduce it, and the impact you expect.
 We will acknowledge the report, keep you informed while we investigate, and credit you when the fix ships unless you prefer otherwise.
 
 If the issue affects the hosted service at `skillcdn.ai` rather than the code, report it the same way and say so.
+A deployment may say where its own reports go at `/.well-known/security.txt` ([RFC 9116](https://www.rfc-editor.org/rfc/rfc9116)): its operator sets `SECURITY_CONTACT` ([deploy/README.md](deploy/README.md#operating-a-public-deployment)).
 
 ## Scope
 

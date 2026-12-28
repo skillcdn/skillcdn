@@ -25,6 +25,7 @@ import { gitBlobHash, INDEX_VERSION } from "@skillcdn/indexer";
 import { SURFACE_TTL_MS } from "@skillcdn/serve";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as z from "zod";
+import { securityTxt } from "./http/security-txt.js";
 import { standingClock } from "./testing/clock.js";
 import { createFixtureHost, type FixtureHost, fixtureCommits } from "./testing/fixture-host.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
@@ -38,7 +39,7 @@ import {
   readyOf,
   repoOf,
 } from "./testing/mounts.js";
-import { initialize, MCP_HEADERS, mcp, rpc, rpcResultOf } from "./testing/requests.js";
+import { initialize, limitsOf, MCP_HEADERS, mcp, rpc, rpcResultOf } from "./testing/requests.js";
 import { call, listedPaths } from "./testing/tool-text.js";
 
 let testDatabase: TestDatabase;
@@ -115,6 +116,85 @@ describe("the proof of the hostname an app directory asks for", () => {
     expect(await response.json()).toEqual({
       error: { code: "not_found", message: "There is nothing at this path." },
     });
+  });
+});
+
+describe("where a security report goes (RFC 9116)", () => {
+  const PATH = "/.well-known/security.txt";
+  const securityContact = {
+    contacts: ["mailto:security@example.com", "https://example.com/security"],
+    policy: "https://example.com/policy",
+  };
+  const PUBLIC_URL = "https://skills.example.com";
+  const ASKED = "2026-12-28T10:20:30.987Z";
+  // The text is pinned where it is made (`http/security-txt.test.ts`): here, that the file is
+  // written from what the deployment was told, its public origin and its clock.
+  const FILE = securityTxt(securityContact, { publicUrl: PUBLIC_URL, now: new Date(ASKED) });
+
+  it("answers the operator's contacts as the file of the RFC, to anyone, as often as asked", async () => {
+    const stats = { count: vi.fn(), client: vi.fn() };
+    const h = harness({
+      securityContact,
+      publicUrl: PUBLIC_URL,
+      allowedHosts: ["packs.example"],
+      clock: standingClock(ASKED),
+      rateLimits: limitsOf("discover=1/3600 index=1/3600 search=1/3600"),
+      stats,
+    });
+    const from = { peer: "203.0.113.9", host: "skills.example.com" };
+
+    const response = await h.request(PATH, undefined, from);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    // It says until when it holds, from the moment it was asked for: nobody keeps the answer.
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.text()).toBe(FILE);
+    expect(FILE).toContain(`Canonical: ${PUBLIC_URL}${PATH}`);
+
+    const head = await h.request(PATH, { method: "HEAD" }, from);
+    expect(head.status).toBe(200);
+    expect(head.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(await head.text()).toBe("");
+
+    // Under another name of the deployment the file is the same, and names the public origin
+    // as where it is; under a name that is not the deployment's nothing is answered.
+    const aliased = await h.request(PATH, undefined, { ...from, host: "packs.example" });
+    expect(await aliased.text()).toBe(FILE);
+    expect((await h.request(PATH, undefined, { ...from, host: "elsewhere.example" })).status).toBe(
+      421,
+    );
+
+    // The same to whoever asks, whatever they present, however often.
+    const presented = { authorization: "Bearer nothing", cookie: "skillcdn_session=nothing" };
+    for (let asked = 0; asked < 5; asked += 1) {
+      const again = await h.request(PATH, { headers: presented }, from);
+      expect(again.status).toBe(200);
+      expect(again.headers.get("www-authenticate")).toBeNull();
+      expect(await again.text()).toBe(FILE);
+    }
+
+    // Nothing else is under the path, and nothing is written there.
+    expect((await h.request(`${PATH}/more`, undefined, from)).status).toBe(404);
+    expect((await h.request(PATH, { method: "POST", body: "another" }, from)).status).toBe(404);
+
+    // Reading it is no use of a pack: nothing is counted, and the git host is asked nothing.
+    expect(stats.count).not.toHaveBeenCalled();
+    expect(stats.client).not.toHaveBeenCalled();
+    expect(h.usage).toEqual([]);
+    expect(h.host.calls.getRepository).toBe(0);
+  });
+
+  it("is not there on a deployment that was given no contact", async () => {
+    const { request } = harness({ publicUrl: "https://skills.example.com" });
+    const response = await request(PATH);
+    expect(response.status).toBe(404);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    const nothing = await request("/.well-known/nothing-here");
+    expect(nothing.status).toBe(404);
+    // In the words of any path that is nothing.
+    expect(await response.json()).toEqual(await nothing.json());
+    expect((await request(PATH, { method: "HEAD" })).status).toBe(404);
   });
 });
 

@@ -18,6 +18,7 @@ import type { AppAuth } from "../http/app.js";
 import { browserRulesOf, type CorsOrigins } from "../http/browser-rules.js";
 import { parseCidr } from "../http/client-address.js";
 import type { AppEnv } from "../http/request-context.js";
+import type { SecurityContact } from "../http/security-txt.js";
 import type { WebBundle } from "../http/web.js";
 import type { SnapshotService } from "../indexer/snapshot-service.js";
 import type { RateLimits } from "../limits/limits.js";
@@ -116,6 +117,8 @@ export interface HarnessOptions {
   readonly version?: string;
   /** The token an app directory proves the hostname with; left out, the path is not there. */
   readonly openaiAppsChallenge?: string;
+  /** Where a security report goes (`SECURITY_CONTACT`); left out, the deployment says nothing of it. */
+  readonly securityContact?: SecurityContact;
   /** Whether the process says that it is stopping; left out, it never is. */
   readonly isShuttingDown?: () => boolean;
   readonly indexWaitMs?: number;
@@ -241,6 +244,7 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
       {
         version: options.version,
         openaiAppsChallenge: options.openaiAppsChallenge,
+        securityContact: options.securityContact,
         mounts: { repoTtlMs: ttlMs, refTtlMs: ttlMs },
         hub: options.hub,
         packs:

@@ -190,6 +190,8 @@ export type ApiConfig = Pick<Config, "mounts" | "indexing"> & {
   readonly rateLimits?: Config["rateLimits"] | undefined;
   /** Left out, the deployment proves its hostname to no app directory. */
   readonly openaiAppsChallenge?: Config["openaiAppsChallenge"];
+  /** Left out, the deployment says nothing of where a security report goes. */
+  readonly securityContact?: Config["securityContact"];
   /** Left out, no proxy is trusted and every request is logged. */
   readonly http?: Pick<
     Config["http"],
@@ -698,6 +700,7 @@ export function createApi(
         ? undefined
         : { token: config.admin.token, embeddings, on: operator },
     openaiAppsChallenge: config.openaiAppsChallenge,
+    securityContact: config.securityContact,
     // The tokens of the directory's packs, and who reads each of them (ADR-0088, ADR-0180).
     packTokens,
     packVisibility,

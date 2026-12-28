@@ -24,6 +24,12 @@ import {
   DEFAULT_CONSENT_REGIONS,
   parseConsentRegions,
 } from "../http/consent-regions.js";
+import {
+  MAX_SECURITY_CONTACTS,
+  parseSecurityContacts,
+  parseSecurityPolicy,
+  type SecurityContact,
+} from "../http/security-txt.js";
 import { parseRateLimits, type RateLimits } from "../limits/limits.js";
 import { UNRELEASED_VERSION, VERSION_PATTERN } from "../version.js";
 
@@ -180,6 +186,38 @@ const rateLimits = z
     return parsed.value;
   });
 
+/** Where a security report goes (RFC 9116): links over TLS or addresses to write to, the preferred first. */
+const securityContacts = z
+  .string()
+  .optional()
+  .transform((value, context): readonly string[] | undefined => {
+    const parsed = value === undefined ? undefined : parseSecurityContacts(value);
+    if (value !== undefined && parsed === undefined) {
+      context.addIssue({
+        code: "custom",
+        message: `must be at most ${MAX_SECURITY_CONTACTS} URIs separated by commas, each beginning with mailto: or https://, such as mailto:security@example.com,https://example.com/security`,
+      });
+      return z.NEVER;
+    }
+    return parsed;
+  });
+
+/** Where the deployment's policy on security reports is read: one link over TLS. */
+const securityPolicy = z
+  .string()
+  .optional()
+  .transform((value, context): string | undefined => {
+    const parsed = value === undefined ? undefined : parseSecurityPolicy(value);
+    if (value !== undefined && parsed === undefined) {
+      context.addIssue({
+        code: "custom",
+        message: "must be one URI beginning with https://, such as https://example.com/security",
+      });
+      return z.NEVER;
+    }
+    return parsed;
+  });
+
 /** How long one indexing may take with nothing configured (ADR-0159). */
 export const INDEX_TIMEOUT_MS = 600_000;
 
@@ -325,6 +363,8 @@ export const environmentSchema = z.object({
     .string()
     .regex(/^[\x21-\x7e]{1,512}$/, "must be the token alone: one line, no spaces")
     .optional(),
+  SECURITY_CONTACT: securityContacts,
+  SECURITY_POLICY: securityPolicy,
   GOOGLE_SITE_VERIFICATION: z
     .string()
     .regex(/^[A-Za-z0-9_-]{1,100}$/, "must be the content of the verification meta tag")
@@ -653,6 +693,11 @@ export interface Config {
    * address in an app directory"). Unset: nothing is there.
    */
   readonly openaiAppsChallenge: string | undefined;
+  /**
+   * Where a security report goes, which the server says at `/.well-known/security.txt`
+   * (RFC 9116; deploy/README.md, "Operating a public deployment"). Unset: nothing is there.
+   */
+  readonly securityContact: SecurityContact | undefined;
   readonly stats: {
     /** Count connections, tool calls and skill loads per public repository and day. */
     readonly enabled: boolean;
@@ -1102,6 +1147,10 @@ export function loadConfig(
       problems.push("PACKS_PUBLISH: needs ADMIN_TOKEN, which makes the tokens that publish");
     }
   }
+  // The file that would say the policy is there only with a contact (RFC 9116).
+  if (env.SECURITY_POLICY !== undefined && env.SECURITY_CONTACT === undefined) {
+    problems.push("SECURITY_POLICY: read only with SECURITY_CONTACT");
+  }
   if (problems.length > 0) {
     throw new ConfigError(problems);
   }
@@ -1157,6 +1206,10 @@ export function loadConfig(
     admin: { token: env.ADMIN_TOKEN, port: env.ADMIN_PORT },
     audit: { retentionMs: env.AUDIT_RETENTION_DAYS * 86_400_000 },
     openaiAppsChallenge: env.OPENAI_APPS_CHALLENGE,
+    securityContact:
+      env.SECURITY_CONTACT === undefined
+        ? undefined
+        : { contacts: env.SECURITY_CONTACT, policy: env.SECURITY_POLICY },
     stats: {
       enabled: env.USAGE_STATS,
       flushMs: env.USAGE_STATS_FLUSH_SECONDS * 1000,
