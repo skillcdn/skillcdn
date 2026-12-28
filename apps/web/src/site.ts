@@ -37,6 +37,7 @@ export const BUILDERS_ORGANIZATION_URL = "https://github.com/skillcdn-builders";
 export const LINKS = {
   repository: REPOSITORY_URL,
   license: `${REPOSITORY_URL}/blob/main/LICENSE`,
+  support: `${REPOSITORY_URL}/blob/main/SUPPORT.md`,
   builders: BUILDERS_URL,
   organization: ORGANIZATION_URL,
   buildersOrganization: BUILDERS_ORGANIZATION_URL,

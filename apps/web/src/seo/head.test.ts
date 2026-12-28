@@ -536,6 +536,17 @@ describe("renderHead", () => {
     expect(hidden).not.toContain("canonical");
   });
 
+  it("cuts a long description after a word, and within a text that has no spaces", () => {
+    const described = (body: string) =>
+      buildHead(matchRoute("/privacy", ""), "en", ORIGIN, {
+        legal: { kind: "privacy", revised: null, texts: { en: { title: "Privacy", body } } },
+      }).description;
+    const words = described("We keep little, and say what. ".repeat(12));
+    expect(words.length).toBeLessThanOrEqual(200);
+    expect(words).toMatch(/ (?:We|keep|little|and|say|what\.)…$/);
+    expect(described("가".repeat(300))).toBe(`${"가".repeat(199)}…`);
+  });
+
   it("names a page of the deployment's own after its document, and hides one not written", () => {
     const document: RestLegalDocument = {
       kind: "privacy",

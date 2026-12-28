@@ -108,11 +108,18 @@ const MAX_DESCRIPTION_LENGTH = 200;
 /** How many skill names a repository's description lists. */
 const NAMED_SKILLS = 8;
 
+/** A cut goes back to the end of a word where one is this near; a text without spaces has none. */
+const NEAREST_WORD = 40;
+
 function clip(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length <= MAX_DESCRIPTION_LENGTH
-    ? flat
-    : `${flat.slice(0, MAX_DESCRIPTION_LENGTH - 1).trimEnd()}…`;
+  if (flat.length <= MAX_DESCRIPTION_LENGTH) {
+    return flat;
+  }
+  const cut = flat.slice(0, MAX_DESCRIPTION_LENGTH - 1);
+  const space = flat[cut.length] === " " ? cut.length : cut.lastIndexOf(" ");
+  const words = space >= cut.length - NEAREST_WORD ? cut.slice(0, space) : cut;
+  return `${words.replace(/[\s,;:([{-]+$/, "")}…`;
 }
 
 /**

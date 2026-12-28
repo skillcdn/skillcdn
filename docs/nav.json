@@ -3,17 +3,31 @@
     {
       "id": "guides",
       "pages": [
-        { "file": "docs/guide/use-skills.md", "slug": "use-skills" },
+        {
+          "file": "docs/guide/use-skills.md",
+          "slug": "use-skills",
+          "description": "How to connect a pack of skills to the AI app you already use and ask for work in one sentence, how to choose a version or a folder of it, and what to look at when something does not work."
+        },
         { "file": "docs/guide/write-a-repository.md", "slug": "write-a-repository" },
         { "file": "docs/guide/write-skills.md", "slug": "write-skills" },
-        { "file": "docs/guide/write-documents.md", "slug": "write-documents" },
+        {
+          "file": "docs/guide/write-documents.md",
+          "slug": "write-documents",
+          "description": "How to write a handbook, a manual or a body of specifications as a pack: an agent browses it, searches it by words and by meaning, and reads the section that answers."
+        },
         { "file": "docs/guide/publish-a-pack.md", "slug": "publish-a-pack" },
         { "file": "docs/guide/auto-connect.md", "slug": "auto-connect" }
       ]
     },
     {
       "id": "console",
-      "pages": [{ "file": "docs/guide/console.md", "slug": "console" }]
+      "pages": [
+        {
+          "file": "docs/guide/console.md",
+          "slug": "console",
+          "description": "What the SkillCDN console is, a board where people and AI employees work together, how it fits with SkillCDN, and where to start: with your own AI, or as a team."
+        }
+      ]
     },
     {
       "id": "reference",
@@ -22,6 +36,7 @@
           "file": "docs/specs/skill-repo.md",
           "slug": "format",
           "title": "The SkillCDN Format",
+          "description": "How a git repository of skills and documents is read as one pack, and how to write one an agent uses well: front-matter, shared rules, document roots, licenses and the check before a push.",
           "split": true
         },
         {
@@ -37,7 +52,13 @@
           "title": "What an agent gets over MCP",
           "split": true
         },
-        { "file": "docs/specs/rest.md", "slug": "rest-api", "title": "REST API", "split": true },
+        {
+          "file": "docs/specs/rest.md",
+          "slug": "rest-api",
+          "title": "REST API",
+          "description": "What an agent gets from an address, as JSON for a program: the endpoints, authorization, paging and limits, publishing a pack to a deployment, and the routes for whoever is signed in.",
+          "split": true
+        },
         {
           "file": "docs/specs/permissions.md",
           "slug": "permissions",

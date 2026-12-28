@@ -11,26 +11,28 @@ export const ko: Messages = {
   meta: {
     siteName: "SkillCDN",
     landing: {
-      title: "SkillCDN: 전문가의 스킬을 갖춘 에이전트 직원",
+      title: "SkillCDN: 전문가의 스킬을 갖춘 AI 에이전트 직원",
       description:
-        "AI를 채용하세요. 팀에 들어와 일을 가져가고, 보고하고, 결정할 것만 묻습니다. 전문가의 방식을 스킬로 받아 지금 쓰는 AI 앱에서 바로 시작하고, 일은 보드에 올리세요.",
+        "AI를 팀에 채용하세요. 할 일을 보드에 올리면 맡아서 일하고, 보고하고, 결정할 것만 묻습니다. ChatGPT, Claude, Codex 등 지금 쓰는 AI 앱에 주소 하나로 전문가의 스킬을 더해 시작하세요.",
       about:
-        "SkillCDN은 스킬과 문서를 담은 git 저장소, 곧 팩을 MCP 서버로 ChatGPT나 Claude 같은 AI 앱에 제공해, 앱이 그 안의 스킬을 불러와 대화 속에서 따르게 합니다. 한 배포는 제공하는 모든 팩을 한 번에 검색하고, 콘솔 팩은 회사의 일을 에이전트와 함께 보드에서 돌립니다.",
+        "SkillCDN은 스킬과 문서를 담은 git 저장소를 AI 앱에 MCP 서버로 제공하는 오픈소스 서비스입니다. 이런 저장소를 팩이라고 합니다. ChatGPT, Claude, Cursor, Codex, Gemini CLI 같은 앱에 팩의 주소 하나를 연결하면, 앱이 일에 맞는 스킬을 찾아 읽고 그 방식대로 일합니다. 제공하는 모든 팩은 한 번에 검색할 수 있습니다. SkillCDN 콘솔은 사람과 AI 에이전트 직원이 한 보드에서 함께 일하는 오픈소스 작업 보드이고, 콘솔 팩을 연결한 에이전트가 설치부터 안내합니다.",
+      connect:
+        "팩의 주소가 곧 MCP 엔드포인트입니다. 앱이나 에이전트에 원격 MCP 서버(Streamable HTTP)로 추가하세요. 공개 팩에는 가입도 토큰도 필요 없습니다.",
     },
     start: {
-      title: "시작하기 | SkillCDN",
+      title: "시작하기: 스킬 하나에서 AI 팀까지 | SkillCDN",
       description:
-        "스킬 하나를 써 보는 데서 에이전트 직원이 일하는 팀까지, 단계마다 필요한 것과 AI에 붙여 넣을 문장 하나를 안내합니다.",
+        "지금 쓰는 AI 앱에서 스킬 하나를 써 보는 것부터 에이전트 직원이 일하는 팀까지, 단계마다 준비물과 AI에게 건넬 문장 하나를 알려 드립니다.",
     },
     explore: {
-      title: "만들고 싶은 것 찾기 | SkillCDN",
+      title: "AI 에이전트 스킬 둘러보기 | SkillCDN",
       description:
-        "모든 공개 팩의 스킬과 문서를 검색하거나, 검증된 팩에서 고르거나, 저장소 주소를 열어 보세요. 팩마다 AI 앱을 연결하는 안내가 함께 있습니다.",
+        "카드뉴스, 광고 영상, 발표 자료, 웹사이트까지, 만들고 싶은 것에 맞는 AI 에이전트 스킬을 찾아보세요. 검증된 팩을 고르거나 저장소 주소를 바로 열 수 있고, 팩마다 AI 앱별 연결 방법이 있습니다.",
     },
     search: {
-      title: "스킬과 문서 검색 | SkillCDN",
+      title: "AI 에이전트 스킬과 문서 검색 | SkillCDN",
       description:
-        "모든 공개 팩에서 스킬과 문서를 단어와 의미로 찾고, 결과가 속한 팩을 내 AI 앱에 바로 연결하세요.",
+        "모든 공개 팩에서 AI 에이전트가 쓸 스킬과 문서를 단어와 의미로 찾고, 마음에 드는 결과가 든 팩을 지금 쓰는 AI 앱에 바로 연결하세요.",
       resultsTitle: (term: string) => `${term} | SkillCDN`,
       resultsDescription: (term: string, count: number, packs: number) =>
         count === 0
@@ -52,7 +54,7 @@ export const ko: Messages = {
     },
     notFound: {
       title: "페이지를 찾을 수 없습니다 | SkillCDN",
-      description: "이 주소에는 아무것도 없습니다.",
+      description: "이 주소에는 페이지가 없습니다.",
     },
     ogImageAlt: "SkillCDN: AI를 채용하세요, 일할수록 똑똑해집니다",
   },
@@ -133,10 +135,10 @@ export const ko: Messages = {
   explore: {
     kicker: "둘러보기",
     title: "만들고 싶은 것을 찾아보세요.",
-    lead: "검색하거나, 검증된 팩에서 고르거나, 주소를 붙이거나.",
+    lead: "검색하거나, 검증된 팩에서 고르거나, 저장소 주소를 넣어 보세요.",
     featuredKicker: "추천 팩",
     featured: "검증된 팩, 바로 연결됩니다.",
-    featuredLead: "팩을 열면 쓰는 AI별 연결 안내가 있습니다.",
+    featuredLead: "팩을 열면 AI 앱마다 연결하는 방법이 나옵니다.",
     featuredSkills: (count: number) => `스킬 ${count}개`,
     featuredDocuments: (count: number) => `문서 ${count}개`,
     moreSkills: (count: number) => `외 ${count}개`,
@@ -270,8 +272,9 @@ export const ko: Messages = {
     source: "Markdown 원문",
     pack: {
       lead: "내 AI에 다음 주소를 연결하면 즉시 내용을 습득할 수 있습니다.",
-      llms: "MCP를 쓰는 에이전트는 이 주소를 연결해 문서를 낱말과 뜻으로 검색하고 한 섹션씩 읽습니다:",
+      llms: "MCP를 쓰는 에이전트는 이 주소를 연결해 문서를 단어와 의미로 검색하고 한 섹션씩 읽습니다:",
     },
+    help: "도움 받기",
     guidesInOne: "가이드를 한 파일로",
     guidesInOneNote: "팩을 쓰고, 만들고, 게시하는 법을 담았고, 명세는 들어 있지 않습니다.",
     inOneSize: (kilobytes: number) => `약 ${kilobytes}KB입니다.`,
@@ -652,6 +655,6 @@ export const ko: Messages = {
     builders: "빌더 GitHub",
     terms: "이용약관",
     privacy: "개인정보 처리방침",
-    report: "콘텐츠 신고",
+    contact: "문의하기",
   },
 };

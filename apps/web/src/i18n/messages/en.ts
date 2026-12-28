@@ -12,27 +12,30 @@ export const en = {
     landing: {
       title: "SkillCDN: AI employees with expert skills",
       description:
-        "Hire an AI that joins your team: it takes the work, reports, and asks only what is yours to decide. Take the way experts work as skills, start in the AI app you already use, and put the work on a board.",
+        "Hire an AI for your team. Put work on a board: it takes the task, reports, and asks only what is yours to decide. Start by adding expert skills to ChatGPT, Claude or Codex, with one address.",
       /** What SkillCDN is, in one plain sentence, for readers that are machines. */
       about:
-        "SkillCDN serves a pack, a git repository of skills and documents, to an AI app such as ChatGPT or Claude as an MCP server, so that the app can load the skills it holds and follow them in a conversation; a deployment is searched across every pack it serves, and a console pack runs a company's work on a board with agents.",
+        "SkillCDN is an open source service that serves git repositories of skills and documents, called packs, to AI apps as MCP servers. Connect the address of a pack to an app such as ChatGPT, Claude, Cursor, Codex or Gemini CLI, and the app finds the skill a job needs, reads it and works that way. Every pack it serves is searched at once. The SkillCDN console is an open source board where people and AI employees work together, and an agent connected to the console pack walks you through setting it up.",
+      /** In llms.txt, under the shape of an address: what is done with one. */
+      connect:
+        "The address of a pack is its MCP endpoint: add it to an app or an agent as a remote MCP server (Streamable HTTP). A public pack needs no account and no token.",
     },
     /** The start page (ADR-0129). */
     start: {
-      title: "Get started | SkillCDN",
+      title: "Get started: from one skill to an AI team | SkillCDN",
       description:
-        "From trying one skill to a team where AI employees work: what each step takes, and the one sentence to paste into your AI.",
+        "From trying one skill in the AI app you already use to a team with AI employees: what to have ready at each step, and the one sentence to tell your AI.",
     },
     explore: {
-      title: "Find what to make | SkillCDN",
+      title: "Explore AI agent skills | SkillCDN",
       description:
-        "Search the skills and documents of every public pack, pick a verified pack, or open a repository by its address. Every pack comes with the steps to connect the AI you already use.",
+        "Card news, a video ad, a pitch deck, a website: find the AI agent skill for what you want to make. Pick a verified pack or open a repository by its address, and connect it to the AI app you already use.",
     },
     /** The page of a search across the packs (ADR-0075). */
     search: {
-      title: "Search skills and documents | SkillCDN",
+      title: "Search AI agent skills and documents | SkillCDN",
       description:
-        "Search every public pack for skills and documents, by words and by meaning, and connect the pack a result is in to the AI you already use.",
+        "Search every public pack for the skills and documents an AI agent can use, by words and by meaning, and connect the pack a result is in to the AI app you already use.",
       resultsTitle: (term: string) => `${term} | SkillCDN`,
       resultsDescription: (term: string, count: number, packs: number) =>
         count === 0
@@ -331,6 +334,8 @@ export const en = {
       /** In llms.txt, right after what the site is; the address follows. */
       llms: "Agents that speak MCP connect this address for the documentation, searched by words and meaning and read a section at a time:",
     },
+    /** In llms.txt: the link to where to ask. */
+    help: "Getting help",
     /** In llms.txt: the file with the guides alone, and what it is good for. */
     guidesInOne: "The guides in one file",
     guidesInOneNote:
@@ -739,7 +744,8 @@ export const en = {
     builders: "Builders on GitHub",
     terms: "Terms",
     privacy: "Privacy",
-    report: "Report content",
+    /** Whom to write to, for whatever it is: a question, a request, a report of content. */
+    contact: "Contact",
   },
 };
 

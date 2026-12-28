@@ -746,7 +746,7 @@ export function renderLlmsTxt(
           ]
         : []),
       ...(has.gitHost ? [`- \`${origin}/gh/owner/repo\`: ${t.address.hint}`] : []),
-      `- ${t.connect.copyTitle}: ${t.connect.copyHint}`,
+      `- ${t.meta.landing.connect}`,
       "",
       `## ${t.docs.title}`,
       "",
@@ -816,7 +816,7 @@ export function renderLlmsTxt(
     `## ${t.address.label}`,
     "",
     `- \`${origin}/gh/owner/repo\`: ${t.address.hint}`,
-    `- ${t.connect.copyTitle}: ${t.connect.copyHint}`,
+    `- ${t.meta.landing.connect}`,
     "",
     `## ${t.landing.faq.title}`,
     "",
@@ -833,6 +833,7 @@ export function renderLlmsTxt(
     `- [${t.explore.title}](${origin}${withLanguage(PATHS.explore, language)}): ${t.explore.lead}`,
     `- [${t.footer.source}](${LINKS.repository})`,
     `- [${t.footer.license}](${LINKS.license})`,
+    `- [${t.docs.help}](${LINKS.support})`,
     "",
     ...optionalFiles(t, origin),
   ];

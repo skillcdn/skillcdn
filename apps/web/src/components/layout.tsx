@@ -52,7 +52,7 @@ export function Layout(props: {
       : [{ href: legal.privacyUrl, label: t.footer.privacy }]),
     ...(legal.contactEmail === undefined
       ? []
-      : [{ href: `mailto:${legal.contactEmail}`, label: t.footer.report }]),
+      : [{ href: `mailto:${legal.contactEmail}`, label: t.footer.contact }]),
   ];
   const offersChoice = analytics !== undefined && !analytics.refused;
   return (
