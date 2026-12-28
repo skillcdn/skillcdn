@@ -457,13 +457,15 @@ Excluded paths and failed manifest scopes block expansion.
 A link to another skill or manifest preserves that file's identity and does not make its rules apply to the source skill.
 
 Reference inspection reads at most 262,144 characters of a source file, and a longer file has none of its links inspected.
+The destinations and the titles of a file's links are read within four times the file's length.
+A link that closes where it stands is read once, so a file of such links stays far below that; links that open inside one another have the same characters read for each of them, and those behind the bound are not inspected.
 A document, which here is every source file that is not a skill's, a README and a manifest's rules among them, is bounded by the number of its links alone: 2,000 links to Markdown files, 2,000 pictures and 2,000 links to other files, whatever number of files they name, so that the map of a chapter lists every file of the chapter ([ADR-0186](../adr/format.md)).
 A file of a skill, its `SKILL.md` or a Markdown file of its directory, is bounded by the files it names as well: links to at most 200 Markdown files and at most 2,000 links to them, so that an index whose rows each name another section of one chapter names one file, and 200 pictures and 200 other files.
 
 A file that passes one of these bounds is reported (`reference_limit`) with the bound and its number.
 The links past the bound are not inspected: a dead link among them is not reported, and a Markdown file outside the served set that only they name is not made readable.
 Every file under a document directory is indexed whether a link names it or not, so a document that passes a bound leaves the index whole; the index is partial only for a file of a skill whose links to Markdown files were cut.
-The mend is to split the map, or the file, into smaller ones, and for a skill to split the list over several of its files or to name fewer.
+The mend is to split the map, or the file, into smaller ones, and for a skill to split the list over several of its files or to name fewer; where the reading was the bound, it is to close each link before the next one opens.
 
 Expansion follows at most eight edges beyond already served content, within the repository's file and byte budgets; passing the depth or a budget marks the index partial.
 

@@ -814,6 +814,36 @@ describe("repository publication and link indexing", () => {
       },
     ]);
   });
+
+  it("reports a file whose links take more reading than its length is given", async () => {
+    // Links that never close, each inside the one before.
+    const open = "[Part](".repeat(2000);
+    const document = await index({
+      "docs/parts.md": `# Parts\n\n[First](first.md)\n\n${open}\n`,
+      "docs/first.md": "# First\n",
+    });
+    // The links in front of the bound are inspected, and a document leaves the index whole.
+    expect(document.truncated).toBe(false);
+    expect(document.byPath.get("docs/parts.md")?.frontMatter?.references).toHaveLength(1);
+    expect(document.diagnostics).toEqual([
+      {
+        path: "docs/parts.md",
+        code: "reference_limit",
+        message:
+          "links that take more than 4 times its length to read: the rest were not inspected, so a dead link among them is not reported; every file under a document directory is still indexed; close each link before the next one opens to have every link inspected",
+      },
+    ]);
+    const ofSkill = await index({ "skills/read/SKILL.md": skill(open) });
+    expect(ofSkill.truncated).toBe(true);
+    expect(ofSkill.diagnostics).toEqual([
+      {
+        path: "skills/read/SKILL.md",
+        code: "reference_limit",
+        message:
+          "links that take more than 4 times its length to read: the rest were not inspected, so a dead link among them is not reported and a file outside the skill's folder that only they name is not served; close each link before the next one opens",
+      },
+    ]);
+  });
 });
 
 describe("what the skills extension lists", () => {

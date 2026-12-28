@@ -2,16 +2,20 @@ import { describe, expect, it } from "vitest";
 import {
   extractMarkdownReferences,
   fragmentOf,
+  inspectLinksCounted,
   inspectMarkdownLinks,
   inspectMarkdownReferences,
   MAX_LINK_MARKDOWN_LENGTH,
+  MAX_LINK_READING,
   MAX_MARKDOWN_LINKS,
   MAX_MARKDOWN_REFERENCES,
   MAX_PACK_LINKS,
   resolveLocalLink,
   resolveMarkdownReference,
 } from "./markdown-links.js";
+import { MAX_REPO_PATH_LENGTH } from "./repo-path.js";
 import { path } from "./testing/parsed.js";
+import { timed } from "./testing/timed.js";
 
 describe("Markdown references", () => {
   const source = path("team/skills/write/SKILL.md");
@@ -393,6 +397,110 @@ describe("what bounds the links of a document, and of a skill (ADR-0186)", () =>
     expect(inspected.images).toHaveLength(MAX_MARKDOWN_LINKS);
     expect(inspected.files).toHaveLength(MAX_MARKDOWN_LINKS);
     expect(inspected.limits.map((limit) => limit.kind)).toEqual(["links", "images", "others"]);
+  });
+});
+
+describe("what follows a destination: a title, and the parenthesis that closes the link", () => {
+  const source = path("docs/harbour/README.md");
+  const link = [{ href: "berths.md", path: "docs/harbour/berths.md" }];
+
+  it.each([
+    ["nothing", "[Berths](berths.md)"],
+    ["spaces", "[Berths](berths.md  \t)"],
+    ["a line break", "[Berths](berths.md\n)"],
+    ["a title in double quotes", '[Berths](berths.md "Where a ship lies (by quay)")'],
+    ["a title in single quotes", "[Berths](berths.md 'Where a ship \"lies\"')"],
+    ["a title in parentheses", "[Berths](berths.md (Where a ship lies))"],
+    ["a title in parentheses that holds some", "[Berths](berths.md (Quay (north) and (south)))"],
+    ["a title, spaces and a line break", '[Berths](berths.md "Quays"  \n )'],
+    ["a title in parentheses and a line break", "[Berths](berths.md (Quays)\n)"],
+    ["an empty title", '[Berths](berths.md "")'],
+    ["a title as long as is looked through", `[Berths](berths.md "${"a".repeat(2044)}")`],
+  ])("takes the link with %s behind its destination", (_, text) => {
+    expect(extractMarkdownReferences(source, text)).toEqual(link);
+  });
+
+  it.each([
+    ["words", "[Berths](berths.md and quays)"],
+    ["a quote that its line does not close", '[Berths](berths.md "Quays\n")'],
+    ["a quote that nothing closes", "[Berths](berths.md 'Quays)"],
+    ["a title and words", '[Berths](berths.md "Quays" north)'],
+    ["two titles", '[Berths](berths.md "Quays" "North")'],
+    ["a title in parentheses and nothing", "[Berths](berths.md (Quays)"],
+    ["a title in parentheses that ends on the next line", "[Berths](berths.md (Quays\n))"],
+    ["a title in parentheses, words and a parenthesis", "[Berths](berths.md (Quays) north)"],
+    ["more spaces than are looked through", `[Berths](berths.md${" ".repeat(2048)})`],
+    ["a longer title than is looked through", `[Berths](berths.md "${"a".repeat(2045)}")`],
+    ["nothing at all", "[Berths](berths.md"],
+  ])("takes no link with %s behind its destination", (_, text) => {
+    expect(extractMarkdownReferences(source, text)).toEqual([]);
+  });
+});
+
+describe("the reading the destinations and titles of a file's links are given", () => {
+  const map = path("docs/harbour/README.md");
+  /** As much of `unit` as fits the longest file whose links are inspected. */
+  const filled = (unit: string): string =>
+    unit.repeat(Math.floor(MAX_LINK_MARKDOWN_LENGTH / unit.length));
+  /** What one link reads at most: a destination as long as a path may be, and 2,048 characters for its title. */
+  const ONE_LINK = MAX_REPO_PATH_LENGTH + 2 + 2048;
+
+  it.each([
+    ["links whose destinations never close", "[]("],
+    [
+      "links that close after every one of them has opened",
+      `${"[](".repeat(256)}${")".repeat(256)}`,
+    ],
+    ["links whose titles in parentheses never close", "[](a ("],
+    ["links in front of a run of spaces", `${"[](".repeat(341)}${" ".repeat(2048)}`],
+  ])("reads a file of %s within a multiple of its length", (_, unit) => {
+    const markdown = filled(unit);
+    const { value, ms } = timed(() => inspectLinksCounted(map, markdown, { document: true }));
+    // The text asks for more reading than it is given, and gets one link's more at most.
+    expect(value.read).toBeGreaterThan(MAX_LINK_READING * markdown.length);
+    expect(value.read).toBeLessThanOrEqual(MAX_LINK_READING * markdown.length + ONE_LINK);
+    expect(value.inspection.truncated).toBe(true);
+    expect(value.inspection.limits).toEqual([{ kind: "reading", maximum: MAX_LINK_READING }]);
+    expect(ms).toBeLessThan(1000);
+  });
+
+  it("keeps the links in front of the bound, and says that those behind it were not inspected", () => {
+    const markdown = `[First](first.md) ${"[](".repeat(20_000)} [Last](last.md)`;
+    for (const options of [{}, { document: true }]) {
+      const inspected = inspectMarkdownLinks(map, markdown, options);
+      expect(inspected.references).toEqual([{ href: "first.md", path: "docs/harbour/first.md" }]);
+      expect(inspected.truncated).toBe(true);
+      expect(inspected.limits).toEqual([{ kind: "reading", maximum: MAX_LINK_READING }]);
+    }
+  });
+
+  it("reads links that close where they stand once, and is far from the bound", () => {
+    // A long map of nothing but links, each to a file of its own: with a title, a picture, and
+    // a reference whose definition has a title.
+    const rows = Array.from(
+      { length: 1500 },
+      (_, at) =>
+        `- [Section ${at}](sections/${at}.md "Part ${at}") with ![Figure ${at}](figures/${at}.png) and [${at}][ref-${at}]\n\n[ref-${at}]: sources/${at}.pdf (Original ${at})`,
+    ).join("\n");
+    expect(rows.length).toBeGreaterThan(MAX_LINK_MARKDOWN_LENGTH / 2);
+    const { inspection, read } = inspectLinksCounted(map, rows, { document: true });
+    expect(read).toBeLessThan(rows.length);
+    expect(inspection.references).toHaveLength(1500);
+    expect(inspection.images).toHaveLength(1500);
+    expect(inspection.files).toHaveLength(1500);
+    expect(inspection.limits).toEqual([]);
+  });
+
+  it("reads a short text of links inside one another whole", () => {
+    const text = "[Quays](quays.md#[North](north.md#[Berth](berth.md)))";
+    const { inspection, read } = inspectLinksCounted(map, text);
+    expect(inspection.references.map((reference) => reference.path)).toEqual([
+      "docs/harbour/quays.md",
+      "docs/harbour/north.md",
+      "docs/harbour/berth.md",
+    ]);
+    expect(inspection.limits).toEqual([]);
+    expect(read).toBeLessThan(MAX_LINK_READING * text.length);
   });
 });
 

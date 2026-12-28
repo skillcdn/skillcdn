@@ -122,6 +122,7 @@ export {
   inspectMarkdownLinks,
   inspectMarkdownReferences,
   MAX_LINK_MARKDOWN_LENGTH,
+  MAX_LINK_READING,
   MAX_MARKDOWN_LINKS,
   MAX_MARKDOWN_REFERENCES,
   MAX_PACK_LINKS,

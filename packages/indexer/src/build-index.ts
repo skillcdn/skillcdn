@@ -123,7 +123,9 @@ import { gitBlobHash, sha256Hex } from "./git-hash.js";
  *     the names of licenses in words, the addresses of their pages, and a name beside the file
  *     that holds its text (`MIT, see LICENSE`). The
  *     manifest at the root says where the pack is listed, `listings`, kept with it as written
- *     (ADR-0209).
+ *     (ADR-0209). The destinations and the titles of a file's links are read within a
+ *     multiple of its length, and a file is told when the links behind that bound were not
+ *     inspected.
  */
 export const INDEX_VERSION = 26;
 
@@ -155,6 +157,8 @@ function passedBound({ kind, maximum }: MarkdownLinkLimit): string {
   switch (kind) {
     case "length":
       return `more than ${maximum} characters`;
+    case "reading":
+      return `links that take more than ${maximum} times its length to read`;
     case "links":
       return `more than ${maximum} links to Markdown files`;
     case "files":
@@ -178,6 +182,7 @@ const cutsReferences = (limit: MarkdownLinkLimit): boolean =>
  * that leaves undone, and what mends it. A document is told that the files of a document
  * directory are indexed all the same, which they are whether or not a link names them; a skill
  * is told what its links may have left unread, when the ones cut were links to Markdown files.
+ * Links that took too much reading are mended where they stand, the other bounds by fewer links.
  */
 function referenceLimitMessage(limits: readonly MarkdownLinkLimit[], skill: boolean): string {
   const passed = limits.map(passedBound).join(" and ");
@@ -185,18 +190,24 @@ function referenceLimitMessage(limits: readonly MarkdownLinkLimit[], skill: bool
   const found = whole
     ? `${passed}, so its links were not inspected: a dead link among them is not reported`
     : `${passed}: the rest were not inspected, so a dead link among them is not reported`;
+  // Only links that open inside one another are read more than once.
+  const closed = limits.some((limit) => limit.kind === "reading")
+    ? "close each link before the next one opens"
+    : undefined;
   if (skill) {
     const unread = limits.some(cutsReferences)
       ? " and a file outside the skill's folder that only they name is not served"
       : "";
     const mend = whole
       ? "split the file into smaller files"
-      : "split the list over several files of the skill, or name fewer files";
+      : (closed ?? "split the list over several files of the skill, or name fewer files");
     return `${found}${unread}; ${mend}`;
   }
-  const mend = limits.some((limit) => limit.kind === "links")
-    ? "split the map into smaller maps"
-    : "split the file into smaller files";
+  const mend =
+    closed ??
+    (limits.some((limit) => limit.kind === "links")
+      ? "split the map into smaller maps"
+      : "split the file into smaller files");
   return `${found}; every file under a document directory is still indexed; ${mend} to have every link inspected`;
 }
 
