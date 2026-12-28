@@ -367,6 +367,7 @@ describe("the worker", () => {
       pending: 0,
       queued: 0,
       reordered: 0,
+      held: 0,
       tiers: { listed: 0, declared: 0, skills: 0 },
       dropped: { vectors: 1, snapshots: 1 },
       // Every body was written with the vectors of its parts: none is left to make.

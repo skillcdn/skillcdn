@@ -744,6 +744,11 @@ export const snapshotEmbeddings = pgTable(
     bytes: bigint({ mode: "number" }).notNull().default(0),
     /** When the snapshot's last body was done; null while the worker is still at it. */
     completedAt: instant(),
+    /**
+     * When its last slice ended at a bound of the embedding (ADR-0203); null where the last one
+     * did not. The sweep takes such a snapshot after every other, the one tried longest ago first.
+     */
+    heldAt: instant(),
     createdAt: createdAt(),
     updatedAt: instant().notNull().defaultNow(),
   },

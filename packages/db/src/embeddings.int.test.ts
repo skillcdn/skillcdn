@@ -203,8 +203,60 @@ describe("snapshot embeddings", () => {
       snapshotId: unembedded.scope.snapshotId,
       commitSha: unembedded.commit,
       tier: "declared",
+      held: false,
     });
     expect(await listSnapshotsToEmbed(database, KEY, 1)).toHaveLength(1);
+  });
+
+  it("list what a bound held when it was last tried after everything else, the one tried longest ago first", async () => {
+    const stopped = { ...progress(1, 1, 1, false), held: true };
+    // The newest index of a declared pack, held, and one held before it; and an older index of a
+    // lower rank, which nothing holds, nor another key's bound.
+    const later = await readySnapshot({ served: true, indexedAt: T2 });
+    await recordSnapshotEmbedding(database, later.scope, KEY, stopped, T1);
+    const first = await readySnapshot({ served: true, indexedAt: T2 });
+    await recordSnapshotEmbedding(database, first.scope, KEY, stopped, T0);
+    const free = await readySnapshot({ served: true, indexedAt: T0, entries: [SKILL] });
+    await recordSnapshotEmbedding(database, free.scope, OLD_KEY, stopped, T0);
+
+    const all = await listSnapshotsToEmbed(database, KEY, 100);
+    expect(all.find((item) => item.snapshotId === free.scope.snapshotId)?.held).toBe(false);
+    expect(all.slice(-2).map((item) => [item.snapshotId, item.held])).toEqual([
+      [first.scope.snapshotId, true],
+      [later.scope.snapshotId, true],
+    ]);
+    expect(all.filter((item) => item.held)).toHaveLength(2);
+    // With room for the rest alone, none of the two is listed; they are counted all the same.
+    const ids = (await listSnapshotsToEmbed(database, KEY, all.length - 2)).map(
+      (item) => item.snapshotId,
+    );
+    expect(ids).toContain(free.scope.snapshotId);
+    expect(ids).not.toContain(first.scope.snapshotId);
+    expect(await countSnapshotsToEmbed(database, KEY)).toBe(all.length);
+
+    // Whoever only says how the embedding stands leaves the mark; the next slice moves it.
+    const heldAt = async (made: Made) =>
+      (await getSnapshotEmbedding(database, made.scope, KEY))?.heldAt;
+    await recordSnapshotEmbedding(database, first.scope, KEY, progress(0, 0, 0, false), T2);
+    expect(await heldAt(first)).toEqual(T0);
+    await recordSnapshotEmbedding(database, first.scope, KEY, stopped, T2);
+    expect(await heldAt(first)).toEqual(T2);
+    expect((await idsToEmbed()).slice(-2)).toEqual([
+      later.scope.snapshotId,
+      first.scope.snapshotId,
+    ]);
+    // A slice that went past the bound takes it away, and so does the last one.
+    await recordSnapshotEmbedding(
+      database,
+      later.scope,
+      KEY,
+      { ...progress(1, 1, 1, false), held: false },
+      T2,
+    );
+    expect(await heldAt(later)).toBeNull();
+    await recordSnapshotEmbedding(database, first.scope, KEY, progress(1, 1, 1, true), T2);
+    expect(await heldAt(first)).toBeNull();
+    expect(await idsToEmbed()).not.toContain(first.scope.snapshotId);
   });
 
   it("rank the repositories, the operator's and the deployment's own first, and leave what is no pack out", async () => {

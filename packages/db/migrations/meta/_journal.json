@@ -330,6 +330,13 @@
       "when": 1797161893787,
       "tag": "0046_pack-visibility",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1798439564548,
+      "tag": "0047_embeddings-held-at-a-bound",
+      "breakpoints": true
     }
   ]
 }

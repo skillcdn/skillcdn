@@ -21,7 +21,7 @@ One role needs more than its row:
 - `worker`: Runs the jobs of the queue ([ADR-0064](../adr/search.md)):
   indexes a repository on request,
   embeds the sections of indexed commits where an embedder is configured and the database keeps vectors, the packs by rank and the rest when a search asks ([ADR-0072](../adr/embedding.md)),
-  and sweeps at start, in its own process, and hourly for what is served and not yet embedded under the configured model, giving what waits the priority of its rank first ([ADR-0073](../adr/embedding.md)) and dropping a replaced model's vectors once nothing is left.
+  and sweeps at start, in its own process, and hourly for what is served and not yet embedded under the configured model, giving what waits the priority of its rank first ([ADR-0073](../adr/embedding.md)) and dropping a replaced model's vectors once nothing is left but what a bound holds.
   It indexes packs ahead of the requests for them: a pass every minute queues the repositories with a ref the git host announced a push for, a ref whose time is up, or a commit without an index under the rules in force, and a job per repository asks the host and indexes ([ADR-0085](../adr/indexing.md)); `api` indexes on request as before.
   And hourly it removes the indexes nothing keeps: those of commits no ref of a pack points at or pointed at last, once nobody has read them for the configured time ([ADR-0086](../adr/indexing.md));
   a ref of a repository that is no pack keeps nothing, so that what a deployment stores for good is its packs ([ADR-0145](../adr/indexing.md)), each in a transaction of its own and its entries a batch at a time, for a bounded time a pass ([ADR-0139](../adr/indexing.md)).

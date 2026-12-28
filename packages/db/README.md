@@ -162,6 +162,7 @@ Each table, with what a row of it is and its keys and indexes:
   Not tenant-scoped, by the rule of `section_vectors`.
   Keys and indexes: primary key `(blob_sha, model, dimensions, sectioning_version)`.
 - `snapshot_embeddings`: How far the sections of one snapshot have been embedded under one key (`model`, `dimensions`, `sectioning_version`): the `bodies` whose sections were written, the `sections`, the `bytes` of the bodies, the `tokens` the model read for them, and `completed_at`, set when the snapshot's last body was done and null while the worker is still at it.
+  `held_at` is when its last slice ended at a bound of the embedding ([ADR-0203](../../docs/adr/embedding.md)), and null where the last one did not.
   The process that indexes a commit writes its row, empty, when it queues the embedding and bodies are left to embed, so that a search knows the snapshot is being embedded (`entriesStillToEmbed`, [ADR-0126](../../docs/adr/search.md)), and the worker adds to it with each slice of its work (`recordSnapshotEmbedding`);
   a ready snapshot served by some ref without a complete row under the configured key is what is still to embed (`listSnapshotsToEmbed`), and writing a snapshot's index again drops its rows, since a new index may name other bodies.
   The vectors themselves are in `section_vectors`, by body.
@@ -315,9 +316,10 @@ How it behaves:
 - **Snapshot embeddings** record the worker's progress per snapshot and key: `recordSnapshotEmbedding` adds a slice's counts and marks the row complete when the slice says so, and a completion is never undone by a later slice.
   `listSnapshotsToEmbed` is the backfill: the ready snapshots some cached ref points at, without a complete row under the key, of the repositories the worker embeds unasked, ranked ([ADR-0072](../../docs/adr/embedding.md)):
   the operator's listed repositories, given as `/gh/owner/repo`, and the packs of the deployment's directory first, then the snapshots with a manifest and the private repositories, then those with a skill, each rank newest index first, and never a repository that is none of these; after a change of model that is every served pack, of public repositories alone when asked.
+  What a bound held when it was last tried (`held_at`) comes after all of them, the one tried longest ago first, so that however many are held none takes a place in the list from one that can be embedded.
   `tierOfSnapshot` asks the same rank of one snapshot, for whatever queues or runs its embedding.
   `embeddedBytesOfRepository` sums a repository's bytes over its snapshots under the key, for the bound per repository; `getRepo` reads a repository by its id, with what the host reported, for whoever decides about it.
-  `deleteEmbeddingsOutsideKey` drops the vectors and the records of every other key, in batches, for once nothing is left to embed under the new one (ADR-0065).
+  `deleteEmbeddingsOutsideKey` drops the vectors and the records of every other key, in batches, for once nothing is left to embed under the new one but what a bound holds (ADR-0065).
 - A transferred repository moves to its new account; snapshots written under the old account are no longer visible and the repository is indexed again.
 - **Refresh tokens rotate under a row lock**: `rotateOAuthRefresh` selects the pair `for update`, so two exchanges of one token see each other.
   The first marks it rotated and inserts the next pair; another within the caller's grace gets a pair of its own; one after it deletes the grant, and the tokens with it.

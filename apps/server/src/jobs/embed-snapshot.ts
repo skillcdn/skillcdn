@@ -647,7 +647,11 @@ export async function embedSnapshotSlice(
     database,
     scope,
     key,
-    { ...counts, completed: !interrupted && bound === undefined && next === undefined },
+    {
+      ...counts,
+      completed: !interrupted && bound === undefined && next === undefined,
+      held: bound !== undefined,
+    },
     now,
   );
   if (counts.sections > 0) {

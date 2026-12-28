@@ -354,9 +354,10 @@ Some variables need more than their row:
   At a bound the worker stops before the document that would pass it.
   The repository is served and searched by its words as before, and by meaning in what was embedded of it; a search and the page of the pack say how many of its documents are embedded so far, and `GET /admin/v1/embeddings/repositories` shows it with fewer `completed` than `snapshots`.
   The worker logs `the embedding stopped at a bound` at info, with the `address` of the repository, the `bound` (`repository` or `account`) and its `limit`, and `worker started` says the `bounds` it runs with.
-  A pack at its repository's bound is tried again by every hourly sweep, and a repository that is no pack whenever a search asks; one held at its account's day goes on the next day.
+  A pack at a bound is tried again by the sweep, after every pack that no bound holds, the one tried longest ago first: every hour while a sweep, which takes a thousand packs, has room for all of them, and in turn past that.
+  So another day, a bound raised, a repository listed and an index removed are each found with nothing done by hand; a repository that is no pack is tried again whenever a search asks.
   To let a repository past, list it, raise the bound or set `0`; having it indexed by hand (`POST /admin/v1/embeddings/index/<address>`) puts it first in the queue and past no bound.
-  While a pack is held at a bound its embedding is not complete: `pending` of `GET /admin/v1/embeddings` stays above zero, and after a change of model the vectors of the old one are kept until the pack is let past.
+  While a pack is held at a bound its embedding is not complete: `pending` of `GET /admin/v1/embeddings` stays above zero, and the sweep's line, `embeddings swept`, says how many of its `pending` are `held`.
   An installation that serves its own organization's repositories lists them or sets both to `0`: the bounds guard a deployment that anyone can ask.
   Slices that run at once for one account each read its day as it stood when they began, so a day can end over its bound by what they embedded.
 - `EMBEDDINGS_BATCH_TEXTS`, `EMBEDDINGS_BATCH_CHARS`, `EMBEDDINGS_TEXT_CHARS`, `EMBEDDINGS_TEXT_TOKENS`: The defaults suit a CPU of eight cores, where they were measured, and a GPU takes more.
@@ -638,8 +639,8 @@ What it runs, first to last in the order the queue takes them ([ADR-0072](../doc
   The queue hears from a running slice every half minute, so a slice whose worker died is tried again within a couple of minutes; an attempt counts as failed only past four hours, far beyond the largest body on two cores, and a slice whose attempt is failed stops before its next call to the embeddings server.
   A body embedded once serves every commit, ref and fork that holds the same bytes.
   The embedder's calls stay within `EMBEDDINGS_BATCH_*`; a call that fails is tried again with a delay that doubles, and what was written stays.
-- **The sweep**, once at start and every hour: the snapshots served right now, the ready index of the commit a ref points at, of the ranked repositories, that have no complete embedding under the configured model are queued as the backfill, by rank.
-  After a change of `EMBEDDINGS_MODEL` or `EMBEDDINGS_DIMENSIONS` that is every served pack, the backfill of ADR-0065; once nothing is left to embed under the new model, the vectors of the old one are dropped, and not before, so that a configuration turned back finds them whole.
+- **The sweep**, once at start and every hour: the snapshots served right now, the ready index of the commit a ref points at, of the ranked repositories, that have no complete embedding under the configured model are queued as the backfill, by rank, and what a bound held when it was last tried after all of them.
+  After a change of `EMBEDDINGS_MODEL` or `EMBEDDINGS_DIMENSIONS` that is every served pack, the backfill of ADR-0065; once nothing is left to embed under the new model but what a bound holds, the vectors of the old one are dropped, and not before, so that a configuration turned back finds them whole.
   To change the model: set the new one on `api` and `worker`, redeploy, and let the sweep run; nothing else.
   While a pack waits for its vectors under the new model its search answers by words alone, and its results say how they were ranked: a query is embedded by the configured model and compared with that model's vectors, so the old ones answer nothing meanwhile.
   A change of model is a time of search by words for each pack, as long as its backfill takes, and is made when that is acceptable.

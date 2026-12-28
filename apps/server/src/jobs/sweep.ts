@@ -30,7 +30,10 @@ import { EMBED_QUEUE, embedJobSchema, embedPriority, sendEmbedJob } from "./queu
 // search or a request brings in; after a change of model that is every served pack. Before it
 // queues anything, it puts what waits in the order of this build: a job that an older build
 // queued, or that waits since its repository's rank changed, is given the priority the rank gives
-// it now, in place. Once nothing is left to embed, what was embedded under other keys goes. And
+// it now, in place. What a bound of the embedding held when it was last tried (ADR-0203) is
+// listed after everything else and tried again, the one tried longest ago first, so that what is
+// held takes the place of nothing that can be embedded, and is found by trying once its bound
+// has room. Once nothing else is left to embed, what was embedded under other keys goes. And
 // the vectors of the parts of what is embedded, and its sections at half precision, are made
 // where they are missing (ADR-0092, ADR-0103): a slice writes them with the sections, so this is
 // for the sections written before there were any, and it calls no model. Last, where the sweep is given an embedder, the skills embedded
@@ -85,9 +88,11 @@ export interface SweepOutcome {
   readonly queued: number;
   /** How many waiting jobs it gave the priority their repository's rank gives them now. */
   readonly reordered: number;
+  /** How many of the pending snapshots a bound held when they were last tried (ADR-0203). */
+  readonly held: number;
   /** How many of the pending snapshots are of each rank. */
   readonly tiers: Readonly<Record<SweptTier, number>>;
-  /** What went of other keys, when nothing was pending. */
+  /** What went of other keys, when nothing was pending but what a bound holds. */
   readonly dropped: { readonly vectors: number; readonly snapshots: number } | undefined;
   /** How many bodies this sweep made the part vectors or the half sections of, from their section vectors. */
   readonly parts: number;
@@ -265,6 +270,7 @@ export async function sweepEmbeddings(deps: SweepDependencies): Promise<SweepOut
       pending: 0,
       queued: 0,
       reordered: 0,
+      held: 0,
       tiers,
       dropped: undefined,
       parts,
@@ -295,9 +301,12 @@ export async function sweepEmbeddings(deps: SweepDependencies): Promise<SweepOut
     }
   }
   // A model replaced: its vectors are dropped only once everything is embedded under the new one,
-  // so that a search never finds less than it did before the change.
+  // so that a configuration turned back meanwhile finds them. What a bound holds is not waited
+  // for: it may be held for good, and nothing searches by the older vectors until then. It comes
+  // last in the list, so where all of it is held there is nothing else, however long the list.
+  const held = pending.filter((snapshot) => snapshot.held).length;
   const dropped =
-    pending.length === 0 ? await deleteEmbeddingsOutsideKey(database, key) : undefined;
+    held === pending.length ? await deleteEmbeddingsOutsideKey(database, key) : undefined;
   const heads = await fillHeads(deps);
   const headsLeft = await countSkillBodiesWithoutHead(database, key);
   deps.logger.info(
@@ -306,6 +315,7 @@ export async function sweepEmbeddings(deps: SweepDependencies): Promise<SweepOut
       pending: pending.length,
       queued,
       reordered,
+      held,
       ...tiers,
       dropped,
       parts,
@@ -314,5 +324,15 @@ export async function sweepEmbeddings(deps: SweepDependencies): Promise<SweepOut
     },
     "embeddings swept",
   );
-  return { pending: pending.length, queued, reordered, tiers, dropped, parts, heads, headsLeft };
+  return {
+    pending: pending.length,
+    queued,
+    reordered,
+    held,
+    tiers,
+    dropped,
+    parts,
+    heads,
+    headsLeft,
+  };
 }

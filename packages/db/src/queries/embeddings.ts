@@ -1,18 +1,5 @@
 import { embeddable, LOCAL_HOST_KEY, meaningSearchOf, type PolicyEntry } from "@skillcdn/core";
-import {
-  and,
-  eq,
-  gte,
-  inArray,
-  isNotNull,
-  isNull,
-  lte,
-  ne,
-  notExists,
-  or,
-  type SQL,
-  sql,
-} from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, lte, ne, or, type SQL, sql } from "drizzle-orm";
 import { type Database, type Drizzle, drizzleOf } from "../client.js";
 import {
   accounts,
@@ -49,6 +36,8 @@ export interface SnapshotEmbeddingRecord {
   readonly bytes: number;
   /** Null while the snapshot is still being embedded. */
   readonly completedAt: Date | null;
+  /** When its last slice ended at a bound; null where the last one did not. */
+  readonly heldAt: Date | null;
   readonly updatedAt: Date;
 }
 
@@ -61,6 +50,11 @@ export interface EmbeddingProgress {
   readonly bytes: number;
   /** True when this slice was the snapshot's last. */
   readonly completed: boolean;
+  /**
+   * Whether a bound of the embedding stopped the slice (ADR-0203). Left out by whoever only says
+   * how the embedding stands, which leaves what the last slice said of it.
+   */
+  readonly held?: boolean | undefined;
 }
 
 const underKey = (key: VectorKey) =>
@@ -73,7 +67,9 @@ const underKey = (key: VectorKey) =>
 /**
  * Adds what a slice did to the snapshot's row under the key, making the row when it is the first
  * slice, and marks the row complete when the slice says so. A completion is never undone: a
- * later slice over a snapshot that was complete adds its counts and leaves the mark.
+ * later slice over a snapshot that was complete adds its counts and leaves the mark. Whether a
+ * bound holds the snapshot is what its last slice says, and a snapshot that is done is held by
+ * none.
  */
 export async function recordSnapshotEmbedding(
   database: Database,
@@ -83,6 +79,9 @@ export async function recordSnapshotEmbedding(
   now: Date,
 ): Promise<void> {
   const completedAt = progress.completed ? now : null;
+  const held = progress.completed ? false : progress.held;
+  // Undefined is a column the statement does not name.
+  const heldAt = held === undefined ? undefined : held ? now : null;
   await drizzleOf(database)
     .insert(snapshotEmbeddings)
     .values({
@@ -96,6 +95,7 @@ export async function recordSnapshotEmbedding(
       tokens: progress.tokens,
       bytes: progress.bytes,
       completedAt,
+      heldAt,
       updatedAt: now,
     })
     .onConflictDoUpdate({
@@ -111,6 +111,7 @@ export async function recordSnapshotEmbedding(
         tokens: sql`${snapshotEmbeddings.tokens} + excluded.tokens`,
         bytes: sql`${snapshotEmbeddings.bytes} + excluded.bytes`,
         completedAt: sql`coalesce(${snapshotEmbeddings.completedAt}, excluded.completed_at)`,
+        heldAt,
         updatedAt: now,
       },
     });
@@ -133,6 +134,7 @@ export async function getSnapshotEmbedding(
       tokens: snapshotEmbeddings.tokens,
       bytes: snapshotEmbeddings.bytes,
       completedAt: snapshotEmbeddings.completedAt,
+      heldAt: snapshotEmbeddings.heldAt,
       updatedAt: snapshotEmbeddings.updatedAt,
     })
     .from(snapshotEmbeddings)
@@ -353,6 +355,8 @@ export interface SnapshotToEmbed {
   readonly commitSha: string;
   /** The rank of its repository; never `other`, which the sweep leaves to a search. */
   readonly tier: EmbedTier;
+  /** Whether its last slice ended at a bound of the embedding (ADR-0203), under the key. */
+  readonly held: boolean;
 }
 
 export interface SnapshotsToEmbedOptions {
@@ -362,34 +366,23 @@ export interface SnapshotsToEmbedOptions {
   readonly listed?: readonly string[] | undefined;
 }
 
+/** The embedding of a snapshot under the key, joined beside it: none where nothing began one. */
+const embeddingUnder = (key: VectorKey) =>
+  and(eq(snapshotEmbeddings.snapshotId, snapshots.id), underKey(key));
+
 /**
  * What the sweep has still to embed under the key: a ready snapshot of the commit some ref of
  * its repository points at, so served right now, within the visibility, without a complete
  * embedding under the key, and of a repository the worker embeds unasked, which leaves `other`
- * out.
+ * out. Over `snapshots` joined with {@link embeddingUnder} the key, where there is one.
  */
-function toEmbed(
-  db: Drizzle,
-  key: VectorKey,
-  rank: SQL<number>,
-  options: SnapshotsToEmbedOptions,
-): SQL | undefined {
+function toEmbed(rank: SQL<number>, options: SnapshotsToEmbedOptions): SQL | undefined {
   return and(
     eq(snapshots.status, "ready"),
     sql`exists (select 1 from ${repoRefs} where ${repoRefs.repoId} = ${snapshots.repoId} and ${repoRefs.commitSha} = ${snapshots.commitSha})`,
     options.visibility === undefined ? undefined : eq(repos.visibility, options.visibility),
-    notExists(
-      db
-        .select({ one: sql`1` })
-        .from(snapshotEmbeddings)
-        .where(
-          and(
-            eq(snapshotEmbeddings.snapshotId, snapshots.id),
-            underKey(key),
-            isNotNull(snapshotEmbeddings.completedAt),
-          ),
-        ),
-    ),
+    // Null as well where nothing began one.
+    isNull(snapshotEmbeddings.completedAt),
     sql`${rank} < ${EMBED_TIERS.indexOf("other")}`,
   );
 }
@@ -398,6 +391,11 @@ function toEmbed(
  * The snapshots served right now that have no complete embedding under the key, of the
  * repositories the worker embeds unasked: the backfill after a change of model, and whatever the
  * queue lost. The highest rank first, and within a rank the newest index first, at most `limit`.
+ *
+ * What a bound of the embedding held when it was last tried comes after all of these, the one
+ * tried longest ago first, whatever its rank. Nothing here knows whether its bound has room by
+ * now: another day, an index that went, another configuration. So it is tried again to find out,
+ * in turn, and never in the place of a snapshot that nothing holds, however many are held.
  */
 export async function listSnapshotsToEmbed(
   database: Database,
@@ -414,15 +412,26 @@ export async function listSnapshotsToEmbed(
       snapshotId: snapshots.id,
       commitSha: snapshots.commitSha,
       rank,
+      heldAt: snapshotEmbeddings.heldAt,
     })
     .from(snapshots)
     .innerJoin(repos, eq(repos.id, snapshots.repoId))
     .innerJoin(accounts, eq(accounts.id, repos.accountId))
-    .where(toEmbed(db, key, rank, options))
+    .leftJoin(snapshotEmbeddings, embeddingUnder(key))
+    .where(toEmbed(rank, options))
     // Within a rank the newest index first, as the backfill is worth the most where the pack moves.
-    .orderBy(rank, sql`${snapshots.indexedAt} desc nulls last`, snapshots.id)
+    .orderBy(
+      sql`${snapshotEmbeddings.heldAt} asc nulls first`,
+      rank,
+      sql`${snapshots.indexedAt} desc nulls last`,
+      snapshots.id,
+    )
     .limit(limit);
-  return rows.map(({ rank: place, ...snapshot }) => ({ ...snapshot, tier: tierAt(place) }));
+  return rows.map(({ rank: place, heldAt, ...snapshot }) => ({
+    ...snapshot,
+    tier: tierAt(place),
+    held: heldAt !== null,
+  }));
 }
 
 /** How many served snapshots `listSnapshotsToEmbed` would answer without a limit. */
@@ -438,7 +447,8 @@ export async function countSnapshotsToEmbed(
     .from(snapshots)
     .innerJoin(repos, eq(repos.id, snapshots.repoId))
     .innerJoin(accounts, eq(accounts.id, repos.accountId))
-    .where(toEmbed(db, key, rank, options));
+    .leftJoin(snapshotEmbeddings, embeddingUnder(key))
+    .where(toEmbed(rank, options));
   return row?.count ?? 0;
 }
 
@@ -561,7 +571,8 @@ const DELETE_BATCH_SIZE = 5000;
 /**
  * Drops what was embedded under every key but this one: the vectors of the sections, where the
  * table is, and the rows of the snapshots' embeddings. For after a change of model, once nothing
- * is left to embed under the new key (ADR-0065). Says how many rows of each went.
+ * is left to embed under the new key but what a bound holds (ADR-0065). Says how many rows of
+ * each went.
  */
 export async function deleteEmbeddingsOutsideKey(
   database: Database,
