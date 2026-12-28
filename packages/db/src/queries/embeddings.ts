@@ -32,7 +32,7 @@ export interface SnapshotEmbeddingRecord {
   readonly bodies: number;
   readonly sections: number;
   readonly tokens: number;
-  /** The bytes of the bodies written. */
+  /** The bytes of the bodies written, and of what was embedded of one that was not written. */
   readonly bytes: number;
   /** Null while the snapshot is still being embedded. */
   readonly completedAt: Date | null;
@@ -46,7 +46,7 @@ export interface EmbeddingProgress {
   readonly bodies: number;
   readonly sections: number;
   readonly tokens: number;
-  /** The bytes of the bodies written. */
+  /** The bytes of the bodies written, and of what was embedded of one that was not written. */
   readonly bytes: number;
   /** True when this slice was the snapshot's last. */
   readonly completed: boolean;

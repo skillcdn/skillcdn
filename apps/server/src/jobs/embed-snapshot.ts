@@ -50,10 +50,12 @@ import { decideEmbedding, type EmbedPolicy, embedBoundsOf } from "./scope.js";
 // at all is the scope's and the entitlements' to say, a repository that is no pack is embedded
 // only for a search or a request (ADR-0072), and a manifest may keep the documents it governs
 // out; the bounds, the deployment's and the port's (ADR-0203), are measured in the bytes of the
-// bodies, and a slice that reaches one leaves the rest to the words. A section whose text has a
-// vector under the model is given that one and costs no call (ADR-0093): a file that changed in
-// one place is a new body whose other sections say what they said. A skill is embedded as its
-// sections and as its head, its name and description as one text (ADR-0094).
+// bodies, and a slice that reaches one leaves the rest to the words. A slice that fails or is
+// stopped counts what it had embedded by then: uncounted, a commit that always fails near its end
+// would be sent without limit, attempt after attempt. A section whose text has a vector under the
+// model is given that one and costs no call (ADR-0093): a file that changed in one place is a new
+// body whose other sections say what they said. A skill is embedded as its sections and as its
+// head, its name and description as one text (ADR-0094).
 
 /**
  * How long one job embeds before it hands the rest back, whatever the server: a few minutes, so
@@ -85,6 +87,11 @@ export interface EmbeddedCounts {
   readonly bodies: number;
   readonly sections: number;
   readonly tokens: number;
+  /**
+   * The bytes of those bodies. Where the slice ended in the middle of a body, which is then not
+   * written, the bytes and the tokens of what the embedder answered of it are among these: the
+   * next attempt sends it from its start, and counts it again.
+   */
   readonly bytes: number;
   /** How many of the sections were given the vector their text had already, without a call. */
   readonly reused: number;
@@ -492,6 +499,26 @@ export async function beginEmbedding(
   );
 }
 
+/** An embedder with what it answered so far: the bytes of the texts, and the tokens it read. */
+function metered(embedder: Embedder): {
+  readonly embedder: Embedder;
+  readonly answered: { readonly bytes: number; readonly tokens: number };
+} {
+  const answered = { bytes: 0, tokens: 0 };
+  return {
+    answered,
+    embedder: {
+      ...embedder,
+      async embed(texts, as) {
+        const embeddings = await embedder.embed(texts, as);
+        answered.bytes += texts.reduce((sum, text) => sum + Buffer.byteLength(text), 0);
+        answered.tokens += embeddings.tokens ?? 0;
+        return embeddings;
+      },
+    },
+  };
+}
+
 /** The bytes already embedded that a bound counts, read once per slice where the bound exists. */
 async function embeddedSoFar(
   deps: EmbedSliceDependencies,
@@ -518,9 +545,10 @@ async function embeddedSoFar(
 /**
  * Runs one slice of `job`: embeds the bodies of the snapshot's entries after `job.after`, in
  * path order, until a slice's time or sections are spent or a bound is reached, and records the
- * progress, the account's day and a usage event. A failure of the embedder is thrown, for the
- * queue to try the slice again; what was written stays. `signal`, the job's as the queue runs
- * it, stops the slice before its next call to the embedder.
+ * progress, the account's day and a usage event. A failure of the embedder is thrown once these
+ * hold what was embedded before it, for the queue to try the slice again; what was written
+ * stays. `signal`, the job's as the queue runs it, stops the slice before its next call to the
+ * embedder.
  */
 export async function embedSnapshotSlice(
   deps: EmbedSliceDependencies,
@@ -591,80 +619,114 @@ export async function embedSnapshotSlice(
   let next: string | undefined;
   let bound: "repository" | "account" | undefined;
   let interrupted = false;
-  for (const [index, entry] of entries.entries()) {
-    if (missing.has(entry.blobSha) && !seen.has(entry.blobSha)) {
-      const { maxBytesPerRepository, maxBytesPerAccountPerDay } = bounds;
-      if (
-        maxBytesPerRepository !== undefined &&
-        soFar.repository + counts.bytes + entry.size > maxBytesPerRepository
-      ) {
-        bound = "repository";
-        break;
-      }
-      if (
-        maxBytesPerAccountPerDay !== undefined &&
-        soFar.account + counts.bytes + entry.size > maxBytesPerAccountPerDay
-      ) {
-        bound = "account";
-        break;
-      }
-      seen.add(entry.blobSha);
-      const text = await deps.blobs.read(entry.blobSha);
-      if (text === undefined) {
-        logger.warn(
-          { path: entry.path },
-          "the body of an entry is not stored, so it is not embedded",
-        );
-      } else {
-        const done = await embedBody(deps, key, entry.blobSha, entry, text, signal);
-        if (done === undefined) {
-          interrupted = true;
+  /** The body being embedded, until it is written: its size, and what was answered of it so far. */
+  let underWay:
+    | { readonly size: number; readonly answered: ReturnType<typeof metered>["answered"] }
+    | undefined;
+  let failure: { readonly error: unknown } | undefined;
+  try {
+    for (const [index, entry] of entries.entries()) {
+      if (missing.has(entry.blobSha) && !seen.has(entry.blobSha)) {
+        const { maxBytesPerRepository, maxBytesPerAccountPerDay } = bounds;
+        if (
+          maxBytesPerRepository !== undefined &&
+          soFar.repository + counts.bytes + entry.size > maxBytesPerRepository
+        ) {
+          bound = "repository";
           break;
         }
-        if (done.sections > 0) {
-          counts.bodies += 1;
-          counts.bytes += entry.size;
+        if (
+          maxBytesPerAccountPerDay !== undefined &&
+          soFar.account + counts.bytes + entry.size > maxBytesPerAccountPerDay
+        ) {
+          bound = "account";
+          break;
         }
-        counts.sections += done.sections;
-        counts.tokens += done.tokens;
-        counts.reused += done.reused;
-        if (done.shortened > 0) {
+        seen.add(entry.blobSha);
+        const text = await deps.blobs.read(entry.blobSha);
+        if (text === undefined) {
           logger.warn(
-            { path: entry.path, sections: done.shortened, tokens: done.shortenedTo },
-            "a call of the embedder ran out of time, so its sections were embedded from their beginnings",
+            { path: entry.path },
+            "the body of an entry is not stored, so it is not embedded",
           );
+        } else {
+          const meter = metered(embedder);
+          underWay = { size: entry.size, answered: meter.answered };
+          const done = await embedBody(
+            { ...deps, embedder: meter.embedder },
+            key,
+            entry.blobSha,
+            entry,
+            text,
+            signal,
+          );
+          if (done === undefined) {
+            interrupted = true;
+            break;
+          }
+          underWay = undefined;
+          if (done.sections > 0) {
+            counts.bodies += 1;
+            counts.bytes += entry.size;
+          }
+          counts.sections += done.sections;
+          counts.tokens += done.tokens;
+          counts.reused += done.reused;
+          if (done.shortened > 0) {
+            logger.warn(
+              { path: entry.path, sections: done.shortened, tokens: done.shortenedTo },
+              "a call of the embedder ran out of time, so its sections were embedded from their beginnings",
+            );
+          }
         }
       }
+      const spent = clock.now().getTime() - started >= SLICE_MS || counts.sections >= limit;
+      if (spent && index < entries.length - 1) {
+        next = entry.path;
+        break;
+      }
     }
-    const spent = clock.now().getTime() - started >= SLICE_MS || counts.sections >= limit;
-    if (spent && index < entries.length - 1) {
-      next = entry.path;
-      break;
-    }
+  } catch (error) {
+    failure = { error };
+  }
+  if (underWay !== undefined) {
+    // A section's text carries its headings, so the texts may be more than the body they are of,
+    // which is what the bounds measure.
+    counts.bytes += Math.min(underWay.size, underWay.answered.bytes);
+    counts.tokens += underWay.answered.tokens;
   }
   const now = clock.now();
-  await recordSnapshotEmbedding(
-    database,
-    scope,
-    key,
-    {
-      ...counts,
-      completed: !interrupted && bound === undefined && next === undefined,
-      held: bound !== undefined,
-    },
-    now,
-  );
-  if (counts.sections > 0) {
-    await addEmbeddingUsage(database, job.accountId, day, counts, now);
-    deps.usage.record({
-      type: "embedding",
-      at: now,
-      hostAccountId: repo.repository.owner.hostAccountId,
-      hostRepoId: repo.repository.hostRepoId,
-      subject: key.model,
-      quantity: counts.tokens,
-      unit: "token",
-    });
+  const completed =
+    failure === undefined && !interrupted && bound === undefined && next === undefined;
+  try {
+    await recordSnapshotEmbedding(
+      database,
+      scope,
+      key,
+      { ...counts, completed, held: bound !== undefined },
+      now,
+    );
+    if (counts.bytes > 0) {
+      await addEmbeddingUsage(database, job.accountId, day, counts, now);
+      deps.usage.record({
+        type: "embedding",
+        at: now,
+        hostAccountId: repo.repository.owner.hostAccountId,
+        hostRepoId: repo.repository.hostRepoId,
+        subject: key.model,
+        quantity: counts.tokens,
+        unit: "token",
+      });
+    }
+  } catch (error) {
+    if (failure === undefined) {
+      throw error;
+    }
+    // The queue is told what the slice failed of, which is often the reason for this as well.
+    logger.warn({ err: error, ...counts }, "what a slice embedded before it failed is not counted");
+  }
+  if (failure !== undefined) {
+    throw failure.error;
   }
   if (interrupted) {
     return { status: "interrupted", ...counts };

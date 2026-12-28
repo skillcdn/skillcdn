@@ -1477,13 +1477,19 @@ describe("the worker", () => {
       { path: "docs/c.md", text: "# Stopped C\n\nThird of a slice the queue stops.\n" },
     );
     const job = jobOf(made, "searched");
-    expect(await slice(job, { embedder: stopped }, stopping.signal)).toMatchObject({
+    const [a, b, c] = made.entries;
+    if (a === undefined || b === undefined || c === undefined) throw new Error("three entries");
+    const before = fake.calls.length;
+    const outcome = await slice(job, { embedder: stopped }, stopping.signal);
+    // What was answered of the second body counts, since the next attempt sends it again.
+    const answered = Buffer.byteLength((fake.calls[before + 1] ?? []).join(""));
+    expect(answered).toBeGreaterThan(0);
+    expect(outcome).toMatchObject({
       status: "interrupted",
       bodies: 1,
       sections: 1,
+      bytes: a.size + Math.min(b.size, answered),
     });
-    const [a, b, c] = made.entries;
-    if (a === undefined || b === undefined || c === undefined) throw new Error("three entries");
     expect(await withoutVectors([a.blobSha, b.blobSha, c.blobSha])).toEqual(
       new Set([b.blobSha, c.blobSha]),
     );

@@ -162,13 +162,14 @@ Each table, with what a row of it is and its keys and indexes:
   Not tenant-scoped, by the rule of `section_vectors`.
   Keys and indexes: primary key `(blob_sha, model, dimensions, sectioning_version)`.
 - `snapshot_embeddings`: How far the sections of one snapshot have been embedded under one key (`model`, `dimensions`, `sectioning_version`): the `bodies` whose sections were written, the `sections`, the `bytes` of the bodies, the `tokens` the model read for them, and `completed_at`, set when the snapshot's last body was done and null while the worker is still at it.
+  The `bytes` and `tokens` hold what was embedded of a body that a failure left unwritten as well.
   `held_at` is when its last slice ended at a bound of the embedding ([ADR-0203](../../docs/adr/embedding.md)), and null where the last one did not.
   The process that indexes a commit writes its row, empty, when it queues the embedding and bodies are left to embed, so that a search knows the snapshot is being embedded (`entriesStillToEmbed`, [ADR-0126](../../docs/adr/search.md)), and the worker adds to it with each slice of its work (`recordSnapshotEmbedding`);
   a ready snapshot served by some ref without a complete row under the configured key is what is still to embed (`listSnapshotsToEmbed`), and writing a snapshot's index again drops its rows, since a new index may name other bodies.
   The vectors themselves are in `section_vectors`, by body.
   Rows go with their snapshot (`on delete cascade`).
   Keys and indexes: primary key `(snapshot_id, model, dimensions, sectioning_version)`; `account_id`.
-- `embedding_usage_daily`: What was embedded for one account on one UTC `day`: the `bytes` of the bodies, the `sections` and the `tokens` the model read, added to by the worker with each slice (`addEmbeddingUsage`).
+- `embedding_usage_daily`: What was embedded for one account on one UTC `day`: the `bytes`, counted as those of `snapshot_embeddings` are, the `sections` and the `tokens` the model read, added to by the worker with each slice (`addEmbeddingUsage`).
   What a bound per account and day is held against, the deployment's and the `Entitlements` port's ([ADR-0203](../../docs/adr/embedding.md)), and what whoever meters a deployment reads.
   Keys and indexes: primary key `(account_id, day)`.
 - `operator_repositories`: An entry of one of the operator's lists ([ADR-0026](../../docs/adr/format.md)): `kind` (`verified`, `featured`, `blocked`) and the `address` it names, written as the address grammar prints it (`/gh/owner/repo`, with a ref and a path only when `featured`).

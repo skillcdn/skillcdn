@@ -740,7 +740,10 @@ export const snapshotEmbeddings = pgTable(
     bodies: integer().notNull().default(0),
     sections: integer().notNull().default(0),
     tokens: bigint({ mode: "number" }).notNull().default(0),
-    /** The bytes of the bodies written: what the bounds of the embedding are measured in. */
+    /**
+     * The bytes of the bodies written, and of what was embedded of a body that a failure left
+     * unwritten: what the bounds of the embedding are measured in.
+     */
     bytes: bigint({ mode: "number" }).notNull().default(0),
     /** When the snapshot's last body was done; null while the worker is still at it. */
     completedAt: instant(),
