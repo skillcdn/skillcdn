@@ -250,7 +250,8 @@ The documents that ChatGPT, Claude, Claude Code, Codex CLI and VS Code publish, 
 
 Clients that nobody uses are bounded in number, registrations and documents together ([ADR-0202](../adr/access.md)).
 A client is used while a person's grant to it stands, while a code of its waits to be exchanged, and while it holds a token of [express setup](#express-setup).
-At the bound a new client is stored all the same, and the one stored longest ago that nobody uses gives up its place to it: nobody is refused because the table is full, a client somebody uses is never the one to go, and the bound holds for requests that come together.
+At the bound a new client is stored all the same, and the one stored longest ago that nobody uses gives up its place to it: nobody is refused because the table is full, and a client somebody uses is never the one to go.
+Clients that come together may pass the bound by a few, and the next one brings them back to it.
 A registration that gave up its place is unknown from then on, as one removed after its week is: the consent page says that the app is not recognized and sends the browser nowhere, and the token endpoint answers `401` with `invalid_client`.
 Its client registers again and is a client again; a document is fetched again when it is next named.
 One client is taken only so many of them in a time, registrations and documents never seen together, and is answered `429` with `temporarily_unavailable` and `retry-after` past that, before a document is fetched ([limits per client](rest.md#limits-per-client)).

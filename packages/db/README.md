@@ -322,10 +322,12 @@ How it behaves:
 - **Refresh tokens rotate under a row lock**: `rotateOAuthRefresh` selects the pair `for update`, so two exchanges of one token see each other.
   The first marks it rotated and inserts the next pair; another within the caller's grace gets a pair of its own; one after it deletes the grant, and the tokens with it.
   A grant keeps only its newest pairs, as many as the caller says, and a user only their most recently used grants (`createOAuthGrant`): what a signed-in person can insert is bounded.
-  `saveOAuthClient` bounds the clients nobody uses, which anyone can insert, by the caller's number: one with no grant, no code and no setup token, and where one more would pass the bound, those stored longest ago are deleted in the transaction that stores it ([ADR-0202](../../docs/adr/access.md)).
+  `saveOAuthClient` bounds the clients nobody uses, which anyone can insert, by the caller's number: one with no grant, no code and no setup token, and past the bound those stored longest ago are deleted in the transaction that stores a new one ([ADR-0202](../../docs/adr/access.md)).
 - **A bound on what people make holds when several are made at once**: an insert that first counts what is there takes a lock before the count (`src/locks.ts`), so that the next one counts what this one wrote.
-  Under a bound of one user it is the user's row, as for repository tokens, grants and auto-connect grants; under a bound of the installation, which no row stands for, an advisory lock, as for accounts, pack tokens and the clients nobody uses.
-  `createConnectRequest` takes none: it counts and inserts in two statements, the requests of its network before the total, so each of the two bounds may be passed by as many as run at once.
+  Under a bound of one user it is the user's row, as for repository tokens, grants and auto-connect grants; under a bound of the installation, which no row stands for, an advisory lock, as for accounts and pack tokens.
+  What a request from nobody inserts waits for no lock, since each that waits holds a connection of the pool, and its bound may be passed for a moment:
+  `createConnectRequest` takes none and counts and inserts in two statements, the requests of its network before the total, so each of the two bounds may be passed by as many as run at once;
+  `saveOAuthClient` inserts first and then makes room only where it gets the lock at once, so the bound may be passed by what is stored while another makes room, until the next insert.
 - **What a user may read under a name** (`findReadableRepo`) is one query from the user's side, alias and permission joined: it finds nothing for a name that is nothing and for a repository the user was never let see alike.
 - **Forgetting a user's access** (`forgetUserAccess`) deletes their codes, grants, tokens and remembered answers together and ends their sessions: what stands on a credential goes when the credential does.
   The sessions are kept as past sign-ins that ended by `access`, or deleted where the caller keeps none.

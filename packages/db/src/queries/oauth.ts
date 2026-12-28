@@ -14,7 +14,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { type Database, type Drizzle, drizzleOf } from "../client.js";
-import { lockInstallation, lockUser } from "../locks.js";
+import { lockUser, tryLockInstallation } from "../locks.js";
 import {
   accounts,
   autoConnectGrants,
@@ -119,11 +119,13 @@ const nobodyUses = (db: Pick<Drizzle, "select">) =>
  * once, a document again whenever it is fetched. The row keeps its id, so grants made before a
  * document changed still name the client.
  *
- * Anyone can have a client stored, so the clients nobody uses are bounded: at most `limit` of
- * them are kept, this one among them, and where one more would pass that, the ones stored
- * longest ago give up their places to it (ADR-0202). The removal and the insert are one
- * transaction, and the transactions wait for each other, so that each counts what the one before
- * it stored and the bound holds when many clients are stored at once.
+ * Anyone can have a client stored, so the clients nobody uses are bounded: `limit` of them are
+ * kept, this one among them, and past that the ones stored longest ago give up their places
+ * (ADR-0202). The client is written first and waits for nobody; then one transaction at a time
+ * makes the room, and one that finds another at it leaves it to that one. So a burst takes no
+ * connection from the pool to wait with, and may pass the bound by what is stored while room is
+ * being made, until the next client is stored. One transaction does both, so that a client whose
+ * room could not be made is not left behind by a request that failed.
  */
 export async function saveOAuthClient(
   database: Database,
@@ -142,16 +144,6 @@ export async function saveOAuthClient(
     updatedAt: now,
   };
   return drizzleOf(database).transaction(async (tx) => {
-    await lockInstallation(tx, "oauthClients");
-    // Of the other clients nobody uses, the newest stay, one fewer than the bound, so that this
-    // one fits. A client stored again is a row already: it adds nothing, and is not counted.
-    const past = tx
-      .select({ id: oauthClients.id })
-      .from(oauthClients)
-      .where(and(ne(oauthClients.clientId, client.clientId), nobodyUses(tx)))
-      .orderBy(desc(oauthClients.updatedAt), desc(oauthClients.id))
-      .offset(Math.max(0, limit - 1));
-    await tx.delete(oauthClients).where(inArray(oauthClients.id, past));
     const [row] = await tx
       .insert(oauthClients)
       .values({ clientId: client.clientId, ...values })
@@ -160,8 +152,43 @@ export async function saveOAuthClient(
     if (row === undefined) {
       throw new Error("client upsert returned no row");
     }
+    if (await tryLockInstallation(tx, "oauthClients")) {
+      await makeRoomFor(tx, row.id, limit);
+    }
     return toClient(row);
   });
+}
+
+/**
+ * Removes the clients nobody uses past the newest `limit`, the one just stored counted among
+ * these whatever its time. What a transaction under way has written stays: a client it stored is
+ * not seen here, and one it holds, stored again or given a code this moment, is passed over and
+ * not waited for. So this waits for nobody while others wait for what it holds, and closes no
+ * circle with them.
+ */
+async function makeRoomFor(
+  tx: Pick<Drizzle, "select" | "delete">,
+  stored: string,
+  limit: number,
+): Promise<void> {
+  const past = tx
+    .select({ id: oauthClients.id })
+    .from(oauthClients)
+    .where(and(ne(oauthClients.id, stored), nobodyUses(tx)))
+    .orderBy(desc(oauthClients.updatedAt), desc(oauthClients.id))
+    .offset(Math.max(0, limit - 1));
+  const going = await tx
+    .select({ id: oauthClients.id })
+    .from(oauthClients)
+    .where(inArray(oauthClients.id, past))
+    .for("update", { skipLocked: true });
+  if (going.length === 0) {
+    return;
+  }
+  // Asked once more now that nothing can be hung off these rows: a person may have allowed one
+  // between the look above and the lock on it, and what hangs off a row goes with it.
+  const ids = going.map((row) => row.id);
+  await tx.delete(oauthClients).where(and(inArray(oauthClients.id, ids), nobodyUses(tx)));
 }
 
 export async function findOAuthClient(

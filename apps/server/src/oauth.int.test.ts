@@ -414,11 +414,14 @@ describe("a client asking a person for access", () => {
     expect(fetched).toBe(2);
     expect(await known(third.clientId)).toBe(false);
 
-    // Requests that come together are each given a client, and the bound holds for them.
+    // Requests that come together are each given a client, and may pass the bound together: the
+    // next one takes the place of them all.
     const together = await Promise.all(Array.from({ length: 8 }, () => register(h)));
     expect(together.map(({ response }) => response.status)).toEqual(new Array(8).fill(201));
+    const next = await register(h);
+    expect(await known(next.clientId)).toBe(true);
     const stayed = await Promise.all(together.map(({ clientId }) => known(clientId)));
-    expect(stayed.filter((stays) => stays)).toHaveLength(1);
+    expect(stayed).toEqual(new Array(8).fill(false));
 
     // The client somebody uses was never the one to go.
     const renewed = await h.request(

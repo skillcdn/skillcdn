@@ -78,10 +78,11 @@ Spec: [permissions.md](../specs/permissions.md), "A command connects with a code
 ## ADR-0202: A bound on what anyone may store is never one caller's to fill for everyone
 
 What a request from nobody stores is bounded by a total, which one caller alone cannot use to turn everyone else away.
-The clients nobody uses give way: where `MAX_UNUSED_CLIENTS` are stored, a new one takes the place of the one stored longest ago, in a transaction every such insert waits for, and never the place of a client somebody uses.
+The clients nobody uses give way: where `MAX_UNUSED_CLIENTS` are stored, a new one takes the place of the one stored longest ago, and never the place of a client somebody uses.
 The requests of commands waiting to connect do not, since a person may be reading the code of any: one client address holds `MAX_WAITING_CONNECT_REQUESTS_PER_ADDRESS` of the `MAX_WAITING_CONNECT_REQUESTS` places, their square root, counted as the limits count an address (ADR-0165).
-Why: a refusal at the bound lets whoever fills the table once keep every new app from signing in for as long as an unused client is kept; an unused registration that goes costs its client one more registration, and a client named by its document nothing, while a waiting request is somebody's connection under way.
-Rejected: a share of the clients for each address, which has to keep who registered what and still refuses; removing the oldest waiting request, by which a flood puts out the people who wait; counting the clients in each process, or inserting without the wait, by which as many pass the bound as arrive together.
+No such insert waits for another, so a burst may pass a bound for a moment.
+Why: a refusal at the bound lets whoever fills the table once keep every new app from signing in for as long as an unused client is kept, while an unused registration that goes costs its client one more; a waiting request is somebody's connection under way; and an insert that waits holds a connection to the database that everyone's reads need.
+Rejected: a share of the clients for each address, which has to keep who registered what and still refuses; removing the oldest waiting request, by which a flood puts out the people who wait; counting the clients in each process; a bound that holds exactly, for which every insert waits its turn.
 Spec: [permissions.md](../specs/permissions.md), "Clients" and "A command connects with a code".
 
 ## ADR-0153: An organization's members read a repository through apps, as the person who allowed it

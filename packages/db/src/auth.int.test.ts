@@ -1,5 +1,7 @@
 import type { HostRepository, IndexEntry } from "@skillcdn/core";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { drizzleOf } from "./client.js";
 import {
   approveConnectRequest,
   type ConnectRequestInput,
@@ -58,6 +60,8 @@ import {
   touchRepoToken,
   touchSession,
 } from "./index.js";
+import { LOCK_KEYS } from "./locks.js";
+import { oauthCodes } from "./schema.js";
 import { atOnce, entry, indexCommit, NO_ID, savedRepository, unique } from "./testing/fixtures.js";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "./testing.js";
 
@@ -547,15 +551,52 @@ describe("clients", () => {
     expect(await takeOAuthCode(database, codeHash, T0)).toBeDefined();
   });
 
-  it("stay within their bound when many are stored at once", async () => {
+  /** Many at once, in the order of the times they are stored at. */
+  const many = Array.from({ length: 12 }, (_, at) => at);
+
+  it("are stored without a wait while room is made for another, beside whatever else is read", async () => {
     const bound = 4;
-    const many = Array.from({ length: 12 }, (_, at) => at);
+    // Room is being made elsewhere, for as long as this transaction lasts. The registrations are
+    // more than the connections the pool has left, and each is over before it: none waits for it
+    // with a connection that a read would have had.
+    const { added, read } = await drizzleOf(database).transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(${LOCK_KEYS.oauthClients})`);
+      const storing = Promise.all(many.map((at) => registered(undefined, later(100 + at), bound)));
+      const read = await findOAuthClient(database, "scdn_client_nobody");
+      return { added: await storing, read };
+    });
+    expect(read).toBeUndefined();
+    // They passed the bound together, and the next one brings what is stored back to it.
+    expect(await stored(...added)).toEqual(many.map(() => true));
+    const next = await registered(undefined, later(200), bound);
+    expect(await stored(...added, next)).toEqual([...many.map((at) => at > 8), true]);
+  });
+
+  it("are each stored when many come at once, and are as many as the bound holds after the next", async () => {
+    const bound = 4;
     const added = await atOnce(database, many, (at) =>
-      registered(undefined, later(100 + at), bound),
+      registered(undefined, later(300 + at), bound),
     );
-    // Every one of them was stored, and no more of them are left than the bound holds.
     expect(new Set(added.map((client) => client.id)).size).toBe(many.length);
-    expect((await stored(...added)).filter((kept) => kept)).toHaveLength(bound);
+    const next = await registered(undefined, later(400), bound);
+    expect((await stored(...added, next)).filter((kept) => kept)).toHaveLength(bound);
+  });
+
+  it("never make room by giving up one a person is allowing at that moment, nor wait for them", async () => {
+    const user = await signedIn();
+    // The one stored longest ago of those the bound has no room for.
+    const allowing = await registered(undefined, later(500));
+    const passed = await registered(undefined, later(501));
+    const codeHash = `code-${unique()}`;
+    const stays = await drizzleOf(database).transaction(async (tx) => {
+      // The code is written and not committed: nobody else sees yet that the client is used.
+      await tx
+        .insert(oauthCodes)
+        .values({ ...allowed(user.id, allowing.id), codeHash, expiresAt: minutes(1) });
+      return registered(undefined, later(502), 1);
+    });
+    expect(await stored(allowing, passed, stays)).toEqual([true, false, true]);
+    expect(await takeOAuthCode(database, codeHash, T0)).toBeDefined();
   });
 });
 
