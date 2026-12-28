@@ -1,5 +1,17 @@
 # @skillcdn/cli
 
+## 0.9.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @skillcdn/client@0.9.1
+  - @skillcdn/core@0.9.1
+  - @skillcdn/indexer@0.9.1
+  - @skillcdn/inference@0.9.1
+  - @skillcdn/reader@0.9.1
+  - @skillcdn/serve@0.9.1
+
 ## 0.9.0
 
 ### Minor Changes
