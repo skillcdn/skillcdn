@@ -98,9 +98,9 @@ Spec: [deploy/README.md](../../deploy/README.md), "The worker", "Environment con
 ## ADR-0139: An index nothing keeps is removed in a transaction of its own, a batch of entries at a time
 
 Each index nothing keeps goes in a transaction of its own, its entries a batch at a time, and last the bodies and vectors that no entry of any repository names any more; whether a body is still named is a lookup in an index of the entries by their body.
-The bodies are looked at under one lock, held for them alone and waiting for no row, so that of two removals that took the last two names of a body the second removes it.
+The bodies are looked at under one lock, held for them alone and waiting for no row, so that of two that took the last two names of a body the second removes it.
 An index is written only where every body it was read from is stored, which its transaction looks at last, under a share of that lock; otherwise the commit is indexed again, at once the first time.
-A pass is bounded by its time and by a number of indexes, neither configured, and what it removed stays removed; an index whose removal fails is kept whole and counted as read at that moment, so the next pass does not start with it.
+A pass is bounded by its time and by a number of indexes, and what it removed stays removed; an index whose removal fails is kept whole and counted as read then, so the next pass does not start with it.
 Why: in one transaction for a whole pass every statement grows with the number and the size of its indexes, and where one runs out of its time the pass is rolled back and the next takes the same indexes first, so retention stops for good.
 Rejected: a large index removed over several transactions, since a reader would see part of an index; a setting for the size of a pass or a batch, which asks an operator to guess; counting the references to each body, a write on a shared row for every entry of every index.
 Spec: [deploy/README.md](../../deploy/README.md), "The worker".
@@ -113,7 +113,7 @@ Once it does, a commit that has no index has room made for it, behind the reques
 None goes that was read within the hour, answers for a ref on the operator's lists or is of the deployment's own directory; where that leaves no room the commit answers `index.full`.
 The refs at a removed commit are forgotten with it, so that no worker indexes it again unasked.
 Why: neither the rate of a client (ADR-0165) nor the life of an unread index (ADR-0086) bounds what is kept at once; and a bound that only refuses keeps what nobody reads and turns away what somebody wants.
-Rejected: the last read alone as the order, which keeps an index read once and lately before one people come back to; keeping every ref of a listed repository, which has any number; the size on disk, which never shrinks as indexes go; a worker's pass, which not every deployment runs.
+Rejected: the last read alone as the order, which prefers an index read once and lately to one people come back to; keeping every ref of a listed repository; the size on disk, which never shrinks as indexes go; a worker's pass, which not every deployment runs.
 Spec: [deploy/README.md](../../deploy/README.md), "How much index is kept"; [rest.md](../specs/rest.md), "Index state and paging".
 
 ## ADR-0154: A repository the host stopped showing to everyone is withdrawn, and no pack
