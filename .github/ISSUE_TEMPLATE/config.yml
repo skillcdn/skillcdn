@@ -1,0 +1,13 @@
+# Where an issue is not the place: a question goes to the community's chat, and anything
+# that touches security is reported privately (SUPPORT.md, SECURITY.md).
+blank_issues_enabled: true
+contact_links:
+  - name: A question about connecting an agent, writing a pack or running an installation
+    url: https://discord.gg/uJ5BQ89pqD
+    about: The help channels of the community's chat, in English or in Korean.
+  - name: Something that touches security
+    url: https://github.com/skillcdn/skillcdn/security/advisories/new
+    about: Report it privately, never as an issue.
+  - name: The documentation
+    url: https://skillcdn.ai/docs
+    about: Guides, the format, the tools, the REST API and how to run an installation.

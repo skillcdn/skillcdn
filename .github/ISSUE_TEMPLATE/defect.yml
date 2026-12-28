@@ -1,0 +1,50 @@
+name: A defect
+description: Something does not work, or the documentation says one thing and the software does another.
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Leave out tokens, passwords, and anything of a private repository: an issue is public.
+        Something that touches security is reported privately, as SECURITY.md says.
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where it happens
+      options:
+        - The hosted service
+        - An installation of my own
+        - The skillcdn command
+        - A package used as a library
+        - The documentation
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `skillcdn --version` prints, the tag of an installation's image, or the version of the package.
+      placeholder: 0.9.0
+    validations:
+      required: true
+  - type: textarea
+    id: did
+    attributes:
+      label: What you did
+      description: The address, the command or the request, and the client where one is involved, so that someone else can do the same.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: With the page of the documentation that says so, where one does.
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: The answer, the error with its code, or the line of the log, as text.
+    validations:
+      required: true
