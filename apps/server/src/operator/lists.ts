@@ -9,12 +9,13 @@ import {
 import {
   addOperatorRepository,
   type Database,
+  type ListedRef,
   listOperatorRepositories,
   type OperatorListKind,
   type OperatorRepository,
   removeOperatorRepository,
 } from "@skillcdn/db";
-import { repositoryKey } from "../mounts/mount-service.js";
+import { rememberedRef, repositoryKey } from "../mounts/mount-service.js";
 
 /** How long a process trusts what it read of the lists; a change made elsewhere shows within it. */
 const LISTS_TTL_MS = 30_000;
@@ -149,6 +150,19 @@ export class OperatorLists {
   async listedKeys(): Promise<readonly string[]> {
     const keys = (await this.listed()).map((address) => repositoryKey(address).toLowerCase());
     return [...new Set(keys)];
+  }
+
+  /**
+   * The refs of {@link listed}, whose indexes are never removed to make room for others
+   * (ADR-0199): the ref an address names, and the default branch where it names none. Another
+   * branch, tag or commit of a repository listed so is not among them: the lists vouch for none
+   * (ADR-0026), and a repository may have any number.
+   */
+  async listedRefs(): Promise<readonly ListedRef[]> {
+    return (await this.listed()).map((address) => ({
+      repository: repositoryKey(address).toLowerCase(),
+      ref: rememberedRef(address),
+    }));
   }
 
   async add(kind: OperatorListKind, text: string): Promise<string> {

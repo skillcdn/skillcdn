@@ -1,92 +1,38 @@
-import { findSnapshotOfCommit, measureIndexes } from "@skillcdn/db";
-import {
-  createTestDatabase,
-  DEV_DATABASE_URL,
-  holdRemoval,
-  markIndexVersion,
-  type TestDatabase,
-} from "@skillcdn/db/testing";
+import { findSnapshotOfCommit } from "@skillcdn/db";
+import { holdRemoval, markIndexVersion } from "@skillcdn/db/testing";
 import { INDEX_VERSION } from "@skillcdn/indexer";
-import { afterAll, describe, expect, it, vi } from "vitest";
-import { CAPACITY_READING_MS, INDEX_FULL } from "./indexer/capacity.js";
-import { KEEP_PASS_LIMIT, READ_NOTE_MS } from "./indexer/snapshot-service.js";
-import { createIndexAhead, HOST_PAUSE_MS } from "./jobs/index-ahead.js";
-import type { IndexJob } from "./jobs/queues.js";
-import { createWorker, type Worker } from "./jobs/worker.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CAPACITY_READING_MS, INDEX_FULL, READ_NOTE_MS } from "./indexer/capacity.js";
+import { KEEP_PASS_LIMIT } from "./indexer/snapshot-service.js";
+import { HOST_PAUSE_MS } from "./jobs/index-ahead.js";
 import { ADMIN, operator, operatorReads } from "./testing/accounts.js";
-import { movableClock, standingClock } from "./testing/clock.js";
-import { createFixtureHost, type FixtureHost, fixtureCommits } from "./testing/fixture-host.js";
-import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
-import { noLists, recordingQueue, workerConfig } from "./testing/jobs.js";
-import { recordingLogger } from "./testing/logs.js";
-import { addressOf, browseIn, mountOf, repoOf, servedFrom, skillIn } from "./testing/mounts.js";
+import {
+  boundedDeployments,
+  FULL_WARNING,
+  MANIFEST,
+  MULTI,
+  messagesOf,
+  REFUSED,
+  SINGLE,
+} from "./testing/bounds.js";
+import { createFixtureHost, type FixtureHost } from "./testing/fixture-host.js";
+import { createHarness } from "./testing/harness.js";
+import { addressOf, browseIn, mountOf, servedFrom, skillIn } from "./testing/mounts.js";
 import { call } from "./testing/tool-text.js";
 
 // How much index a deployment keeps (ADR-0199), against the fixture git host. Of the commits no
 // ref points at, a repository and an account keep only so many, the last read: however many
 // commits are asked for in a row, the rest go as each new one is written, a ref's commit never,
 // and a commit that went is indexed again when it is asked for. And the installation holds only
-// so much: past it a commit that has no index is given none and says so, what is indexed is
-// served and rebuilt as before, a moving ref answers from the commit before, and there is room
-// again once indexes have gone. Every fixture repository is of one account, which the bounds
-// count by: each test has a database of its own.
+// so much: where everything it holds was read lately, a commit that has no index is given none
+// and says so, what is indexed is served and rebuilt as before, a moving ref answers from the
+// commit before, and there is room again once indexes have gone. How room is made where some of
+// it was not read lately is in `index-room.int.test.ts`.
 
-const SINGLE = "/gh/acme/single-skill";
-const MULTI = "/gh/acme/multi-skill";
-const MANIFEST = "/gh/acme/with-manifest";
-const FULL_WARNING =
-  "the installation holds as much index as it may, so a commit that has no index is given none";
 const ROOM_AGAIN = "the installation has room for new indexes again";
 
-const databases: TestDatabase[] = [];
-const closing: Worker[] = [];
-
-afterAll(async () => {
-  for (const worker of closing) {
-    await worker.close(1000);
-  }
-  for (const made of databases) {
-    await made.drop();
-  }
-});
-
-/** A deployment over a database and a fixture host of its own, on a clock the test moves. */
-async function deployment(variant: string, options: HarnessOptions) {
-  const made = await createTestDatabase(process.env.TEST_DATABASE_URL ?? DEV_DATABASE_URL);
-  databases.push(made);
-  const host = createFixtureHost(variant);
-  const clock = movableClock();
-  // Refs are resolved on every request, so that a push is seen at once.
-  const h = createHarness(made, { host, clock, ttlMs: 0, ...options });
-  /** Reads a commit an address is pinned to until it is served, a moment after the read before. */
-  const readPinned = async (address: string, commit: string) => {
-    clock.advance(1000);
-    await servedFrom(h, `${address}@${commit}`, commit);
-    // What is over what is kept goes once the index is written, which no request waits for.
-    await h.snapshots.idle();
-  };
-  /** The state of the index of a commit of a repository of `acme`; `undefined` where there is none. */
-  const stateOf = async (repo: string, commit: string) => {
-    const known = await repoOf(made.database, repo);
-    const scope = { accountId: known.accountId, repoId: known.id };
-    return (await findSnapshotOfCommit(made.database, scope, commit))?.status;
-  };
-  return {
-    testDatabase: made,
-    database: made.database,
-    host,
-    clock,
-    h,
-    commits: fixtureCommits(variant),
-    readPinned,
-    stateOf,
-    /** What the installation holds of indexes in all. */
-    held: () => measureIndexes(made.database),
-  };
-}
-
-const messagesOf = (h: Pick<Harness, "logs">, message: string) =>
-  h.logs.filter((line) => line.msg === message);
+const { deployment, aheadOf, end } = boundedDeployments(process.env.TEST_DATABASE_URL);
+afterEach(end);
 
 describe("how many commits no ref points at are kept", () => {
   it("keeps the last read of a repository however many are asked for in a row, and a ref's commit whatever its age", async () => {
@@ -374,41 +320,10 @@ describe("how much index an installation holds", () => {
   });
 
   it("starts nothing for a worker either: a look ahead leaves the repository alone for a while", async () => {
-    const made = await createTestDatabase(process.env.TEST_DATABASE_URL ?? DEV_DATABASE_URL);
-    databases.push(made);
-    const clock = standingClock("2026-05-01T00:00:00Z");
-    const host = createFixtureHost("bounds-ahead");
-    const { jobs, sent } = recordingQueue<IndexJob>();
-    const { logger, lines } = recordingLogger();
-    const config = { scope: "packs" as const, intervalMs: 60_000, limit: 50 };
-    const worker = createWorker(workerConfig({ indexing: { ahead: config, capacityBytes: 1 } }), {
-      database: made.database,
-      jobs,
-      gitHost: host,
-      embedder: undefined,
-      clock,
-      logger,
-    });
-    closing.push(worker);
-    const ahead = createIndexAhead({
-      database: made.database,
-      jobs,
-      mounts: worker.mounts,
-      snapshots: worker.snapshots,
-      lists: noLists,
-      config,
-      clock,
-      logger,
-    });
-    const looked = async (): Promise<string[]> => {
-      sent.length = 0;
-      await ahead.look();
-      return sent.map(({ job }) => job.address);
-    };
+    const { made, clock, host, sent, lines, worker, ahead, read, looked } =
+      await aheadOf("bounds-ahead");
     // A pack is read while there is room: its index is all the installation holds.
-    const first = await worker.mounts.resolve(addressOf(MANIFEST));
-    expect((await worker.snapshots.ready(first, 10_000)).status).toBe("ready");
-    const repo = { accountId: first.repo.accountId, repoId: first.repo.id };
+    const repo = await read(MANIFEST);
     expect(await looked()).toEqual([]);
 
     // Its branch moves on, and its time is up: the look finds the new commit, which is given no
@@ -438,10 +353,7 @@ describe("how much index an installation holds", () => {
     const moved = await worker.mounts.resolve(addressOf(MANIFEST));
     expect(moved.commit).toBe(pushed);
     await expect(worker.snapshots.warm(moved)).resolves.toBeUndefined();
-    expect(await worker.snapshots.ready(moved, 0)).toEqual({
-      status: "failed",
-      errorCode: INDEX_FULL,
-    });
+    expect(await worker.snapshots.ready(moved, 0)).toEqual(REFUSED);
     expect(await findSnapshotOfCommit(made.database, repo, pushed)).toBeUndefined();
   });
 });

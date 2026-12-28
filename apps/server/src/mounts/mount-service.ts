@@ -133,6 +133,19 @@ export function repositoryKey(address: Address): string {
 }
 
 /**
+ * What the ref an address names is remembered under: empty for the default branch. A pinned
+ * commit is remembered under a key no ref name can have: git allows no colon in one. What was
+ * remembered under the bare hash was confirmed to exist, which is less than is asked now, and is
+ * not looked at any more.
+ */
+export function rememberedRef({ ref }: Pick<Address, "ref">): string {
+  if (ref === undefined) {
+    return "";
+  }
+  return ref.kind === "commit" ? `${PINNED_REF_PREFIX}${ref.hash}` : ref.name;
+}
+
+/**
  * Whether someone vouches for what an address names: the one rule the page of an address, its
  * reads and the results of the search across packs share (ADR-0168). A pack of the deployment's
  * own directory is vouched for by whoever put it there (ADR-0071); a repository of a git host
@@ -497,15 +510,7 @@ export class MountService {
       );
     }
 
-    // A pinned commit is remembered under a key no ref name can have: git allows no colon in
-    // one. What was remembered under the bare hash was confirmed to exist, which is less than
-    // is asked now, and is not looked at any more.
-    const refKey =
-      address.ref === undefined
-        ? ""
-        : address.ref.kind === "commit"
-          ? `${PINNED_REF_PREFIX}${address.ref.hash}`
-          : address.ref.name;
+    const refKey = rememberedRef(address);
     // Lookups are shared only between mounts that read with the same credential: one resolved
     // as the public resolves never waits on, or is answered from, the installation's question.
     const credential = coordinates.credential ?? "deployment";

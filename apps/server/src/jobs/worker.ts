@@ -204,6 +204,7 @@ export function createWorker(config: WorkerConfig, ports: WorkerPorts): Worker {
       database,
       clock,
       logger,
+      lists,
       maxBytes: config.indexing.capacityBytes,
     }),
     keep: config.indexing.keep,

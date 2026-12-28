@@ -226,8 +226,8 @@ export interface AppDependencies {
   readonly mounts: MountService;
   readonly snapshots: SnapshotService;
   /**
-   * How much index the installation holds before a commit that has none is given none
-   * (ADR-0199), for the listing that says how much it holds. Left out or 0, there is no bound.
+   * How much index the installation may hold (ADR-0199), for the listing that says how much it
+   * holds. Left out or 0, there is no bound.
    */
   readonly indexCapacityBytes?: number | undefined;
   readonly reader: Reader<Mount>;

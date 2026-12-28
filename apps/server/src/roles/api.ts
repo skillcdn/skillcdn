@@ -560,6 +560,7 @@ export function createApi(
       database,
       clock,
       logger,
+      lists,
       maxBytes: config.indexing.capacityBytes,
     }),
     keep: config.indexing.keep,

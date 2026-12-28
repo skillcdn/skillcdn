@@ -9,6 +9,7 @@ import {
   createBlobStore,
   type Database,
   type JobQueue,
+  type ListedRef,
   type SendOptions,
   type VectorKey,
 } from "@skillcdn/db";
@@ -114,7 +115,10 @@ export function recordingQueue<Job = EmbedJob>(): {
 }
 
 /** An operator who lists nothing. */
-export const noLists = { listedKeys: async (): Promise<readonly string[]> => [] };
+export const noLists = {
+  listedKeys: async (): Promise<readonly string[]> => [],
+  listedRefs: async (): Promise<readonly ListedRef[]> => [],
+};
 
 /** What a slice of embedding works with where everything is embedded and nothing is counted. */
 export const sliceDeps = (

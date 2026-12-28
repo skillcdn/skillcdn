@@ -251,7 +251,8 @@ export const INDEX_KEEP_DEFAULTS: KeepBounds = { perRepository: 10, perAccount: 
 /**
  * How much index an installation holds with nothing configured (ADR-0199), in bytes as the
  * indexes count themselves: 4 GiB, some hundred indexes of the largest repositories the limits
- * admit, or thousands of packs, on a database that stays within a small host's disk.
+ * admit, or thousands of packs. On disk that is about 10 GiB of skills and documents, and some
+ * 16 of documents alone, without what is embedded: within a small host's disk.
  */
 export const INDEX_CAPACITY_BYTES = 4 * 1024 ** 3;
 
@@ -797,8 +798,8 @@ export interface Config {
      */
     readonly keep: KeepBounds;
     /**
-     * How much index the installation holds before a commit that has none is given none
-     * (ADR-0199), in bytes as the indexes count themselves; 0 is no bound.
+     * How much index the installation holds before the indexes nobody read for the longest make
+     * room for others (ADR-0199), in bytes as the indexes count themselves; 0 is no bound.
      */
     readonly capacityBytes: number;
     /**

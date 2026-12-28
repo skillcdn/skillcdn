@@ -111,6 +111,16 @@ async function snapshotOf(
 
 const commitOf = (n: number) => n.toString(16).padStart(40, "0");
 
+/** What a pass says that removed so much, none of it searchable by its text, and failed at nothing. */
+const wentOf = (removed: number, entries: number, bodies: number) => ({
+  snapshots: removed,
+  entries,
+  blobs: bodies,
+  size: entries * INDEX_ENTRY_BYTES,
+  failures: [],
+});
+const nothing = wentOf(0, 0, 0);
+
 async function entriesOf(scope: SnapshotScope): Promise<number> {
   const [row] = await drizzleOf(database)
     .select({ n: count() })
@@ -167,7 +177,7 @@ describe("removing the indexes nothing keeps", () => {
       batch: 1,
     });
 
-    expect(removed).toEqual({ snapshots: 1, entries: 13, blobs: 11, failures: [] });
+    expect(removed).toEqual(wentOf(1, 13, 11));
     expect(await getSnapshot(database, going)).toBeUndefined();
     expect(await entriesOf(going)).toBe(0);
     expect(await storedOf([...own, "ret1-twice", "ret1-shared"])).toEqual(["ret1-shared"]);
@@ -247,7 +257,7 @@ describe("removing the indexes nothing keeps", () => {
     expect(await left()).toEqual([false, false, false, true]);
     expect(await pass()).toMatchObject({ snapshots: 1 });
     expect(await left()).toEqual([false, false, false, false]);
-    expect(await pass()).toEqual({ snapshots: 0, entries: 0, blobs: 0, failures: [] });
+    expect(await pass()).toEqual(nothing);
   });
 
   it("keeps an index whose removal failed whole, goes on with the next, and does not start with it again", async () => {
@@ -296,7 +306,7 @@ describe("removing the indexes nothing keeps", () => {
         "ret3-refused",
       ]);
 
-      expect(await pass()).toEqual({ snapshots: 0, entries: 0, blobs: 0, failures: [] });
+      expect(await pass()).toEqual(nothing);
     } finally {
       await db.execute(sql`drop trigger refuse_removal on index_entries`);
       await db.execute(sql`drop function refuse_removal()`);
@@ -347,7 +357,7 @@ describe("removing the indexes nothing keeps", () => {
       limit: 10,
     });
 
-    expect(removed).toEqual({ snapshots: 1, entries: 1, blobs: 1, failures: [] });
+    expect(removed).toEqual(wentOf(1, 1, 1));
     expect(await getSnapshot(database, pinned)).toBeUndefined();
     expect(await findCachedRef(database, pinnedRepo, `commit:${commitOf(35)}`)).toBeUndefined();
     for (const scope of [before, pointed, read]) {
@@ -501,7 +511,6 @@ describe("removing the indexes nothing keeps", () => {
 describe("keeping only so many of the indexes no ref holds (ADR-0199)", () => {
   const day = (n: number) => new Date(`2021-06-0${n}T00:00:00Z`);
   const longBefore = new Date("2021-05-01T00:00:00Z");
-  const nothing = { snapshots: 0, entries: 0, blobs: 0, failures: [] };
   const remain = async (scopes: readonly SnapshotScope[]) =>
     (await Promise.all(scopes.map((scope) => getSnapshot(database, scope)))).map(
       (row) => row !== undefined,
@@ -538,7 +547,7 @@ describe("keeping only so many of the indexes no ref holds (ADR-0199)", () => {
     // No bound on the account: a bound of 0 is none.
     const removed = await evict(repo.accountId, { perRepository: 2 });
 
-    expect(removed).toEqual({ snapshots: 3, entries: 3, blobs: 3, failures: [] });
+    expect(removed).toEqual(wentOf(3, 3, 3));
     expect(await remain(pinned)).toEqual([false, false, false, true, true]);
     expect(await remain([was, is, branch])).toEqual([true, true, true]);
     expect(await storedOf([1, 2, 3, 4, 5].map((n) => `keep1-${n}`))).toEqual([

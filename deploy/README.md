@@ -288,9 +288,9 @@ Both are updated in the same change as the config module.
 | `INDEX_TIMEOUT_SECONDS` | `api`, `worker` | no | no | How long one indexing may take, from its claim until its index is written, whatever it waits for (default `600`, 10 to 86400). Past it the indexing fails as `indexer.timeout`, gives its slot back and is tried again after a backoff, as a host that could not be reached is ([ADR-0159](../docs/adr/indexing.md)). Raise it where large packs are read from a slow host. |
 | `INDEX_AHEAD` | `worker` | no | no | What the worker indexes ahead of requests ([ADR-0085](../docs/adr/indexing.md), [the worker](#the-worker)): `listed` (the default), the packs of `PACKS_DIR` and the repositories on the operator's lists; `packs`, every repository that is a pack as well; `none`, nothing, and every commit is indexed by the request for it. A push the git host announces is followed for every pack unless it is `none`. An installation that serves its own organization's repositories sets `packs`; a deployment that serves the public stays at `listed`; one whose packs are all in `PACKS_DIR` needs neither ([which to set](#the-worker)). |
 | `INDEX_AHEAD_MINUTES`, `INDEX_AHEAD_LIMIT` | `worker` | no | no | How long after the git host was asked where a ref points the worker asks again (default `15`, 1 to 1440), which is also how soon a changed file of a pack in `PACKS_DIR` is seen; and how many repositories one pass, every minute, queues (default `50`, 1 to 1000), of which a worker looks at thirty a minute for each of its `INDEX_CONCURRENCY`. |
-| `INDEX_RETENTION_DAYS` | `worker` | no | no | How long an index is kept after it was last read, where no ref of a pack points at its commit ([ADR-0086](../docs/adr/indexing.md), [ADR-0145](../docs/adr/indexing.md)): a commit an address is pinned to, a commit a branch moved on from, and every commit of a repository that is no pack. Default `30`; `0` keeps every index. For a pack, the commit a ref somebody asked for points at, and the one it pointed at last, are kept whatever their age. Without a worker nothing is removed for its age. |
+| `INDEX_RETENTION_DAYS` | `worker` | no | no | How long an index is kept after it was last read, where no ref of a pack points at its commit ([ADR-0086](../docs/adr/indexing.md), [ADR-0145](../docs/adr/indexing.md)): a commit an address is pinned to, a commit a branch moved on from, and every commit of a repository that is no pack. Default `30`; `0` keeps every index. For a pack, the commit a ref somebody asked for points at, and the one it pointed at last, are kept whatever their age, while there is room (`INDEX_CAPACITY_BYTES`). Without a worker nothing is removed for its age. |
 | `INDEX_KEEP_PER_REPOSITORY`, `INDEX_KEEP_PER_ACCOUNT` | `api`, `worker` | no | no | How many indexes of commits no ref points at are kept, the last read of them, whatever their age ([ADR-0199](../docs/adr/indexing.md), [how much index is kept](#how-much-index-is-kept)): of one repository (default `10`, 0 to 100000), and of the repositories of one account together (default `50`, 0 to 1000000). A commit an address is pinned to and a commit a branch moved on from are such commits; the commit a ref somebody asked for points at, and the one it pointed at last, are neither counted nor removed. What is over goes when an index of the account is written and is indexed again when it is next asked for. `0` is no bound. |
-| `INDEX_CAPACITY_BYTES` | `api`, `worker` | no | no | How much index the installation holds before a commit that has no index is given none and answers `index.full` ([ADR-0199](../docs/adr/indexing.md), [how much index is kept](#how-much-index-is-kept)): in bytes as the indexes count themselves, which is less than they take on disk. Default `4294967296`, 4 GiB; `0` is no bound. What is indexed is served and rebuilt as before. An installation that already holds more than the default is given no new index from the update that brought this until the bound is raised: `GET /admin/v1/indexes/repositories` says what it holds as `total.size`, and the log says when a commit is refused. |
+| `INDEX_CAPACITY_BYTES` | `api`, `worker` | no | no | How much index the installation holds ([ADR-0199](../docs/adr/indexing.md), [choosing it](#choosing-how-much-index-is-held)): in bytes as the indexes count themselves, which is less than they take on disk. Default `4294967296`, 4 GiB; `0` is no bound. Once it holds that much, the indexes nobody read for the longest are removed as a commit without an index is asked for, and are indexed again when next asked for; where none may go, that commit answers `index.full`. One that holds more than the bound, as after an update or with a bound set lower, comes down to it the same way: set the bound before that. `GET /admin/v1/indexes/repositories` says what it holds as `total.size`. |
 | `EMBEDDINGS_URL`, `EMBEDDINGS_MODEL` | `api`, `worker` | no | no | The embeddings server of the search by meaning ([ADR-0064](../docs/adr/search.md), [ADR-0065](../docs/adr/deploy.md)): the endpoint of the common embeddings shape (`POST <url>` with `input` and `model`) and the model it serves, which the vectors are keyed by. Unset: nothing is embedded and the search is by words alone. |
 | `EMBEDDINGS_SCOPE` | `api`, `worker` | no | no | Which repositories are embedded ([ADR-0064](../docs/adr/search.md)): `none` (the default), `public`, or `all`, which includes the private repositories the deployment serves, whose text then goes to the embedding server as well ([operating a public deployment](#operating-a-public-deployment)). Under `none` nothing new is embedded and a search by meaning finds what was embedded before. Read only with `EMBEDDINGS_URL`. Within the scope, the `Entitlements` port decides per repository, how much is embedded is bounded (the next row), and a manifest may keep its documents out ([format](../docs/specs/skill-repo.md#the-repository-manifest-skillcdnmd)). |
 | `EMBEDDINGS_MAX_REPOSITORY_BYTES`, `EMBEDDINGS_MAX_ACCOUNT_DAY_BYTES` | `worker` | no | no | How much text the worker embeds, in bytes ([ADR-0203](../docs/adr/embedding.md)): of one repository (default `8388608`), and of the repositories of one account in a day (default `33554432`). The repositories on the operator's lists and the packs of `PACKS_DIR` are held to neither. A repository at a bound is served and searched by its words as before, and by meaning in what was embedded of it. `0`: no bound; else up to `1099511627776`. |
@@ -706,19 +706,49 @@ Every process that indexes holds to them, `api` and `worker` alike, so they hold
   Where people pin more commits of one account's repositories than the second bound keeps, the same commits are indexed again and again: raise it there.
 - **The installation holds `INDEX_CAPACITY_BYTES` of index.**
   What it holds is counted as the indexes count themselves: the text each made searchable, and 512 bytes for each file it lists.
-  That is a measure of what was indexed and not of the disk: the database takes several times as much, for the search vectors, the stored bodies and, where the search by meaning is on, the vectors of the sections.
-  `GET /admin/v1/indexes/repositories` says it as `total.size`, beside the bound as `total.capacity` ([the admin API](#the-admin-api)): read what the database takes beside it once, and set the bound by what that comes to for the disk the database has.
-  Once the installation holds that much, a commit that has no index is given none.
-  Its address answers that the commit could not be indexed, with `index.full`, and nothing is written of the commit, so the next request asks again.
-  Everything indexed is served as before, and a moving ref answers from the commit it was at ([ADR-0068](../docs/adr/indexing.md)).
+  That is a measure of what was indexed and not of the disk, which holds the search vectors and the stored bodies as well ([choosing it](#choosing-how-much-index-is-held)).
+  `GET /admin/v1/indexes/repositories` says it as `total.size`, beside the bound as `total.capacity` ([the admin API](#the-admin-api)).
+  A process reads it once a minute at most and counts what it writes itself in between, so room may be made a little late or early.
   An index is read again under newer reading rules in its own place, so a release is rebuilt whatever the installation holds.
-  A process reads what the installation holds once a minute at most and counts what it writes itself in between, so the last index may be let in a little late or early.
-  While it refuses it logs `the installation holds as much index as it may, so a commit that has no index is given none` with `size` and `capacity`, once a minute at most, and `the installation has room for new indexes again` once it does not.
-  Room is made by what goes unread for `INDEX_RETENTION_DAYS`, by a purge ([the admin API](#the-admin-api)), or by a larger bound.
-  Meanwhile the worker leaves a repository whose new commit was given no index alone for five minutes at least, and an indexing somebody asked for by name fails and is tried again by the queue.
+
+Once the installation holds that much, a commit that has no index has room made for it: the process that was asked removes indexes until a twentieth of the bound is free, five hundred at most at a time, and indexes the commit meanwhile.
+One process of the installation removes at a time, and no request waits for it.
+
+- **First go the indexes nobody read again once their first hour was over**, and then the rest, the longest unread first, whether or not a ref points at them.
+- **Never removed** are an index read, written or being built within the hour; what a ref on your lists is served from ([the admin API](#the-admin-api)), which is the default branch of a repository listed without a ref and no other branch, tag or commit of it; and the packs of `PACKS_DIR`.
+  A read is noted every ten minutes at most, so an index is safe for up to ten minutes more.
+- **What goes with an index** is what goes with one unread for its time, and the refs remembered at its commit.
+  The repository stays, with its settings, its tokens and who may read it, and whoever asks for it next waits for the index as the first visitor did.
+  Until then the search across the packs does not find it, the worker does not index it ahead, and what was embedded of it alone is embedded again afterwards.
+- **The line** is `the indexes read longest ago were removed to make room for new ones`, with how many indexes, entries and bodies went, what they counted as (`removed`), and what the installation held (`size`) of how much it may (`capacity`).
+
+Where all that may go leaves no room, nothing goes and a commit that has no index is given none.
+Its address answers that the commit could not be indexed, with `index.full`, and nothing is written of the commit, so the next request asks again.
+Everything indexed is served as before, and a moving ref answers from the commit it was at ([ADR-0068](../docs/adr/indexing.md)).
+The line is `the installation holds as much index as it may, so a commit that has no index is given none` with `size`, `capacity` and `removable`, what of it might go, once a minute at most; and `the installation has room for new indexes again` once it has.
+Meanwhile the worker leaves a repository whose new commit was given no index alone for five minutes at least, and an indexing somebody asked for by name fails and is tried again by the queue.
+Commits are given none as well while new indexes come faster than room is made for them and the installation is a twentieth past its bound, which `new indexes came faster than room was made for them, so a commit that has no index is given none for now` says; that ends by itself.
 
 What the bounds do not count is small: the row of a repository, of a ref, and of a commit that was asked for and never indexed, and the files an indexing stored that failed before its index was written.
 Those files go by themselves once one indexing can no longer be under way, `INDEX_TIMEOUT_SECONDS`: every `api` process looks at five thousand of the stored files each quarter of an hour, and says how many it removed as `strayBodies` in `what time has ended was removed`.
+
+### Choosing how much index is held
+
+- **By the disk of the database.**
+  For each byte counted the database took about two and a half on disk for packs of skills and documents, four for documents alone, and half of one for repositories that are mostly code, when this was measured in December 2026, and about ten bytes more for each byte of text that is embedded at 1024 dimensions.
+  So without the search by meaning give the database four times the bound, 16 GB for the default; with it, ten times the text you expect to be embedded on top, which `EMBEDDINGS_SCOPE` and `EMBEDDINGS_MAX_REPOSITORY_BYTES` hold down.
+  Read `total.size` beside what the database takes once yours has run for a while: your own ratio is better than these.
+- **The default fits a small server**, of two processors, four gigabytes of memory and some tens of gigabytes of disk: it holds about a hundred of the largest repositories the limits admit, or thousands of packs.
+  The bound costs no memory: what is held is counted from one row an index, in milliseconds for thousands of them.
+  A larger server raises it with its disk, and nothing else has to change with it.
+- **By what one client may have indexed in an hour**, the bucket `index` of `RATE_LIMITS`, since nothing read within the hour makes room.
+  With the defaults that is sixty indexes, a megabyte or two each for a usual pack and about forty for the largest repository the limits admit: the bound should hold it many times over, so a server for the public with little disk lowers that rate or `INDEX_MAX_TOTAL_BYTES` before it lowers the bound.
+- **By the log.**
+  Room made now and then is the bound at work.
+  Raise the bound where room is made many times a day and the same repositories are indexed again and again, or where `index.full` is given out while `removable` is small: then more is in use within the hour than the bound holds, or your lists hold most of it.
+- **A repository that is always to be there goes on your lists**, and what the lists hold has to fit within the bound with room to spare.
+- **A bound set lower frees no disk by itself.**
+  PostgreSQL gives the space of removed rows to the next ones and not back to the disk, so the database stops growing rather than shrinks.
 
 ## The admin API
 
@@ -1183,7 +1213,7 @@ Before opening one up:
   Say so in your privacy policy.
 - Put TLS, caching and rate limiting in front of the image ([below](#behind-a-reverse-proxy)): the server itself bounds only what makes it work for a request from nobody (`RATE_LIMITS`), each process for itself, and leaves every other request to what is in front.
   Those limits bound how fast a request from nobody adds to what the deployment keeps, not how much is kept.
-  How much index is kept has bounds of its own, `INDEX_KEEP_PER_REPOSITORY`, `INDEX_KEEP_PER_ACCOUNT` and `INDEX_CAPACITY_BYTES`: set the last by the disk the database has, and watch for its line in the log ([how much index is kept](#how-much-index-is-kept)).
+  How much index is kept has bounds of its own, `INDEX_KEEP_PER_REPOSITORY`, `INDEX_KEEP_PER_ACCOUNT` and `INDEX_CAPACITY_BYTES`: set the last by the disk the database has and by what one client may have indexed in an hour, and watch for its lines in the log ([choosing how much index is held](#choosing-how-much-index-is-held)).
   Beyond the indexes, a row stays for every repository of the git host that anyone ever had the deployment find, and nothing removes it.
   Put a token without scopes in `GITHUB_TOKEN` so that the anonymous rate limit of the git host is not what your visitors get.
   The page of an account lists from the git host on behalf of whoever opens it, search engines included, which is one more reason for the token.

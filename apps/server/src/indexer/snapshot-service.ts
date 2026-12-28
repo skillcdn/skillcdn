@@ -32,7 +32,7 @@ import { INDEX_TIMEOUT_MS } from "../config/config.js";
 import type { Limits } from "../limits/limits.js";
 import type { Logger } from "../logger.js";
 import type { Mount } from "../mounts/mount-service.js";
-import { type IndexCapacity, IndexStoreFullError } from "./capacity.js";
+import { type IndexCapacity, IndexStoreFullError, READ_NOTE_MS } from "./capacity.js";
 
 export type SnapshotOutcome =
   | { readonly status: "ready"; readonly snapshot: SnapshotRecord }
@@ -97,9 +97,10 @@ export interface SnapshotServiceOptions {
   readonly rateLimits?: Pick<Limits, "admit"> | undefined;
   /**
    * How much index the installation holds (ADR-0199): asked before the row of a commit that has
-   * none is made, whoever asks for it, a request or the worker. Left out, there is no bound.
+   * none is made, whoever asks for it, a request or the worker. Left out, there is no bound. It
+   * is this service's to end: what it removes to make room is waited for as an indexing is.
    */
-  readonly capacity?: Pick<IndexCapacity, "admit" | "wrote"> | undefined;
+  readonly capacity?: Pick<IndexCapacity, "admit" | "wrote" | "idle" | "close"> | undefined;
   /**
    * How many indexes no ref holds a repository and an account keep (ADR-0199): what is over is
    * removed after each index this process writes. Left out, every one is kept.
@@ -122,8 +123,6 @@ export interface IndexedSnapshot extends SnapshotScope {
 /** What follows an index, run by the indexing that wrote it. */
 export type OnIndexed = (mount: Mount, snapshot: IndexedSnapshot) => Promise<void>;
 
-/** How often a read notes on the index it read that it was read (ADR-0086). */
-export const READ_NOTE_MS = 10 * 60_000;
 const FIRST_RETRY_MS = 30_000;
 const MAX_RETRY_MS = 3_600_000;
 /**
@@ -215,9 +214,10 @@ export class SnapshotService {
 
   /**
    * Notes on an index that it was read, at most once in {@link READ_NOTE_MS}: what keeps the
-   * index of a commit no ref points at (ADR-0086). The read waits for the note where one is due,
-   * so that what it reads next is there for as long as a request takes; requests for one index
-   * wait for one note. False where the index went meanwhile.
+   * index of a commit no ref points at (ADR-0086), and any index from being removed to make room
+   * (ADR-0199). The read waits for the note where one is due, so that what it reads next is
+   * there for as long as a request takes; requests for one index wait for one note. False where
+   * the index went meanwhile.
    */
   #noteRead(snapshot: SnapshotRecord): Promise<boolean> {
     const { database, clock, logger } = this.#options;
@@ -385,6 +385,7 @@ export class SnapshotService {
    * Resolves when the indexing that is running right now has finished, however it ends, and
    * when nothing is about to start: a request starts indexing without waiting for it, so a start
    * may still be claiming its row when the response is out, and what it starts counts as running.
+   * So does the removal of indexes that makes room for one.
    */
   async idle(): Promise<void> {
     while (this.#starting.size > 0 || this.#running.size > 0) {
@@ -393,6 +394,7 @@ export class SnapshotService {
         ...[...this.#running.values()].map(({ done }) => done),
       ]);
     }
+    await this.#options.capacity?.idle();
   }
 
   /**
@@ -404,7 +406,9 @@ export class SnapshotService {
     for (const { abort } of this.#running.values()) {
       abort.abort(new DOMException("shutting down", "AbortError"));
     }
+    const removed = this.#options.capacity?.close();
     await this.idle();
+    await removed;
   }
 
   async #ensureStarted(mount: Mount, indexed?: OnIndexed): Promise<SnapshotRecord> {

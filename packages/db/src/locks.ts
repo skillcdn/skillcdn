@@ -22,6 +22,8 @@ export const LOCK_KEYS = {
    * once its entries are written, and then looks whether their bodies are there.
    */
   bodies: 5_434_005,
+  /** Making room for new indexes where the installation holds as much as it may. */
+  indexRoom: 5_434_006,
 } as const;
 
 /**
@@ -43,7 +45,7 @@ export async function lockInstallation(
  */
 export async function tryLockInstallation(
   tx: Pick<Drizzle, "execute">,
-  bound: "oauthClients",
+  bound: "oauthClients" | "indexRoom",
 ): Promise<boolean> {
   const { rows } = await tx.execute<{ taken: boolean }>(
     sql`select pg_try_advisory_xact_lock(${LOCK_KEYS[bound]}) as taken`,
