@@ -165,8 +165,8 @@ settings:
 catalogs:
   default:
     '@hono/node-server':
-      specifier: ^2.1.13
-      version: 2.1.13
+      specifier: ^2.2.0
+      version: 2.2.0
     '@modelcontextprotocol/client':
       specifier: ^2.6.0
       version: 2.6.0
@@ -177,8 +177,8 @@ catalogs:
       specifier: ^24.19.5
       version: 24.19.5
     hono:
-      specifier: ^5.0.3
-      version: 5.0.3
+      specifier: ^5.0.5
+      version: 5.0.5
     typescript:
       specifier: ^7.1.2
       version: 7.1.2
@@ -216,7 +216,7 @@ importers:
     dependencies:
       '@hono/node-server':
         specifier: 'catalog:'
-        version: 2.1.13(hono@5.0.3)
+        version: 2.2.0(hono@5.0.5)
       '@modelcontextprotocol/server':
         specifier: 'catalog:'
         version: 2.6.0
@@ -246,7 +246,7 @@ importers:
         version: link:../../packages/serve
       hono:
         specifier: 'catalog:'
-        version: 5.0.3
+        version: 5.0.5
       jose:
         specifier: ^6.3.1
         version: 6.3.1
@@ -511,7 +511,7 @@ importers:
     dependencies:
       '@hono/node-server':
         specifier: 'catalog:'
-        version: 2.1.13(hono@5.0.3)
+        version: 2.2.0(hono@5.0.5)
       '@modelcontextprotocol/server':
         specifier: 'catalog:'
         version: 2.6.0
@@ -523,7 +523,7 @@ importers:
         version: link:../reader
       hono:
         specifier: 'catalog:'
-        version: 5.0.3
+        version: 5.0.5
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -1171,9 +1171,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@hono/node-server@2.1.13':
-    resolution: {integrity: sha512-/GunSCimhJKMmv3jREzs5qk1DlWxjETtyxlqsQBSEsG7LUUeVpD2VEwrDsCqU4jdedRodnhJpOHW/64iugnQiw==}
-    engines: {node: '>=20'}
+  '@hono/node-server@2.2.0':
+    resolution: {integrity: sha512-eRiJ2DMgLE5RPSUmU/MApJpXf5TqK3RnGdqXldPExzX/90FdXN4o92r4TDSXowMSEJ6HSNJB6XfBiuiGsqdP4g==}
+    engines: {node: '>=22.12.0'}
     peerDependencies:
       hono: ^4 || ^5.0.0-0
 
@@ -1891,8 +1891,8 @@ packages:
   hast-util-whitespace@3.0.0:
     resolution: {integrity: sha512-88JUN06ipLwsnv+dVn+OIYOvAuvBMy/Qoi6O7mQHxdPXpjy+Cd6xRkWwux7DKO+4sYILtLBRIKgsdpS2gQc7qw==}
 
-  hono@5.0.3:
-    resolution: {integrity: sha512-2xMH6gh8+aX9cAOtx+IflNZIwEHP5tvs7ENACWW07kyAIAdSqKl3XkfcTvZLfIgmAuPvhOSVcCW6toMOMpHANw==}
+  hono@5.0.5:
+    resolution: {integrity: sha512-mvf36xYOsOlniL5LK7y1wyFKoF3YjoMDn82/IXNgTsYy9XXkpgr3/sfasrgo+ezNMwFjdS9uTOIjiHvtSztumw==}
     engines: {node: '>=22.12.0'}
 
   html-url-attributes@3.0.1:
@@ -3121,9 +3121,9 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@hono/node-server@2.1.13(hono@5.0.3)':
+  '@hono/node-server@2.2.0(hono@5.0.5)':
     dependencies:
-      hono: 5.0.3
+      hono: 5.0.5
 
   '@jridgewell/resolve-uri@3.1.2': {}
 
@@ -3663,7 +3663,7 @@ snapshots:
     dependencies:
       '@types/hast': 3.0.5
 
-  hono@5.0.3: {}
+  hono@5.0.5: {}
 
   html-url-attributes@3.0.1: {}
 
