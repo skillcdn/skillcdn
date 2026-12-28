@@ -1,5 +1,23 @@
 # @skillcdn/client
 
+## 0.9.0
+
+### Minor Changes
+
+- [`dd94bc8`](https://github.com/skillcdn/skillcdn/commit/dd94bc8b3cdf31befe2591edb950583a0aa462c8) Thanks [@samo-lucid](https://github.com/samo-lucid)! - SkillCDN is in beta. From this release on, moving to a newer release breaks nothing that is covered: the addresses, the names and inputs of the tools, the REST API, the SkillCDN Format, the options and exit codes of `skillcdn`, and the variables, the roles and the way up and back of an installation. What is going to change is announced a release ahead, in an entry that begins with `Deprecated:`, and both ways work until a minor takes the old one away: [what a release keeps](https://skillcdn.ai/docs/stability). What a package exports to a program that imports it may still change in a minor.
+  
+  **To move an installation:** take a backup, get the files of this release and run `./install.sh` again, as [upgrading](https://skillcdn.ai/docs/upgrading) says. This release reads repositories by newer rules (`INDEX_VERSION` 26): an index is made again when its commit is next asked for, and the one from before answers until then. How much index an installation holds is bounded now, 4 GiB unless `INDEX_CAPACITY_BYTES` says otherwise: ask the database what yours holds before you update, and set the bound first where that is more. One that searches by meaning also bounds how much it embeds of repositories its operator does not list. The entries about both, under Breaking, say how.
+  
+  **What changed for whom** is below, once for all the packages and the image: `image` marks what an installation runs.
+
+### Patch Changes
+
+- [`d859767`](https://github.com/skillcdn/skillcdn/commit/d859767f9c254f6774dd6ff743fc76898d835bf2) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The client reads an answer up to `maxBodyBytes` and no further. An answer that did not say how long it was, as every chunked one, was read whole into memory and measured afterwards; the bound counts bytes now, as its name says, and no longer characters.
+  
+  `@skillcdn/core` exports `readUpTo`, which reads a body up to a number of bytes, from the main entry point and from `@skillcdn/core/rest`.
+- Updated dependencies [[`342c7d7`](https://github.com/skillcdn/skillcdn/commit/342c7d715ccd33989f024c2cfd9d7c101841d7e9), [`7d3584d`](https://github.com/skillcdn/skillcdn/commit/7d3584d2fbc73c9bf9c1c95a860b4e9d8deda5d6), [`5279354`](https://github.com/skillcdn/skillcdn/commit/5279354674fa36d55ea5e62150e976db77f5200a), [`e23dff7`](https://github.com/skillcdn/skillcdn/commit/e23dff74b6e16004b212cba37ffc5fb29b206a60), [`0cce782`](https://github.com/skillcdn/skillcdn/commit/0cce782b89a11211a50b0d95a6d8d948a6302df3), [`b0732f1`](https://github.com/skillcdn/skillcdn/commit/b0732f1bd7a59850f20d2a64965571c20784228f), [`2eee198`](https://github.com/skillcdn/skillcdn/commit/2eee198b23f65e033ca69f2dbf2e516d267a3f81), [`b7dae87`](https://github.com/skillcdn/skillcdn/commit/b7dae87dcce3ada0d898f57f67083bded169073d), [`86027c8`](https://github.com/skillcdn/skillcdn/commit/86027c8bf0193a488749d4c246a1b775de9d3283), [`dd94bc8`](https://github.com/skillcdn/skillcdn/commit/dd94bc8b3cdf31befe2591edb950583a0aa462c8), [`d859767`](https://github.com/skillcdn/skillcdn/commit/d859767f9c254f6774dd6ff743fc76898d835bf2), [`911ad96`](https://github.com/skillcdn/skillcdn/commit/911ad962ded61d348132aa08ee0e7984f9251662), [`ee8f8e2`](https://github.com/skillcdn/skillcdn/commit/ee8f8e210de0c63061378eae0ddc8aaaf785f50b), [`31c615e`](https://github.com/skillcdn/skillcdn/commit/31c615e8c15ae0902c1fd90bad9ecd5ce1528ac6), [`ae7d7e5`](https://github.com/skillcdn/skillcdn/commit/ae7d7e5401df6dcdb7b416dd3752f194b9659eee), [`342c7d7`](https://github.com/skillcdn/skillcdn/commit/342c7d715ccd33989f024c2cfd9d7c101841d7e9)]:
+  - @skillcdn/core@0.9.0
+
 ## 0.8.0
 
 ### Patch Changes

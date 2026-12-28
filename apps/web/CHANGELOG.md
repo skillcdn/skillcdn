@@ -1,5 +1,65 @@
 # @skillcdn/web
 
+## 0.9.0
+
+### Minor Changes
+
+- [`dd94bc8`](https://github.com/skillcdn/skillcdn/commit/dd94bc8b3cdf31befe2591edb950583a0aa462c8) Thanks [@samo-lucid](https://github.com/samo-lucid)! - SkillCDN is in beta. From this release on, moving to a newer release breaks nothing that is covered: the addresses, the names and inputs of the tools, the REST API, the SkillCDN Format, the options and exit codes of `skillcdn`, and the variables, the roles and the way up and back of an installation. What is going to change is announced a release ahead, in an entry that begins with `Deprecated:`, and both ways work until a minor takes the old one away: [what a release keeps](https://skillcdn.ai/docs/stability). What a package exports to a program that imports it may still change in a minor.
+  
+  **To move an installation:** take a backup, get the files of this release and run `./install.sh` again, as [upgrading](https://skillcdn.ai/docs/upgrading) says. This release reads repositories by newer rules (`INDEX_VERSION` 26): an index is made again when its commit is next asked for, and the one from before answers until then. How much index an installation holds is bounded now, 4 GiB unless `INDEX_CAPACITY_BYTES` says otherwise: ask the database what yours holds before you update, and set the bound first where that is more. One that searches by meaning also bounds how much it embeds of repositories its operator does not list. The entries about both, under Breaking, say how.
+  
+  **What changed for whom** is below, once for all the packages and the image: `image` marks what an installation runs.
+
+### Patch Changes
+
+- [`f7ac309`](https://github.com/skillcdn/skillcdn/commit/f7ac30929963bf131cc59d37be738fbe5b96813c) Thanks [@samo-lucid](https://github.com/samo-lucid)! - `skillcdn-web build` runs again over a build that was cut short. Such a build leaves the files of the package's own `public/` and none of the assets a build is known by, so the next one refused the directory as something other than a build until somebody removed it by hand. A directory that holds anything else is still left alone.
+
+- [`b2c4cb7`](https://github.com/skillcdn/skillcdn/commit/b2c4cb7da0c81bf594fd5d180ce10a2c610a3ae2) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The page of a skill that is described only, as its license keeps its content, no longer says that the skill has no supporting files: they are kept back with its text. The license in the header of a pack is set as text where it is words, `None declared`, and as code where it is a name.
+
+- [`998d91a`](https://github.com/skillcdn/skillcdn/commit/998d91abe92045ab84e7796801717a2ab7aa89d3) Thanks [@samo-lucid](https://github.com/samo-lucid)! - Where a pack names its page in the directory of an app (`listings` in its manifest), the button that adds the pack to that app in one step opens that page in place of the app's own dialog. The page knows Claude's directory, the addresses under `https://claude.ai/directory/`. An address at another host, or one that only looks like such a page, is shown nowhere, and the page of a ref or of a folder keeps the dialog. Nothing else on the page changes.
+  
+  The button then sends the event `connect_start` with `method: listing`.
+
+- [`b7dae87`](https://github.com/skillcdn/skillcdn/commit/b7dae87dcce3ada0d898f57f67083bded169073d) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A pack of a deployment's directory is the folder its listing spells exactly as the address does, at the owner's level and at the pack's.
+  
+  - An address that spells a pack's names another way, in another case or with a dot after a name, answers as a pack that does not exist, also where the file system opens the folder by that spelling. Until now such an address read the folder, while the settings, tokens and grants of the pack went by its letters.
+  - A publish to names the directory holds something else by, a folder the file system does not tell from them or what is no folder, answers `409 publish.name_taken`, a new code, and changes nothing. `REST_ERROR_CODES` of `@skillcdn/core` lists it, and the manage pages of `@skillcdn/web` say it in their own words.
+  - The `api` and `worker` roles remove, when they start, what is kept of a pack the directory lists no folder of: its row, its index, its place in the search across packs and its counted use. Settings, tokens, grants and the record of publications stay, and nothing is removed on the word of a directory that cannot be listed. An upgrade needs no step of its own, and no migration runs.
+
+- [`7d7fa8d`](https://github.com/skillcdn/skillcdn/commit/7d7fa8dd3c90ae57e20087825a9b7a6b90aa8d04) Thanks [@samo-lucid](https://github.com/samo-lucid)! - When the grant of a private pack is taken away while its page is open, the first thing the server refuses puts "Pack not found" in place of the pack, its name and its description.
+
+- [`2f3436d`](https://github.com/skillcdn/skillcdn/commit/2f3436d1b5573a1a842044070121269f1d8194d2) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A page of somebody signed in asks the server who they are once for as many refusals as come together, and after the server has confirmed them not again for a minute unless it answers `401`. A server that cannot say leaves the page as it is, where the page was shown as signed out and asked for everything on it again. The page of a repository no longer asks who administers it for an account of the installation, whom the git host does not know.
+
+- [`b3dc79c`](https://github.com/skillcdn/skillcdn/commit/b3dc79cf8ea6db25254c0d9b5b8d051412918dc8) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A page shows what the person signed in now may read. After signing out, the front page, the page of an owner and the results of a search no longer keep the names, descriptions and sentences of private packs on the screen; after signing in with an email and a password over a page, it shows the packs the person may read without a reload; and when a session ended elsewhere, the first thing the server refuses puts the whole page in the state it is in, the menu in the header included. The answers a page was rendered with are taken out of the document as they are read.
+  
+  A page the server rendered no longer gives way to "Loading…" for a moment when its script arrives after the answer to who is signed in.
+
+- [`5166723`](https://github.com/skillcdn/skillcdn/commit/5166723d7a73c14b61a80d55a0da3138d3a64d0d) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The page of a search that found something in a private pack is not offered to search engines.
+
+- [`b9b7b55`](https://github.com/skillcdn/skillcdn/commit/b9b7b551252c70bc77e1930d55018bff5b695eca) Thanks [@samo-lucid](https://github.com/samo-lucid)! - A location that begins with several slashes, `https://<deployment>//`, is answered with a page. The links to the page in the other languages could not be made for it, and the page failed to render.
+
+- [`8868274`](https://github.com/skillcdn/skillcdn/commit/8868274ee8369f2631728da7e303fc2f66e6e620) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The front page is light on a phone. Its first words are there with the first paint instead of coming in, nothing that is off the screen moves, the scene of the agents holds an animation only for what is moving, the posters of clips further down are fetched when they come near, and a phone draws the lights and the panes without blurring them. Measured with Lighthouse on its phone profile, the largest paint came from 6.5 seconds to 1.2 and the performance score from 64 to 99.
+
+- [`d7e56f6`](https://github.com/skillcdn/skillcdn/commit/d7e56f6cb7f58945f77c86393eabe3368a2ae820) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The builders' beta is open to new members, and the pages say so. The builders' section of the front page is as wide as the page: the promise, one sentence, one call to join, and the ark, a rocket on its way up from a lit horizon with a team of agents at its windows. What joining asks for is among the questions and on the start page, which sets the same call beside bringing a console up oneself, over its steps, so that the two are weighed at a glance. A call that leaves for Discord wears its mark and its colour, so that nobody finds out where it led by pressing it; one that leads anywhere else is a call of the site's own. Every way to join counts where it was pressed (`cta_click` with `organizations_join`, `builders_join`, `cta_join`, `start_join` or `start_board_join`).
+  
+  None of it is shown where a deployment's `LANDING_SECTIONS` leave the builders out, nor are the questions about them: the strip of organizations and the last call linked there before, whatever the deployment showed. The footer links the builders' chat and organization where they are shown, and `llms.txt` and what the front page gives a search engine say the same as the page.
+  
+  The titles and descriptions of the pages are written anew in both languages, and the footer's link to the operator's address is named "Contact".
+  
+  A page that gets an answer it cannot read, from something in front of the server or from a server newer than the page, now says to refresh and offers the button, in place of "try again in a moment" with nothing to press.
+
+- [`6592236`](https://github.com/skillcdn/skillcdn/commit/6592236c5a7899aa1a348a27e212139d29a5ff74) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The browse page says that something went wrong where the packs of the installation could not be loaded, and offers to try again, where it showed nothing.
+
+- [`c6b6fdf`](https://github.com/skillcdn/skillcdn/commit/c6b6fdf7d9f59c8d6dc0f4bfaa1ef88900c63cc3) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The documentation the package carries, and the pages `skillcdn-web build` makes from it, lead to the files of the package's own version: a link into the repository names the tag of the release, `@skillcdn/web@<version>`, and no longer the main branch. A page of an installation that links to a decision or to a source file shows what held when its version was made, and the link still leads somewhere after the file moves. The other packages have done so since 0.8.0; this one carried the documentation as its sources, whose links the build makes, and was left out.
+  
+  The pages built in a checkout of the repository, and those of the image, lead to the main branch as before.
+
+- [`8118b60`](https://github.com/skillcdn/skillcdn/commit/8118b60bd692136213d2e89b0b75a6431700c545) Thanks [@samo-lucid](https://github.com/samo-lucid)! - Asks for `vite` 8.4.6 and `@vitejs/plugin-react` 6.4.0 at least as its peers, the releases the pages are built and tested with. An installation that holds older ones of the same majors updates them together with the package. Nothing changes in the pages or in how `skillcdn-web build` is used.
+- Updated dependencies [[`342c7d7`](https://github.com/skillcdn/skillcdn/commit/342c7d715ccd33989f024c2cfd9d7c101841d7e9), [`7d3584d`](https://github.com/skillcdn/skillcdn/commit/7d3584d2fbc73c9bf9c1c95a860b4e9d8deda5d6), [`5279354`](https://github.com/skillcdn/skillcdn/commit/5279354674fa36d55ea5e62150e976db77f5200a), [`e23dff7`](https://github.com/skillcdn/skillcdn/commit/e23dff74b6e16004b212cba37ffc5fb29b206a60), [`0cce782`](https://github.com/skillcdn/skillcdn/commit/0cce782b89a11211a50b0d95a6d8d948a6302df3), [`b0732f1`](https://github.com/skillcdn/skillcdn/commit/b0732f1bd7a59850f20d2a64965571c20784228f), [`2eee198`](https://github.com/skillcdn/skillcdn/commit/2eee198b23f65e033ca69f2dbf2e516d267a3f81), [`b7dae87`](https://github.com/skillcdn/skillcdn/commit/b7dae87dcce3ada0d898f57f67083bded169073d), [`86027c8`](https://github.com/skillcdn/skillcdn/commit/86027c8bf0193a488749d4c246a1b775de9d3283), [`dd94bc8`](https://github.com/skillcdn/skillcdn/commit/dd94bc8b3cdf31befe2591edb950583a0aa462c8), [`d859767`](https://github.com/skillcdn/skillcdn/commit/d859767f9c254f6774dd6ff743fc76898d835bf2), [`911ad96`](https://github.com/skillcdn/skillcdn/commit/911ad962ded61d348132aa08ee0e7984f9251662), [`ee8f8e2`](https://github.com/skillcdn/skillcdn/commit/ee8f8e210de0c63061378eae0ddc8aaaf785f50b), [`31c615e`](https://github.com/skillcdn/skillcdn/commit/31c615e8c15ae0902c1fd90bad9ecd5ce1528ac6), [`ae7d7e5`](https://github.com/skillcdn/skillcdn/commit/ae7d7e5401df6dcdb7b416dd3752f194b9659eee), [`342c7d7`](https://github.com/skillcdn/skillcdn/commit/342c7d715ccd33989f024c2cfd9d7c101841d7e9)]:
+  - @skillcdn/core@0.9.0
+  - @skillcdn/client@0.9.0
+  - @skillcdn/brand@0.9.0
+
 ## 0.8.0
 
 ### Patch Changes
