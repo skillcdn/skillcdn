@@ -35,6 +35,7 @@ import {
   withLanguage,
 } from "./i18n/languages.js";
 import type { Messages } from "./i18n/messages/en.js";
+import { landingFaq } from "./landing-faq.js";
 import { AccountPage } from "./pages/account.js";
 import { ConnectPage } from "./pages/connect.js";
 import { ConsentPage } from "./pages/consent.js";
@@ -43,7 +44,7 @@ import { LegalPage } from "./pages/legal.js";
 import { MountPage } from "./pages/mount.js";
 import { OwnerPage } from "./pages/owner.js";
 import { SearchPage } from "./pages/search.js";
-import { docsHref, docsMarkdownHref, matchRoute, PATHS, searchHref, startHref } from "./router.js";
+import { docsHref, docsMarkdownHref, matchRoute, PATHS, searchHref } from "./router.js";
 import { buildHead, type PageData, renderHead } from "./seo/head.js";
 import { showcaseEntries, showcaseTexts } from "./showcase.js";
 import { CONSOLE_PACK_ADDRESS, DOCS_PACK_ADDRESS, LINKS, ORIGIN_PLACEHOLDER } from "./site.js";
@@ -798,21 +799,13 @@ export function renderLlmsTxt(
     "",
     ...(has.landingSections.includes("builders")
       ? [
-          `## ${t.landing.builders.title}`,
+          `## ${t.landing.builders.eyebrow}: ${t.landing.builders.title} ${t.landing.builders.titleAccent}`,
           "",
           t.landing.builders.lead,
           "",
-          ...t.landing.builders.features.map((feature) => `- **${feature.title}** ${feature.body}`),
+          ...t.landing.builders.gains.map((gain) => `- **${gain.title}** ${gain.body}`),
           "",
-          `[${t.landing.builders.join}](${LINKS.builders}): ${t.landing.builders.joinNote}`,
-          "",
-          `${t.landing.builders.path.title}:`,
-          "",
-          ...t.landing.builders.path.steps.map(
-            (step, index) => `${index + 1}. **${step.title}** ${step.body}`,
-          ),
-          "",
-          `${t.landing.builders.own.before}[${t.landing.builders.own.link}](${origin}${withLanguage(startHref("board"), language)})${t.landing.builders.own.after}`,
+          `[${t.landing.builders.join}](${LINKS.builders}): ${t.landing.builders.needs}`,
           "",
         ]
       : []),
@@ -827,7 +820,12 @@ export function renderLlmsTxt(
     "",
     `## ${t.landing.faq.title}`,
     "",
-    ...t.landing.faq.items.flatMap((item) => [`### ${item.question}`, "", item.answer, ""]),
+    ...landingFaq(t, has.landingSections.includes("builders")).flatMap((item) => [
+      `### ${item.question}`,
+      "",
+      item.answer,
+      "",
+    ]),
     `## ${t.docs.title}`,
     "",
     `- [${t.docs.title}](${origin}${withLanguage(PATHS.docs, language)}): ${t.docs.lead}`,

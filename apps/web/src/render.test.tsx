@@ -334,32 +334,41 @@ describe("prerendered pages", () => {
       expect(body).toContain(`href="${CONSOLE_PACK_ADDRESS}"`);
       expect(body.indexOf(t.landing.packs.title)).toBeLessThan(body.indexOf(t.landing.steps.title));
       expect(body).toContain(t.landing.steps.more);
-      // The builders: the promise with the mark of the beta, the ark said in words, the one call
-      // to the waitlist with what pressing it leads to, what follows it in order, and the way for
-      // whoever would rather not wait, which is the start page's second step. The strip of
-      // organizations, the builders' own call and the last one lead to the same place.
+      // The builders: the promise with the mark of the beta, the one call with what it asks for
+      // under it, the ark said in words, and what a builder gets. The strip of organizations, the
+      // builders' own call and the last one lead to the same place, under the same words, and no
+      // title or button of theirs is about waiting.
       const builders = body.slice(body.indexOf('id="builders"'), body.indexOf('id="faq"'));
       expect(builders).toContain(t.landing.builders.title);
       expect(builders).toContain(`>${t.landing.builders.beta}</span>`);
       expect(builders).toContain(`role="img" aria-label="${t.landing.builders.picture}"`);
       expect(builders).toContain(t.landing.builders.join);
-      expect(builders).toContain(t.landing.builders.joinNote);
       expect(count(builders, `href="${LINKS.builders}"`)).toBe(1);
-      let boarded = builders.indexOf(t.landing.builders.path.title);
-      expect(boarded).toBeGreaterThan(builders.indexOf(t.landing.builders.join));
-      for (const step of t.landing.builders.path.steps) {
-        const at = builders.indexOf(`<strong>${step.title}</strong>`);
-        expect(at, step.title).toBeGreaterThan(boarded);
-        boarded = at;
+      expect(builders).toContain(t.landing.builders.titleAccent);
+      expect(builders.indexOf(t.landing.builders.needs)).toBeGreaterThan(
+        builders.indexOf(t.landing.builders.join),
+      );
+      for (const gain of t.landing.builders.gains) {
+        expect(builders, gain.title).toContain(gain.title);
+        expect(builders, gain.title).toContain(gain.body);
       }
-      expect(builders).toContain(`href="/start#board">${t.landing.builders.own.link}</a>`);
+      expect(t.landing.organizations.join).toBe(t.landing.builders.join);
+      expect(t.landing.cta.join).toBe(t.landing.builders.join);
+      for (const called of [
+        t.landing.builders.join,
+        t.landing.builders.title,
+        t.landing.builders.titleAccent,
+        t.start.choose.join.title,
+      ]) {
+        expect(called).not.toMatch(/wait|기다|대기/i);
+      }
       // The footer has the builders' chat too, and their organization, which leave the site.
       expect(count(body, `href="${LINKS.builders}"`)).toBe(4);
       const footer = body.slice(body.indexOf("<footer"));
       expect(footer).toContain(`>${t.footer.community}</a>`);
       expect(footer).toContain(`href="${LINKS.buildersOrganization}"`);
       // Nothing counts the builders or names a year.
-      expect(builders).not.toMatch(/100|2027|One hundred/);
+      expect(builders.replace(/<[^>]*>/g, " ")).not.toMatch(/100|2027|One hundred/);
       // The site names where else it is: its source, its organization, and the builders'.
       expect(head).toContain(
         `"sameAs":["${LINKS.repository}","${LINKS.organization}","${LINKS.buildersOrganization}","${LINKS.builders}"]`,
@@ -456,7 +465,7 @@ describe("prerendered pages", () => {
     const withoutConsole = renderLandingPage(TEMPLATE, request({ data: {} })).html;
     expect(withoutConsole).not.toContain('href="https://console.example"');
     // A deployment that shows the organizations and the last call without the builders leads
-    // nowhere near their waitlist: not from the strip, not from the last call, not from the
+    // no way to join them: not from the strip, not from the last call, not from the
     // footer.
     const unbuilt = renderLandingPage(
       TEMPLATE,
@@ -515,18 +524,18 @@ describe("prerendered pages", () => {
       request({ pathname: "/start", features: { landingSections: ["console", "steps"] } }),
     ).html;
     expect(alone).toContain(t.start.steps.board.say);
-    expect(alone).not.toContain(t.start.choose.wait.title);
+    expect(alone).not.toContain(t.start.choose.join.title);
     expect(alone).not.toContain(t.start.shared.title);
     expect(alone).not.toContain(LINKS.builders);
     expect(alone).not.toContain('id="ark"');
-    // One with builders and no console has the waitlist alone over its one way.
-    const waiting = renderSitePage(
+    // One with builders and no console has the way to them alone over its one way.
+    const joining = renderSitePage(
       TEMPLATE,
       request({ pathname: "/start", features: { landingSections: ["builders", "packs"] } }),
     ).html;
-    expect(waiting).toContain(t.start.choose.wait.title);
-    expect(waiting).not.toContain(t.start.choose.own.title);
-    expect(count(waiting, `href="${LINKS.builders}"`)).toBe(2);
+    expect(joining).toContain(t.start.choose.join.title);
+    expect(joining).not.toContain(t.start.choose.own.title);
+    expect(count(joining, `href="${LINKS.builders}"`)).toBe(2);
   });
 
   it("show the ways to start on a page of their own, each with what it takes and what to say", () => {
@@ -567,18 +576,20 @@ describe("prerendered pages", () => {
         `codex mcp add skillcdn-console --url ${host}${CONSOLE_PACK_ADDRESS}`,
       );
       expect(start.body).toContain('name="q"');
-      // Over the ways, the two ways to a console side by side: the waitlist of the builders'
-      // beta, under the call and the mark the front page gives it, and the second step. They
-      // come before the row of the ways, and the line beside the second step leads to the
-      // waitlist too.
-      const chosen = start.body.indexOf(t.start.choose.wait.title);
+      // Over the ways, the two ways to a console side by side: joining the builders, under the
+      // call and the mark the front page gives it and with what it asks for, and the second
+      // step. They come before the row of the ways, and the line beside the second step leads
+      // to the builders too.
+      const chosen = start.body.indexOf(t.start.choose.join.title);
       expect(chosen).toBeGreaterThan(-1);
       expect(chosen).toBeLessThan(start.body.indexOf('href="#skills"'));
       expect(start.body).toContain(t.start.choose.own.title);
       expect(start.body).toContain(t.start.choose.own.go(START_STEPS.indexOf("board") + 1));
       expect(start.body).toContain(`>${t.landing.builders.beta}</span>`);
-      expect(start.body).toContain(t.landing.builders.join);
-      expect(start.body).toContain(t.start.shared.join);
+      expect(start.body).toContain(t.start.choose.join.needs);
+      expect(start.body).toContain(t.start.shared.title);
+      // Its two calls and no other: the pane's, and the one beside the second step.
+      expect(count(start.body, `>${t.landing.builders.join}<svg`)).toBe(2);
       expect(count(start.body, `href="${LINKS.builders}"`)).toBe(3);
       // An agent account is an employee here as on the front page, and nothing is styled inline.
       expect(start.body).not.toMatch(/에이전트 계정|agent account/i);
@@ -1785,13 +1796,34 @@ describe("llms.txt", () => {
       expect(text).toContain(`${ORIGIN_PLACEHOLDER}${DEFAULT_SHOWCASE_MEDIA.entries.deck.link}`);
       expect(text).toContain(`${ORIGIN_PLACEHOLDER}${CONSOLE_PACK_ADDRESS}`);
       expect(text).toContain(`${ORIGIN_PLACEHOLDER}/search`);
-      // The builders' waitlist, what follows the call, and the way without waiting.
+      // The builders: the call, what it asks for, what a builder gets, and their questions.
       expect(text).toContain(`[${t.landing.builders.join}](${LINKS.builders})`);
-      expect(text).toContain(t.landing.builders.path.steps[3]?.title ?? "missing");
+      expect(text).toContain(t.landing.builders.needs);
+      expect(text).toContain(t.landing.builders.gains[3]?.title ?? "missing");
       expect(text).toContain(`](${ORIGIN_PLACEHOLDER}/start`);
-      expect(
-        renderLlmsTxt(language, undefined, { landingSections: ["console", "faq"] }),
-      ).not.toContain(LINKS.builders);
+      const theirs = t.landing.faq.items.filter((item) => item.for === "builders");
+      expect(theirs.length).toBeGreaterThan(0);
+      for (const item of theirs) expect(text).toContain(item.question);
+      // Where the deployment does not show them, neither they nor their questions are told of,
+      // here, on the page or in what the page gives a search engine to read.
+      const without = { landingSections: ["console", "faq"] } as const;
+      const quiet = [
+        renderLlmsTxt(language, undefined, without),
+        renderLandingPage(TEMPLATE, {
+          language,
+          origin: "https://skills.example",
+          pathname: "/",
+          search: "",
+          data: {},
+          features: without,
+        }).html,
+      ];
+      for (const page of quiet) {
+        expect(page).toContain(t.landing.faq.items[0]?.question ?? "missing");
+        expect(page).not.toContain(`](${LINKS.builders})`);
+        expect(page).not.toContain(`href="${LINKS.builders}"`);
+        for (const item of theirs) expect(page).not.toContain(item.question);
+      }
       // The documentation, each page as Markdown with the sections of a split one under it,
       // then the files that hold many pages: the guides, short, before all of it, long.
       expect(text).toContain(`](${ORIGIN_PLACEHOLDER}/docs/format.md): `);

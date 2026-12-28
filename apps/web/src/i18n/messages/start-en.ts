@@ -93,29 +93,30 @@ export const startEn = {
   } satisfies Record<string, StartStepWords>,
   /**
    * Over the steps, where the deployment has builders: the two ways to a console side by side,
-   * to weigh at a glance. The first is the waitlist of the builders' beta, under the call the
-   * front page gives it; the second is the step below that brings a console up.
+   * to weigh at a glance. The first is joining the builders, under the call the front page gives
+   * it: that it goes by a waitlist is said in its words, never in its name or on what is
+   * pressed. The second is the step below that brings a console up.
    */
   choose: {
     /** The name of the pair, for assistive technology. */
     label: "Two ways to a console",
-    wait: {
-      title: "Apply and wait",
-      body: "Nothing to install. You join the waitlist of the builders beta, and we take people in one at a time, with a place on the shared console.",
-      needs: "A Discord account",
+    join: {
+      title: "Join the builders",
+      body: "Nothing to install: work with your agent on a server we keep running and on the shared console. You join the waitlist, and we take people in one at a time.",
+      needs:
+        "A ChatGPT Pro or Claude Max subscription, or a higher one, and a GitHub and a Discord account",
     },
     own: {
-      title: "Install it yourself now",
-      body: "No waiting. Bring a console up on your own computer, and work with your AI right away.",
-      needs: "Docker, a GitHub account and a coding agent",
+      title: "Install it on your computer",
+      body: "Bring a console up on your own computer, and work right away with the coding agent you already use.",
+      needs: "Docker and git, a GitHub account and a coding agent",
       go: (number: number) => `Go to step ${number}`,
     },
   },
   /** Beside the second step, where the deployment has builders: the way in without an install. */
   shared: {
     title: "Rather not install anything?",
-    body: "Join the waitlist of the builders beta. We take people in one at a time, with a place on the shared console.",
-    join: "Join the waitlist",
+    body: "Join the builders: your project stands on the shared console, and your agent has a place on our server.",
   },
   /** At the end of the page: where to turn when a step stops. */
   stuck: {

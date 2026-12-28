@@ -1,111 +1,342 @@
-/* The ark of the builders (`ark.tsx`). A length inside the drawing is in the drawing's own
-   units, of which it is 320 across and 190 high. */
+/* The ark of the builders (`ark.tsx`). A length inside the drawing is in the drawing's own units,
+   of which it is 640 across and 440 high. */
 
 .shapes {
   position: absolute;
 }
 
-/* The ark on a light of its own tone, as a face of the start page stands on one. */
 .ark {
-  --halo: var(--agents-indigo-1);
-  position: relative;
-  isolation: isolate;
   display: block;
-  flex: none;
-  aspect-ratio: 320 / 190;
+  width: 100%;
+  aspect-ratio: 640 / 440;
+  overflow: visible;
 }
 
-.ark::before {
+/* A sail is a sheet of light: near white at its tip, the page's blue down its body, and let
+   through at its foot, where whoever is on deck stands before it. */
+.sailTip {
+  stop-color: var(--ark-sail-tip);
+}
+
+.sailBody {
+  stop-color: var(--ark-sail-body);
+}
+
+.sailFoot {
+  stop-color: var(--ark-sail-foot);
+}
+
+.seam {
+  fill: none;
+  stroke: var(--ark-sail-seam);
+  stroke-width: 1.5;
+}
+
+.hullTop {
+  stop-color: var(--ark-hull-top);
+}
+
+.hullBody {
+  stop-color: var(--ark-hull-body);
+}
+
+.hullFoot {
+  stop-color: var(--ark-hull-foot);
+}
+
+.plank {
+  fill: none;
+  stroke: var(--ark-plank);
+  stroke-width: 1.5;
+}
+
+.edge {
+  fill: none;
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.deckStern {
+  stop-color: var(--agents-indigo-1);
+}
+
+.deckLit {
+  stop-color: var(--ark-sail-tip);
+}
+
+.deckBow {
+  stop-color: var(--agents-indigo-0);
+}
+
+.keelEnd {
+  stop-color: var(--ark-keel-end);
+}
+
+.keelLit {
+  stop-color: var(--ark-keel-lit);
+}
+
+.window,
+.spark {
+  fill: var(--agents-butter-0);
+}
+
+/* The voyage: as wide as the page, the world's rim across its foot. */
+.voyage {
+  /* Where the rim's crown is, from the top; the ship rides over it. */
+  --rim: 74%;
+  --world: max(96rem, 190vw);
+  /* The measure of the courses to the ship: they begin near the page's edge, however wide it is. */
+  --course: min(1rem, 1.25vw);
+  position: relative;
+  height: var(--ark-voyage-height);
+  isolation: isolate;
+  pointer-events: none;
+}
+
+.voyage i {
+  display: block;
+}
+
+.stars {
+  position: absolute;
+  inset: 0;
+  z-index: -4;
+  background-image: var(--ark-stars);
+  opacity: 0.7;
+}
+
+/* The light behind the world: wide and blue, and hot where the ship is. The world covers its
+   lower half, which is what makes it a horizon. */
+.dawn,
+.dawn::after {
+  position: absolute;
+  border-radius: 50%;
+}
+
+.dawn {
+  top: var(--rim);
+  left: 50%;
+  z-index: -3;
+  width: min(78rem, 110%);
+  height: 26rem;
+  translate: -50% -50%;
+  background: var(--ark-dawn);
+  filter: blur(2.5rem);
+}
+
+.dawn::after {
+  content: "";
+  top: 50%;
+  left: 50%;
+  width: 46%;
+  height: 34%;
+  translate: -50% -50%;
+  background: var(--ark-dawn-core);
+}
+
+/* The world itself, a circle far wider than the page: lit along its rim, and gone into the
+   page's own ground before the section ends. */
+.world,
+.rim {
+  position: absolute;
+  top: var(--rim);
+  left: 50%;
+  width: var(--world);
+  aspect-ratio: 1;
+  translate: -50% 0;
+  border-radius: 50%;
+}
+
+.world {
+  z-index: -2;
+  background: var(--ark-world);
+  mask-image: linear-gradient(#000 0, #000 7rem, transparent 20rem);
+}
+
+/* The rim: a thread of light, brightest under the ship and gone toward either side. */
+.rim {
+  z-index: -1;
+  border-top: 2px solid var(--ark-rim);
+  mask-image: linear-gradient(90deg, transparent 22%, #000 50%, transparent 78%);
+}
+
+/* The ship and the light it leaves. */
+.ship {
+  position: absolute;
+  bottom: calc(100% - var(--rim) - 0.5rem);
+  left: 50%;
+  width: var(--ark-ship);
+  translate: -50% 0;
+}
+
+.ride {
+  filter: drop-shadow(0 0 2.5rem var(--ark-ship-light));
+}
+
+.wake {
+  position: absolute;
+  right: 72%;
+  bottom: 14%;
+  width: 150%;
+  height: 22%;
+  background: var(--ark-wake);
+  rotate: 5deg;
+  transform-origin: right center;
+}
+
+/* Who is on the way: each on a course of its own toward the ship, which is said once, as where it
+   comes from (`--from-x`, `--from-y`, from the ship) and how far along it is (`--at`, 1 where it
+   comes from and 0 aboard). Its trail lies along the course, a thread that ends in nothing. */
+.boarder {
+  --size: 2.5rem;
+  --from-x: calc(-36 * var(--course));
+  --from-y: calc(3 * var(--course));
+  --at: 0.7;
+  --turn: 0deg;
+  --pace: 16s;
+  --wait: 0s;
+  --halo: var(--agents-indigo-1);
+  position: absolute;
+  top: calc(var(--rim) - 6.5rem);
+  left: 50%;
+  width: var(--size);
+  height: var(--size);
+  margin: calc(var(--size) / -2) 0 0 calc(var(--size) / -2);
+  translate: calc(var(--from-x) * var(--at)) calc(var(--from-y) * var(--at));
+}
+
+.boarder::before,
+.boarder::after {
   content: "";
   position: absolute;
+  top: 50%;
+  right: 50%;
   z-index: -1;
-  inset: -10% -6%;
-  border-radius: var(--radius-full);
+}
+
+.boarder::before {
+  width: calc(var(--size) * 5);
+  height: calc(var(--size) * 0.42);
+  translate: 0 -50%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--halo) 22%, transparent) 45%,
+    color-mix(in srgb, var(--halo) 80%, transparent)
+  );
+  clip-path: polygon(0 50%, 100% 0, 100% 100%);
+  rotate: var(--turn);
+  transform-origin: right center;
+}
+
+.boarder::after {
+  right: -60%;
+  width: 220%;
+  aspect-ratio: 1;
+  translate: 0 -50%;
   background: radial-gradient(
     closest-side,
-    color-mix(in srgb, var(--halo) 30%, transparent),
-    color-mix(in srgb, var(--halo) 9%, transparent) 60%,
+    color-mix(in srgb, var(--halo) 42%, transparent),
     transparent
   );
 }
 
-/* The ride is on the HTML element that holds the drawing, never on the drawing, so that it stays
-   on the compositor (README, Gotchas). */
-.ride {
-  display: block;
-  width: 100%;
-  height: 100%;
+.boarder-a {
+  --turn: -5deg;
 }
 
-.drawing {
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
+.boarder-b {
+  --size: 1.75rem;
+  --at: 0.8;
+  --from-x: calc(34 * var(--course));
+  --from-y: calc(-9 * var(--course));
+  --turn: 165deg;
+  --pace: 13s;
+  --wait: -4s;
+  --halo: var(--agents-rose-2);
 }
 
-.orbit {
-  fill: none;
-  stroke: var(--agents-indigo-0);
-  stroke-width: 1;
-  stroke-dasharray: 2 7;
-  stroke-linecap: round;
-  opacity: 0.4;
+.boarder-c {
+  --size: 1.5rem;
+  --at: 0.55;
+  --from-x: calc(-40 * var(--course));
+  --from-y: calc(-14 * var(--course));
+  --turn: 19deg;
+  --pace: 14s;
+  --wait: -8s;
+  --halo: var(--agents-aqua-2);
 }
 
-/* The deck's edge, lighter left of the middle and a tone darker right of it. */
-.rail,
-.railFar {
-  fill: none;
-  stroke: var(--t0);
-  stroke-width: 7;
-  stroke-linecap: round;
+.boarder-d {
+  --size: 3rem;
+  --at: 0.72;
+  --from-x: calc(42 * var(--course));
+  --from-y: calc(2 * var(--course));
+  --turn: 183deg;
+  --pace: 18s;
+  --wait: -11s;
+  --halo: var(--agents-violet-2);
 }
 
-.railFar {
-  stroke: var(--t1);
+.boarder-e {
+  --size: 1.125rem;
+  --at: 0.93;
+  --from-x: calc(-42 * var(--course));
+  --from-y: calc(-5 * var(--course));
+  --turn: 7deg;
+  --pace: 12s;
+  --wait: -2s;
+  --halo: var(--agents-peach-2);
 }
 
-/* What is not built yet: the ribs standing bare, and the lines the planks will follow. */
-.ribs {
-  fill: var(--t2);
-  opacity: 0.8;
-}
-
-.toCome {
-  fill: none;
-  stroke: var(--t0);
-  stroke-width: 1.5;
-  stroke-dasharray: 3 5;
-  stroke-linecap: round;
-  opacity: 0.6;
-}
-
-.star {
-  fill: var(--agents-violet-0);
-  opacity: 0.55;
-}
-
-/* The spark of the front page's scene, with its light. */
-.spark {
-  fill: var(--agents-butter-0);
-  filter: drop-shadow(0 0 var(--space-1) var(--agents-butter-1));
+/* On a phone they are smaller, and one that stands still stands further out: the ship fills most
+   of the width. */
+@media (max-width: 40rem) {
+  .boarder {
+    scale: 0.7;
+    --at: 0.85;
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .ride {
     animation: ark-ride 9s ease-in-out infinite alternate;
   }
+
+  .boarder {
+    animation: ark-board var(--pace) cubic-bezier(0.3, 0.1, 0.55, 1) var(--wait) infinite;
+  }
+}
+
+/* In from its side, slower as it comes near, and gone where the ship is. */
+@keyframes ark-board {
+  from {
+    opacity: 0;
+    translate: calc(var(--from-x) * 1.15) calc(var(--from-y) * 1.15);
+  }
+
+  14%,
+  74% {
+    opacity: 1;
+  }
+
+  92%,
+  to {
+    opacity: 0;
+    translate: calc(var(--from-x) * 0.12) calc(var(--from-y) * 0.12);
+    scale: 0.35;
+  }
 }
 
 @keyframes ark-ride {
   from {
-    translate: 0 -2.5%;
-    rotate: -1.5deg;
+    translate: 0 -1.5%;
+    rotate: -1.6deg;
   }
 
   to {
-    translate: 0 2.5%;
-    rotate: 1.5deg;
+    translate: 0 1.5%;
+    rotate: 0.8deg;
   }
 }

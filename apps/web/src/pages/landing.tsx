@@ -12,8 +12,9 @@ import {
   type PlanetTone,
 } from "../components/agents-planet.js";
 import { AgentsStage } from "../components/agents-stage.js";
-import { Ark, ArkShapes } from "../components/ark.js";
+import { ArkShapes, ArkVoyage } from "../components/ark.js";
 import { BrandSymbol } from "../components/brand.js";
+import { BuildersLink } from "../components/builders-link.js";
 import call from "../components/call.module.css";
 import { ConsoleDemo } from "../components/console-demo.js";
 import glass from "../components/glass.module.css";
@@ -23,10 +24,10 @@ import { ShowcaseGrid } from "../components/showcase-card.js";
 import { Face, STEP_FACES, StartShapes } from "../components/start-faces.js";
 import { ArrowIcon, Badge, Container, cx, ExternalIcon, VerifiedMark } from "../components/ui.js";
 import { useCloudDrag } from "../components/use-cloud-drag.js";
-import { WaitlistLink } from "../components/waitlist-link.js";
 import { AUTHORS_GUIDE_SLUG } from "../docs/catalog.js";
 import { useFeatures } from "../features.js";
 import { useI18n } from "../i18n/index.js";
+import { landingFaq } from "../landing-faq.js";
 import { Link } from "../navigation.js";
 import { docsHref, PATHS, START_STEPS, startHref } from "../router.js";
 import { applyHead, buildHead } from "../seo/head.js";
@@ -580,60 +581,34 @@ export function LandingPage(props: { readonly origin: string }) {
 
       {shows("builders") && (
         <section id="builders" className={styles.builders}>
-          <Container>
-            <div className={cx(glass.pane, styles.buildersPanel, glass.reveal)}>
-              {/* The promise and the one call beside the ark itself; under them what a builder
-                  gets, and what follows the call. */}
-              <div className={styles.buildersHead}>
-                <div className={styles.buildersWords}>
-                  <p className={styles.buildersName}>
-                    <span className={styles.kicker}>{copy.builders.eyebrow}</span>
-                    <Badge tone="point">{copy.builders.beta}</Badge>
-                  </p>
-                  <h2>{copy.builders.title}</h2>
-                  <p className={styles.sectionLead}>{copy.builders.lead}</p>
-                  <div className={styles.buildersCall}>
-                    <WaitlistLink from="builders_join" className={cx(call.primary, call.large)}>
-                      {copy.builders.join}
-                      <ExternalIcon />
-                    </WaitlistLink>
-                    <p className={styles.buildersNote}>{copy.builders.joinNote}</p>
-                  </div>
-                </div>
-                <Ark className={styles.buildersArk} label={copy.builders.picture} />
-              </div>
-              <ul className={styles.features}>
-                {copy.builders.features.map((feature) => (
-                  <li key={feature.title}>
-                    <h3>{feature.title}</h3>
-                    <p>{feature.body}</p>
-                  </li>
-                ))}
-              </ul>
-              <div className={styles.boarding}>
-                <h3>{copy.builders.path.title}</h3>
-                <ol>
-                  {copy.builders.path.steps.map((step) => (
-                    <li key={step.title}>
-                      <strong>{step.title}</strong>
-                      <span>{step.body}</span>
-                    </li>
-                  ))}
-                </ol>
-                {/* Whoever would rather not wait brings a console up alone: the start page's
-                    second step, where the console's own bar leads too. */}
-                <p className={styles.buildersOwn}>
-                  {copy.builders.own.before}
-                  <Link
-                    href={startHref("board")}
-                    onClick={() => track("cta_click", { id: "builders_own" })}
-                  >
-                    {copy.builders.own.link}
-                  </Link>
-                  {copy.builders.own.after}
-                </p>
-              </div>
-            </div>
+          {/* A scene of its own, as wide as the page: the promise and the one call, the ark under
+              way below them, and what a builder gets on the ground it leaves. */}
+          <Container className={cx(styles.buildersWords, glass.reveal)}>
+            <p className={styles.buildersName}>
+              <span className={styles.kicker}>{copy.builders.eyebrow}</span>
+              <Badge tone="point">{copy.builders.beta}</Badge>
+            </p>
+            <h2>
+              {copy.builders.title}
+              <span>{copy.builders.titleAccent}</span>
+            </h2>
+            <p className={styles.sectionLead}>{copy.builders.lead}</p>
+            <BuildersLink from="builders_join" className={cx(call.primary, call.large)}>
+              {copy.builders.join}
+              <ExternalIcon />
+            </BuildersLink>
+            <p className={styles.buildersNeeds}>{copy.builders.needs}</p>
+          </Container>
+          <ArkVoyage label={copy.builders.picture} />
+          <Container className={styles.ground}>
+            <ul className={styles.gains}>
+              {copy.builders.gains.map((gain) => (
+                <li key={gain.title}>
+                  <h3>{gain.title}</h3>
+                  <p>{gain.body}</p>
+                </li>
+              ))}
+            </ul>
           </Container>
         </section>
       )}
@@ -644,7 +619,7 @@ export function LandingPage(props: { readonly origin: string }) {
           <Container className={styles.faqGrid}>
             <h2 className={glass.reveal}>{copy.faq.title}</h2>
             <div className={glass.reveal}>
-              {copy.faq.items.map((item) => (
+              {landingFaq(t, shows("builders")).map((item) => (
                 <details key={item.question} className={styles.faqItem}>
                   <summary>
                     {item.question}
@@ -675,10 +650,10 @@ export function LandingPage(props: { readonly origin: string }) {
                 <ArrowIcon />
               </Link>
               {shows("builders") && (
-                <WaitlistLink from="cta_join" className={cx(call.ghost, call.large)}>
+                <BuildersLink from="cta_join" className={cx(call.ghost, call.large)}>
                   {copy.cta.join}
                   <ExternalIcon />
-                </WaitlistLink>
+                </BuildersLink>
               )}
             </div>
             <p className={styles.share}>

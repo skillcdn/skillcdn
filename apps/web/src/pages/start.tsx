@@ -4,6 +4,7 @@ import { track } from "../analytics.js";
 import { PlanetShapes } from "../components/agents-planet.js";
 import { Ark, ArkShapes } from "../components/ark.js";
 import { BrandSymbol } from "../components/brand.js";
+import { BuildersLink } from "../components/builders-link.js";
 import call from "../components/call.module.css";
 import { CodeBlock, CopyButton } from "../components/code-block.js";
 import { clientConfiguration } from "../components/connect-clients.js";
@@ -11,7 +12,6 @@ import glass from "../components/glass.module.css";
 import { SearchForm } from "../components/search-form.js";
 import { Face, type Look, STEP_FACES, StartShapes } from "../components/start-faces.js";
 import { ArrowIcon, Badge, Container, cx, ExternalIcon } from "../components/ui.js";
-import { WaitlistLink } from "../components/waitlist-link.js";
 import { useFeatures } from "../features.js";
 import { useI18n } from "../i18n/index.js";
 import type { StartStepWords } from "../i18n/messages/start-en.js";
@@ -174,9 +174,9 @@ function Step(props: {
  * connect, the one sentence to tell an AI and what the AI does then. How a thing is done is the
  * pack's to say, to the agent that does it. A deployment whose front page shows neither the
  * console nor the agents has the first way alone, and no row at the top. Where the deployment
- * has builders, the two ways to a console stand over the steps, side by side: the waitlist of
- * the builders' beta, under the call and the ark the front page gives it, and the step that
- * brings a console up. They are a choice between ways, not a step of their own.
+ * has builders, the two ways to a console stand over the steps, side by side: joining the
+ * builders, under the call and the ark the front page gives it, and the step that brings a
+ * console up. They are a choice between ways, not a step of their own.
  */
 export function StartPage(props: { readonly origin: string }) {
   const { t } = useI18n();
@@ -252,10 +252,10 @@ export function StartPage(props: { readonly origin: string }) {
                 <div className={styles.shared}>
                   <p className={styles.sharedTitle}>{copy.shared.title}</p>
                   <p>{copy.shared.body}</p>
-                  <WaitlistLink from="start_board_join">
-                    {copy.shared.join}
+                  <BuildersLink from="start_board_join">
+                    {t.landing.builders.join}
                     <ExternalIcon />
-                  </WaitlistLink>
+                  </BuildersLink>
                 </div>
               )
             }
@@ -316,25 +316,27 @@ export function StartPage(props: { readonly origin: string }) {
         {shows("builders") && (
           <section className={styles.choose} aria-label={copy.choose.label}>
             <div className={cx(glass.pane, styles.way)}>
-              <Ark className={styles.wayArk} />
+              <span className={styles.wayArk}>
+                <Ark />
+              </span>
               <div className={styles.wayWords}>
                 <p className={styles.wayName}>
                   <span>{t.landing.builders.eyebrow}</span>
                   <Badge tone="point">{t.landing.builders.beta}</Badge>
                 </p>
-                <h2>{copy.choose.wait.title}</h2>
-                <p>{copy.choose.wait.body}</p>
+                <h2>{copy.choose.join.title}</h2>
+                <p>{copy.choose.join.body}</p>
                 <p className={styles.wayNeeds}>
                   <CheckIcon />
                   <span>
-                    <b>{copy.needs}</b> {copy.choose.wait.needs}
+                    <b>{copy.needs}</b> {copy.choose.join.needs}
                   </span>
                 </p>
               </div>
-              <WaitlistLink from="start_join" className={cx(call.primary, styles.wayCall)}>
+              <BuildersLink from="start_join" className={cx(call.primary, styles.wayCall)}>
                 {t.landing.builders.join}
                 <ExternalIcon />
-              </WaitlistLink>
+              </BuildersLink>
             </div>
             {withConsole && (
               <div className={cx(glass.pane, styles.way)}>

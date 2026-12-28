@@ -27,6 +27,7 @@ import {
   skillDescription,
   skillTitle,
 } from "../i18n/repository-text.js";
+import { landingFaq } from "../landing-faq.js";
 import { firstParagraph, legalTexts } from "../legal.js";
 import {
   docsHref,
@@ -88,8 +89,8 @@ export interface PageData {
   readonly localOwner?: boolean | undefined;
   /**
    * Whether the front page shows the builders, which a deployment chooses: only then does the
-   * site name their chat and their organization as its own. A page that says nothing has them,
-   * as a deployment that says nothing shows every section.
+   * site name their chat and their organization as its own, and answer questions about them. A
+   * page that says nothing has them, as a deployment that says nothing shows every section.
    */
   readonly builders?: boolean | undefined;
 }
@@ -431,7 +432,7 @@ export function buildHead(
       "@context": "https://schema.org",
       "@type": "FAQPage",
       inLanguage,
-      mainEntity: t.landing.faq.items.map((item) => ({
+      mainEntity: landingFaq(t, data?.builders !== false).map((item) => ({
         "@type": "Question",
         name: item.question,
         acceptedAnswer: { "@type": "Answer", text: item.answer },

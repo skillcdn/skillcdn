@@ -3,21 +3,21 @@ import { track } from "../analytics.js";
 import { LINKS } from "../site.js";
 
 /**
- * The places a visitor leaves for the waitlist of the builders' beta from, each the `id` its
+ * The places a visitor leaves for the builders' chat from to join them, each the `id` its
  * `cta_click` carries: the strip of organizations, the builders' own section and the last call
  * of the front page, then the two ways at the top of the start page and the line beside its
  * second step.
  */
-export type WaitlistPlace =
+export type BuildersPlace =
   "organizations_join" | "builders_join" | "cta_join" | "start_join" | "start_board_join";
 
 /**
- * The way to the waitlist of the builders' beta: one link wherever it stands, which leaves the
- * site in a tab of its own and counts where it was pressed. How it looks is the caller's; the
+ * The way to join the builders: one link wherever it stands, which leaves the site in a tab of
+ * its own and counts where it was pressed. How it looks is the caller's; the
  * big ones take a call of `call.module.css`.
  */
-export function WaitlistLink(props: {
-  readonly from: WaitlistPlace;
+export function BuildersLink(props: {
+  readonly from: BuildersPlace;
   readonly className?: string | undefined;
   readonly children: ReactNode;
 }) {

@@ -1,18 +1,18 @@
 import type { RestShowcaseOrganization } from "@skillcdn/core";
 import { useI18n } from "../i18n/index.js";
+import { BuildersLink } from "./builders-link.js";
 import styles from "./organizations-strip.module.css";
 import { ExternalIcon } from "./ui.js";
-import { WaitlistLink } from "./waitlist-link.js";
 
 /**
  * The organizations working with the deployment (ADR-0028), their marks in a strip under the
- * first screen, with the way to the builders' waitlist beside the label; both leave the site,
- * in a tab of their own. On a phone the strip rolls, the marks
- * twice over so that the roll never shows its end; the second set is for the eye alone.
+ * first screen, with the way to join the builders beside the label; both leave the site, in a
+ * tab of their own. On a phone the strip rolls, the marks twice over so that the roll never
+ * shows its end; the second set is for the eye alone.
  */
 export function OrganizationsStrip(props: {
   readonly organizations: readonly RestShowcaseOrganization[];
-  /** Whether the deployment shows the builders: only then is there a waitlist to lead to. */
+  /** Whether the deployment shows the builders: only then is there somebody to join. */
   readonly join: boolean;
 }) {
   const { t } = useI18n();
@@ -47,10 +47,10 @@ export function OrganizationsStrip(props: {
       <div className={styles.head}>
         <span className={styles.label}>{copy.title}</span>
         {props.join && (
-          <WaitlistLink from="organizations_join" className={styles.join}>
+          <BuildersLink from="organizations_join" className={styles.join}>
             {copy.join}
             <ExternalIcon />
-          </WaitlistLink>
+          </BuildersLink>
         )}
       </div>
       <div className={styles.rail}>

@@ -30,6 +30,14 @@ export type DemoMoment =
     }
   | { readonly kind: "add"; readonly task: DemoTask; readonly feed: string };
 
+/** A question of the front page, and its answer. */
+export interface FaqItem {
+  /** The section it is about, where a deployment that does not show that section does not ask it. */
+  readonly for?: "builders";
+  readonly question: string;
+  readonly answer: string;
+}
+
 export const landingEn = {
   eyebrow: "AI employees with expert skills",
   title: "Hire an AI.",
@@ -188,7 +196,7 @@ export const landingEn = {
   },
   organizations: {
     title: "Working with us",
-    join: "Builders beta waitlist",
+    join: "Join the builders",
     more: "+ solo builders working with us",
   },
   showcase: {
@@ -439,57 +447,43 @@ export const landingEn = {
     skills: (count: number) => (count === 1 ? "1 skill" : `${count} skills`),
   },
   /**
-   * The builders, who are taken in from a waitlist while the beta lasts: the promise, what a
-   * builder gets, the one call, and what follows it. The same call stands on the start page.
+   * The builders, who are taken in from a waitlist while the beta lasts: the promise in two
+   * lines, as the first screen makes its own, the one call with what it asks for under it, and
+   * what a builder gets. How one is taken in is an answer of the questions, and the same call
+   * stands on the start page.
    */
   builders: {
     eyebrow: "SkillCDN Builders",
     /** Beside the name, in the point colour. */
-    beta: "Beta",
-    title: "Building the ark for the AI age.",
-    lead: "One person with a team of agents will build the next giant company. SkillCDN is the ark to survive that shift, together. We work aboard it every day and make it stronger as we go. Come build with us.",
-    /** What the drawing beside the words shows, for whoever does not see it. */
+    beta: "Beta open",
+    title: "The ark for the AI age.",
+    titleAccent: "Board early. Go further.",
+    lead: "One person with a team of agents will build the next giant company. This is the ark that carries you through that shift: we work aboard it ourselves, and build it stronger every day.",
+    /** What the drawing under the words shows, for whoever does not see it. */
     picture:
-      "An ark still being built, adrift among the stars: three planets, the AI employees, ride aboard, and the planks of its stern are not laid yet.",
-    features: [
+      "An ark setting sail over a horizon at first light: three planets, the AI employees, ride aboard, and more planets come in after it.",
+    gains: [
       {
         title: "A place for your agent",
-        body: "It works on a server we keep running, on the AI subscription you already have. Your own computer can be off.",
+        body: "It works on a server we keep running, on your own subscription. Turn your computer off, and the work goes on.",
       },
       {
         title: "Your project on the shared console",
-        body: "Put the work on the board, and just decide.",
+        body: "Put the work on the board, and just decide. Your agent does the rest.",
       },
       {
         title: "A skill pack that grows with you",
-        body: "Start with ready skills, and they grow to fit your work.",
+        body: "Start with ready skills. The more you work, the better they fit what you do.",
       },
       {
-        title: "Together on Discord",
-        body: "Ask when you are stuck, and share what you learned by doing.",
+        title: "Builders to sail with",
+        body: "Ask when you are stuck, and share what you learned by doing, on Discord.",
       },
     ],
-    /** The call, and under it what pressing it leads to. */
-    join: "Request to board",
-    joinNote: "You join the waitlist, and we take people in one at a time.",
-    /** What follows the call, in the order it happens. */
-    path: {
-      title: "How boarding goes",
-      steps: [
-        { title: "Apply on Discord", body: "The button opens the waitlist channel." },
-        {
-          title: "Tell us three things",
-          body: "Your GitHub name, what you want to build, and the AI you use.",
-        },
-        { title: "Wait your turn", body: "We read every request, and tell you the answer." },
-        {
-          title: "Come aboard",
-          body: "We help you through, from the console invitation to your agent’s place.",
-        },
-      ],
-    },
-    /** For whoever would rather not wait: the words around the link to the start page's second step. */
-    own: { before: "Rather not wait? ", link: "Set the console up yourself", after: "." },
+    /** The call, and under it what it asks for and what pressing it leads to. */
+    join: "Join the builders",
+    needs:
+      "You need a ChatGPT Pro or Claude Max subscription, or a higher one. You join the waitlist, and we take people in one at a time.",
   },
   faq: {
     title: "Common questions before you start",
@@ -497,38 +491,40 @@ export const landingEn = {
       {
         question: "Which AI app do I need?",
         answer:
-          "Any app that supports MCP, the standard for connecting outside tools to an AI app, such as ChatGPT, Claude, Cursor, Codex or Gemini CLI. The subscription you already have is all it takes.",
+          "Any app that supports MCP, the standard for connecting outside tools to an AI app, such as ChatGPT, Claude, Cursor, Codex or Gemini CLI. Connect one address to the app you already use. A public pack takes no SkillCDN account.",
+      },
+      {
+        question: "What is a skill pack?",
+        answer:
+          "Skills and documents that write down how an expert works, so that an AI can read them and work that way. One git repository is one pack, and SkillCDN opens it as an MCP server. Change the repository, and every connected app reads the new version.",
       },
       {
         question: "How do I start?",
         answer:
-          "Search for what you want to make, pick a skill, and connect the address of the pack it is in to your AI app. The pack’s page shows how to connect each app. The steps after that are on the Get started page, each with what it takes.",
-      },
-      {
-        question: "What should I start with?",
-        answer:
-          "Start with one job you need done now. Search for something you can ask for in one sentence, such as card news or an intro deck, and see the result. Once you have several jobs, connect the console pack and manage them on a board.",
+          "Search for one job you need done now, such as card news or an intro deck, and pick a skill. Connect the address of the pack it is in to your AI app, then ask in one sentence, as you always do. The pack’s page shows how to connect each app, and the Get started page takes you on to a board and AI employees.",
       },
       {
         question: "What is an AI employee?",
         answer:
-          "An AI agent that works as a member of your team. It signs in to the console with an account of its own, is given work, reports, and asks only what is yours to decide. It runs on a computer that stays on, under a subscription of its own to its AI product, such as Claude Code or Codex.",
+          "An AI agent that works as a member of your team. It signs in to the console with an account of its own, is given work, reports, and asks only what is yours to decide. It runs on a computer that stays on, and needs a subscription of its own to the AI product that drives it, such as Claude Code or Codex.",
       },
       {
+        for: "builders",
         question: "Who are the builders?",
         answer:
-          "A community of solo founders who run their companies with AI agents, now in beta. Join the waitlist on Discord, and we take people in one at a time. As a builder you get a place for your agent on a server we keep running, and hand it work on the shared console. You bring the AI subscription you already have.",
+          "A community of solo founders who run their companies with AI agents, and its beta is open to new members. As a builder you get a place for your agent on a server we keep running, hand it work on the shared console, and trade what you learn with other builders on Discord.",
       },
       {
-        question: "Can I try it without waiting?",
+        for: "builders",
+        question: "What do I need to join the builders?",
         answer:
-          "Yes. The console is open source, and you can set it up on your own computer. Say the sentence on the Get started page to your coding agent, and it helps you through. You need Docker and a GitHub account.",
+          "A ChatGPT Pro or Claude Max subscription, or a higher one, with a GitHub account and a Discord account. Apply on Discord with your GitHub name, what you want to build and the AI you use: we read every request and tell you the answer. We take people in one at a time, so it can take a while. Using skill packs alone asks for none of this.",
       },
-    ],
+    ] as readonly FaqItem[],
   },
   cta: {
     title: "Start your AI team today.",
-    join: "Apply for the builders beta",
+    join: "Join the builders",
     share: "Share a pack you made",
   },
   authors: {

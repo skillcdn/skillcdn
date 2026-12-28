@@ -63,22 +63,21 @@ export const startKo: StartMessages = {
   },
   choose: {
     label: "콘솔을 쓰는 두 가지 길",
-    wait: {
-      title: "신청하고 기다리기",
-      body: "설치할 것이 없습니다. 빌더 베타의 대기 명단에 올라가면 한 분씩 모셔 공용 콘솔에 자리를 마련해 드립니다.",
-      needs: "디스코드 계정",
+    join: {
+      title: "빌더로 합류하기",
+      body: "설치 없이, 저희가 켜 두는 서버와 공용 콘솔에서 내 에이전트와 일합니다. 신청하시면 대기 명단에서 한 분씩 모십니다.",
+      needs: "ChatGPT Pro 또는 Claude Max 이상 구독, GitHub와 디스코드 계정",
     },
     own: {
-      title: "지금 직접 설치하기",
-      body: "기다리지 않습니다. 내 컴퓨터에 콘솔을 띄우고 내 AI와 바로 일합니다.",
-      needs: "Docker, GitHub 계정, 코딩 에이전트",
+      title: "내 컴퓨터에 설치하기",
+      body: "내 컴퓨터에 콘솔을 띄우고, 지금 쓰는 코딩 에이전트와 바로 일합니다.",
+      needs: "Docker와 git, GitHub 계정, 코딩 에이전트",
       go: (number: number) => `${number}단계로 가기`,
     },
   },
   shared: {
     title: "설치 없이 해 보고 싶다면",
-    body: "빌더 베타의 대기 명단에 등록하세요. 한 분씩 모셔 공용 콘솔에 자리를 마련해 드립니다.",
-    join: "대기 명단 등록하기",
+    body: "빌더로 합류하세요. 공용 콘솔에 내 프로젝트가, 저희 서버에 내 에이전트의 자리가 생깁니다.",
   },
   stuck: {
     title: "막히면 AI에게 물어보세요",
