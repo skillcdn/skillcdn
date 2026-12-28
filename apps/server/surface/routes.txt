@@ -1,0 +1,193 @@
+# The routes of a deployment, as its router holds them: the method, the path, and which
+# of three apps registers it. `git-host` serves a git host, and people sign in at the
+# host; `directory` serves its own directory of packs, keeps its own accounts and takes
+# published packs; `admin-port` is the admin API of the second, on a port of its own.
+# A line marked `passes on` is a middleware over the paths it names, or a handler that
+# leaves some requests to a later route: `ALL /` answers MCP at the root. `/gh/*` and
+# `/local/*` are the addresses, answered over MCP. The pages of a web build are not
+# listed. The parameters and bodies of a route are in packages/serve/surface and
+# packages/core/surface; what a route asks of its caller, its handler says.
+
+ALL / (passes on): git-host, directory
+ALL /* (passes on): git-host, directory, admin-port
+ALL /.well-known/oauth-authorization-server/oauth (passes on): git-host
+GET /.well-known/oauth-authorization-server/oauth: git-host
+ALL /.well-known/oauth-protected-resource/* (passes on): git-host
+GET /.well-known/oauth-protected-resource/*: git-host
+GET /.well-known/openai-apps-challenge: git-host
+HEAD /.well-known/openai-apps-challenge: git-host
+ALL /admin/v1/* (passes on): git-host, admin-port
+GET /admin/v1/accounts: admin-port
+POST /admin/v1/accounts: admin-port
+PATCH /admin/v1/accounts/:id: admin-port
+POST /admin/v1/accounts/:id/disable: admin-port
+POST /admin/v1/accounts/:id/enable: admin-port
+POST /admin/v1/accounts/:id/grants: admin-port
+DELETE /admin/v1/accounts/:id/grants/:grant: admin-port
+POST /admin/v1/accounts/:id/password: admin-port
+GET /admin/v1/audit: git-host, admin-port
+GET /admin/v1/embeddings: git-host, admin-port
+POST /admin/v1/embeddings/import: git-host, admin-port
+POST /admin/v1/embeddings/index/*: git-host, admin-port
+GET /admin/v1/embeddings/repositories: git-host, admin-port
+GET /admin/v1/embeddings/usage: git-host, admin-port
+GET /admin/v1/images: git-host, admin-port
+DELETE /admin/v1/images/*: git-host, admin-port
+PUT /admin/v1/images/*: git-host, admin-port
+GET /admin/v1/indexes/repositories: git-host, admin-port
+GET /admin/v1/legal: git-host, admin-port
+DELETE /admin/v1/legal/:kind: git-host, admin-port
+PUT /admin/v1/legal/:kind: git-host, admin-port
+GET /admin/v1/media: git-host, admin-port
+POST /admin/v1/media: git-host, admin-port
+DELETE /admin/v1/media/:sha: git-host, admin-port
+GET /admin/v1/organizations: git-host, admin-port
+DELETE /admin/v1/organizations/:id: git-host, admin-port
+PUT /admin/v1/organizations/:id: git-host, admin-port
+GET /admin/v1/pack-owners: admin-port
+GET /admin/v1/pack-tokens: admin-port
+POST /admin/v1/pack-tokens: admin-port
+DELETE /admin/v1/pack-tokens/:id: admin-port
+GET /admin/v1/packs: admin-port
+DELETE /admin/v1/packs/local/:owner/:name: admin-port
+GET /admin/v1/packs/local/:owner/:name: admin-port
+POST /admin/v1/packs/local/:owner/:name/versions/:version/restore: admin-port
+PUT /admin/v1/packs/local/:owner/:name/visibility: admin-port
+PUT /admin/v1/packs/local/:owner/visibility: admin-port
+GET /admin/v1/publications: admin-port
+POST /admin/v1/purge/*: git-host, admin-port
+GET /admin/v1/repositories: git-host, admin-port
+DELETE /admin/v1/repositories/:kind/*: git-host, admin-port
+PUT /admin/v1/repositories/:kind/*: git-host, admin-port
+GET /admin/v1/showcase: git-host, admin-port
+DELETE /admin/v1/showcase/:id: git-host, admin-port
+PUT /admin/v1/showcase/:id: git-host, admin-port
+GET /admin/v1/summary: git-host, admin-port
+GET /admin/v1/usage: git-host, admin-port
+GET /admin/v1/usage/*: git-host, admin-port
+GET /admin/v1/usage/repositories: git-host, admin-port
+GET /admin/v1/usage/subjects: git-host, admin-port
+ALL /api/* (passes on): git-host, directory
+GET /api/v1/browse/*: git-host, directory
+GET /api/v1/code/*: git-host, directory
+POST /api/v1/connect: git-host, directory
+GET /api/v1/connect/:code: git-host, directory
+POST /api/v1/connect/:code/decision: git-host, directory
+POST /api/v1/connect/claim: git-host, directory
+GET /api/v1/featured: git-host, directory
+GET /api/v1/files/*: git-host, directory
+GET /api/v1/find/*: git-host, directory
+GET /api/v1/legal/:kind: git-host, directory
+GET /api/v1/listing/*: git-host, directory
+ALL /api/v1/manage/* (passes on): directory
+GET /api/v1/manage/accounts: directory
+POST /api/v1/manage/accounts: directory
+PATCH /api/v1/manage/accounts/:id: directory
+POST /api/v1/manage/accounts/:id/disable: directory
+POST /api/v1/manage/accounts/:id/enable: directory
+POST /api/v1/manage/accounts/:id/grants: directory
+DELETE /api/v1/manage/accounts/:id/grants/:grant: directory
+POST /api/v1/manage/accounts/:id/password: directory
+GET /api/v1/manage/audit: directory
+GET /api/v1/manage/embeddings: directory
+POST /api/v1/manage/embeddings/import: directory
+POST /api/v1/manage/embeddings/index/*: directory
+GET /api/v1/manage/embeddings/repositories: directory
+GET /api/v1/manage/embeddings/usage: directory
+GET /api/v1/manage/images: directory
+DELETE /api/v1/manage/images/*: directory
+PUT /api/v1/manage/images/*: directory
+GET /api/v1/manage/indexes/repositories: directory
+GET /api/v1/manage/legal: directory
+DELETE /api/v1/manage/legal/:kind: directory
+PUT /api/v1/manage/legal/:kind: directory
+GET /api/v1/manage/media: directory
+POST /api/v1/manage/media: directory
+DELETE /api/v1/manage/media/:sha: directory
+GET /api/v1/manage/organizations: directory
+DELETE /api/v1/manage/organizations/:id: directory
+PUT /api/v1/manage/organizations/:id: directory
+GET /api/v1/manage/pack-owners: directory
+GET /api/v1/manage/pack-tokens: directory
+POST /api/v1/manage/pack-tokens: directory
+DELETE /api/v1/manage/pack-tokens/:id: directory
+GET /api/v1/manage/packs: directory
+DELETE /api/v1/manage/packs/local/:owner/:name: directory
+GET /api/v1/manage/packs/local/:owner/:name: directory
+POST /api/v1/manage/packs/local/:owner/:name/versions/:version/restore: directory
+PUT /api/v1/manage/packs/local/:owner/:name/visibility: directory
+PUT /api/v1/manage/packs/local/:owner/visibility: directory
+GET /api/v1/manage/publications: directory
+POST /api/v1/manage/purge/*: directory
+GET /api/v1/manage/repositories: directory
+DELETE /api/v1/manage/repositories/:kind/*: directory
+PUT /api/v1/manage/repositories/:kind/*: directory
+GET /api/v1/manage/showcase: directory
+DELETE /api/v1/manage/showcase/:id: directory
+PUT /api/v1/manage/showcase/:id: directory
+GET /api/v1/manage/summary: directory
+GET /api/v1/manage/usage: directory
+GET /api/v1/manage/usage/*: directory
+GET /api/v1/manage/usage/repositories: directory
+GET /api/v1/manage/usage/subjects: directory
+GET /api/v1/me: git-host, directory
+GET /api/v1/me/auto-connect: git-host
+POST /api/v1/me/auto-connect: git-host
+DELETE /api/v1/me/auto-connect/:id: git-host
+PATCH /api/v1/me/auto-connect/:id: git-host
+POST /api/v1/me/auto-connect/:id/issuers: git-host
+DELETE /api/v1/me/auto-connect/:id/issuers/:issuerId: git-host
+GET /api/v1/me/grants: git-host
+DELETE /api/v1/me/grants/:id: git-host
+GET /api/v1/me/index/*: git-host
+POST /api/v1/me/index/*: git-host
+GET /api/v1/me/pack-tokens: directory
+POST /api/v1/me/pack-tokens: directory
+ALL /api/v1/me/pack-tokens/* (passes on): directory
+DELETE /api/v1/me/pack-tokens/:id: directory
+GET /api/v1/me/repositories: git-host
+GET /api/v1/me/sessions: git-host, directory
+DELETE /api/v1/me/sessions/:id: git-host, directory
+DELETE /api/v1/me/sessions/others: git-host, directory
+GET /api/v1/me/tokens: git-host
+POST /api/v1/me/tokens: git-host
+DELETE /api/v1/me/tokens/:id: git-host
+GET /api/v1/mounts/*: git-host, directory
+POST /api/v1/oauth/decision: git-host
+GET /api/v1/oauth/request: git-host
+GET /api/v1/owners/*: git-host
+GET /api/v1/packs: git-host, directory
+GET /api/v1/packs/local/:owner/:name: directory
+PUT /api/v1/packs/local/:owner/:name: directory
+GET /api/v1/packs/local/:owner/:name/archive: directory
+GET /api/v1/raw/*: git-host, directory
+GET /api/v1/rows/*: git-host, directory
+GET /api/v1/search: git-host, directory
+GET /api/v1/showcase: git-host, directory
+GET /api/v1/skills/*: git-host, directory
+GET /auth/gh/callback: git-host
+GET /auth/gh/login: git-host
+POST /auth/local/login: directory
+POST /auth/local/password: directory
+POST /auth/logout: git-host, directory
+GET /badge/*: git-host, directory
+HEAD /badge/*: git-host, directory
+ALL /gh/*: git-host, directory
+GET /healthz: git-host, directory
+GET /icon/*: git-host, directory
+HEAD /icon/*: git-host, directory
+ALL /local/*: git-host, directory
+GET /media/:sha: git-host, directory
+HEAD /media/:sha: git-host, directory
+ALL /oauth/.well-known/oauth-authorization-server (passes on): git-host
+GET /oauth/.well-known/oauth-authorization-server: git-host
+GET /oauth/authorize: git-host
+ALL /oauth/register (passes on): git-host
+POST /oauth/register: git-host
+ALL /oauth/revoke (passes on): git-host
+POST /oauth/revoke: git-host
+ALL /oauth/token (passes on): git-host
+POST /oauth/token: git-host
+PUT /oauth/trusted-issuer: git-host
+GET /readyz: git-host, directory
+POST /webhooks/gh: git-host

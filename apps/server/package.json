@@ -13,6 +13,7 @@
     "build": "tsc -b tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --passWithNoTests",
+    "surface:write": "vitest run src/surface -u",
     "dev": "node --watch --env-file-if-exists=../../.env --enable-source-maps dist/main.js api",
     "start": "node --env-file-if-exists=../../.env --enable-source-maps dist/main.js",
     "eval:search": "node dist/retrieval/report.js",

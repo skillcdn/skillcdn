@@ -28,8 +28,11 @@ import { parseRateLimits, type RateLimits } from "../limits/limits.js";
 import { UNRELEASED_VERSION, VERSION_PATTERN } from "../version.js";
 
 // The only module that reads the environment. Contract: .env.example and deploy/README.md.
+// The names it reads are recorded in `surface/environment.txt`, from `environmentSchema`,
+// `SECRET_NAMES`, `VERSION_FILE_VARIABLE` and the indexer's `INDEX_LIMIT_VARIABLES`.
 
-const SECRET_NAMES = [
+/** The variables that may be given as a file instead: `NAME_FILE` names it. */
+export const SECRET_NAMES = [
   "DATABASE_URL",
   "GITHUB_TOKEN",
   "ADMIN_TOKEN",
@@ -49,6 +52,8 @@ const SIGN_IN_NAMES = [
   "GITHUB_APP_CLIENT_SECRET",
   "AUTH_SECRET",
 ] as const;
+/** The variable that names the file an image's build wrote its version to (ADR-0134). */
+export const VERSION_FILE_VARIABLE = "SERVER_VERSION_FILE";
 /** Shorter than this, a token or a secret is guessable enough to be a mistake. */
 const MIN_SECRET_LENGTH = 32;
 /** How long the line that installs the command may be: a line a person reads and passes on (ADR-0191). */
@@ -228,7 +233,7 @@ const releaseVersion = z
   .regex(VERSION_PATTERN, "must be a version such as 1.2.3")
   .default(UNRELEASED_VERSION);
 
-const environmentSchema = z.object({
+export const environmentSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("production"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
   SERVER_VERSION: releaseVersion,
@@ -811,7 +816,7 @@ function withBuiltVersion(
   readFile: (path: string) => string,
   problems: string[],
 ): Environment {
-  const file = environment.SERVER_VERSION_FILE;
+  const file = environment[VERSION_FILE_VARIABLE];
   const named = environment.SERVER_VERSION;
   if (file === undefined || file === "" || (named !== undefined && named !== "")) {
     return environment;
@@ -819,7 +824,7 @@ function withBuiltVersion(
   try {
     return { ...environment, SERVER_VERSION: readFile(file).trim() };
   } catch {
-    problems.push(`SERVER_VERSION_FILE: cannot read ${file}`);
+    problems.push(`${VERSION_FILE_VARIABLE}: cannot read ${file}`);
     return environment;
   }
 }
