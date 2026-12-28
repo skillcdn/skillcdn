@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadWebBundle, type WebBundle } from "./http/web.js";
 import { RATE_LIMIT_DEFAULTS } from "./limits/limits.js";
 import { ADMIN, account, fresh } from "./testing/accounts.js";
-import { movableClock } from "./testing/clock.js";
+import { standingClock } from "./testing/clock.js";
 import { createFixtureHost } from "./testing/fixture-host.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
@@ -96,7 +96,7 @@ describe("a client registering itself", () => {
     );
 
   it("is taken so many times from one address, and again once the time is over", async () => {
-    const clock = movableClock();
+    const clock = standingClock();
     const h = harness("register=2/600", { clock });
     expect((await register(h, HERE)).status).toBe(201);
     expect((await register(h, HERE)).status).toBe(201);
