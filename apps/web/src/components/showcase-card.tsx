@@ -149,7 +149,8 @@ export function ShowcaseCard(props: {
 /**
  * The entries as the front page lays them out. The first one leads: a tall result, a phone's
  * clip, stands as a column of its own beside the rest, which lie in two columns with the first
- * of them wide, so that every result is shown at its own shape; a wide result lies across the
+ * of them wide, and the last too where it would stand alone in its row, so that every result is
+ * shown at its own shape and no place is left empty; a wide result lies across the
  * row instead, its stage beside its words, with the rest in as many columns as fit. On a phone
  * they are a row to swipe through.
  */
@@ -173,7 +174,9 @@ export function ShowcaseGrid(props: {
               language={props.language}
               className={cx(
                 glass.reveal,
-                index === 0 && styles.wide,
+                // The last lies across its row too where it would be alone in it.
+                (index === 0 || (index === rest.length - 1 && rest.length % 2 === 0)) &&
+                  styles.wide,
                 index % 3 === 0 && glass.late,
                 index % 3 === 1 && glass.later,
               )}

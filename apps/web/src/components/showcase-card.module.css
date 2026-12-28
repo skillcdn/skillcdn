@@ -1,7 +1,8 @@
 /* A showcase entry (ADR-0028), read in the order the work happened: what was asked above, the
    stage with the result, and what came of it below. The entries lie by the shape of their
    results: a tall lead stands as a column beside the rest, which lie in two columns with the
-   first of them wide; a wide lead lies across the row, its stage beside its words. */
+   first of them wide, and the last too where it would be alone in its row; a wide lead lies
+   across the row, its stage beside its words. */
 .grid {
   display: grid;
   gap: var(--space-5);
@@ -116,6 +117,12 @@
   .lead .portrait,
   .tall .wide .portrait {
     min-height: var(--showcase-lead-portrait);
+  }
+
+  /* The last one's stage is as high as the column leaves it, so what it shows is cut at a side:
+     never at the one where a page or a slide begins its lines. */
+  .tall .wide:last-child:not(:first-child) .stage > :is(img, video) {
+    object-position: 0 50%;
   }
 
   .lead .head,
