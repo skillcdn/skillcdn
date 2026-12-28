@@ -90,7 +90,12 @@
       }
     },
     {
-      "includes": ["scripts/**/*.mjs", "apps/*/scripts/**/*.mjs", "apps/web/bin/*.mjs"],
+      "includes": [
+        "scripts/**/*.mjs",
+        "apps/*/scripts/**/*.mjs",
+        "apps/web/bin/*.mjs",
+        "deploy/*.mjs"
+      ],
       "linter": {
         "rules": {
           "correctness": {

@@ -50,6 +50,7 @@ The everyday ones, `pnpm check` and the tests of one package or one file, are in
 | The web UI on its own, against fixtures (no database, no server) | `pnpm dev:web` · against a running server: `pnpm dev:web:api` · against the hosted service: `pnpm dev:web:live` |
 | New migration | `pnpm --filter @skillcdn/db run generate --name <what-changed>` |
 | Run the server | `pnpm --filter @skillcdn/server run start migrate`, then `pnpm dev` (reads `.env`) |
+| An installation moved up from the release before and back, and installed with the script, on an image built here (docker; not part of `pnpm check`, the image job of CI runs it) | `node deploy/test-installation.mjs upgrade --image <image>` · `node deploy/test-installation.mjs install --image <image>` ([what they do](deploy/README.md#testing-an-installation)) |
 
 ## Process
 

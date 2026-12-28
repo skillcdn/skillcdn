@@ -76,7 +76,7 @@ jobs:
   image:
     name: Image build (no push)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     # The image is exercised against a real database: packaging mistakes (a missing migrations
     # folder, a dependency that did not make it into the image) only show up there.
     services:
@@ -169,3 +169,15 @@ jobs:
           docker stop --time 30 api
           test "$(docker inspect --format '{{.State.ExitCode}}' api)" -eq 0
           docker logs api
+      # What a release promises whoever runs an installation (docs/specs/stability.md), held on
+      # the image just built by a script that drives docker from Node.js, in a database, a
+      # network and containers of its own (deploy/README.md, "Testing an installation").
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      # The release before is the newest one the registry of the releases has an image of, which
+      # is public: nothing signs in, so a pull request from a fork runs this too.
+      - name: Move an installation up from the release before, and back
+        run: node deploy/test-installation.mjs upgrade --image skillcdn:ci
+      - name: Install with the script, and update with it
+        run: node deploy/test-installation.mjs install --image skillcdn:ci

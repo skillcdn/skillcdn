@@ -15,7 +15,8 @@ This repository stops at an image that builds and at the image of each release, 
 | [`install.sh`](install.sh) | Installs the bundle on this host: checks for docker, writes the settings with secrets of its own making, names the image it pulled by its digest there, brings the bundle up and waits until it is ready ([Installing with the script](#installing-with-the-script)). With `--verify` it installs only an image the release workflow built ([Verifying a release](#verifying-a-release)). |
 | [`bundle.sh`](bundle.sh) | Makes the directory an installation without internet is made from: the images, these files, the model files asked for, and the digest of every file ([An installation without internet](#an-installation-without-internet)). With `--verify` it makes the bundle only of a server image the release workflow built. |
 | [`get-models.sh`](get-models.sh) | Fetches the model files of a profile into [`models/`](models/) and checks their digests, pinned in the script: `base` unless named, `quality`, `quality-4bit`, `cpu-reranker` or `kure`, several at once ([the profiles](#the-inference-server-and-the-model-profiles)); the directory stays out of git and of the image. |
-| [`../.github/workflows/ci.yml`](../.github/workflows/ci.yml) | Lint, build, typecheck, tests (integration tests run against a PostgreSQL service container, browser tests in the Chrome of the runner), secret scan, and an image build that is then exercised: exit codes, `migrate`, the `worker` taking the queue up and handing it back, readiness, non-root user, clean shutdown. It needs no secrets. Every commit on `main` keeps its own run, since any of them may be deployed and a deployment pinned to a commit waits for its verdict; on other refs a newer push cancels the run before it. |
+| [`test-installation.mjs`](test-installation.mjs) | Tests an installation on a real image, with docker: moved up from the release before and back again, and installed and updated with `install.sh` ([Testing an installation](#testing-an-installation)). The image job of CI runs it on the image it built; it is the repository's own and travels in no bundle. |
+| [`../.github/workflows/ci.yml`](../.github/workflows/ci.yml) | Lint, build, typecheck, tests (integration tests run against a PostgreSQL service container, browser tests in the Chrome of the runner), secret scan, and an image build that is then exercised: exit codes, `migrate`, the `worker` taking the queue up and handing it back, readiness, non-root user, clean shutdown, and an installation moved up from the release before and back, and installed with the script ([Testing an installation](#testing-an-installation)). It needs no secrets. Every commit on `main` keeps its own run, since any of them may be deployed and a deployment pinned to a commit waits for its verdict; on other refs a newer push cancels the run before it. |
 | [`../.github/workflows/release.yml`](../.github/workflows/release.yml) | Versions and publishes the npm packages from the pending changesets, once the checks of the commit have passed. The image of the release follows, from the same commit, to this repository's own container registry ([ADR-0087](../docs/adr/deploy.md)). |
 | [`upgrading.md`](upgrading.md) | For whoever runs an installation: the backup, moving to a newer release and back, restoring. |
 
@@ -1331,6 +1332,48 @@ A deployment that follows `main` between releases, or keeps its images in a regi
 3. Tag the image with the commit it was built from, keep tags immutable in your registry, and deploy by digest.
 
 The image carries what it is distributed under at `/app`: `LICENSE` (the Apache License 2.0) and `NOTICE`, with `THIRD-PARTY-NOTICES.md` and `TRADEMARKS.md`; the web build carries the licenses of its bundled packages at `/licenses/npm.txt`, linked from every page, and the notices of its fonts and icons next to it.
+
+## Testing an installation
+
+An installation moves up to a later release, moves back to the one it ran before, and is installed and updated by the script: [what a release keeps](../docs/specs/stability.md#an-installation) promises it, and [upgrading](upgrading.md) is how an operator does it.
+[`test-installation.mjs`](test-installation.mjs) holds an image to that with docker, in the image job of CI and on any machine with docker and Node.js:
+
+```sh
+docker build -f deploy/Dockerfile -t skillcdn:local .
+node deploy/test-installation.mjs upgrade --image skillcdn:local
+node deploy/test-installation.mjs install --image skillcdn:local
+```
+
+A run makes a database, a network, volumes and containers of its own, all named `skillcdn-test-<run>`, publishes its ports on the loopback alone, and removes everything it made when it ends, passed, failed or interrupted.
+It touches no installation the host runs, needs no secret and signs in nowhere; its credentials are throwaway and written in the script, and the packs it serves are invented.
+`pnpm check` does not run it.
+
+`upgrade` moves an installation up and back, in three steps:
+
+1. **The release before** runs `migrate`, then `api` and `worker`, on an empty database, with a directory of two packs and no git host.
+   A pack is read over REST: its listing, a skill and a document.
+   Through the admin API the other pack is made private, a token is made for it, and a member is made with a grant on it, who sets a password and is signed in.
+2. **The image under test** runs `migrate` on that database while the release before still serves, which has to go on answering, and then takes the roles over.
+   The pack answers what it answered, at the same commit.
+   The private pack is still refused to anyone else, and read by its token and by the member's session as before; the member's password signs in; the operator is shown the same accounts, grants and tokens, and every event of the audit record.
+   The test says whether the image made the index again, which it does where it reads by newer rules ([ADR-0068](../docs/adr/indexing.md)).
+3. **The release before again**, on the database as the image left it: its `migrate`, which has to find nothing to do and end with 0, then its roles.
+   Everything of step 2 is asked again, with a token that was made under the image, and the test says what the earlier release does with an index written by newer rules.
+
+Every role is stopped as a rollout stops it and has to end with 0.
+
+The release before is the newest release the registry has an image of.
+The versions are read from `packages/cli/CHANGELOG.md`, newest first, and the first whose image is there, `ghcr.io/skillcdn/skillcdn:<version>`, is pulled: on a commit between two releases the version of the tree, and on the commit that versions a release, whose image is built after it, the one before.
+The registry is asked without a sign-in, so a pull request from a fork runs the test as `main` does.
+`--from REF` names the image to move up from instead, one the host has or one to pull: for a host that does not reach the registry, or to move up from an older release.
+Where the registry cannot be asked, the test fails at once with a sentence that says so and names `--from`.
+
+`install` runs [`install.sh`](install.sh) from a copy of this directory, under a compose project of the run's name and on ports of its own: with `--image`, `--no-git-host`, `--private` and `--packs`.
+It waits until the server is ready and reads a private pack with a token the admin API makes.
+Then it runs the script a second time with the image under another name, as the files of a later release name another image: every other setting has to be as it was, the roles have to run the newly named image, and the pack has to read as before.
+
+Neither covers packs published to the installation and the versions kept of them, the search by meaning, an installation with a git host, a bundle for a host without internet, or a move across more than one release.
+The step back meets a newer schema only where a migration was added since the release before; between two releases without one it runs on the schema it knows.
 
 ## Rollout contract
 
