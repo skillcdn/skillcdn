@@ -181,6 +181,8 @@ export function createWorker(config: WorkerConfig, ports: WorkerPorts): Worker {
     servesGitHosts: remoteHost !== undefined,
     servesLocal: config.packs !== undefined,
   });
+  // A worker indexes what it is asked to, whatever the api processes are told to.
+  const indexConcurrency = Math.max(1, config.indexing.concurrency);
   const snapshots = new SnapshotService({
     database,
     gitHost,
@@ -189,8 +191,7 @@ export function createWorker(config: WorkerConfig, ports: WorkerPorts): Worker {
     usage: discardUsage,
     logger,
     limits: config.indexing.limits,
-    // A worker indexes what it is asked to, whatever the api processes are told to.
-    concurrency: Math.max(1, config.indexing.concurrency),
+    concurrency: indexConcurrency,
     leaseMs: config.indexing.leaseMs,
     timeoutMs: config.indexing.timeoutMs,
     hub: config.hub ?? true,
@@ -297,9 +298,11 @@ export function createWorker(config: WorkerConfig, ports: WorkerPorts): Worker {
           logger,
           waitMs: ports.aheadWaitMs,
         });
+        // The queue hands a slot one job every two seconds, so with one slot a pass would queue
+        // more than are looked at before the next, and a larger machine would look at no more.
         await jobs.work(
           AHEAD_QUEUE,
-          { concurrency: 1, pollSeconds },
+          { concurrency: indexConcurrency, pollSeconds },
           handling(indexJobSchema, (job) => indexAhead.run(job)),
         );
         await jobs.work(

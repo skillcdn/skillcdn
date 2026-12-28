@@ -79,6 +79,7 @@ Spec: [rest.md](../specs/rest.md), "Index state and paging"; [deploy/README.md](
 
 A pass of the worker queues a job for each repository with a ref that is due; the job asks the git host where the repository's remembered moving refs point, as a request would, and indexes a commit that has no index under the reading rules in force.
 A ref is due when the host announced a push, when its time is up (`INDEX_AHEAD_MINUTES`), or when its commit has no index; an event still establishes nothing and only says where to look.
+A worker runs `INDEX_CONCURRENCY` of these jobs at once.
 `INDEX_AHEAD` says which repositories are looked at when their time is up; a repository that is no pack (ADR-0072) is always left to its requests, and the packs of the deployment's directory are found on disk.
 A host that limits its answers is left alone, a ref the host says is gone is forgotten, and `api` indexes on request as before, so nothing depends on the worker.
 Why: otherwise everyone reads the commit before until a request has paid for the new one, and new reading rules are rebuilt only by the next request for each index.

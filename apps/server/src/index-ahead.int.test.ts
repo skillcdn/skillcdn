@@ -439,4 +439,34 @@ describe("the worker role, with the indexing ahead of requests on", () => {
     );
     expect(errors).toEqual([]);
   });
+
+  it("looks at as many repositories at once as it indexes, and at one repository once", async () => {
+    const asked = host.calls.getTree;
+    const release = host.holdTrees();
+    try {
+      for (const name of ["single-skill", "multi-skill"]) {
+        expect(await sendAheadJob(jobs, { address: `/gh/acme/${name}` }, true)).toBe(true);
+      }
+      // Both are being read, neither waiting for the other's index.
+      await vi.waitFor(() => expect(host.calls.getTree).toBe(asked + 2), {
+        timeout: 10_000,
+        interval: 100,
+      });
+      // The next look at a repository that is being read waits for that one to end.
+      expect(await sendAheadJob(jobs, { address: "/gh/acme/single-skill" }, true)).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      expect((await jobs.waiting(AHEAD_QUEUE, 10)).map((job) => job.data)).toEqual([
+        { address: "/gh/acme/single-skill" },
+      ]);
+    } finally {
+      release();
+    }
+    await vi.waitFor(
+      async () => {
+        expect(await jobs.waiting(AHEAD_QUEUE, 10)).toEqual([]);
+      },
+      { timeout: 10_000, interval: 100 },
+    );
+    expect(errors).toEqual([]);
+  });
 });
