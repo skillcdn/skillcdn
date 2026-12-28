@@ -135,6 +135,7 @@ const CLOSED_TEXTS: readonly ((text: string) => Recognized | undefined)[] = [
     return found?.kind === "restrictive" ? found : undefined;
   },
   (t) => (PROPRIETARY.test(t) ? restrictive("Proprietary") : undefined),
+  (t) => (keepsAPart(t) ? restrictive("All rights reserved") : undefined),
   (t) => (RESERVED.some((words) => words.test(t)) ? restrictive(undefined) : undefined),
 ];
 
@@ -142,13 +143,53 @@ const CLOSED_TEXTS: readonly ((text: string) => Recognized | undefined)[] = [
 const PROPRIETARY =
   /^[^.]{0,80}?\bproprietary\b|[.:;*#>"] ?(?:proprietary|confidential)\b|\b(?:software|code|repository|project|package|skill|document|file|content|material|work|this|these)s? (?:is|are) (?:strictly |the )?(?:proprietary|confidential)\b|\bproprietary (?:and|&) confidential\b|\bconfidential (?:and|&) proprietary\b/;
 
+/** All rights reserved, said of what a sentence speaks of: `the skill content is all rights reserved`. */
+const KEPT_IN_A_SENTENCE = /\b(?:is|are|remains?) (?:[a-z]+ )?all rights reserved\b/;
+/** The same behind a label, `Content: All rights reserved`; the first group is the label. */
+const KEPT_BY_A_LABEL = /\b([a-z]+): ?all rights reserved\b/g;
+/** A copyright notice that has not ended yet: `copyright (c) 2026 acme`, before its colon. */
+const COPYRIGHT_NOTICE = /(?:\bcopyright|\(c\)|\u00a9)[^.:]{0,80}$/;
+
+/**
+ * Whether a text says of something it covers that all rights in it are reserved. What an open
+ * license named beside that is for is then a part, the code as a rule, and the content is kept.
+ * The words of a copyright line say nothing of the kind, whatever follows its holder: the open
+ * licenses carry them (`Copyright (c) 2026 Acme. All rights reserved.`).
+ */
+function keepsAPart(text: string): boolean {
+  if (KEPT_IN_A_SENTENCE.test(text)) return true;
+  for (const found of text.matchAll(KEPT_BY_A_LABEL)) {
+    const label = found.index + (found[1]?.length ?? 0);
+    if (!COPYRIGHT_NOTICE.test(text.slice(Math.max(0, label - MAX_SENTENCE_LENGTH), label))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** A list of verbs as a license writes one, that comes to passing copies on: `copy, modify, or distribute`. */
+const PASSING_ON = String.raw`(?:[a-z-]+(?:, (?:or |and )?| or | and |\/)){0,10}(?:re-?)?(?:distribut|cop(?:y|ied)\b|reproduc|sell\b|sold\b|publish|share)`;
+/** What the rest of a sentence that forbids says when it names the case it allows. */
+const EXCEPTED = "except|other than|unless|so as to|under any other|any technological|by itself";
+/** Whoever does not accept a license is told to leave the work alone by open licenses too. */
+const NOT_ACCEPTED = String.raw`if you do not (?:agree|accept)\b`;
+
 /**
  * Words by which a text of its owner's own refuses what an open license allows: passing copies
  * on, or any use but some. The open licenses the reader knows hold none of them, as their texts
- * were tried: what those forbid is said with its exception (`except as expressly provided`).
+ * were tried: what those forbid is said with its exception (`except as expressly provided`), of
+ * whoever does not accept them (`if you do not agree, do not download, install, copy, distribute
+ * or use`), or as a condition (`provided that you do not distribute the modified version`).
  */
 const RESERVED: readonly RegExp[] = [
-  /(?<!\bas a consequence you )\b(?:may|must|shall|can) ?not (?:be )?(?:[a-z-]+(?:, (?:or |and )?| or | and |\/)){0,10}(?:re-?)?(?:distribut|cop(?:y|ied)\b|reproduc|sell\b|sold\b|publish|share)(?![^.]{0,160}?\b(?:except|other than|unless|so as to|under any other|any technological|by itself))/,
+  new RegExp(
+    String.raw`(?<!\bas a consequence you )\b(?:may|must|shall|can) ?not (?:be )?${PASSING_ON}(?![^.]{0,160}?\b(?:${EXCEPTED}))`,
+  ),
+  // The same where no `may not` says it: `You are not permitted to redistribute`, `Do not
+  // redistribute`; not of a `we` or a `you`, which states what somebody does and forbids nothing.
+  new RegExp(
+    String.raw`(?:\bnot (?:permitted|allowed|authori[sz]ed) to|(?<!\b(?:we|i|they|you) )\b(?:do not|don['\u2019]t))(?<!\b${NOT_ACCEPTED}[^.]{0,160}) ${PASSING_ON}(?![^.]{0,160}?\b(?:${EXCEPTED}|${NOT_ACCEPTED}))`,
+  ),
   /\b(?:(?:re-?)?distribution|copying|reproduction|duplication|resale|commercial use|publication)\b[^.]{0,80}?\b(?:is|are) (?:\w+ly |hereby )?(?:prohibited|forbidden|not (?:permitted|allowed|authorized))\b/,
   /\bno (?:part|portion) of (?:this|the|these)\b[^.]{0,80}? may be\b|\bno (?:redistribution|copying|commercial use)\b/,
   /\b(?:personal|internal|private|non-?commercial|evaluation|educational|academic|research)\b[^.;]{0,60}?\b(?:use|purposes?) only\b/,
@@ -332,14 +373,29 @@ function normalizeText(text: string): string {
   return text.slice(0, MAX_LICENSE_TEXT_LENGTH).toLowerCase().replace(/\s+/g, " ");
 }
 
-/** What a license text allows: one of the licenses the reader knows, or restrictive. */
-export function classifyLicenseText(text: string): Recognized {
-  const normalized = normalizeText(text);
+/** The closed license a text names, or the words of its own it keeps its content by. */
+function closedLicense(normalized: string): Recognized | undefined {
   for (const recognize of CLOSED_TEXTS) {
     const found = recognize(normalized);
     if (found !== undefined) return found;
   }
+  return undefined;
+}
+
+/**
+ * Whether the words of a field keep what they are said of: by the name of a closed license, by
+ * words of their own, or by reserving all rights, which in a field is no copyright line.
+ */
+function keepsContent(declared: string): boolean {
+  const normalized = normalizeText(declared);
+  return closedLicense(normalized) !== undefined || normalized.includes("all rights reserved");
+}
+
+/** What a license text allows: one of the licenses the reader knows, or restrictive. */
+export function classifyLicenseText(text: string): Recognized {
+  const normalized = normalizeText(text);
   return (
+    closedLicense(normalized) ??
     openLicense(normalized) ??
     restrictive(normalized.includes("all rights reserved") ? "All rights reserved" : undefined)
   );
@@ -458,13 +514,15 @@ export function classifyLicenseField(path: RepoPath, value: string): LicenseFact
   if (declared.length === 0) return undefined;
   const lower = declared.toLowerCase();
   // A field that points at a file: `See LICENSE`, `In LICENSE.md`, `docs/terms.md`. `In-house use
-  // only` and `Proprietary - terms in TERMS.md` say something of their own.
-  if (
+  // only` and `Proprietary - terms in TERMS.md` say something of their own, and so does a field
+  // that points elsewhere and keeps the content in the same breath (`See EULA - all rights
+  // reserved`): the next source is not asked what such a field has already said.
+  const pointsElsewhere =
     /^(?:see|refer to)\b/.test(lower) ||
     /^(?:in|as in|per)\s+(?:the\s+)?(?:(?:licen[cs]e|copying)\b|\S+\.(?:md|txt)$)/.test(lower) ||
     /^(?:licen[cs]e|copying)(?:\.(?:md|txt))?(?: file)?$/.test(lower) ||
-    /^\S+\.(?:md|txt)$/.test(lower)
-  ) {
+    /^\S+\.(?:md|txt)$/.test(lower);
+  if (pointsElsewhere && !keepsContent(declared)) {
     return undefined;
   }
   if (declared.length > 120) return { ...classifyLicenseText(declared), source: path };

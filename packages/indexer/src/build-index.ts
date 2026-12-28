@@ -115,8 +115,11 @@ import { gitBlobHash, sha256Hex } from "./git-hash.js";
  *     the line that carries an item on and an item's second paragraph are skipped with it.
  * 25: a license text that reserves its content is restrictive whatever license it names for a
  *     part, and a permissive one goes by the license it names first.
+ * 26: a license text that says of a part that all rights in it are reserved, or that forbids
+ *     passing the content on without a verb such as `may not`, is restrictive, and so is a
+ *     `license` field that points elsewhere and keeps the content in its own words.
  */
-export const INDEX_VERSION = 25;
+export const INDEX_VERSION = 26;
 
 /**
  * The lowest version of the reading rules whose index is still served while the commit is

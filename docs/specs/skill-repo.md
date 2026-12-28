@@ -477,6 +477,7 @@ For each skill the reader takes the first of these that says something:
 2. The skill's `license` field.
    The identifiers of the SPDX License List are recognized for the licenses that the Open Source Initiative approved or the Free Software Foundation calls free (`MIT`, `GPL-3.0-or-later`), and for those of Creative Commons, with the usual ways of writing them.
    `MIT OR Apache-2.0` is as closed as its most closed part, and an exception (`WITH LLVM-exception`) closes nothing; a field that only points at a file (`See LICENSE`, `In LICENSE.md`, `docs/terms.md`) is skipped, and one that says anything else (`In-house use only`) is a text the reader does not know.
+   So is a field that points elsewhere and keeps the content in the same breath (`See EULA - all rights reserved`, `see proprietary terms; do not redistribute`): it is not skipped.
 3. The `license` field of each manifest between the skill and the repository root, nearest first.
 4. The repository's license file.
 5. The root manifest's `license` field.
@@ -488,8 +489,11 @@ A license is **permissive** when it allows copies to be passed on with its notic
 It is **restrictive** when it reserves all rights, forbids redistribution or derivatives, allows non-commercial use only (in words, or in the letters of a short name or a deed's address: `CC BY-NC 4.0`, `/licenses/by-nc-sa/4.0/`), or is a text the reader does not know, which is the safe mistake; a license file that cannot be read, or is over 64 KiB, counts as unrecognized.
 A text is read as the license it names itself, not as one it quotes.
 The permissive license it names first is its own, except where the sentence speaks of third-party or bundled parts, or where the text has reserved all rights before it comes to them.
-A text that reserves its content in words of its own is restrictive, whatever license it names for a part: one that calls the content proprietary, forbids passing it on, or allows personal, internal, evaluation or non-commercial use only.
+A text that reserves its content in words of its own is restrictive, whatever license it names for a part: one that calls the content proprietary, says of a part that all rights in it are reserved, forbids passing it on, or allows personal, internal, evaluation or non-commercial use only.
 So are a source-available license that turns into a permissive one later (the Functional Source License, the Business Source License) and a permissive text with a condition added to it (the Commons Clause).
+`The code is under the Apache License, Version 2.0. The skill content is all rights reserved.` is such a text, and so is the text of the MIT license with `You are not permitted to redistribute ...` or `Do not redistribute ...` behind it.
+A `license` field that names a permissive license for a part and reserves the rest (`Code is Apache-2.0, skill content is all rights reserved`) is no expression of identifiers, so it is a text the reader does not know, and restrictive as well.
+The words of a copyright line (`Copyright (c) 2026 Acme. All rights reserved.`) reserve nothing, and neither does what a permissive license says to whoever does not accept it (`If you do not agree, do not copy ...`).
 A repository that says nothing has **no license**.
 
 - A permissive skill is served in full, and results name the license and where it was found: `License: MIT (LICENSE)`.

@@ -1183,6 +1183,7 @@ describe("licenses (ADR-0026)", () => {
       "skills/own-file/LICENSE": "Copyright (c) 2026 Acme. All rights reserved.",
       "skills/own-field/SKILL.md": skill("Own field.", "license: CC-BY-NC-4.0\n"),
       "skills/pointer/SKILL.md": skill("Pointer.", "license: See LICENSE\n"),
+      "skills/kept/SKILL.md": skill("Kept.", "license: See EULA - all rights reserved\n"),
       "group/SKILLCDN.md": manifest("", "documents: []\nlicense: Proprietary\n"),
       "group/nested/SKILL.md": skill("Nested."),
     });
@@ -1207,6 +1208,12 @@ describe("licenses (ADR-0026)", () => {
       source: "skills/own-field/SKILL.md",
     });
     expect(factOf("skills/pointer/SKILL.md")).toEqual(result.license);
+    // A field that points elsewhere and keeps the content is not one the root's file answers for.
+    expect(factOf("skills/kept/SKILL.md")).toEqual({
+      kind: "restrictive",
+      name: "See EULA - all rights reserved",
+      source: "skills/kept/SKILL.md",
+    });
     expect(factOf("group/nested/SKILL.md")).toEqual({
       kind: "restrictive",
       name: "Proprietary",

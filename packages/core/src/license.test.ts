@@ -240,6 +240,28 @@ describe("classifyLicenseText", () => {
     ],
     [undefined, `${MIT}\n\nThe software may be used for non-commercial purposes only.`],
     [undefined, `${MIT}\n\nYou may not use the software for commercial purposes.`],
+    // A sentence behind an open text that takes back what the text allows.
+    [undefined, `${MIT}\n\nYou are not permitted to redistribute the instructions of this skill.`],
+    [undefined, `${MIT}\n\nDo not redistribute the instructions of this skill.`],
+    [undefined, `${MIT}\n\nLicensees are not allowed to copy, share or publish the references.`],
+    [
+      undefined,
+      `${MIT}\n\nPlease don${String.fromCodePoint(0x2019)}t share or resell these files.`,
+    ],
+    [undefined, `${MIT}\n\nIf you had this skill from Acme, do not redistribute it.`],
+    // An open license for a part, and all rights kept in the content.
+    [
+      "All rights reserved",
+      "The code is under the Apache License, Version 2.0. The skill content is all rights reserved.",
+    ],
+    [
+      "All rights reserved",
+      "The instructions and the references are all rights reserved. The scripts are under the Apache License, Version 2.0.",
+    ],
+    [
+      "All rights reserved",
+      "Code: Apache License, Version 2.0\nSkill content: All rights reserved",
+    ],
     [
       undefined,
       "## Grant of Future License\n\nWe grant you an additional license under the GNU General Public License version 3 on the fourth anniversary.",
@@ -266,6 +288,23 @@ describe("classifyLicenseText", () => {
       "Apache-2.0",
       "The bundled fonts are under the SIL Open Font License. Everything else is under the Apache License, Version 2.0.",
     ],
+    // What a copyright line says of rights is no word on the content, however it is written.
+    ["MIT", `Copyright (c) 2026 Acme: All rights reserved.\n\n${MIT}`],
+    ["MIT", `Copyright: 2026 Acme\nAll rights reserved\n\n${MIT}`],
+    // Nor is a sentence that forbids nothing of passing the content on,
+    [
+      "MIT",
+      `${MIT}\n\nThe notices do not modify the license. You are not required to accept it, and you are not permitted to use the name of Acme. We do not sell or share what you send us.`,
+    ],
+    // or one of an open license, for whoever does not accept it, or as a condition of a grant.
+    [
+      "MIT",
+      `If you do not agree, do not download, install, copy, distribute or use the software.\n\n${MIT}`,
+    ],
+    [
+      "MIT",
+      `${MIT}\n\nDo not use, modify, or distribute the package, if you do not accept this license. You may change it for yourself, provided that you do not distribute the modified version.`,
+    ],
   ])("reads the license of the text itself, %s, beside what else it says: %s", (name, text) => {
     expect(classifyLicenseText(text)).toEqual({ kind: "permissive", name });
   });
@@ -276,6 +315,11 @@ describe("classifyLicenseText", () => {
       "all rights reserved third-party apache license ",
       "may not copy or ",
       "may not a,",
+      "do not a,",
+      "not permitted to a, ",
+      "copyright a ",
+      "content: ",
+      "are all rights ",
       "distribution ",
       "only for a ",
       "cc-by ",
@@ -376,6 +420,17 @@ describe("classifyLicenseField", () => {
     ["In-house use only", "In-house use only"],
     ["Per our agreement, no redistribution", "Per our agreement, no redistribution"],
     ["Proprietary - terms in TERMS.md", "Proprietary - terms in TERMS.md"],
+    // A field that points elsewhere and keeps the content in the same breath says something.
+    ["See EULA - all rights reserved", "See EULA - all rights reserved"],
+    ["see proprietary terms; do not redistribute", "see proprietary terms; do not redistribute"],
+    ["See LICENSE - do not redistribute", "See LICENSE - do not redistribute"],
+    ["In LICENSE.md: non-commercial use only", "In LICENSE.md: non-commercial use only"],
+    ["Per the LICENSE file (CC BY-NC 4.0)", "Per the LICENSE file (CC BY-NC 4.0)"],
+    // An open license for a part, and all rights kept in the content.
+    [
+      "Code is Apache-2.0, skill content is all rights reserved",
+      "Code is Apache-2.0, skill content is all rights reserved",
+    ],
     // The names a plain object answers to are not licenses.
     ["constructor", "constructor"],
     ["MIT / constructor", "MIT / constructor"],
@@ -395,6 +450,8 @@ describe("classifyLicenseField", () => {
       "In LICENSE.md",
       "per the LICENSE file",
       "docs/terms.md",
+      "See LICENSE.txt for the complete terms",
+      "See the LICENSE file at the root of the repository",
     ]) {
       expect(classifyLicenseField(at, value), value).toBeUndefined();
     }
