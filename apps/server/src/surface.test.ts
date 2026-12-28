@@ -2,6 +2,7 @@ import { INDEX_LIMIT_VARIABLES } from "@skillcdn/indexer";
 import { describe, expect, it } from "vitest";
 import * as z from "zod";
 import { environmentSchema, SECRET_NAMES, VERSION_FILE_VARIABLE } from "./config/config.js";
+import { ROLES } from "./roles.js";
 import { expectRecorded } from "./testing/surface.js";
 
 // The settings of the image: every variable the server reads, compared with its record in
@@ -48,6 +49,21 @@ describe("the settings of the image", () => {
         "reads the limits of an index alone. deploy/README.md says what each is for.",
       ],
       lines.sort(),
+    );
+  });
+});
+
+// The roles of the image: the commands a compose file and a rollout name it by
+// (docs/specs/stability.md, "An installation").
+describe("the roles of the image", () => {
+  it("runs the roles that are recorded", async () => {
+    await expectRecorded(
+      "roles",
+      [
+        "The roles of the image: the container command that selects what a process of the one",
+        "image does (src/roles.ts). deploy/README.md says what each is for.",
+      ],
+      [...ROLES].sort(),
     );
   });
 });

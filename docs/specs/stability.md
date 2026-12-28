@@ -113,8 +113,8 @@ Three things come sooner than that.
 
 ## How it is held
 
-- The names an agent, a program and an operator go by are written down as data beside the tests of each surface, and a test fails when the code and the record differ.
-  A change of a record is a change of something covered, and its commit carries the changelog entry the steps above ask for.
+- The names an agent, a program and an operator go by are written down, one a line, in `surface/` of the workspace that declares them: the address rules, the tools and their inputs, the routes, fields and error codes of the REST API, the keys of the format, the commands, options and exit codes, the settings and the roles of the image.
+  A test prints each from what the code declares and fails where the two differ, so a change of a record is a change of something covered, seen in review, and its commit carries the changelog entry the steps above ask for.
 - The checks of the repository move an installation from the release before to the commit at hand and back, with a pack in it, and run the installation script.
 - A release is published only from a commit whose checks passed ([ADR-0207](../adr/deploy.md)).
 

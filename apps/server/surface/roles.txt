@@ -1,0 +1,8 @@
+# The roles of the image: the container command that selects what a process of the one
+# image does (src/roles.ts). deploy/README.md says what each is for.
+
+api
+check
+migrate
+purge
+worker
