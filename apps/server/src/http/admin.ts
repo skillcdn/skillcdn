@@ -15,6 +15,7 @@ import {
 } from "@skillcdn/core";
 import {
   type AuditEventRecord,
+  type IndexTotals,
   type KeptRepository,
   type ListedPackToken,
   OPERATOR_LIST_KINDS,
@@ -69,6 +70,16 @@ import { notAPack, packAnswer, packNamed } from "./packs.js";
 import type { AppEnv } from "./request-context.js";
 import { errorBody } from "./rest.js";
 
+/** What the listing of the kept indexes answers with. */
+export interface KeptIndexes {
+  readonly items: KeptRepository[];
+  /**
+   * Every index of the installation, counted as the bound on what it holds counts them
+   * (ADR-0199), and that bound in bytes: `null` where there is none.
+   */
+  readonly total: IndexTotals & { readonly capacity: number | null };
+}
+
 /**
  * The admin API (ADR-0026, ADR-0028, ADR-0029, ADR-0031): the operator's lists, the landing
  * showcase with its uploads, the pictures of addresses, the deployment's own pages, the
@@ -90,8 +101,11 @@ export interface AdminDependencies {
   readonly usage: UsageReads;
   /** The search by meaning: its state, where the embedding went, what it took, and what the operator asks of it (ADR-0064). */
   readonly embeddings: EmbeddingReads;
-  /** The repositories the deployment keeps indexes of, the most index entries first (ADR-0086). */
-  readonly indexes: (limit: number) => Promise<KeptRepository[]>;
+  /**
+   * The repositories the deployment keeps indexes of, the most index entries first (ADR-0086),
+   * and what the installation holds in all beside how much it may (ADR-0199).
+   */
+  readonly indexes: (limit: number) => Promise<KeptIndexes>;
   /**
    * The tokens of the directory's packs, where the deployment reads them with a token only or
    * takes packs published to it (ADR-0088, ADR-0173).
@@ -1266,7 +1280,8 @@ export function registerAdminOperations(
   });
 
   // Where the indexes went and what keeps them: the table that grows with what is read, said by
-  // repository, so that an operator need not read it out of the database's own logs.
+  // repository, so that an operator need not read it out of the database's own logs. Beside it,
+  // what the installation holds in all and how much it may (ADR-0199).
   app.get(`${prefix}/indexes/repositories`, async (c) => {
     const limit = repositoriesLimit.safeParse(c.req.query("limit"));
     if (!limit.success) {
@@ -1275,7 +1290,8 @@ export function registerAdminOperations(
         400,
       );
     }
-    const items = (await dependencies.indexes(limit.data)).map((item) => {
+    const kept = await dependencies.indexes(limit.data);
+    const items = kept.items.map((item) => {
       const written = `/${item.host}/${item.owner}/${item.name}`;
       const parsed = parseAddress(written);
       return {
@@ -1284,7 +1300,7 @@ export function registerAdminOperations(
         lastReadAt: item.lastReadAt.toISOString(),
       };
     });
-    return c.json({ items });
+    return c.json({ items, total: kept.total });
   });
 
   app.get(`${prefix}/embeddings/usage`, async (c) => {

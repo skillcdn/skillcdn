@@ -7,6 +7,7 @@ import {
   type GitHostEventSource,
   type UsageEvent,
 } from "@skillcdn/core";
+import type { KeepBounds } from "@skillcdn/db";
 import type { TestDatabase } from "@skillcdn/db/testing";
 import type { Hono } from "hono";
 import type { Audit } from "../audit/audit.js";
@@ -126,6 +127,10 @@ export interface HarnessOptions {
   readonly indexConcurrency?: number;
   /** The lowest reading-rules version served while a commit is rebuilt (ADR-0068). */
   readonly minServableIndexVersion?: number;
+  /** How many indexes no ref holds are kept (ADR-0199); left out, every one. */
+  readonly indexKeep?: KeepBounds;
+  /** How much index the installation holds (ADR-0199), in bytes; left out, any amount. */
+  readonly indexCapacityBytes?: number;
   /** The search across every pack (ADR-0070); left out, on with its defaults. */
   readonly hub?: HubConfig;
   /** The directory of packs served at `local` addresses (ADR-0071); left out, there is none. */
@@ -321,6 +326,8 @@ export function createHarness(testDatabase: TestDatabase, options: HarnessOption
           leaseMs: 60_000,
           ahead: { scope: "none", intervalMs: 900_000, limit: 50 },
           retentionMs: 0,
+          keep: options.indexKeep ?? { perRepository: 0, perAccount: 0 },
+          capacityBytes: options.indexCapacityBytes ?? 0,
           minServableIndexVersion: options.minServableIndexVersion,
           limits: {
             maxTreeEntries: 1000,

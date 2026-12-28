@@ -89,7 +89,7 @@ Spec: [deploy/README.md](../../deploy/README.md), "The worker" and "Environment 
 ## ADR-0086, ADR-0145: A pack's ref keeps the index of its commit and the one before; any other index lives by being read
 
 For a repository that is a pack, as the worker ranks one (ADR-0072), a remembered ref keeps the index of the commit it points at and of the one it pointed at last, whatever their age, so an idle pack is not forgotten.
-Every other index is kept for `INDEX_RETENTION_DAYS` after it was last read: that of a pinned commit, of a commit a ref moved on from, and every index of a repository that is no pack; a look that starts nothing (ADR-0074) is no read.
+Every other index is kept for `INDEX_RETENTION_DAYS` after it was last read, within the number ADR-0199 keeps: that of a pinned commit, of a commit a ref moved on from, and every index of a repository that is no pack; a look that starts nothing (ADR-0074) is no read.
 The worker removes what nothing keeps; a ref whose index went stays remembered, and the next request indexes its commit as a first one would.
 Why: indexes otherwise pile up with every push, while a pinned commit and the commit a ref just left are in use with no ref pointing at them; and a deployment that serves anyone reads any repository asked about once, so a ref that keeps an index for every repository keeps most of the largest table for visitors who never came back.
 Rejected: keeping by ref alone, since every pinned address would be indexed again and again; removing an index the moment no ref points at it, since a ref moved back would wait for an index it had a minute ago; leaving the files never served out of an index, since that rebuilds every index.
@@ -102,6 +102,14 @@ A pass is bounded by its time and by a number of indexes, neither configured, an
 Why: in one transaction for a whole pass every statement grows with the number and the size of its indexes, and where one runs out of its time the pass is rolled back and the next takes the same indexes first, so retention stops for good.
 Rejected: a large index removed over several transactions, since a reader would see part of an index; a setting for the size of a pass or a batch, which asks an operator to guess; counting the references to each body, a write on a shared row for every entry of every index.
 Spec: [deploy/README.md](../../deploy/README.md), "The worker".
+
+## ADR-0199: A deployment keeps only so many indexes no ref holds, and holds only so much index
+
+Of the indexes no moving ref of their repository points at, or pointed at last, a repository keeps `INDEX_KEEP_PER_REPOSITORY` and an account's repositories together `INDEX_KEEP_PER_ACCOUNT`, the last read; what is over goes when an index of the account is written, as ADR-0139 removes one, and is indexed again when next asked for.
+The installation holds `INDEX_CAPACITY_BYTES` of index, counted as each index counts itself: past it a commit that has no index is given none and answers `index.full`, nothing is written of it, and every index there is goes on being served and rebuilt (ADR-0068).
+Why: what a client may ask in a time (ADR-0165) bounds how fast indexes are made, and the time an unread index lives (ADR-0086) how long each stays; neither bounds how much is kept at once, which is what a disk has room for.
+Rejected: removing the installation's longest unread when it is full, since whoever asks most then decides what everyone keeps; the counts on the `Entitlements` port or in `IndexLimits`, which bound one indexing and not what an installation stores; the database's size on disk, which does not shrink as indexes go; a worker's pass for the counts, which a deployment without a worker never runs.
+Spec: [deploy/README.md](../../deploy/README.md), "Environment contract" and "The worker"; [rest.md](../specs/rest.md), "Index state and paging".
 
 ## ADR-0154: A repository the host stopped showing to everyone is withdrawn, and no pack
 

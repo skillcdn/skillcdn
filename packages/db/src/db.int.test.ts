@@ -701,12 +701,12 @@ describe("snapshot lifecycle", () => {
     });
   });
 
-  it("asks before it makes a row or sends one back, and writes nothing where that is refused", async () => {
+  it("asks before it makes a row or sends one back, says which, and writes nothing where that is refused", async () => {
     const scope = await savedRepository(database);
     const commit = "f".repeat(40);
-    let asked = 0;
-    const starts = async (): Promise<void> => {
-      asked += 1;
+    const asked: string[] = [];
+    const starts = async (what: string): Promise<void> => {
+      asked.push(what);
     };
     const refuses = async (): Promise<void> => {
       throw new Error("not now");
@@ -719,7 +719,7 @@ describe("snapshot lifecycle", () => {
     expect(await findSnapshotOfCommit(database, scope, commit)).toBeUndefined();
     const made = await ensureSnapshot(database, scope, commit, 1, T0, starts);
     expect(made).toMatchObject({ status: "pending" });
-    expect(asked).toBe(1);
+    expect(asked).toEqual(["new"]);
 
     // A row that is there and current is read: nothing is asked, whatever state it is in.
     expect((await ensureSnapshot(database, scope, commit, 1, T0, refuses)).id).toBe(made.id);
@@ -727,7 +727,7 @@ describe("snapshot lifecycle", () => {
     expect(await ensureSnapshot(database, scope, commit, 1, T0, refuses)).toMatchObject({
       status: "ready",
     });
-    expect(asked).toBe(1);
+    expect(asked).toEqual(["new"]);
 
     // Newer rules send it back: refused, it stays as it was built; allowed, it is pending.
     await expect(ensureSnapshot(database, scope, commit, 2, minutes(1), refuses)).rejects.toThrow(
@@ -740,7 +740,8 @@ describe("snapshot lifecycle", () => {
     expect(await ensureSnapshot(database, scope, commit, 2, minutes(1), starts)).toMatchObject({
       status: "pending",
     });
-    expect(asked).toBe(2);
+    // The index that is there is built again in its place: no index more than there was.
+    expect(asked).toEqual(["new", "rebuild"]);
   });
 });
 

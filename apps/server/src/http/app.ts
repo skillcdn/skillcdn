@@ -61,6 +61,7 @@ import {
   getSchemaStatus,
   isStatementTimeout,
   listKeptRepositories,
+  measureIndexes,
   type UserRecord,
 } from "@skillcdn/db";
 import { type Reader, ReaderInputError } from "@skillcdn/reader";
@@ -119,7 +120,7 @@ import { type PictureFetcher, rasterImageType } from "../social/pictures.js";
 import { UsageReads } from "../stats/usage-reads.js";
 import { SERVER_NAME } from "../version.js";
 import { registerAccountTokens } from "./account-tokens.js";
-import { purgeByAddress, registerAdmin } from "./admin.js";
+import { type KeptIndexes, purgeByAddress, registerAdmin } from "./admin.js";
 import { registerAuth } from "./auth.js";
 import { answeredUnder, corsOf } from "./browser-guard.js";
 import type { BrowserRules } from "./browser-rules.js";
@@ -224,6 +225,11 @@ export interface AppDependencies {
   readonly owners: OwnerService | undefined;
   readonly mounts: MountService;
   readonly snapshots: SnapshotService;
+  /**
+   * How much index the installation holds before a commit that has none is given none
+   * (ADR-0199), for the listing that says how much it holds. Left out or 0, there is no bound.
+   */
+  readonly indexCapacityBytes?: number | undefined;
   readonly reader: Reader<Mount>;
   readonly tools: ToolDependencies;
   /** The operator's lists: what is featured, vouched for and blocked (ADR-0026). */
@@ -1277,6 +1283,16 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       open: (address, user) => resolveFor(address, async () => user),
     });
   }
+  // Where the indexes went, with what the installation holds in all and how much it may
+  // (ADR-0086, ADR-0199): the same to an administrator and to the operator.
+  const keptIndexes = async (limit: number): Promise<KeptIndexes> => {
+    const [items, held] = await Promise.all([
+      listKeptRepositories(database, { listed: await dependencies.lists.listedKeys(), limit }),
+      measureIndexes(database),
+    ]);
+    const capacity = dependencies.indexCapacityBytes ?? 0;
+    return { items, total: { ...held, capacity: capacity > 0 ? capacity : null } };
+  };
   if (dependencies.accounts !== undefined) {
     registerLocalAuth(app, {
       ...dependencies.accounts,
@@ -1309,8 +1325,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       legal: dependencies.legal,
       purge: purgeByAddress(database),
       usage: new UsageReads({ database, clock: dependencies.tools.clock }),
-      indexes: async (limit) =>
-        listKeptRepositories(database, { listed: await dependencies.lists.listedKeys(), limit }),
+      indexes: keptIndexes,
       // The tokens as the operator makes them, to read or to publish; and the directory's packs,
       // with what is done to a published one where the deployment takes them (ADR-0175).
       packTokens: dependencies.packTokens ?? dependencies.publishing?.tokens,
@@ -1337,8 +1352,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
       purge: purgeByAddress(database),
       usage: new UsageReads({ database, clock: dependencies.tools.clock }),
       embeddings: dependencies.admin.embeddings,
-      indexes: async (limit) =>
-        listKeptRepositories(database, { listed: await dependencies.lists.listedKeys(), limit }),
+      indexes: keptIndexes,
       // The tokens are the operator's to make where a pack is read with one, or published with one.
       packTokens: dependencies.packTokens ?? dependencies.publishing?.tokens,
       packs:

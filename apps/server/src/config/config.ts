@@ -11,6 +11,7 @@ import {
   normalizeSearchTerm,
   parseLandingSections,
 } from "@skillcdn/core";
+import type { KeepBounds } from "@skillcdn/db";
 import { readIndexLimits } from "@skillcdn/indexer";
 import * as z from "zod";
 import {
@@ -239,6 +240,21 @@ export const EMBED_BOUND_DEFAULTS: EmbedLimits = {
 /** The most a bound on what is embedded may be set to: more is no bound, which `0` says. */
 const MAX_EMBED_BOUND = 1024 ** 4;
 
+/**
+ * How many indexes no ref holds are kept of a repository and of an account with nothing
+ * configured (ADR-0199): room for the pinned commits a repository is read at side by side, and
+ * few enough that the largest indexes the limits admit leave one repository a tenth, and one
+ * account half, of {@link INDEX_CAPACITY_BYTES}.
+ */
+export const INDEX_KEEP_DEFAULTS: KeepBounds = { perRepository: 10, perAccount: 50 };
+
+/**
+ * How much index an installation holds with nothing configured (ADR-0199), in bytes as the
+ * indexes count themselves: 4 GiB, some hundred indexes of the largest repositories the limits
+ * admit, or thousands of packs, on a database that stays within a small host's disk.
+ */
+export const INDEX_CAPACITY_BYTES = 4 * 1024 ** 3;
+
 /** How many social previews one process draws at once with nothing configured (ADR-0157). */
 export const SOCIAL_CARD_CONCURRENCY = 2;
 
@@ -430,6 +446,10 @@ export const environmentSchema = z.object({
   INDEX_AHEAD_MINUTES: integer(15, 1, 1440),
   INDEX_AHEAD_LIMIT: integer(50, 1, 1000),
   INDEX_RETENTION_DAYS: integer(30, 0, 3650),
+  // How much index is kept (ADR-0199); 0 is no bound.
+  INDEX_KEEP_PER_REPOSITORY: integer(INDEX_KEEP_DEFAULTS.perRepository, 0, 100_000),
+  INDEX_KEEP_PER_ACCOUNT: integer(INDEX_KEEP_DEFAULTS.perAccount, 0, 1_000_000),
+  INDEX_CAPACITY_BYTES: integer(INDEX_CAPACITY_BYTES, 0, 1024 ** 5),
 
   // The search by meaning (ADR-0064, ADR-0065): the inference servers, each read with its URL.
   EMBEDDINGS_URL: z.url({ protocol: /^https?$/ }).optional(),
@@ -771,6 +791,16 @@ export interface Config {
      * (ADR-0086); 0 keeps every index.
      */
     readonly retentionMs: number;
+    /**
+     * How many indexes no ref holds are kept of one repository and of one account's
+     * repositories together, the last read first (ADR-0199); 0 is no bound.
+     */
+    readonly keep: KeepBounds;
+    /**
+     * How much index the installation holds before a commit that has none is given none
+     * (ADR-0199), in bytes as the indexes count themselves; 0 is no bound.
+     */
+    readonly capacityBytes: number;
     /**
      * The lowest version of the reading rules served while a commit's index is rebuilt
      * (ADR-0068): the indexer's floor unless a test says otherwise; no variable sets it.
@@ -1273,6 +1303,11 @@ export function loadConfig(
         limit: env.INDEX_AHEAD_LIMIT,
       },
       retentionMs: env.INDEX_RETENTION_DAYS * 86_400_000,
+      keep: {
+        perRepository: env.INDEX_KEEP_PER_REPOSITORY,
+        perAccount: env.INDEX_KEEP_PER_ACCOUNT,
+      },
+      capacityBytes: env.INDEX_CAPACITY_BYTES,
     },
     meaning,
     hub: {

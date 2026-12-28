@@ -403,6 +403,24 @@ describe("loadConfig", () => {
     expectRefused("INDEX_AHEAD", ["everything"]);
   });
 
+  it("keeps so many indexes no ref holds and holds so much index, unless told otherwise or told no bound", () => {
+    const { keep, capacityBytes } = load().indexing;
+    expect(keep).toEqual({ perRepository: 10, perAccount: 50 });
+    expect(capacityBytes).toBe(4 * 1024 ** 3);
+    const set = load({
+      INDEX_KEEP_PER_REPOSITORY: "3",
+      INDEX_KEEP_PER_ACCOUNT: "0",
+      INDEX_CAPACITY_BYTES: "1073741824",
+    }).indexing;
+    // Zero is no bound.
+    expect(set.keep).toEqual({ perRepository: 3, perAccount: 0 });
+    expect(set.capacityBytes).toBe(1024 ** 3);
+    expect(load({ INDEX_CAPACITY_BYTES: "0" }).indexing.capacityBytes).toBe(0);
+    expectRefused("INDEX_KEEP_PER_REPOSITORY", ["-1", "ten", "1.5"]);
+    expectRefused("INDEX_KEEP_PER_ACCOUNT", ["-1", "many"]);
+    expectRefused("INDEX_CAPACITY_BYTES", ["-1", "4GiB"]);
+  });
+
   it("takes the deployment's own pages and contact, each only when set", () => {
     const none = load().web.tags;
     expect([none.termsUrl, none.privacyUrl, none.contactEmail]).toEqual([

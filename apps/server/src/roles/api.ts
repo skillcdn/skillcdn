@@ -70,6 +70,7 @@ import { stopOf } from "../http/listener-stop.js";
 import type { AppEnv } from "../http/request-context.js";
 import { boundRequestTime, isPublishRequest } from "../http/request-time.js";
 import { loadWebBundle, type WebBundle, WebBundleError } from "../http/web.js";
+import { IndexCapacity } from "../indexer/capacity.js";
 import { SnapshotService } from "../indexer/snapshot-service.js";
 import { Janitor } from "../janitor.js";
 import { ensureJobQueues } from "../jobs/queues.js";
@@ -553,6 +554,15 @@ export function createApi(
     onIndexed:
       triggers === undefined ? undefined : (mount, snapshot) => triggers.onIndexed(mount, snapshot),
     rateLimits,
+    // How much index the installation holds, and how many indexes no ref points at are kept
+    // (ADR-0199).
+    capacity: new IndexCapacity({
+      database,
+      clock,
+      logger,
+      maxBytes: config.indexing.capacityBytes,
+    }),
+    keep: config.indexing.keep,
   });
 
   const reader = createMountReader({
@@ -685,6 +695,7 @@ export function createApi(
     owners,
     mounts,
     snapshots,
+    indexCapacityBytes: config.indexing.capacityBytes,
     reader,
     lists,
     showcase,

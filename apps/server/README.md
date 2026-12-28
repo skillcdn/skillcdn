@@ -147,7 +147,9 @@ src/
                  counts of its use as the hooks the package offers (ADR-0057)
   mounts/        address -> repository and commit, through the database first and the git host second;
                  reader.ts composes the Reader of @skillcdn/reader over the index the database keeps (ADR-0054)
-  indexer/       coordinates who indexes a commit (ADR-0007); the index itself is built by @skillcdn/indexer
+  indexer/       coordinates who indexes a commit (ADR-0007); the index itself is built by @skillcdn/indexer;
+                 capacity.ts is how much index the installation holds before a commit that has none
+                 is given none (ADR-0199)
   stats/         daily usage counters per public repository and for the deployment as a whole, with distinct clients by app: added up in memory, written in batches
   adapters/      implementations of core ports that are not their own package (clock); host-pause.ts,
                  which asks the git host nothing with a credential it said is rate limited until the
@@ -231,6 +233,10 @@ Do not add empty scaffolding.
   the commit a ref of a pack points at and the one before it whatever their age, the commit a ref of any other repository points at only while it is read, the operator's list making a pack of one,
   a commit a ref moved on from and a pinned commit while they are read, the bodies nothing names any more removed with them, an index being built left alone, a pass that ends when its time is up or the worker stops (ADR-0139), and a read noted at most once an hour.
   How an index is removed, a batch of entries at a time, with what a pass that fails or is bounded leaves, is covered in `packages/db` (`src/retention.int.test.ts`).
+- `src/index-bounds.int.test.ts` covers how much index a deployment keeps (ADR-0199), each test on a database of its own, since every fixture repository is of one account:
+  the last read of a repository's commits no ref points at kept however many are asked for in a row, a ref's commit never removed, the same across the repositories of an account, a commit that went indexed again when asked for, a backlog removed a few at a time;
+  and an installation that is full giving a commit that has no index none over REST and MCP, serving and rebuilding what it holds, a moving ref answering from the commit before, what the log and the admin API say, room again once indexes have gone, and a look ahead leaving the repository alone.
+  Which indexes the bounds count is covered in `packages/db` (`src/retention.int.test.ts`).
 - `src/memory-index.int.test.ts` holds the reader over an index in memory and over the index the database keeps to the same answers from the same fixture (ADR-0053, ADR-0054).
   `src/stats.int.test.ts` covers the usage statistics: what an MCP session and REST reads count, distinct clients by keyed hash folded when the day is over, the names of client apps, and writes that pile up or fail.
 - The rest, each named for what it covers: `src/directory-packs.int.test.ts` (a deployment with a directory of packs), `src/pack-visibility.int.test.ts` (a pack, an owner and the installation made public or private, ADR-0180:

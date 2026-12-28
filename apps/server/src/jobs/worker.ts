@@ -27,6 +27,7 @@ import {
 } from "../directory/directory-host.js";
 import { reconcilePackRecords } from "../directory/pack-records.js";
 import { PackVisibility } from "../directory/pack-visibility.js";
+import { IndexCapacity } from "../indexer/capacity.js";
 import { SnapshotService } from "../indexer/snapshot-service.js";
 import type { Logger } from "../logger.js";
 import { MountService } from "../mounts/mount-service.js";
@@ -197,6 +198,15 @@ export function createWorker(config: WorkerConfig, ports: WorkerPorts): Worker {
     timeoutMs: config.indexing.timeoutMs,
     hub: config.hub ?? true,
     newLeaseOwner: randomUUID,
+    // What a worker indexes ahead is held to what the installation holds and keeps, as what a
+    // reader asks for is (ADR-0199).
+    capacity: new IndexCapacity({
+      database,
+      clock,
+      logger,
+      maxBytes: config.indexing.capacityBytes,
+    }),
+    keep: config.indexing.keep,
   });
   const key = embedder === undefined ? undefined : vectorKeyOf(embedder);
   const pollSeconds = ports.pollSeconds;

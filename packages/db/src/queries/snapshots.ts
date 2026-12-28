@@ -33,6 +33,13 @@ export interface SnapshotScope {
   readonly snapshotId: string;
 }
 
+/**
+ * What a request for a commit starts where it starts anything: `new`, the index of a commit
+ * that has no snapshot, which adds to what the installation holds; `rebuild`, the index of one
+ * that has, read again under newer rules, which takes the place of what is there.
+ */
+export type SnapshotStart = "new" | "rebuild";
+
 const snapshotColumns = {
   id: snapshots.id,
   accountId: snapshots.accountId,
@@ -64,8 +71,9 @@ function scoped(scope: SnapshotScope) {
  * it, with its version. Newer rules are never undone by older ones.
  *
  * `starts` is asked before either happens, the making of the row and the sending back of one to
- * `pending`: where it rejects, nothing was written, and the rejection is the caller's (ADR-0165).
- * A row that is there and current is read, and nothing else is done.
+ * `pending`, and told which: where it rejects, nothing was written, and the rejection is the
+ * caller's (ADR-0165, ADR-0199). A row that is there and current is read, and nothing else is
+ * done.
  */
 export async function ensureSnapshot(
   database: Database,
@@ -73,7 +81,7 @@ export async function ensureSnapshot(
   commitSha: string,
   indexVersion: number,
   now: Date,
-  starts?: () => Promise<void>,
+  starts?: (what: SnapshotStart) => Promise<void>,
 ): Promise<SnapshotRecord> {
   const db = drizzleOf(database);
   const ofCommit = and(
@@ -101,7 +109,7 @@ export async function ensureSnapshot(
   if (held !== undefined && !isStale(held)) {
     return held;
   }
-  await starts?.();
+  await starts?.(held === undefined ? "new" : "rebuild");
   if (held === undefined) {
     await db
       .insert(snapshots)
@@ -353,6 +361,9 @@ export async function writeSnapshotIndex(
         leaseExpiresAt: null,
         leaseOwner: null,
         indexedAt: now,
+        // Written for whoever asked for it: read now, so that it is the last read of its
+        // repository when what is over the number kept is removed (ADR-0199).
+        readAt: now,
         updatedAt: now,
       })
       .where(scoped(scope));

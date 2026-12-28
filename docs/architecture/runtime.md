@@ -25,6 +25,7 @@ One role needs more than its row:
   It indexes packs ahead of the requests for them: a pass every minute queues the repositories with a ref the git host announced a push for, a ref whose time is up, or a commit without an index under the rules in force, and a job per repository asks the host and indexes ([ADR-0085](../adr/indexing.md)); `api` indexes on request as before.
   And hourly it removes the indexes nothing keeps: those of commits no ref of a pack points at or pointed at last, once nobody has read them for the configured time ([ADR-0086](../adr/indexing.md));
   a ref of a repository that is no pack keeps nothing, so that what a deployment stores for good is its packs ([ADR-0145](../adr/indexing.md)), each in a transaction of its own and its entries a batch at a time, for a bounded time a pass ([ADR-0139](../adr/indexing.md)).
+  How many indexes no ref holds are kept before their time is up, and how much index the installation holds, is not the worker's alone: every process that indexes holds to those bounds, `api` as well ([ADR-0199](../adr/indexing.md)).
   Every minute it also brings the copy of the entries the search across packs reads up to date ([ADR-0104](../adr/search-across.md)).
 
 Process contract: `GET /healthz` reports liveness, `GET /readyz` reports readiness (database reachable, schema at the expected version), both on the listener everyone reaches.

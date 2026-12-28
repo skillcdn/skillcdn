@@ -4,23 +4,32 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { drizzleOf } from "./client.js";
 import {
   blobsWithoutVectors,
+  claimSnapshot,
   type Database,
+  ensureSnapshot,
+  evictSnapshots,
   findCachedRef,
   getSnapshot,
+  INDEX_ENTRY_BYTES,
+  type KeepBounds,
   listKeptRepositories,
   markRepositoryNotPublic,
+  measureIndexes,
   pruneSnapshots,
   type RepoScope,
   type SnapshotScope,
   saveCachedRef,
+  sizeOfIndexes,
   supportsSectionVectors,
   touchSnapshot,
   writeSectionVectors,
+  writeSnapshotIndex,
 } from "./index.js";
 import { blobs, indexEntries, snapshots } from "./schema.js";
 import {
   entry,
   indexCommit,
+  indexOf,
   KEY,
   NO_ID,
   savedRepository,
@@ -37,7 +46,9 @@ import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "./testi
 // other (ADR-0145). Each test dates its snapshots unread in a month of its
 // own, long past, and removes what was unread before the end of that month, so that the tests of
 // the file, which share a database, do not reach each other's snapshots. The listing of what is
-// kept says, by repository, what those rules hold.
+// kept says, by repository, what those rules hold. And how many are kept of the indexes no ref
+// holds (ADR-0199): the last read of a repository and of an account's repositories together,
+// whatever a ref points at or pointed at last left alone, and what waits to be indexed with it.
 
 let testDatabase: TestDatabase;
 let database: Database;
@@ -51,14 +62,21 @@ afterAll(async () => {
   await testDatabase?.drop();
 });
 
-/** A repository of its own, public unless said, whose host spells its owner as its address does. */
-function repository(visibility: "public" | "private" = "public") {
-  const owner = `owner${unique()}`;
+/**
+ * A repository, public unless said, whose host spells its owner as its address does: of an owner
+ * of its own, unless one is named.
+ */
+function repository(
+  visibility: "public" | "private" = "public",
+  of: { readonly owner?: string; readonly name?: string } = {},
+) {
+  const owner = of.owner ?? `owner${unique()}`;
+  const name = of.name ?? "docs";
   return savedRepository(
     database,
-    { owner, repo: "docs" },
+    { owner, repo: name },
     {
-      name: "docs",
+      name,
       visibility,
       owner: { hostAccountId: owner, login: owner, kind: "organization" },
     },
@@ -444,6 +462,176 @@ describe("removing the indexes nothing keeps", () => {
       limit: 10,
     });
     expect(await entriesOf(scope)).toBe(1);
+  });
+});
+
+describe("keeping only so many of the indexes no ref holds (ADR-0199)", () => {
+  const day = (n: number) => new Date(`2021-06-0${n}T00:00:00Z`);
+  const longBefore = new Date("2021-05-01T00:00:00Z");
+  const nothing = { snapshots: 0, entries: 0, blobs: 0, failures: [] };
+  const remain = async (scopes: readonly SnapshotScope[]) =>
+    (await Promise.all(scopes.map((scope) => getSnapshot(database, scope)))).map(
+      (row) => row !== undefined,
+    );
+  const evict = (
+    accountId: string,
+    keep: Partial<KeepBounds>,
+    more: Partial<Parameters<typeof evictSnapshots>[2]> = {},
+  ) =>
+    evictSnapshots(database, accountId, {
+      now: new Date(),
+      keep: { perRepository: 0, perAccount: 0, ...keep },
+      limit: 50,
+      ...more,
+    });
+
+  it("keeps the last read of a repository, and whatever a ref points at or pointed at last", async () => {
+    const repo = await repository();
+    // Five commits an address was pinned to, each read on a day of its own.
+    const pinned: SnapshotScope[] = [];
+    for (const n of [1, 2, 3, 4, 5]) {
+      const commit = commitOf(100 + n);
+      pinned.push(await snapshotOf(repo, commit, { "README.md": `keep1-${n}` }, day(n)));
+      await saveCachedRef(database, repo, `commit:${commit}`, commit, new Date());
+    }
+    // Read before any of them: where the default branch was, where it is, and a second branch.
+    const was = await snapshotOf(repo, commitOf(106), { "README.md": "keep1-was" }, longBefore);
+    const is = await snapshotOf(repo, commitOf(107), { "README.md": "keep1-is" }, longBefore);
+    const branch = await snapshotOf(repo, commitOf(108), { "README.md": "keep1-b" }, longBefore);
+    await saveCachedRef(database, repo, "", commitOf(106), new Date());
+    await saveCachedRef(database, repo, "", commitOf(107), new Date());
+    await saveCachedRef(database, repo, "next", commitOf(108), new Date());
+
+    // No bound on the account: a bound of 0 is none.
+    const removed = await evict(repo.accountId, { perRepository: 2 });
+
+    expect(removed).toEqual({ snapshots: 3, entries: 3, blobs: 3, failures: [] });
+    expect(await remain(pinned)).toEqual([false, false, false, true, true]);
+    expect(await remain([was, is, branch])).toEqual([true, true, true]);
+    expect(await storedOf([1, 2, 3, 4, 5].map((n) => `keep1-${n}`))).toEqual([
+      "keep1-4",
+      "keep1-5",
+    ]);
+    // The note that a commit was confirmed goes with its index: the next request asks again.
+    expect(await findCachedRef(database, repo, `commit:${commitOf(101)}`)).toBeUndefined();
+    expect(await findCachedRef(database, repo, `commit:${commitOf(105)}`)).toBeDefined();
+    // Within what is kept, nothing goes, however often it is asked.
+    expect(await evict(repo.accountId, { perRepository: 2 })).toEqual(nothing);
+  });
+
+  it("keeps the last read across the repositories of one account, of those each repository keeps", async () => {
+    const owner = `owner${unique()}`;
+    const guides = await repository("public", { owner, name: "guides" });
+    const notes = await repository("public", { owner, name: "notes" });
+    expect(notes.accountId).toBe(guides.accountId);
+    const ofGuides: SnapshotScope[] = [];
+    for (const n of [1, 3, 5, 7]) {
+      ofGuides.push(
+        await snapshotOf(guides, commitOf(200 + n), { "README.md": `keep2-${n}` }, day(n)),
+      );
+    }
+    const ofNotes: SnapshotScope[] = [];
+    for (const n of [2, 4, 6]) {
+      ofNotes.push(
+        await snapshotOf(notes, commitOf(200 + n), { "README.md": `keep2-${n}` }, day(n)),
+      );
+    }
+    // Another account's, read long before all of them.
+    const other = await repository();
+    const ofOther: SnapshotScope[] = [];
+    for (const n of [1, 2, 3]) {
+      ofOther.push(
+        await snapshotOf(other, commitOf(210 + n), { "README.md": `keep2-o${n}` }, longBefore),
+      );
+    }
+
+    // Seven of the account, and no more are kept of it than seven, of a repository any number.
+    expect(await evict(guides.accountId, {})).toEqual(nothing);
+    expect(await evict(guides.accountId, { perAccount: 7 })).toEqual(nothing);
+
+    const keep = { perRepository: 3, perAccount: 4 };
+    // A call removes so many at most, the longest unread first: the one over what `guides` keeps.
+    expect(await evict(guides.accountId, keep, { limit: 1 })).toMatchObject({ snapshots: 1 });
+    expect(await remain(ofGuides)).toEqual([false, true, true, true]);
+    // Of the six the two repositories keep, the four read last stay.
+    expect(await evict(guides.accountId, keep)).toMatchObject({ snapshots: 2, failures: [] });
+    expect(await remain(ofGuides)).toEqual([false, false, true, true]);
+    expect(await remain(ofNotes)).toEqual([false, true, true]);
+    expect(await remain(ofOther)).toEqual([true, true, true]);
+    expect(await evict(guides.accountId, keep)).toEqual(nothing);
+  });
+
+  it("leaves what waits to be indexed or is being indexed, and ends where it is told to", async () => {
+    const repo = await repository();
+    const made = async (n: number, state: Partial<typeof snapshots.$inferInsert>) => {
+      const scope = await snapshotOf(
+        repo,
+        commitOf(300 + n),
+        { "README.md": `keep3-${n}` },
+        longBefore,
+      );
+      await drizzleOf(database)
+        .update(snapshots)
+        .set(state)
+        .where(eq(snapshots.id, scope.snapshotId));
+      return scope;
+    };
+    // Sent back to be read again, and claimed by a process whose claim holds: whoever waits for
+    // either is given it.
+    const waiting = await made(1, { status: "pending" });
+    const building = await made(2, {
+      status: "indexing",
+      leaseExpiresAt: new Date(Date.now() + 3_600_000),
+    });
+    // Claimed by a process that is gone: its claim ran out long ago.
+    const abandoned = await made(3, { status: "indexing", leaseExpiresAt: longBefore });
+    const read: SnapshotScope[] = [];
+    for (const n of [4, 5, 6]) {
+      read.push(await snapshotOf(repo, commitOf(300 + n), { "README.md": `keep3-${n}` }, day(n)));
+    }
+
+    // Told to stop after one: the longest unread went.
+    let asked = 0;
+    expect(
+      await evict(repo.accountId, { perRepository: 1 }, { stop: () => asked++ > 0 }),
+    ).toMatchObject({ snapshots: 1 });
+    expect(await remain([abandoned])).toEqual([false]);
+    expect(await evict(repo.accountId, { perRepository: 1 })).toMatchObject({
+      snapshots: 2,
+      failures: [],
+    });
+    expect(await remain(read)).toEqual([false, false, true]);
+    expect(await remain([waiting, building])).toEqual([true, true]);
+  });
+});
+
+describe("what the indexes of an installation come to (ADR-0199)", () => {
+  it("counts each index by the files it lists and the text it made searchable, and an index as read when it is written", async () => {
+    const before = await measureIndexes(database);
+    const repo = await repository();
+    const made = await ensureSnapshot(database, repo, commitOf(401), 1, new Date());
+    const scope = { accountId: repo.accountId, snapshotId: made.id };
+    // A commit that has no index yet is one more snapshot, of no size.
+    expect(await measureIndexes(database)).toEqual({ ...before, snapshots: before.snapshots + 1 });
+
+    const written = new Date("2031-01-01T00:00:00Z");
+    expect(await claimSnapshot(database, scope, "builder", written, 60_000)).toBeDefined();
+    const index = indexOf(
+      [entry({ path: "a.md", searchable: false }), entry({ path: "b.md", searchable: false })],
+      { indexedBytes: 1000 },
+    );
+    expect(await writeSnapshotIndex(database, scope, "builder", index, written)).toBe(true);
+
+    const after = await measureIndexes(database);
+    expect(after).toEqual({
+      snapshots: before.snapshots + 1,
+      entries: before.entries + 2,
+      bytes: before.bytes + 1000,
+      size: before.size + 1000 + 2 * INDEX_ENTRY_BYTES,
+    });
+    expect(after.size).toBe(sizeOfIndexes(after));
+    // The index just written is the last read of its account, whenever its row was made.
+    expect((await getSnapshot(database, scope))?.readAt).toEqual(written);
   });
 });
 

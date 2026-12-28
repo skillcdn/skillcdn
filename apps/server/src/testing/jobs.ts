@@ -55,7 +55,8 @@ export const INDEX_LIMITS: IndexLimits = {
 
 /**
  * A worker that indexes what it is asked to and nothing more: unless a test says otherwise it
- * looks at nothing ahead of requests, removes no index and embeds nothing.
+ * looks at nothing ahead of requests, removes no index, holds as much as it is given and embeds
+ * nothing.
  */
 export function workerConfig(
   options: Partial<Omit<WorkerConfig, "indexing">> & {
@@ -74,6 +75,8 @@ export function workerConfig(
       leaseMs: 60_000,
       ahead: { scope: "none", intervalMs: 900_000, limit: 50 },
       retentionMs: 0,
+      keep: { perRepository: 0, perAccount: 0 },
+      capacityBytes: 0,
       limits: INDEX_LIMITS,
       ...options.indexing,
     },

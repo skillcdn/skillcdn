@@ -17,6 +17,7 @@ import {
 } from "@skillcdn/db";
 import { INDEX_VERSION } from "@skillcdn/indexer";
 import { LeftAlone } from "../adapters/host-pause.js";
+import { INDEX_FULL } from "../indexer/capacity.js";
 import type { OnIndexed, SnapshotService } from "../indexer/snapshot-service.js";
 import type { Logger } from "../logger.js";
 import { type Mount, MountError, type MountService } from "../mounts/mount-service.js";
@@ -288,6 +289,12 @@ export function createIndexAhead(deps: IndexAheadDependencies): IndexAhead {
           pending += 1;
         } else if (outcome.status === "failed") {
           failed += 1;
+          // A commit given no index while the installation holds as much as it may (ADR-0199)
+          // leaves no snapshot, so its ref stays due: the repository is looked at again in a
+          // while, and not asked about at the git host every minute until there is room.
+          if (outcome.errorCode === INDEX_FULL && scope !== undefined) {
+            leave(repoKey(scope.repoId), Math.max(HOST_PAUSE_MS, config.intervalMs));
+          }
         } else if (!had) {
           indexed += 1;
         }

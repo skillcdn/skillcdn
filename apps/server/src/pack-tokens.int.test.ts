@@ -348,6 +348,8 @@ describe("a deployment that reads the packs of its directory with a token only",
           leaseMs: 60_000,
           ahead,
           retentionMs: 0,
+          keep: { perRepository: 0, perAccount: 0 },
+          capacityBytes: 0,
           limits: {
             maxTreeEntries: 1000,
             maxIndexedFiles: 100,

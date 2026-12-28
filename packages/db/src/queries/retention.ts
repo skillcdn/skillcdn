@@ -1,4 +1,4 @@
-import { and, eq, notExists, sql } from "drizzle-orm";
+import { and, eq, ne, notExists, type SQL, sql } from "drizzle-orm";
 import { type Database, type Drizzle, drizzleOf } from "../client.js";
 import { accounts, blobs, indexEntries, repoRefs, repos, snapshots } from "../schema.js";
 import { rankOfRepository, tierAt } from "./ahead.js";
@@ -14,6 +14,19 @@ import { deleteUnreferencedSectionVectors } from "./vectors.js";
 // and its embedding progress with it, and then the bodies and vectors nothing names any more.
 // How it goes (ADR-0139): each index in a transaction of its own, its entries a batch at a time,
 // so that no statement grows with how many indexes a pass removes or how large one is.
+// How many are kept (ADR-0199): of the indexes no ref holds, a repository and an account keep
+// only so many, the last read first, whatever their age; and what every index of the
+// installation comes to together is measured here, for whoever bounds it.
+
+/**
+ * Over `snapshots`: a moving ref of the repository points at the commit, or pointed at it last.
+ * Such an index answers for the ref (ADR-0068), whether or not its repository is a pack.
+ */
+const heldByRef = sql`exists (select 1 from ${repoRefs} where ${repoRefs.repoId} = ${snapshots.repoId} and ${repoRefs.ref} not like ${`${PINNED_REF_PREFIX}%`} and (${repoRefs.commitSha} = ${snapshots.commitSha} or ${repoRefs.previousCommitSha} = ${snapshots.commitSha}))`;
+
+/** Over `snapshots`: a process is indexing it as of `now`, under a claim that still holds. */
+const beingIndexed = (now: Date) =>
+  sql`(${snapshots.status} = 'indexing' and ${snapshots.leaseExpiresAt} > ${now.toISOString()}::timestamptz)`;
 
 /**
  * Notes that the index of a snapshot was read, at most once in `everyMs`: a write a read does
@@ -83,17 +96,15 @@ export interface PruneResult {
  * ref of any other repository keeps nothing, and its indexes live by being read.
  */
 function unkept(now: Date, before: Date, listed: readonly string[]) {
-  const at = sql`${now.toISOString()}::timestamptz`;
   const since = sql`${before.toISOString()}::timestamptz`;
-  const held = sql`exists (select 1 from ${repoRefs} where ${repoRefs.repoId} = ${snapshots.repoId} and ${repoRefs.ref} not like ${`${PINNED_REF_PREFIX}%`} and (${repoRefs.commitSha} = ${snapshots.commitSha} or ${repoRefs.previousCommitSha} = ${snapshots.commitSha}))`;
   // Asked of the repository, as the indexing ahead asks it: any index of it says what it holds.
   const pack = sql`exists (select 1 from ${repos} inner join ${accounts} on ${accounts.id} = ${repos.accountId} where ${repos.id} = ${snapshots.repoId} and ${rankOfRepository(listed)} < ${EMBED_TIERS.indexOf("other")})`;
-  const kept = sql`(${held} and ${pack})`;
+  const kept = sql`(${heldByRef} and ${pack})`;
   return and(
     sql`not ${kept}`,
     sql`${snapshots.readAt} < ${since}`,
     sql`${snapshots.updatedAt} < ${since}`,
-    sql`not (${snapshots.status} = 'indexing' and ${snapshots.leaseExpiresAt} > ${at})`,
+    sql`not ${beingIndexed(now)}`,
   );
 }
 
@@ -111,23 +122,45 @@ export async function pruneSnapshots(
   options: PruneOptions,
 ): Promise<PruneResult> {
   const db = drizzleOf(database);
-  const batch = Math.max(1, Math.trunc(options.batch ?? PRUNE_ENTRY_BATCH));
+  const nothingKeeps = unkept(options.now, options.before, options.listed ?? []);
   const going = await db
     .select({ id: snapshots.id, repoId: snapshots.repoId, commitSha: snapshots.commitSha })
     .from(snapshots)
-    .where(unkept(options.now, options.before, options.listed ?? []))
+    .where(nothingKeeps)
     .orderBy(snapshots.readAt, snapshots.id)
     .limit(Math.max(0, options.limit));
+  return removeEach(db, going, nothingKeeps, options);
+}
+
+/** A snapshot a pass found to remove. */
+interface Going {
+  readonly id: string;
+  readonly repoId: string;
+  readonly commitSha: string;
+}
+
+/**
+ * Removes the snapshots a pass found, in their order, each in a transaction of its own
+ * (ADR-0139) and only where `going` still holds of it there. One whose removal fails is kept
+ * whole and counted as read at `now`, and the pass goes on with the next.
+ */
+async function removeEach(
+  db: Drizzle,
+  found: readonly Going[],
+  going: SQL | undefined,
+  options: Pick<PruneOptions, "now" | "batch" | "stop">,
+): Promise<PruneResult> {
+  const batch = Math.max(1, Math.trunc(options.batch ?? PRUNE_ENTRY_BATCH));
   let removed = 0;
   let entries = 0;
   let bodies = 0;
   const failures: PruneFailure[] = [];
-  for (const row of going) {
+  for (const row of found) {
     if (options.stop?.() === true) {
       break;
     }
     try {
-      const done = await removeSnapshot(db, row.id, options, batch);
+      const done = await removeSnapshot(db, row.id, going, batch);
       if (done !== undefined) {
         removed += 1;
         entries += done.entries;
@@ -144,20 +177,20 @@ export async function pruneSnapshots(
 }
 
 /**
- * Removes one snapshot nothing keeps, in one transaction, its entries `batch` at a time. Nothing
- * when it is kept now, or another transaction holds its row.
+ * Removes one snapshot in one transaction, its entries `batch` at a time. Nothing when `going`
+ * holds of it no longer, as when it is kept now, or when another transaction holds its row.
  */
 async function removeSnapshot(
   db: Drizzle,
   id: string,
-  options: PruneOptions,
+  going: SQL | undefined,
   batch: number,
 ): Promise<{ entries: number; blobs: number } | undefined> {
   return db.transaction(async (tx) => {
     const [row] = await tx
       .select({ repoId: snapshots.repoId, commitSha: snapshots.commitSha })
       .from(snapshots)
-      .where(and(eq(snapshots.id, id), unkept(options.now, options.before, options.listed ?? [])))
+      .where(and(eq(snapshots.id, id), going))
       // Whoever claims or reads it meanwhile waits for this transaction, and finds the row gone;
       // a reader that came before sees the whole index until then.
       .for("update", { skipLocked: true });
@@ -228,6 +261,135 @@ async function removeSnapshot(
       );
     return { entries, blobs: removed };
   });
+}
+
+/**
+ * How many indexes no ref holds are kept (ADR-0199): the index of a commit an address is pinned
+ * to, and of one a ref moved on from. `0` is no bound.
+ */
+export interface KeepBounds {
+  /** Of one repository. */
+  readonly perRepository: number;
+  /** Of the repositories of one account together. */
+  readonly perAccount: number;
+}
+
+export interface EvictOptions {
+  readonly now: Date;
+  readonly keep: KeepBounds;
+  /** How many indexes one call removes at most, the longest unread first. */
+  readonly limit: number;
+  /** How many entries one statement removes: {@link PRUNE_ENTRY_BATCH} unless said. */
+  readonly batch?: number | undefined;
+  /** Asked before each snapshot: the call ends there once it answers true. */
+  readonly stop?: (() => boolean) | undefined;
+}
+
+/** In place of a bound that is none: more than a table holds. */
+const NO_BOUND = 2_147_483_647;
+
+/**
+ * Removes the indexes of an account's repositories that are over what is kept of those no ref
+ * holds (ADR-0199): past `keep.perRepository` of a repository, and then past `keep.perAccount`
+ * of the account's repositories together, the last read stay and the longest unread go, at most
+ * `limit` of them a call. What a moving ref points at, or pointed at last, is neither counted
+ * nor removed, and neither is a commit that waits to be indexed or is being indexed: whoever
+ * waits for it is given it. Each goes as an index nothing keeps does (ADR-0139), and is indexed
+ * again by the next request for its commit. Nothing happens where the account is within its
+ * bounds, so the call may be made after every index written.
+ */
+export async function evictSnapshots(
+  database: Database,
+  accountId: string,
+  options: EvictOptions,
+): Promise<PruneResult> {
+  const db = drizzleOf(database);
+  const perRepository = options.keep.perRepository > 0 ? options.keep.perRepository : NO_BOUND;
+  const perAccount = options.keep.perAccount > 0 ? options.keep.perAccount : NO_BOUND;
+  const unheld = and(
+    eq(snapshots.accountId, accountId),
+    sql`not ${heldByRef}`,
+    ne(snapshots.status, "pending"),
+    sql`not ${beingIndexed(options.now)}`,
+  );
+  // The place of each among those of its repository, the last read first; then, of those a
+  // repository keeps, the place among those of the account. What is over either goes.
+  const over = await db.execute<{ id: string; repo_id: string; commit_sha: string }>(sql`
+    with unheld as (
+      select ${snapshots.id} as id, ${snapshots.repoId} as repo_id,
+        ${snapshots.commitSha} as commit_sha, ${snapshots.readAt} as read_at,
+        row_number() over (
+          partition by ${snapshots.repoId} order by ${snapshots.readAt} desc, ${snapshots.id} desc
+        ) as in_repository
+      from ${snapshots}
+      where ${unheld}
+    ), counted as (
+      select unheld.*,
+        row_number() over (
+          partition by (in_repository <= ${perRepository}) order by read_at desc, id desc
+        ) as in_account
+      from unheld
+    )
+    select id, repo_id, commit_sha from counted
+    where in_repository > ${perRepository} or in_account > ${perAccount}
+    order by read_at, id
+    limit ${Math.max(0, Math.trunc(options.limit))}`);
+  const found = over.rows.map((row) => ({
+    id: row.id,
+    repoId: row.repo_id,
+    commitSha: row.commit_sha,
+  }));
+  return removeEach(db, found, unheld, options);
+}
+
+/**
+ * What an index entry is counted as in the size of an index, in bytes: about what a file that
+ * is listed and not searched takes in the table of the entries and its indexes.
+ */
+export const INDEX_ENTRY_BYTES = 512;
+
+/**
+ * The size of indexes as an installation counts it (ADR-0199), in bytes: the text they made
+ * searchable, and {@link INDEX_ENTRY_BYTES} for every file they list. An estimate of what they
+ * add to the database, made of what each index says of itself, and no reading of the disk: a
+ * table does not shrink when rows leave it, and what is counted has to.
+ */
+export function sizeOfIndexes(of: { readonly entries: number; readonly bytes: number }): number {
+  return of.bytes + of.entries * INDEX_ENTRY_BYTES;
+}
+
+/** What the indexes of an installation come to, whatever their state. */
+export interface IndexTotals {
+  readonly snapshots: number;
+  /** Their index entries: one per file of each commit that was read. */
+  readonly entries: number;
+  /** The bytes of the bodies they index, counted for each index that names a body. */
+  readonly bytes: number;
+  /** {@link sizeOfIndexes} of the two. */
+  readonly size: number;
+}
+
+/**
+ * What every index of the installation comes to together (ADR-0199): read from the rows of the
+ * snapshots, one for each index, and never from their entries. Not tenant data: the figure is
+ * the installation's, and names no account.
+ */
+export async function measureIndexes(database: Database): Promise<IndexTotals> {
+  const [row] = await drizzleOf(database)
+    .select({
+      snapshots: sql<number>`count(*)::integer`,
+      entries: sql<string>`coalesce(sum(${snapshots.fileCount}), 0)`,
+      bytes: sql<string>`coalesce(sum(${snapshots.indexedBytes}), 0)`,
+    })
+    .from(snapshots);
+  const entries = Number(row?.entries ?? 0);
+  const bytes = Number(row?.bytes ?? 0);
+  return {
+    snapshots: row?.snapshots ?? 0,
+    entries,
+    bytes,
+    size: sizeOfIndexes({ entries, bytes }),
+  };
 }
 
 /** What a deployment keeps of one repository: its indexes, what holds them and what they weigh. */

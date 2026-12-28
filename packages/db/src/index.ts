@@ -306,13 +306,20 @@ export {
   saveRepository,
 } from "./queries/repos.js";
 export {
+  type EvictOptions,
+  evictSnapshots,
+  INDEX_ENTRY_BYTES,
+  type IndexTotals,
+  type KeepBounds,
   type KeptRepository,
   listKeptRepositories,
+  measureIndexes,
   PRUNE_ENTRY_BATCH,
   type PruneFailure,
   type PruneOptions,
   type PruneResult,
   pruneSnapshots,
+  sizeOfIndexes,
   touchSnapshot,
 } from "./queries/retention.js";
 export {
@@ -347,6 +354,7 @@ export {
   type SnapshotFailure,
   type SnapshotRecord,
   type SnapshotScope,
+  type SnapshotStart,
   type SnapshotStatus,
   writeSnapshotIndex,
 } from "./queries/snapshots.js";

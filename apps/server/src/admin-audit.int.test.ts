@@ -714,7 +714,10 @@ describe("the audit record of the admin API (ADR-0170)", () => {
         jobs: undefined,
         lists: h.lists,
       }),
-      indexes: async () => [],
+      indexes: async () => ({
+        items: [],
+        total: { snapshots: 0, entries: 0, bytes: 0, size: 0, capacity: null },
+      }),
       logger,
     });
 

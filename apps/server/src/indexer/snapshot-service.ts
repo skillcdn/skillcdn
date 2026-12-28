@@ -14,9 +14,11 @@ import {
   claimSnapshot,
   type Database,
   ensureSnapshot,
+  evictSnapshots,
   failSnapshot,
   findSnapshotOfCommit,
   getSnapshot,
+  type KeepBounds,
   releaseSnapshot,
   renewSnapshotLease,
   type SnapshotRecord,
@@ -29,6 +31,7 @@ import { INDEX_TIMEOUT_MS } from "../config/config.js";
 import type { Limits } from "../limits/limits.js";
 import type { Logger } from "../logger.js";
 import type { Mount } from "../mounts/mount-service.js";
+import { type IndexCapacity, IndexStoreFullError } from "./capacity.js";
 
 export type SnapshotOutcome =
   | { readonly status: "ready"; readonly snapshot: SnapshotRecord }
@@ -91,6 +94,16 @@ export interface SnapshotServiceOptions {
    * that is no request's, nothing is counted.
    */
   readonly rateLimits?: Pick<Limits, "admit"> | undefined;
+  /**
+   * How much index the installation holds (ADR-0199): asked before the row of a commit that has
+   * none is made, whoever asks for it, a request or the worker. Left out, there is no bound.
+   */
+  readonly capacity?: Pick<IndexCapacity, "admit" | "wrote"> | undefined;
+  /**
+   * How many indexes no ref holds a repository and an account keep (ADR-0199): what is over is
+   * removed after each index this process writes. Left out, every one is kept.
+   */
+  readonly keep?: KeepBounds | undefined;
 }
 
 /** The outcome of a mount's own commit, with the last state seen of its snapshot. */
@@ -112,6 +125,11 @@ export type OnIndexed = (mount: Mount, snapshot: IndexedSnapshot) => Promise<voi
 const READ_NOTE_MS = 3_600_000;
 const FIRST_RETRY_MS = 30_000;
 const MAX_RETRY_MS = 3_600_000;
+/**
+ * How many indexes over what is kept one indexing removes after it wrote its own (ADR-0199):
+ * each index written adds one at most, so more than one is a backlog, drained a few at a time.
+ */
+export const KEEP_PASS_LIMIT = 10;
 
 /**
  * The failures of an indexing that no retry mends (ADR-0158): the same commit, read under the
@@ -147,9 +165,19 @@ export class SnapshotService {
     this.#options = options;
   }
 
-  /** Makes sure indexing of the mount's commit has started, without waiting for it. */
+  /**
+   * Makes sure indexing of the mount's commit has started, without waiting for it. Nothing is
+   * started while the installation holds as much index as it may (ADR-0199): the read that
+   * follows says so.
+   */
   async warm(mount: Mount): Promise<void> {
-    await this.#ensureStarted(mount);
+    try {
+      await this.#ensureStarted(mount);
+    } catch (error) {
+      if (!(error instanceof IndexStoreFullError)) {
+        throw error;
+      }
+    }
   }
 
   /**
@@ -287,12 +315,24 @@ export class SnapshotService {
     return { outcome: { status: "indexing" }, snapshot };
   }
 
-  /** The outcome for a mount within the budget, with the last state seen of its own snapshot. */
-  async #await(
-    mount: Mount,
-    budgetMs: number,
-    indexed?: OnIndexed,
-  ): Promise<{ readonly outcome: SnapshotOutcome; readonly snapshot: SnapshotRecord | undefined }> {
+  /**
+   * The outcome for a mount within the budget, with the last state seen of its own snapshot. A
+   * commit that has no index while the installation holds as much as it may (ADR-0199) is one
+   * that could not be indexed: nothing is written of it, so the next request asks again, and
+   * what is served in its place is as for any commit that failed.
+   */
+  async #await(mount: Mount, budgetMs: number, indexed?: OnIndexed): Promise<Held> {
+    try {
+      return await this.#awaited(mount, budgetMs, indexed);
+    } catch (error) {
+      if (!(error instanceof IndexStoreFullError)) {
+        throw error;
+      }
+      return { outcome: { status: "failed", errorCode: error.code }, snapshot: undefined };
+    }
+  }
+
+  async #awaited(mount: Mount, budgetMs: number, indexed?: OnIndexed): Promise<Held> {
     const { database, clock } = this.#options;
     let snapshot = await this.#ensureStarted(mount, indexed);
     const scope = { accountId: snapshot.accountId, snapshotId: snapshot.id };
@@ -371,16 +411,24 @@ export class SnapshotService {
 
   async #start(mount: Mount, indexed?: OnIndexed): Promise<SnapshotRecord> {
     const { database, clock, concurrency, leaseMs } = this.#options;
-    const { rateLimits } = this.#options;
+    const { rateLimits, capacity } = this.#options;
     const snapshot = await ensureSnapshot(
       database,
       { accountId: mount.repo.accountId, repoId: mount.repo.id },
       mount.commit,
       INDEX_VERSION,
       clock.now(),
-      // A commit nobody asked for before, or one to be read again under newer rules, is an
-      // indexing this call starts: counted for the request's client, which may be refused it.
-      rateLimits === undefined ? undefined : () => rateLimits.admit("index"),
+      async (what) => {
+        // The index of a commit that has none adds to what the installation holds, which is
+        // asked first: a request that starts nothing is not counted (ADR-0199). One read again
+        // under newer rules takes the place of what is there.
+        if (what === "new") {
+          await capacity?.admit();
+        }
+        // A commit nobody asked for before, or one to be read again under newer rules, is an
+        // indexing this call starts: counted for the request's client, which may be refused it.
+        await rateLimits?.admit("index");
+      },
     );
     if (
       snapshot.status === "ready" ||
@@ -394,12 +442,15 @@ export class SnapshotService {
     const owner = this.#options.newLeaseOwner();
     const claim = claimSnapshot(database, scope, owner, clock.now(), leaseMs);
     const abort = new AbortController();
+    // An index written of a commit that had none is one more of the installation's; one written
+    // again takes the place of what was there.
+    const first = snapshot.indexVersion === 0;
     const done = claim
       .then(
         (claimed) =>
           claimed === undefined
             ? undefined
-            : this.#index(mount, scope, owner, abort.signal, indexed),
+            : this.#index(mount, scope, owner, abort.signal, first, indexed),
         // A claim that failed is told to whoever asked for it, below.
         () => undefined,
       )
@@ -420,11 +471,46 @@ export class SnapshotService {
     return (await claim) ?? snapshot;
   }
 
+  /**
+   * Removes what the account of an index just written keeps over its bounds of indexes no ref
+   * holds (ADR-0199), the longest unread first and a few at a time. A failure is logged and the
+   * index stands: the next index written of the account finds what is left.
+   */
+  async #keepWithin(mount: Mount, signal: AbortSignal, log: Logger): Promise<void> {
+    const { database, clock, keep } = this.#options;
+    if (keep === undefined || (keep.perRepository <= 0 && keep.perAccount <= 0)) {
+      return;
+    }
+    try {
+      const removed = await evictSnapshots(database, mount.repo.accountId, {
+        now: clock.now(),
+        keep,
+        limit: KEEP_PASS_LIMIT,
+        stop: () => signal.aborted,
+      });
+      for (const failure of removed.failures) {
+        log.warn(
+          { err: failure.error, snapshot: failure.snapshotId, removing: failure.commitSha },
+          "an index over what is kept could not be removed, and is kept as if it was read now",
+        );
+      }
+      if (removed.snapshots > 0) {
+        log.info(
+          { snapshots: removed.snapshots, entries: removed.entries, blobs: removed.blobs },
+          "indexes no ref points at were removed, over what a repository and an account keep",
+        );
+      }
+    } catch (error) {
+      log.warn({ err: error }, "the indexes over what is kept could not be removed");
+    }
+  }
+
   async #index(
     mount: Mount,
     scope: SnapshotScope,
     owner: string,
     signal: AbortSignal,
+    first: boolean,
     indexed?: OnIndexed,
   ): Promise<void> {
     const { database, gitHost, blobStore, clock, usage, logger, leaseMs } = this.#options;
@@ -488,6 +574,12 @@ export class SnapshotService {
         log.warn("lost the indexing lease before the index was written");
         return;
       }
+      if (first) {
+        this.#options.capacity?.wrote({
+          entries: index.entries.length,
+          bytes: index.indexedBytes,
+        });
+      }
       const searchable = index.entries.filter((entry) => entry.searchable).length;
       log.info(
         {
@@ -522,6 +614,7 @@ export class SnapshotService {
           log.warn({ err: error }, "what follows the index could not be queued");
         }
       }
+      await this.#keepWithin(mount, signal, log);
     } catch (error) {
       if (signal.aborted) {
         await releaseSnapshot(database, scope, owner, clock.now()).catch(() => {});

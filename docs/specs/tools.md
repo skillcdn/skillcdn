@@ -562,6 +562,7 @@ The source a result names for a file is the page of the address at the file, and
 - Connecting starts indexing an unseen commit.
   `browse_repo`, `search_repo`, `load_skill` and the extension's methods wait within a configurable budget, then return an indexing result if it is not ready.
   Indexing continues; failures retry after backoff, except one no retry mends, which waits for a new commit or newer reading rules ([ADR-0158](../adr/indexing.md)).
+  A commit that has no index is given none while the deployment holds as much index as it may: the result says that it could not be indexed, with `index.full`, and the next call asks again ([ADR-0199](../adr/indexing.md)).
 - While the newest commit of a moving ref is being indexed, or could not be, the mount is answered from the last indexed commit of the same ref, and from the same commit's index under the previous reading rules while it is being rebuilt ([ADR-0068](../adr/indexing.md)); an address pinned to a commit waits for that commit alone.
   Nothing limits how long the commit before is served: what the newest commit removed stays served until that commit is indexed, so an author who must take something down mends what makes the newest commit fail.
   Every result names the commit it was read from, and its `Source` line carries one clause more, the newest commit and why it is not served: `newest <commit> indexing`, `newest <commit> failed (<code>)`, or `being reindexed` for the same commit.
