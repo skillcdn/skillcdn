@@ -5,6 +5,14 @@ An entry that begins with `Breaking:` takes something away or changes what it me
 Each entry names what it is of: a package by its name, and `image` for what an installation runs.
 The releases before 0.8.0 are in the changelog of each package.
 
+## 0.9.1
+
+### Changes
+
+- **web** ([`51bd4aa`](https://github.com/skillcdn/skillcdn/commit/51bd4aa5ef573fb101aad677b88800487606c3a2)) · The connection guide has the folder trusted before Gemini CLI is given a server: in a folder it does not trust yet, the command of the first step was refused.
+
+- **image** ([`abe4139`](https://github.com/skillcdn/skillcdn/commit/abe4139b773afeb624ec833ca0ca253815b9e438)) · An index that is ready to be written while the files of an old index are being removed waits up to 30 seconds for the removal. It gave up after 5 before: on a small machine, right after an upgrade above all, the commit was then noted as `indexer.failed` and indexed again later.
+
 ## 0.9.0
 
 SkillCDN is in beta. From this release on, moving to a newer release breaks nothing that is covered: the addresses, the names and inputs of the tools, the REST API, the SkillCDN Format, the options and exit codes of `skillcdn`, and the variables, the roles and the way up and back of an installation. What is going to change is announced a release ahead, in an entry that begins with `Deprecated:`, and both ways work until a minor takes the old one away: [what a release keeps](https://skillcdn.ai/docs/stability). What a package exports to a program that imports it may still change in a minor.

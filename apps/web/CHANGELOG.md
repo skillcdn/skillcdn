@@ -1,5 +1,15 @@
 # @skillcdn/web
 
+## 0.9.1
+
+### Patch Changes
+
+- [`51bd4aa`](https://github.com/skillcdn/skillcdn/commit/51bd4aa5ef573fb101aad677b88800487606c3a2) Thanks [@samo-lucid](https://github.com/samo-lucid)! - The connection guide has the folder trusted before Gemini CLI is given a server: in a folder it does not trust yet, the command of the first step was refused.
+- Updated dependencies []:
+  - @skillcdn/brand@0.9.1
+  - @skillcdn/client@0.9.1
+  - @skillcdn/core@0.9.1
+
 ## 0.9.0
 
 ### Minor Changes

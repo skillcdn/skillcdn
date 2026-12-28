@@ -1,5 +1,17 @@
 # @skillcdn/server
 
+## 0.9.1
+
+### Patch Changes
+
+- [`abe4139`](https://github.com/skillcdn/skillcdn/commit/abe4139b773afeb624ec833ca0ca253815b9e438) Thanks [@samo-lucid](https://github.com/samo-lucid)! - An index that is ready to be written while the files of an old index are being removed waits up to 30 seconds for the removal. It gave up after 5 before: on a small machine, right after an upgrade above all, the commit was then noted as `indexer.failed` and indexed again later.
+- Updated dependencies []:
+  - @skillcdn/core@0.9.1
+  - @skillcdn/indexer@0.9.1
+  - @skillcdn/inference@0.9.1
+  - @skillcdn/reader@0.9.1
+  - @skillcdn/serve@0.9.1
+
 ## 0.9.0
 
 ### Minor Changes
