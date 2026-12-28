@@ -391,6 +391,12 @@ Names are letters, digits, `.`, `_` and `-`, with no leading dot.
 A pack's names are the names of its two folders as the directory lists them, letter for letter ([ADR-0198](../docs/adr/installation.md)): the folder `Acme/Handbook` is `/local/Acme/Handbook` and no other spelling of it, whatever the file system under the directory would open it by, and a setting, a token and a grant name it by the same letters.
 A file system that does not tell the case of a letter apart therefore holds one of two packs whose names differ by nothing else; with names in lower case the question never comes up.
 
+When `api` or `worker` starts, it removes what the database keeps of every pack the directory lists no folder of: its row, the names that led to it, its index, its place in the search across packs and what was counted of its use.
+That is a pack whose folder is in the directory no more, withdrawn or taken away by other means, and whatever an earlier version wrote down under a spelling other than the folder's; the upgrade needs nothing else.
+Settings, tokens, grants and the record of publications stay, under the names they were made for.
+A directory that cannot be listed, or that lists nothing, removes nothing, and neither does an owner's folder in that state: a volume that is not mounted when the server starts costs no index.
+A folder taken out and put back later is indexed again as a pack that is new.
+
 A pack has no commits: the hash of its tree stands in for one, and a changed file is a new commit, seen by the next request once the ref's time is up (`REF_TTL_SECONDS`), by the worker every `INDEX_AHEAD_MINUTES` with nobody asking ([the worker](#the-worker)), or when an administrator asks for an index now ([the admin API](#the-admin-api)); the commit before answers until the new one is indexed.
 A directory copied in is found by the worker within a minute and indexed before anyone asks for it, so that the search across packs finds it.
 Every directory pack counts as verified, whoever writes to the directory decides what is served, and a pack is public to everyone the deployment serves unless it is made private (below).

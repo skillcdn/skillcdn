@@ -35,9 +35,9 @@ Spec: [rest.md](../specs/rest.md), "Publishing to the directory"; [packages/cli/
 ## ADR-0198: A pack of the directory has the names its folders have in the directory's own listing
 
 A `local` address names a pack only where the directory's listing spells the owner's folder, and that folder's listing the pack's, letter for letter; any other spelling is a name that is nothing to a read, a publish and what is kept of a pack.
-One function decides it for everything that goes from an address to a folder, and a publish to names the file system finds and the listing does not spell is refused.
+One function decides it for everything that goes from an address to a folder; a publish to names the file system finds and the listing does not spell is refused, and a role that starts removes what is kept of a pack the directory lists no folder of.
 Why: settings, grants, tokens and rows know a pack by its letters, and a file system may open one folder by several spellings; a pack has to be one pack to every rule that names it.
-Rejected: comparing in lower case ourselves, since a file system that tells case apart holds `Acme` and `acme` as two owners and what else one folds is not ours to know.
+Rejected: comparing in lower case ourselves, since a file system that tells case apart holds `Acme` and `acme` as two owners and what else one folds is not ours to know; keeping such a row as withdrawn, which its settings could show again.
 Spec: [address.md](../specs/address.md), "Served from a machine"; [rest.md](../specs/rest.md), "Publishing to the directory"; [deploy/README.md](../../deploy/README.md), "Packs from a directory of the deployment".
 
 ## ADR-0168: A deployment may have no git host, and its front page is its landing or its browse page

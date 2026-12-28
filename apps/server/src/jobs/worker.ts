@@ -25,6 +25,7 @@ import {
   listDirectoryPacks,
   routeGitHosts,
 } from "../directory/directory-host.js";
+import { reconcilePackRecords } from "../directory/pack-records.js";
 import { PackVisibility } from "../directory/pack-visibility.js";
 import { SnapshotService } from "../indexer/snapshot-service.js";
 import type { Logger } from "../logger.js";
@@ -226,6 +227,11 @@ export function createWorker(config: WorkerConfig, ports: WorkerPorts): Worker {
       // were made private are written down as they are now, before anything lists them
       // (ADR-0088, ADR-0180).
       await packVisibility?.reconcile();
+      // And what is kept of a pack the directory lists no folder of is removed, before anything
+      // is indexed or embedded of it (ADR-0198).
+      if (config.packs !== undefined) {
+        await reconcilePackRecords({ database, root: config.packs.root, logger });
+      }
       const supported = embedder === undefined ? false : await supportsSectionVectors(database);
       if (embedder !== undefined && !supported) {
         logger.warn(

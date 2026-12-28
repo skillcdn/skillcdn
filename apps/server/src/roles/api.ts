@@ -61,6 +61,7 @@ import {
 } from "../config/config.js";
 import { createDirectoryHost, openPackFile, routeGitHosts } from "../directory/directory-host.js";
 import { PackLocks, packLockKey } from "../directory/pack-locks.js";
+import { reconcilePackRecords } from "../directory/pack-records.js";
 import { PackVisibility } from "../directory/pack-visibility.js";
 import { HostEvents } from "../events/host-events.js";
 import { type AppAccounts, type AppAuth, createApp, createOperatorApp } from "../http/app.js";
@@ -949,6 +950,12 @@ export async function startApi(config: Config, logger: Logger): Promise<RunningA
       }
       throw error;
     }
+  }
+  if (config.packs !== undefined) {
+    // What is kept of a pack is kept while the directory lists its folder under its names
+    // (ADR-0198): a record under other names is removed before this process serves from it, once
+    // a tree a stopped publish left half-way is back in place.
+    await reconcilePackRecords({ database, root: config.packs.root, logger });
   }
   const janitor = new Janitor({
     database,

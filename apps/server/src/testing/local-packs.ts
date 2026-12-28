@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { type Database, saveRepository } from "@skillcdn/db";
 import { packTar } from "@skillcdn/indexer";
 
 // Test support: packs of a deployment's own directory (ADR-0071), as files to be written there
@@ -31,6 +32,25 @@ export const packWithOriginal = (title: string, sentence: string, more: Files = 
   "docs/sources/tides.pdf": "%PDF-1.7 pretend",
   ...more,
 });
+
+/**
+ * A pack of the directory as a request for it writes it down, without the directory being
+ * asked: a row under these names, public, with the name that leads to it.
+ */
+export const writtenDown = (database: Database, owner: string, name: string, now = new Date()) =>
+  saveRepository(
+    database,
+    { host: "local", owner, repo: name },
+    {
+      hostRepoId: `${owner}/${name}`,
+      owner: { hostAccountId: owner, login: owner, kind: "organization" },
+      name,
+      defaultBranch: "working",
+      description: undefined,
+      visibility: "public",
+    },
+    now,
+  );
 
 /** Writes a pack into the directory `root`, at its owner and name. */
 export function writePack(root: string, owner: string, name: string, files: Files): void {

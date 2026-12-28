@@ -1,9 +1,14 @@
 import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { listLocalRepositories } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ConfigError, loadConfig } from "../config/config.js";
+import { packFiles, writePack, writtenDown } from "../testing/local-packs.js";
 import { recordingLogger } from "../testing/logs.js";
 import { startApi } from "./api.js";
 
@@ -90,6 +95,26 @@ describe("the api role with a setting that only it can check", () => {
       const start = started(settings);
       await expect(start).rejects.toBeInstanceOf(ConfigError);
       await expect(start).rejects.toThrow(named);
+    }
+  });
+});
+
+describe("the api role over a directory of packs", () => {
+  it("starts with nothing kept of a pack the directory lists no folder of (ADR-0198)", async () => {
+    const root = mkdtempSync(join(tmpdir(), "skillcdn-api-role-"));
+    try {
+      writePack(root, "quay", "almanac", packFiles("Almanac"));
+      await writtenDown(testDatabase.database, "quay", "almanac");
+      await writtenDown(testDatabase.database, "QUAY", "almanac");
+      const { api } = await started({ PACKS_DIR: root });
+      try {
+        const rows = await listLocalRepositories(testDatabase.database);
+        expect(rows.map((row) => `${row.owner}/${row.name}`)).toEqual(["quay/almanac"]);
+      } finally {
+        await api.shutdown("SIGTERM");
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });
