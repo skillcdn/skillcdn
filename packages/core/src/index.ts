@@ -98,6 +98,7 @@ export {
   preferredLicenseFile,
   resolveLicense,
   servesInFull,
+  skillLicenseOfPath,
   sourceFileUrl,
 } from "./license.js";
 export { isLanguageTag, MAX_TRANSLATIONS } from "./manifest-fields.js";

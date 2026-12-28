@@ -6,6 +6,7 @@ import {
   describeLicense,
   isLicenseFileName,
   type LicensedEntry,
+  type LicenseFact,
   licenseOfPath,
   localFileUrl,
   MAX_LICENSE_TEXT_LENGTH,
@@ -13,6 +14,7 @@ import {
   preferredLicenseFile,
   resolveLicense,
   servesInFull,
+  skillLicenseOfPath,
   sourceFileUrl,
 } from "./license.js";
 import { path } from "./testing/parsed.js";
@@ -540,15 +542,95 @@ describe("licenseOfPath", () => {
     }
   });
 
+  const skill = (directory: string, licenseFact?: LicenseFact): LicensedEntry => ({
+    path: directory.length === 0 ? "SKILL.md" : `${directory}/SKILL.md`,
+    kind: "skill",
+    skillDir: directory,
+    licenseFact,
+  });
+  const reserved = classifyLicenseFile(path("skills/kept/LICENSE"), "All rights reserved.");
+  const open = classifyLicenseFile(path("skills/open/LICENSE"), MIT);
+  const everyOrder = (entries: readonly LicensedEntry[]) => [entries, [...entries].reverse()];
+
+  it.each([
+    ["a permissive repository", repository],
+    ["a restrictive repository", classifyLicenseFile(path("LICENSE"), "All rights reserved.")],
+    ["a repository that says nothing", NO_LICENSE],
+  ])("holds a file of a skill to the skill's own license, under %s", (_, above) => {
+    const entries = [
+      skill("skills/kept", reserved),
+      skill("skills/open", open),
+      manifest("skills/SKILLCDN.md", "Proprietary"),
+    ];
+    for (const list of everyOrder(entries)) {
+      expect(licenseOfPath(list, path("skills/kept/SKILL.md"), above)).toBe(reserved);
+      expect(licenseOfPath(list, path("skills/kept/references/deep/notes.md"), above)).toBe(
+        reserved,
+      );
+      expect(licenseOfPath(list, path("skills/open/SKILL.md"), above)).toBe(open);
+      expect(licenseOfPath(list, path("skills/open/references/notes.md"), above)).toBe(open);
+      // A folder whose name begins as a skill's does is not the skill's: its manifest speaks.
+      expect(licenseOfPath(list, path("skills/kept-notes/a.md"), above)).toMatchObject({
+        name: "Proprietary",
+        source: "skills/SKILLCDN.md",
+      });
+      // Nor are the documents outside the skills.
+      expect(licenseOfPath(list, path("docs/a.md"), above)).toBe(above);
+    }
+  });
+
+  it("holds a file to the nearest of the skills its folder is nested in", () => {
+    const entries = [
+      skill("skills/kept", reserved),
+      skill("skills/kept/open", open),
+      skill("skills/open", open),
+      skill("skills/open/kept", reserved),
+    ];
+    for (const list of everyOrder(entries)) {
+      expect(licenseOfPath(list, path("skills/kept/a.md"), repository)).toBe(reserved);
+      expect(licenseOfPath(list, path("skills/kept/open/a.md"), repository)).toBe(open);
+      expect(licenseOfPath(list, path("skills/open/a.md"), repository)).toBe(open);
+      expect(licenseOfPath(list, path("skills/open/kept/deep/a.md"), repository)).toBe(reserved);
+      expect(skillLicenseOfPath(list, path("skills/open/kept/deep/a.md"))).toBe(reserved);
+      expect(skillLicenseOfPath(list, path("skills/a.md"))).toBeUndefined();
+    }
+    // A skill at the root of the repository holds every file of it.
+    const root = [skill("", reserved), manifest("docs/SKILLCDN.md", "MIT")];
+    expect(licenseOfPath(root, path("docs/a.md"), repository)).toBe(reserved);
+    expect(licenseOfPath(root, path("README.md"), repository)).toBe(reserved);
+  });
+
+  it("holds a file inside a skill to the skill, whatever a manifest beside or below it declares", () => {
+    const entries = [
+      skill("group/kept", reserved),
+      manifest("group/SKILLCDN.md", "MIT"),
+      manifest("group/kept/docs/SKILLCDN.md", "CC-BY-4.0"),
+    ];
+    for (const list of everyOrder(entries)) {
+      expect(licenseOfPath(list, path("group/kept/docs/a.md"), repository)).toBe(reserved);
+      expect(licenseOfPath(list, path("group/notes.md"), repository)).toMatchObject({
+        kind: "permissive",
+        source: "group/SKILLCDN.md",
+      });
+    }
+  });
+
   it("leaves everything else to the repository's own license", () => {
     // What the root manifest says is already in the repository's, which its license file precedes.
     expect(
       licenseOfPath([manifest("SKILLCDN.md", "Proprietary")], path("docs/a.md"), repository),
     ).toBe(repository);
-    // The license of a skill is the skill's, and no word on the documents beside it.
+    // A skill the index resolved no license for says nothing of its files: the manifests above
+    // them do, then the repository.
+    const unresolved = [skill("docs/unread"), manifest("docs/SKILLCDN.md", "Proprietary")];
+    expect(licenseOfPath(unresolved, path("docs/unread/a.md"), repository)).toEqual(closed);
+    expect(licenseOfPath([skill("docs/unread")], path("docs/unread/a.md"), repository)).toBe(
+      repository,
+    );
+    // A `license` field is a manifest's to count: the same on another kind of entry is not read.
     expect(
       licenseOfPath(
-        [{ path: "docs/SKILL.md", kind: "skill", license: "Proprietary" }],
+        [{ path: "docs/SKILL.md", kind: "markdown", skillDir: "docs", license: "Proprietary" }],
         path("docs/a.md"),
         repository,
       ),

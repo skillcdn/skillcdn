@@ -57,6 +57,7 @@ import {
   isReadmePath,
   isWithinRepoPath,
   joinRepoPath,
+  type LicensedEntry,
   type LicenseFact,
   licenseOfPath,
   MAX_LFS_POINTER_LENGTH,
@@ -113,6 +114,7 @@ import {
   sectionsNamedFor,
   servesInFull,
   skillDocumentInput,
+  skillLicenseOfPath,
   skillUriPrefix,
   splitFrontMatter,
   translationSearch,
@@ -660,29 +662,28 @@ export class Reader<M extends MountContext = MountContext> {
     return browseCatalogFiles(await this.#catalogFiles(index), path);
   }
 
-  /** The license of the skill that owns a path, when one does. */
-  async #skillLicenseAt(index: ReadableIndex, path: RepoPath): Promise<LicenseFact | undefined> {
-    const owner = (await this.#entriesOf(index))
-      .filter(
-        (row) =>
-          row.kind === "skill" &&
-          row.skillDir !== undefined &&
-          isWithinRepoPath(row.skillDir as RepoPath, path),
-      )
-      .sort((a, b) => (b.skillDir?.length ?? 0) - (a.skillDir?.length ?? 0))[0];
-    return owner?.frontMatter?.licenseFact;
-  }
-
-  /** The license that governs a path: its skill's own, else the repository's (ADR-0026). */
-  async #licenseAt(index: ReadableIndex, path: RepoPath): Promise<LicenseFact> {
-    const owned = await this.#skillLicenseAt(index, path);
-    if (owned !== undefined) return owned;
-    const entries = (await this.#entriesOf(index)).map((row) => ({
+  /** What the entries of an index say about licenses, as the rule of `core` reads them. */
+  async #licensedEntries(index: ReadableIndex): Promise<LicensedEntry[]> {
+    return (await this.#entriesOf(index)).map((row) => ({
       path: row.path,
       kind: row.kind,
       license: row.frontMatter?.license,
+      skillDir: row.skillDir,
+      licenseFact: row.frontMatter?.licenseFact,
     }));
-    return licenseOfPath(entries, path, index.license ?? NO_LICENSE);
+  }
+
+  /** The license of the skill that owns a path, when one does. */
+  async #skillLicenseAt(index: ReadableIndex, path: RepoPath): Promise<LicenseFact | undefined> {
+    return skillLicenseOfPath(await this.#licensedEntries(index), path);
+  }
+
+  /**
+   * The license of the place a path stands in (ADR-0026), by the one rule a search across the
+   * packs of a deployment decides by as well.
+   */
+  async #licenseAt(index: ReadableIndex, path: RepoPath): Promise<LicenseFact> {
+    return licenseOfPath(await this.#licensedEntries(index), path, index.license ?? NO_LICENSE);
   }
 
   async #overviewOf(index: ReadableIndex, path: RepoPath): Promise<FolderOverview | undefined> {

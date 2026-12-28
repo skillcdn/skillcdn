@@ -47,8 +47,8 @@ const pack = searchedPack([
   { path: "skills/greet/lodge.md", kind: "markdown", skillDir: "skills/greet", body: TEXT },
 ]);
 
-/** The reader over the pack, every file of it under one license. */
-const readerUnder = (license: LicenseFact): Reader<MountContext> =>
+/** The reader over the pack, every file of it under one license unless its skill has another. */
+const readerUnder = (license: LicenseFact, skill = license): Reader<MountContext> =>
   readerOver(
     createMemoryIndex({
       ...pack,
@@ -62,8 +62,8 @@ const readerUnder = (license: LicenseFact): Reader<MountContext> =>
           ...(entry.kind === "skill"
             ? {
                 listed: true,
-                licenseKind: license.kind,
-                frontMatter: { metadata: {}, warnings: [], licenseFact: license },
+                licenseKind: skill.kind,
+                frontMatter: { metadata: {}, warnings: [], licenseFact: skill },
               }
             : {}),
         })),
@@ -140,6 +140,20 @@ describe("what a restrictive license keeps at its source (ADR-0026)", () => {
       expect(await said(NO_LICENSE, { verified: false, visibility: "public" })).toContain(tells);
     },
   );
+
+  it("is kept by the license of the place a file stands in, not by the repository's", async () => {
+    const OPEN: LicenseFact = { kind: "permissive", name: "MIT", source: "LICENSE" as RepoPath };
+    const mount = mountOf(ADDRESS, { verified: false });
+    const said = async (reader: Reader<MountContext>, path: string): Promise<string> =>
+      JSON.stringify(await reader.file(mount, { path }));
+    // A skill that keeps its content in a repository that passes its own on, and the reverse.
+    const kept = readerUnder(OPEN, RESERVED);
+    expect(await said(kept, "skills/greet/lodge.md")).not.toContain(WITHHELD);
+    expect(await said(kept, "docs/lodge.md")).toContain(WITHHELD);
+    const open = readerUnder(RESERVED, OPEN);
+    expect(await said(open, "skills/greet/lodge.md")).toContain(WITHHELD);
+    expect(await said(open, "docs/lodge.md")).not.toContain(WITHHELD);
+  });
 
   it("is said where a listing or a search names it, with the license and nothing of the text", async () => {
     const reader = readerUnder(RESERVED);

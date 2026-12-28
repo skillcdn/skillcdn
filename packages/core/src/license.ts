@@ -579,23 +579,57 @@ export function resolveLicense(sources: LicenseSources): LicenseFact {
   return fromRoot ?? NO_LICENSE;
 }
 
-/** What an index entry says about licenses: a manifest's `license` field. */
+/**
+ * What an index entry says about licenses: a skill's directory and the license the index
+ * resolved for the skill, a manifest's `license` field. An entry of another kind says nothing.
+ */
 export interface LicensedEntry {
   readonly path: string;
   readonly kind: string;
+  /** A manifest's `license` field. */
   readonly license?: string | undefined;
+  /** A skill's directory, which holds its files; the empty path for a skill at the root. */
+  readonly skillDir?: string | undefined;
+  /** A skill's license, as the index resolved it. */
+  readonly licenseFact?: LicenseFact | undefined;
 }
 
 /**
- * The license that governs a path outside the skills: the nearest manifest above it that
- * declares one, else the repository's own (its license file or its root manifest's field, as
- * the index resolved it). A skill's files follow the skill's own fact instead.
+ * The license of the skill whose directory holds a path, of the nearest where skills are
+ * nested; `undefined` outside the skills, and for a skill the index resolved no license for.
+ */
+export function skillLicenseOfPath(
+  entries: readonly LicensedEntry[],
+  path: RepoPath,
+): LicenseFact | undefined {
+  let nearest: LicensedEntry | undefined;
+  for (const entry of entries) {
+    if (
+      entry.kind === "skill" &&
+      entry.skillDir !== undefined &&
+      isWithinRepoPath(entry.skillDir as RepoPath, path) &&
+      (nearest?.skillDir === undefined || entry.skillDir.length > nearest.skillDir.length)
+    ) {
+      nearest = entry;
+    }
+  }
+  return nearest?.licenseFact;
+}
+
+/**
+ * The license of the place a path stands in (ADR-0026), which is what every read of a pack and
+ * every search goes by: that of the skill whose directory holds it; outside the skills, that of
+ * the nearest manifest above it that declares one, else the repository's own (its license file
+ * or its root manifest's field, as the index resolved it). The entries are those of the path's
+ * index, of which the skills and the manifests are enough.
  */
 export function licenseOfPath(
   entries: readonly LicensedEntry[],
   path: RepoPath,
   repository: LicenseFact,
 ): LicenseFact {
+  const owned = skillLicenseOfPath(entries, path);
+  if (owned !== undefined) return owned;
   const nested = entries
     .filter(
       (entry) =>
