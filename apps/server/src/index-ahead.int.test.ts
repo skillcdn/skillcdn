@@ -337,6 +337,33 @@ describe("the worker indexing ahead of requests", () => {
     }
   });
 
+  it("names a pack with capitals as its folders spell it, and indexes it as any other", async () => {
+    const root = mkdtempSync(join(tmpdir(), "skillcdn-ahead-"));
+    try {
+      mkdirSync(join(root, "Harbour", "TideTables"), { recursive: true });
+      writeFileSync(
+        join(root, "Harbour", "TideTables", "README.md"),
+        "# Tide tables\n\nSprings.\n",
+      );
+      const s = setup({ variant: "ahead-capitals", packsRoot: root });
+      const local = async () =>
+        (await s.looked()).filter(({ job }) => job.address.startsWith("/local/"));
+      const found = await local();
+      expect(found).toMatchObject([{ job: { address: "/local/Harbour/TideTables" } }]);
+      const [first] = found;
+      if (first === undefined) throw new Error("no look was queued");
+      expect(await s.ahead.run(first.job)).toMatchObject({ refs: 1, indexed: 1 });
+      const known = (owner: string, repo: string) =>
+        findRepoByAlias(testDatabase.database, { host: "local", owner, repo });
+      expect(await known("Harbour", "TideTables")).toBeDefined();
+      expect(await known("harbour", "tidetables")).toBeUndefined();
+      // Known now, under its name: not found again by the next pass.
+      expect(await local()).toHaveLength(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("leaves a host alone that gives no answer, and asks again later", async () => {
     const s = setup({ variant: "ahead-outage", scope: "packs" });
     // A repository no other test of this file looks at: their clocks are not this one's.

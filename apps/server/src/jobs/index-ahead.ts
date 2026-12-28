@@ -171,7 +171,9 @@ export function createIndexAhead(deps: IndexAheadDependencies): IndexAhead {
           await listAliasNamesOfHost(database, LOCAL_HOST_KEY, DIRECTORY_PACKS_LIMIT * 2),
         );
         for (const pack of await deps.directoryPacks(DIRECTORY_PACKS_LIMIT)) {
-          const name = `${pack.owner}/${pack.name}`.toLowerCase();
+          // As the directory spells it: a pack has the names of its folders and no other
+          // (ADR-0198), capitals included.
+          const name = `${pack.owner}/${pack.name}`;
           if (known.has(name)) {
             continue;
           }
