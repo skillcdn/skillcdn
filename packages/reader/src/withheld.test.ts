@@ -4,8 +4,8 @@ import { ReaderInputError } from "./continuation.js";
 import { createMemoryIndex } from "./memory-index.js";
 import type { MountContext } from "./mount.js";
 import type { Reader } from "./reader.js";
-import { mountOf, readerOver } from "./testing/pack.js";
-import { searchedPack } from "./testing/searched-pack.js";
+import { embedder, findIn, labelOf, mountOf, readerOver } from "./testing/pack.js";
+import { type SearchedFile, searchedPack } from "./testing/searched-pack.js";
 
 // What a mount does not serve, asked for in every way the reader has: what a restrictive license
 // keeps at its source (ADR-0026) and a private or a verified repository does not (ADR-0062),
@@ -35,7 +35,7 @@ knock "three taps"
 `;
 const WITHHELD = "three taps";
 
-const pack = searchedPack([
+const FILES: readonly SearchedFile[] = [
   { path: "docs/lodge.md", kind: "markdown", title: "The lodge", body: TEXT },
   {
     path: "skills/greet/SKILL.md",
@@ -45,7 +45,8 @@ const pack = searchedPack([
     body: `---\nname: greet\ndescription: Greets a member.\n---\n${TEXT}`,
   },
   { path: "skills/greet/lodge.md", kind: "markdown", skillDir: "skills/greet", body: TEXT },
-]);
+];
+const pack = searchedPack(FILES);
 
 /** The reader over the pack, every file of it under one license unless its skill has another. */
 const readerUnder = (license: LicenseFact, skill = license): Reader<MountContext> =>
@@ -168,5 +169,25 @@ describe("what a restrictive license keeps at its source (ADR-0026)", () => {
     expect(await reader.browse(mount, { path: "docs/lodge.md" }, 0)).toMatchObject({
       result: { outline: { unavailable: "described_only", license: RESERVED, headings: [] } },
     });
+  });
+
+  it("is not told of by how near it is to a query: a search judges a document by its text where the text is served", async () => {
+    // Every text of the pack is as near the query as it can be, and says none of its words.
+    const embedded = searchedPack(FILES.map((file) => ({ ...file, vector: [1, 0] as const })));
+    const near = async (license: LicenseFact, mount: Partial<MountContext>) => {
+      const reader = readerOver(
+        createMemoryIndex({ ...embedded, index: { ...embedded.index, license } }),
+        { embedder, scales: { near: 0.6, far: 0.45 } },
+      );
+      const found = await findIn(reader, mountOf(ADDRESS, mount), { query: "kraken" });
+      return found.items.find((item) => labelOf(item) === "docs/lodge.md");
+    };
+    const served = { match: { strength: "close", by: ["meaning"], similarity: 1 } };
+    expect(await near(NO_LICENSE, { verified: false })).toMatchObject(served);
+    expect(await near(RESERVED, { verified: true })).toMatchObject(served);
+    // It is found by its meaning all the same, and says nothing of it.
+    const kept = await near(RESERVED, { verified: false });
+    expect(kept).toMatchObject({ kind: "document", title: "The lodge" });
+    expect(kept).not.toHaveProperty("match");
   });
 });

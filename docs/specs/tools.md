@@ -143,6 +143,8 @@ Each layer of the search vouches for a result, has grounds against it, or says n
 - **The reranker.**
   Its score, where it scored the result: from `RERANKER_RELEVANT` up it vouches, under `RERANKER_IRRELEVANT` it counts against, in whatever scale its server answers, with no default either.
 
+A document this mount describes without serving is judged by neither the words nor the meaning, since both would speak of a text that cannot be read here; the reranker scores its title and summary.
+
 A result a layer vouches for is a close match, whatever another layer holds against it.
 A result no layer vouches for and one has grounds against is a loose match.
 Of the rest the search does not know, and says nothing.

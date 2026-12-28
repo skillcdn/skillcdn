@@ -219,7 +219,7 @@ Matching supporting files are folded into the owning skill before pagination, wi
 A skill occupies its best-ranked member's position, even when only a supporting file matched.
 Independent document results have canonical path, title and summary, and, with a query, `sections`:
 the sections of the document that matched, best first and none that holds nothing but its heading, each with its `heading` path, the `offset` and `length` that read it through the files endpoint, and an `excerpt` of the passage or `null` ([sections in a search result](tools.md#sections-in-a-search-result)).
-A document this mount describes without serving carries no `sections`.
+A document this mount describes without serving carries no `sections`, and its `match` neither `words` nor `similarity`.
 A document that is the README of its folder carries `overview: true`, since a map says a little of everything in its folder ([sections in a search result](tools.md#sections-in-a-search-result)).
 Results remain in relevance order across folders; linked-only references are not independent search results.
 

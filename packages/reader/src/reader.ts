@@ -296,6 +296,8 @@ interface Detailed {
   readonly item: FindItem;
   readonly candidate: string;
   readonly words?: number | undefined;
+  /** Set for a document this mount describes without serving: nothing is said of its text. */
+  readonly withheld?: true;
 }
 
 /** The first `max` characters, never cut through a surrogate pair. */
@@ -1199,7 +1201,7 @@ export class Reader<M extends MountContext = MountContext> {
       return plain;
     }
     if (!servesInFull(await this.#licenseAt(index, item.path), servedInFull(mount))) {
-      return plain;
+      return { ...plain, withheld: true };
     }
     const text = await index.blobs.read(entry.blobSha);
     if (text === undefined) {
@@ -1321,7 +1323,9 @@ export class Reader<M extends MountContext = MountContext> {
    * is a query the words alone searched in another language than the folder's. A document is
    * judged by the section that holds the most of the query, and its words never count against
    * it: a question is asked in other words than the document's. The nearest section and the
-   * reranker's score are the evidence of the other two layers, where the search has them.
+   * reranker's score are the evidence of the other two layers, where the search has them; of a
+   * document this mount describes without serving neither its words nor its nearest section is
+   * said, and the reranker scored what the result says of it.
    */
   #matchOf(
     detailed: Detailed,
@@ -1340,10 +1344,8 @@ export class Reader<M extends MountContext = MountContext> {
     const relevance = context.relevance?.get(detailed);
     const scales = this.#dependencies.meaning?.scales;
     if (item.kind === "document") {
-      const match = matchOf(
-        { words: detailed.words, similarity: context.nearest.get(item.path), relevance },
-        scales,
-      );
+      const similarity = detailed.withheld ? undefined : context.nearest.get(item.path);
+      const match = matchOf({ words: detailed.words, similarity, relevance }, scales);
       return match === undefined ? item : { ...item, match };
     }
     const match = matchOf(
