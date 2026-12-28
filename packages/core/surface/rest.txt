@@ -504,6 +504,7 @@ restMountSchema.index{status="ready"}.license?: restLicenseSchema
 restMountSchema.index{status="ready"}.manifest: object | null
 restMountSchema.index{status="ready"}.manifest.description: string
 restMountSchema.index{status="ready"}.manifest.language: string | null
+restMountSchema.index{status="ready"}.manifest.listings?: string[]
 restMountSchema.index{status="ready"}.manifest.name: string | null
 restMountSchema.index{status="ready"}.manifest.path: string | null
 restMountSchema.index{status="ready"}.manifest.start?: string

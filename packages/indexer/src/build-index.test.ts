@@ -106,6 +106,33 @@ describe("repository publication and link indexing", () => {
     ]);
   });
 
+  it("keeps where the root manifest says the pack is listed, and of no other manifest (ADR-0209)", async () => {
+    const listed = "https://directory.example/connectors/acme";
+    const result = await index({
+      "SKILLCDN.md": manifest(
+        "",
+        `documents: []\nlistings:\n  - ${listed}\n  - http://directory.example/acme\n`,
+      ),
+      // A listing is of the repository's address, which one manifest speaks for.
+      "team/SKILLCDN.md": manifest("", `documents: []\nlistings:\n  - ${listed}\n`),
+      "plain/SKILLCDN.md": manifest(),
+    });
+    // As written, with what the parser said of the entry it dropped.
+    const root = result.byPath.get("SKILLCDN.md")?.frontMatter;
+    expect(root?.listings).toEqual([listed]);
+    expect(root?.warnings).toEqual([expect.stringMatching(/^1 "listings" entries are ignored: /)]);
+    const nested = result.byPath.get("team/SKILLCDN.md")?.frontMatter;
+    expect(nested).not.toHaveProperty("listings");
+    expect(nested?.warnings).toEqual([
+      '"listings" is ignored: only the SKILLCDN.md at the root of the repository says where the pack is listed',
+    ]);
+    // A manifest that names none stores nothing, so that its index is what it was.
+    expect(result.byPath.get("plain/SKILLCDN.md")?.frontMatter).not.toHaveProperty("listings");
+    const without = await index({ "SKILLCDN.md": manifest() });
+    expect(without.byPath.get("SKILLCDN.md")?.frontMatter).not.toHaveProperty("listings");
+    expect(result.diagnostics).toEqual([]);
+  });
+
   it("keeps the page a manifest starts an agent at, serves it wherever it stands, and reports one that is not a document (ADR-0119)", async () => {
     const result = await index({
       "SKILLCDN.md": manifest("", "documents: []\nstart: ./guide/finding-a-skill.md\n"),

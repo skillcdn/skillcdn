@@ -341,6 +341,10 @@ export function mountBody(
                     ...(answer.overview.manifest.start === undefined
                       ? {}
                       : { start: answer.overview.manifest.start }),
+                    ...(answer.overview.manifest.listings === undefined ||
+                    answer.overview.manifest.listings.length === 0
+                      ? {}
+                      : { listings: [...answer.overview.manifest.listings] }),
                     translations: restRepoTranslations(answer.overview.manifest.translations),
                   },
             ...(answer.overview.overview === undefined

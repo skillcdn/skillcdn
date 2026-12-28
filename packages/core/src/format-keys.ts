@@ -17,6 +17,7 @@ export const FORMAT_KEYS = {
     "language",
     "translations",
     "search",
+    "listings",
   ],
   "manifest.search": ["meaning", "hub"],
   /** One language of the manifest's `translations`, under its tag. */

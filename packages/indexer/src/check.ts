@@ -258,6 +258,14 @@ function warningsLine(entry: IndexEntry, indent: string): string {
     : `${indent}warnings:\n${warnings.map((warning) => `${indent}- ${warning}\n`).join("")}`;
 }
 
+/** Where the manifest says the pack is listed (ADR-0209), a line an address: one may hold a comma. */
+function listingsLine(entry: IndexEntry, indent: string): string {
+  const listings = entry.frontMatter?.listings ?? [];
+  return listings.length === 0
+    ? `${indent}listings: (none)\n`
+    : `${indent}listings:\n${listings.map((listing) => `${indent}- ${listing}\n`).join("")}`;
+}
+
 function translationsLine(entry: IndexEntry, indent: string): string {
   const tags = Object.keys(entry.frontMatter?.translations ?? {});
   return tags.length === 0 ? "" : `${indent}translations: ${tags.join(", ")}\n`;
@@ -373,6 +381,7 @@ async function report(
         `  language: ${manifest.frontMatter?.language ?? "(not declared)"}\n` +
         `  image: ${manifest.frontMatter?.image ?? "(none)"}\n` +
         `  start: ${manifest.frontMatter?.start ?? "(none: a client is told of the README, where there is one)"}\n` +
+        listingsLine(manifest, "  ") +
         (manifest.frontMatter?.manifestError === undefined
           ? ""
           : `  unavailable: ${manifest.frontMatter.manifestError}\n`) +

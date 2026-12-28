@@ -211,6 +211,28 @@ describe("the mounts body", () => {
     });
   });
 
+  it("carries where the manifest says the pack is listed, as written, and none of it into a catalog (ADR-0209)", () => {
+    const manifest = overview.manifest;
+    if (manifest === undefined) throw new Error("the overview has a manifest");
+    const listings = ["https://directory.example/connectors/acme", "https://apps.example/a?b=1"];
+    const bodyOf = (named: readonly string[] | undefined) =>
+      mountBody(facts, {
+        status: "ready",
+        overview: { ...overview, manifest: { ...manifest, listings: named } },
+      });
+    const manifestOf = (body: RestMount) =>
+      body.index.status === "ready" ? body.index.manifest : undefined;
+    const listed = bodyOf(listings);
+    expect(restMountSchema.parse(listed)).toEqual(listed);
+    expect(manifestOf(listed)?.listings).toEqual(listings);
+    // A manifest that names none says nothing, as one that names no page to start at.
+    for (const none of [undefined, []]) {
+      expect(manifestOf(bodyOf(none))).not.toHaveProperty("listings");
+    }
+    // What a client is told on connect is made from the same answer, and is the same without.
+    expect(catalogStateOf(listed)).toEqual(catalogStateOf(bodyOf(undefined)));
+  });
+
   it("says that the index is not ready, and reads that back", () => {
     const indexing = mountBody(facts, { status: "indexing" });
     expect(indexing.index).toEqual({ status: "indexing" });

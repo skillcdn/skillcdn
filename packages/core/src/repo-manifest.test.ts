@@ -3,6 +3,8 @@ import { MAX_IMAGE_URL_LENGTH } from "./image-source.js";
 import {
   MAX_DOCUMENT_DIRECTORIES,
   MAX_EXCLUDED_PATHS,
+  MAX_LISTING_URL_LENGTH,
+  MAX_LISTINGS,
   MAX_REPO_DESCRIPTION_LENGTH,
   MAX_REPO_MANIFEST_LENGTH,
   MAX_REPO_NAME_LENGTH,
@@ -203,6 +205,149 @@ describe("parseRepoManifest", () => {
     expect(manifest.start).toBeUndefined();
     expect(warnings.map((warning) => warning.code)).toEqual(["ignored_field"]);
     expect(warnings[0]?.message).toContain('"start" is ignored');
+  });
+
+  describe("where a pack says it is listed (ADR-0209)", () => {
+    const LISTED = "https://directory.example/connectors/acme-handbook";
+    const ALSO = "https://apps.example:8443/listing?id=7&lang=en#install";
+    /** A manifest whose `listings` holds these entries, each as YAML writes it. */
+    const listing = (...entries: string[]) =>
+      parsed(withFields("listings:", ...entries.map((entry) => `  - ${entry}`)));
+    const WHAT_IS_EXPECTED = `expected at most ${MAX_LISTINGS} https URLs of at most ${MAX_LISTING_URL_LENGTH} characters, each written in ASCII with a host name and without a user or a password`;
+
+    it("keeps the addresses as written, in their order and each once", () => {
+      const { manifest, warnings } = listing(LISTED, ALSO, LISTED, `"${ALSO}"`);
+      expect(manifest.listings).toEqual([LISTED, ALSO]);
+      expect(warnings).toEqual([]);
+      // Nothing is made of an address: neither its case nor a port a parser would leave out.
+      const written = "https://Directory.Example:443/Connectors/acme%2Dhandbook";
+      expect(listing(written).manifest.listings).toEqual([written]);
+    });
+
+    it.each([
+      ["nothing of it", []],
+      ["an empty sequence", ["listings: []"]],
+    ])("has none when the manifest says %s", (_, lines) => {
+      const { manifest, warnings } = parsed(withFields(...lines));
+      expect(manifest.listings).toEqual([]);
+      expect(warnings).toEqual([]);
+    });
+
+    it("takes an address exactly as long as one may be, and no longer one", () => {
+      const longest = "https://directory.example/".padEnd(MAX_LISTING_URL_LENGTH, "a");
+      expect(listing(longest).manifest.listings).toEqual([longest]);
+      const { manifest, warnings } = listing(`${longest}a`);
+      expect(manifest.listings).toEqual([]);
+      expect(warnings.map((warning) => warning.message)).toEqual([
+        `1 "listings" entries are ignored: ${WHAT_IS_EXPECTED}`,
+      ]);
+    });
+
+    it("keeps the first addresses up to the bound and says how many it left out", () => {
+      const many = Array.from(
+        { length: MAX_LISTINGS + 3 },
+        (_, index) => `https://directory.example/connectors/acme-${index}`,
+      );
+      // An address written twice is one address: it takes no place and is no entry left out.
+      const { manifest, warnings } = listing(many[0] ?? "", ...many);
+      expect(manifest.listings).toEqual(many.slice(0, MAX_LISTINGS));
+      expect(warnings).toEqual([
+        { code: "ignored_field", message: `3 "listings" entries are ignored: ${WHAT_IS_EXPECTED}` },
+      ]);
+    });
+
+    // A key with nothing after it is an empty text, as it is for every other key.
+    it.each(["https://directory.example/connectors/acme", "{a: https://directory.example/x}", ""])(
+      "ignores listings that are no sequence and says so: %j",
+      (value) => {
+        const { manifest, warnings } = parsed(withFields(`listings: ${value}`));
+        expect(manifest.listings).toEqual([]);
+        expect(warnings).toEqual([
+          {
+            code: "ignored_field",
+            message: '"listings" is ignored: expected a sequence of https URLs',
+          },
+        ]);
+      },
+    );
+
+    it.each([
+      // Another scheme, or none.
+      ["http", "http://directory.example/connectors/acme"],
+      ["a scheme written in capitals", "HTTPS://directory.example/connectors/acme"],
+      ["ftp", "ftp://directory.example/connectors/acme"],
+      ["a script", "'javascript:alert(1)'"],
+      ["data", "'data:text/html,listing'"],
+      ["a file", "file:///etc/hosts"],
+      ["no scheme", "directory.example/connectors/acme"],
+      ["the scheme of the page", "//directory.example/connectors/acme"],
+      ["a path alone", "/connectors/acme"],
+      ["a path that climbs", "../../connectors/acme"],
+      // No host, or what is not the name of one.
+      ["no host", "'https://'"],
+      ["a path where the host stands", "https:///connectors/acme"],
+      ["one slash", "https:/directory.example/connectors/acme"],
+      ["a host that ends in a dot", "https://directory.example./connectors/acme"],
+      ["a host with an empty label", "https://directory..example/connectors/acme"],
+      ["an address in brackets", "'https://[::1]/connectors/acme'"],
+      ["a host that is percent-encoded", "https://%64irectory.example/connectors/acme"],
+      [
+        "a host with a letter of another script",
+        `https://directory.ex${String.fromCodePoint(0x430)}mple/connectors/acme`,
+      ],
+      ["a port that is no number", "https://directory.example:port/connectors/acme"],
+      ["a port past the last one", "https://directory.example:65536/connectors/acme"],
+      // What a browser would read as another host than the one the eye does.
+      ["a user", "https://directory.example@elsewhere.example/connectors/acme"],
+      ["a user and a password", "https://x:y@directory.example/connectors/acme"],
+      ["a user after a port", "https://directory.example:443@elsewhere.example/acme"],
+      ["a backslash after the host", "'https://directory.example\\@elsewhere.example/acme'"],
+      ["a backslash in the path", "'https://directory.example/connectors\\acme'"],
+      // What is not written as an address is: spaces, control characters, other scripts.
+      ["a space in the host", "'https://directory .example/connectors/acme'"],
+      ["a space in the path", "'https://directory.example/connectors/acme handbook'"],
+      ["a space before it", "' https://directory.example/connectors/acme'"],
+      ["a space after it", "'https://directory.example/connectors/acme '"],
+      ["a tab", '"https://directory.example/connectors/\\tacme"'],
+      ["a line break", '"https://directory.example/connectors/\\nacme"'],
+      ["a null character", '"https://directory.example/connectors/\\0acme"'],
+      ["an escape character", '"https://directory.example/connectors/\\eacme"'],
+      [
+        "a character nobody sees",
+        `https://directory.example/connectors/ac${String.fromCodePoint(0x200b)}me`,
+      ],
+      [
+        "a mark that turns the direction",
+        `https://directory.example/connectors/${String.fromCodePoint(0x202e)}emca`,
+      ],
+      [
+        "a path in another script",
+        `https://directory.example/connectors/${String.fromCodePoint(0xd578, 0xb4dc, 0xbd81)}`,
+      ],
+      // What is no text at all.
+      ["an empty entry", "''"],
+      ["a sequence", "[https://directory.example/a, https://directory.example/b]"],
+      ["a mapping", "{url: https://directory.example/connectors/acme}"],
+      ["a key with the address under it", "url: https://directory.example/connectors/acme"],
+    ])("drops an entry that is %s, alone, and says so", (_, entry) => {
+      const { manifest, warnings } = listing(LISTED, entry, ALSO);
+      expect(manifest.listings).toEqual([LISTED, ALSO]);
+      expect(warnings).toEqual([
+        { code: "ignored_field", message: `1 "listings" entries are ignored: ${WHAT_IS_EXPECTED}` },
+      ]);
+    });
+
+    it("reads a front matter that is nothing but hostile listings without throwing", () => {
+      const nested = `${"[".repeat(12)}https://directory.example/a${"]".repeat(12)}`;
+      const long = `https://directory.example/${"a".repeat(4000)}`;
+      // Within the length, and no host name until its last character says so.
+      const late = `https://${"a".repeat(MAX_LISTING_URL_LENGTH - 9)}!`;
+      const { manifest, warnings } = listing(nested, long, late, `'${"\\".repeat(3000)}'`);
+      expect(manifest.listings).toEqual([]);
+      expect(warnings.map((warning) => warning.message)).toEqual([
+        `4 "listings" entries are ignored: ${WHAT_IS_EXPECTED}`,
+      ]);
+    });
   });
 
   it("warns when the description is cut at a hash", () => {

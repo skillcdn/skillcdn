@@ -110,6 +110,11 @@ export interface MountManifest {
    * mount names that lies inside the mount, as a repository-root path.
    */
   readonly start?: RepoPath | undefined;
+  /**
+   * Where the pack says it is listed (ADR-0209): what the root manifest names, as written, for
+   * the mount of the repository's root. A folder is another address, and its mount has none.
+   */
+  readonly listings?: readonly string[] | undefined;
   readonly translations: Readonly<Record<string, RepoTranslation>>;
   /** The Markdown after the front-matter, trimmed: the rules. Empty when there are none. */
   readonly rules: string;

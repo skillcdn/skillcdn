@@ -168,6 +168,9 @@ Repository identity and a bounded overview of the mount:
 
 The overview's manifest carries its own canonical `path`, `name`, `description`, `language` and `translations`, or is absent when no applicable manifest exists.
 Its `start`, when present, is the page the pack tells an agent to read before a task ([format](skill-repo.md#the-repository-manifest-skillcdnmd)): the nearest one a manifest at or above the mount names that lies inside the mount, as a repository-root path.
+Its `listings`, when present, is where the pack says it is listed ([format](skill-repo.md#where-a-pack-is-listed)): the `https` URLs the manifest at the root of the repository names, as written and in its order.
+They are the pack's own word, which nothing has checked, so a program parses an address before it opens one or compares it with a host it knows.
+The mount of the repository's root carries them, at every ref; the mount of a folder carries none, and the field is absent when the manifest names none.
 An ancestor manifest's path remains its actual repository path even if ordinary file reading cannot reach it from this mount.
 Names, descriptions and translations belong to their declaring manifest; language inherits from the nearest ancestor that declares it.
 

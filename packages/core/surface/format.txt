@@ -16,6 +16,7 @@ manifest.exclude
 manifest.image
 manifest.language
 manifest.license
+manifest.listings
 manifest.metadata
 manifest.name
 manifest.search
@@ -42,6 +43,8 @@ MAX_EXCLUDED_PATHS = 100
 MAX_FRONT_MATTER_DEPTH = 16
 MAX_FRONT_MATTER_LENGTH = 16384
 MAX_INCLUDED_FILES = 20
+MAX_LISTINGS = 10
+MAX_LISTING_URL_LENGTH = 512
 MAX_OPTIONAL_FIELD_LENGTH = 1024
 MAX_REPO_DESCRIPTION_LENGTH = 1024
 MAX_REPO_MANIFEST_LENGTH = 262144

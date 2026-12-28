@@ -351,6 +351,7 @@ metadata:
 | `description` | yes | 1 to 1024 characters. Who should use the skills in this folder and for which tasks. Shown with the folder and in connection context when space permits. Its first sentence is the folder's line where the kinds of work are said, to every client on connect and in the read of the kinds ([tools](tools.md#connection-and-prompt)): it says the jobs the folder's skills do. |
 | `image` | no | The picture that stands for the folder ([ADR-0031](../adr/web.md)): the path of a file of the repository, relative to the manifest (`assets/banner.png`), or an `https` URL. Any picture, of any size and shape; the explorer's card shows its middle at two to one, the page of the address shows it wider. A path that is not a file of the repository, or anything else, is reported and ignored. A folder without one inherits the nearest ancestor's. The pages load it from where it is, the host's raw copy of the file at the commit shown or the URL as written, and never store it. |
 | `start` | no | The page an agent reads before it does anything with the folder ([ADR-0119](../adr/format.md)): the path of a Markdown document of the repository, relative to the manifest (`docs/finding-a-skill.md`). It is where a pack says how it is used: how the skill for a task is found, which documents answer what. A client is told of it on connect, in the place of the README, by every mount that can read it ([tools](tools.md#connection-and-prompt)). The page is served as a document wherever it stands, as a file a document links to is. A path that names no Markdown document, or one that is excluded, is an index diagnostic (`start_missing`), and nothing is told. |
+| `listings` | no | Where the pack is listed ([ADR-0209](../adr/format.md)): at most 10 `https` URLs of at most 512 characters each, read from the manifest at the root of the repository alone ([where a pack is listed](#where-a-pack-is-listed)). The pack's own word, which nothing checks. It is for people: nothing an agent is told names it. |
 | `documents` | no | At most 20 directories relative to the manifest (`docs`, `docs/` or `.` for its own directory), no `..`; invalid entries are dropped and reported. Their Markdown and JSON are discoverable, and their eligible text files can be read. Default: `docs` next to the manifest. An empty sequence disables bulk document discovery; it does not block explicit file references. An explicitly named hidden directory is allowed. |
 | `exclude` | no | At most 100 exact file or subtree paths relative to this manifest; `.` excludes its entire scope. Omitted or empty: no exclusions. A trailing `/` is allowed. No globs, negation, absolute paths or `..`. Ancestor exclusions accumulate and cannot be overridden. Any invalid entry fails the manifest closed rather than silently dropping the policy. |
 | `language` | no | The tag of the language the original content is written in (`en`, `ko`, `pt-BR`); English is the recommended authoring default. Told to the client on connect, so that a model searches in that language; on the page, text shown as the author wrote it is marked as being in it; and it chooses the stemmer the words of the folder are read with, when the commit is indexed and when it is searched ([the words that match](tools.md#the-words-that-match)). It does not select a translation. A tag that is not one is ignored and reported. |
@@ -379,6 +380,36 @@ While indexing is incomplete, reads report indexing rather than guessing the pol
 
 A sub-path connection retains applicable ancestor rules through `load_skill` continuation, but ordinary `read_repo_file` cannot read outside the mount.
 All source paths remain repository-root paths.
+
+### Where a pack is listed
+
+A pack that has a page in the directory of an app, or anywhere else people find packs, names the page in the manifest at the root of its repository ([ADR-0209](../adr/format.md)):
+
+```markdown
+---
+description: The handbook of the Acme platform team.
+listings:
+  - https://directory.example/connectors/acme-handbook
+---
+```
+
+- **An address is an absolute `https` URL in ASCII**, of at most 512 characters: `https://` in lower case, a host name, a port where it has one, then the path, the query and the fragment of the page.
+  One with another scheme, a user or a password, no host name, a space, a backslash or a character outside printable ASCII is dropped, and so is every address after the tenth.
+  A dropped entry leaves the others, and the manifest's warning says how many were dropped; a value that is not a sequence is ignored whole and reported.
+- **It is kept and passed on as written.**
+  Nothing is trimmed, lower-cased or resolved: whoever opens an address parses it, and compares what the parser made of it.
+  An address written twice is kept once, at its first place.
+- **It says nothing of whose page it is.**
+  The format has no key for an app.
+  A reader that knows a directory knows its pages by their host and path, and decides: the web UI leads the steps of an app with the pack's page in that app's directory, and shows an address of a directory it does not know nowhere ([web UI](../../apps/web/README.md#the-steps-to-connect-each-client)).
+- **It is the pack's own word.**
+  Nothing fetches an address or checks that the page is the pack's, and a page that shows one says whose word it is.
+- **It is said of the repository's own address**, so the manifest at the root alone is read for it.
+  The key in the manifest of a folder is ignored, with a warning of that manifest, and no folder inherits it.
+- **It is for people.**
+  The REST API passes it on with the manifest of the mount of the repository's root ([REST](rest.md#get-apiv1mountsaddress)), `skillcdn check` lists it beside `image` and `start`, and nothing a client is told over MCP names it.
+
+The manifest is the one place a listing is read from: no file a repository keeps for one app is read to find one.
 
 ### Excluding files and subtrees
 

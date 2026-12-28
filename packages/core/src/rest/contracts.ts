@@ -287,6 +287,13 @@ export const restManifestSchema = z.object({
    * path inside the mount; absent when no manifest names one the mount can read.
    */
   start: z.optional(z.string()),
+  /**
+   * Where the pack says it is listed (ADR-0209): the `https` URLs the manifest at the root of
+   * the repository names, as written. The pack's own word, which nothing has checked. Absent
+   * when it names none, from the mount of a folder, and from an answer of a deployment older
+   * than the field.
+   */
+  listings: z.optional(z.array(z.string())),
   translations: restRepoTranslationsSchema,
 });
 

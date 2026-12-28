@@ -117,7 +117,9 @@ import { gitBlobHash, sha256Hex } from "./git-hash.js";
  *     part, and a permissive one goes by the license it names first.
  * 26: a license text that says of a part that all rights in it are reserved, or that forbids
  *     passing the content on without a verb such as `may not`, is restrictive, and so is a
- *     `license` field that points elsewhere and keeps the content in its own words.
+ *     `license` field that points elsewhere and keeps the content in its own words. The
+ *     manifest at the root says where the pack is listed, `listings`, kept with it as written
+ *     (ADR-0209).
  */
 export const INDEX_VERSION = 26;
 
@@ -839,6 +841,14 @@ export async function buildSnapshotIndex(options: BuildIndexOptions): Promise<Sn
             );
           }
         }
+        // Where the pack is listed is said of the repository's own address, which the manifest
+        // at its root speaks for (ADR-0209): another manifest is told that its word is not read.
+        const listed = directory === ROOT_PATH;
+        if (!listed && manifest.listings.length > 0) {
+          messages.push(
+            '"listings" is ignored: only the SKILLCDN.md at the root of the repository says where the pack is listed',
+          );
+        }
         manifests.set(entry.path, {
           ...base,
           kind: "manifest",
@@ -851,6 +861,7 @@ export async function buildSnapshotIndex(options: BuildIndexOptions): Promise<Sn
             warnings: messages,
             ...(image === undefined ? {} : { image }),
             ...(start === undefined ? {} : { start }),
+            ...(listed && manifest.listings.length > 0 ? { listings: [...manifest.listings] } : {}),
             documents: [...manifest.documents],
             exclude: [...manifest.exclude],
             references: referencesOf(entry.path, text, { skill: false }),

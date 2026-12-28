@@ -1403,6 +1403,9 @@ export class Reader<M extends MountContext = MountContext> {
             return start.ok && start.value !== ROOT_PATH ? [start.value] : [];
           })
           .find((start) => isWithinRepoPath(mount.address.path, start)),
+        // A listing is of the repository's own address (ADR-0209): the mount of its root is
+        // told what the manifest there names, and the mount of a folder nothing.
+        listings: mount.address.path === ROOT_PATH ? row.frontMatter?.listings : undefined,
         translations: repoTranslationsOf(row.frontMatter?.translations),
         rules: split?.kind === "found" ? split.body.trim() : "",
       };

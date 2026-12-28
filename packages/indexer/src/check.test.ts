@@ -266,6 +266,36 @@ describe("checking a working tree", () => {
     expect(report).not.toContain("skill://");
   });
 
+  it("shows where the manifest says the pack is listed, and tells a client nothing of it (ADR-0209)", async () => {
+    const listed = [
+      "https://directory.example/connectors/harbour-handbook",
+      "https://apps.example/harbour?tab=about",
+    ];
+    // The same pack under the same name, with the key and without it.
+    const checked = async (extra: string) => {
+      const root = await directoryOf({
+        "harbour/handbook/SKILLCDN.md": `---\ndescription: The harbour's handbook.\n${extra}---\nKeep to the tide table.\n`,
+        "harbour/handbook/tides/SKILL.md": skill("tides", "Reads the tides.", "# Tides\n"),
+        "harbour/handbook/docs/berths.md": "# Berths\n\nWhere a ship lies.\n",
+      });
+      return check(join(root, "harbour", "handbook"));
+    };
+    const named = await checked(
+      `listings:\n  - ${listed[0]}\n  - ftp://directory.example/harbour\n  - ${listed[1]}\n`,
+    );
+    expect(named.code).toBe(0);
+    // In the manifest's block, beside the picture and the page to start at, a line an address.
+    expect(named.report).toContain(
+      `  image: (none)\n  start: (none: a client is told of the README, where there is one)\n  listings:\n  - ${listed[0]}\n  - ${listed[1]}\n  documents: docs\n`,
+    );
+    expect(named.report).toContain('  warnings:\n  - 1 "listings" entries are ignored: expected');
+    const plain = await checked("");
+    expect(plain.report).toContain("  listings: (none)\n  documents: docs\n");
+    // An agent is connected already when it reads this: what it is told is the same either way.
+    expect(connectionOf(named.report)).toBe(connectionOf(plain.report));
+    expect(connectionOf(named.report)).not.toContain("directory.example");
+  });
+
   // Longer than a line of the instructions has room for, where there are many lines.
   const ON_CALL = "Releases, incidents and the reviews after them, for whoever is on call. ";
 

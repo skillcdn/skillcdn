@@ -24,6 +24,13 @@ export const MAX_REPO_NAME_LENGTH = 100;
 export const MAX_REPO_DESCRIPTION_LENGTH = 1024;
 export const MAX_DOCUMENT_DIRECTORIES = 20;
 export const MAX_EXCLUDED_PATHS = 100;
+/** How many addresses a manifest may name as where its pack is listed (ADR-0209). */
+export const MAX_LISTINGS = 10;
+/**
+ * The longest address of a listing: several times what the page of a listing takes, a host and
+ * a name under it, and little enough that every answer about the pack can carry all of them.
+ */
+export const MAX_LISTING_URL_LENGTH = 512;
 
 /** What people see in one language instead of the name and the description. */
 export interface RepoTranslation {
@@ -82,6 +89,12 @@ export interface RepoManifest {
   readonly translations: Readonly<Record<string, RepoTranslation>>;
   /** How the documents are searched: by meaning too, unless turned off. */
   readonly search: RepoSearch;
+  /**
+   * Where the pack says it is listed (ADR-0209): `https` URLs as written, each once, in the
+   * manifest's order. They say nothing of whose a listing is, and nothing here looks: a reader
+   * that knows the host of one decides what to do with it. Read from the root manifest.
+   */
+  readonly listings: readonly string[];
   /** The Markdown after the front-matter: the rules that hold for every skill. */
   readonly body: string;
 }
@@ -184,6 +197,7 @@ export function parseRepoManifest(text: string): Result<ParsedRepoManifest, Repo
       language: optionalLanguage(fields, ignored),
       translations: readTranslations(fields.get("translations"), pickRepoTranslation, ignored),
       search: readSearch(fields.get("search"), ignored),
+      listings: readListings(fields.get("listings"), ignored),
       body: split.body,
     },
     warnings,
@@ -273,6 +287,61 @@ function readStart(value: unknown, ignored: (message: string) => void): RepoPath
     return undefined;
   }
   return parsed.value;
+}
+
+/**
+ * An address of a listing as it is written: `https://`, a host name in ASCII letters, digits,
+ * hyphens and dots, a port if any, then a path, a query or a fragment in printable ASCII
+ * without a backslash. No user information, no other script, nothing a browser would rewrite
+ * into another host than the one a person reads: an address in another script is written
+ * percent-encoded, and a host in its `xn--` form.
+ */
+const LISTING_URL =
+  /^https:\/\/(?:[A-Za-z0-9-]+\.)*[A-Za-z0-9-]+(?::(\d{1,5}))?(?:[/?#][!-[\]-~]*)?$/;
+const LAST_PORT = 65_535;
+
+function isListingUrl(value: string): boolean {
+  if (value.length > MAX_LISTING_URL_LENGTH) {
+    return false;
+  }
+  const match = LISTING_URL.exec(value);
+  return match !== null && (match[1] === undefined || Number(match[1]) <= LAST_PORT);
+}
+
+/**
+ * The `listings` sequence (ADR-0209): the addresses where the pack says it is listed. Each is
+ * kept as written, once, and nothing is made of it: no case folded, no port or dot segment
+ * taken out, so that the author reads in a report what they wrote, and whoever opens one parses
+ * it for themselves. An entry that is no such address is dropped alone and counted, as is every
+ * address past the bound; no entry is repeated in the report, since it is text nobody vouches for.
+ */
+function readListings(value: unknown, ignored: (message: string) => void): readonly string[] {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    ignored('"listings" is ignored: expected a sequence of https URLs');
+    return [];
+  }
+  const listings: string[] = [];
+  let dropped = 0;
+  for (const item of value) {
+    if (typeof item !== "string" || !isListingUrl(item)) {
+      dropped += 1;
+    } else if (!listings.includes(item)) {
+      if (listings.length < MAX_LISTINGS) {
+        listings.push(item);
+      } else {
+        dropped += 1;
+      }
+    }
+  }
+  if (dropped > 0) {
+    ignored(
+      `${dropped} "listings" entries are ignored: expected at most ${MAX_LISTINGS} https URLs of at most ${MAX_LISTING_URL_LENGTH} characters, each written in ASCII with a host name and without a user or a password`,
+    );
+  }
+  return listings;
 }
 
 /** Exclusions are policy: silently dropping a typo could publish content the author withheld. */

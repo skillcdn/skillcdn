@@ -61,6 +61,11 @@ export interface SkillFrontMatter {
    */
   readonly start?: string;
   /**
+   * The root manifest only: where it says the pack is listed (ADR-0209), `https` URLs as
+   * written. Stored when it names any.
+   */
+  readonly listings?: readonly string[];
+  /**
    * Local Markdown destinations, normalized to repository-root paths; with the `section` a
    * destination's fragment names in a served file, as the offset and the length that read it
    * (ADR-0082).
