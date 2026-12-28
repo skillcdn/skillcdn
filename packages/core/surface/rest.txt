@@ -1,0 +1,1002 @@
+# The REST API as @skillcdn/core/rest declares it: where its routes begin, then every
+# schema of a request or an answer, one field a line. The routes a server answers, with
+# their methods, are in packages/serve/surface and apps/server/surface.
+
+REST_ROUTES.authorization = /api/v1/oauth/request
+REST_ROUTES.browse = /api/v1/browse
+REST_ROUTES.code = /api/v1/code
+REST_ROUTES.connect = /api/v1/connect
+REST_ROUTES.decision = /api/v1/oauth/decision
+REST_ROUTES.featured = /api/v1/featured
+REST_ROUTES.files = /api/v1/files
+REST_ROUTES.find = /api/v1/find
+REST_ROUTES.legal = /api/v1/legal
+REST_ROUTES.listing = /api/v1/listing
+REST_ROUTES.me = /api/v1/me
+REST_ROUTES.mounts = /api/v1/mounts
+REST_ROUTES.owners = /api/v1/owners
+REST_ROUTES.packs = /api/v1/packs
+REST_ROUTES.raw = /api/v1/raw
+REST_ROUTES.rows = /api/v1/rows
+REST_ROUTES.search = /api/v1/search
+REST_ROUTES.showcase = /api/v1/showcase
+REST_ROUTES.skills = /api/v1/skills
+
+legalDocumentInputSchema: object
+legalDocumentInputSchema.revised?: string /^\d{4}-\d{2}-\d{2}$/ | null
+legalDocumentInputSchema.texts: map keyed by string /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/
+legalDocumentInputSchema.texts.*: legalTextsSchema
+legalTextsSchema: object
+legalTextsSchema.body: string(1..200000)
+legalTextsSchema.title: string(1..120)
+restAccountGrantSchema: object
+restAccountGrantSchema.address: string
+restAccountGrantSchema.createdAt: string
+restAccountGrantSchema.id: string
+restAccountGrantSchema.may: "publish" | "read"
+restAccountTokenRequestSchema: object
+restAccountTokenRequestSchema.address: string
+restAccountTokenRequestSchema.expiresInDays?: integer | null
+restAccountTokenRequestSchema.label: string
+restAccountTokenRequestSchema.may?: "publish" | "read"
+restAccountTokenSchema: object
+restAccountTokenSchema.address: string
+restAccountTokenSchema.createdAt: string
+restAccountTokenSchema.expiresAt: string | null
+restAccountTokenSchema.id: string
+restAccountTokenSchema.label: string
+restAccountTokenSchema.lastUsedAt: string | null
+restAccountTokenSchema.may: "publish" | "read"
+restAccountTokensSchema: object
+restAccountTokensSchema.grants: object[]
+restAccountTokensSchema.grants[].address: string
+restAccountTokensSchema.grants[].may: "publish" | "read"
+restAccountTokensSchema.items: restAccountTokenSchema[]
+restAccountTokensSchema.limit: integer(0..)
+restAccountTokensSchema.publishing: boolean
+restAuditEventSchema: object
+restAuditEventSchema.action: string
+restAuditEventSchema.actor: object
+restAuditEventSchema.actor.id: string | null
+restAuditEventSchema.actor.kind: "account" | "nobody" | "operator" | "token"
+restAuditEventSchema.actor.label: string | null
+restAuditEventSchema.client: object
+restAuditEventSchema.client.address: string | null
+restAuditEventSchema.client.country: string | null
+restAuditEventSchema.createdAt: string
+restAuditEventSchema.details: map
+restAuditEventSchema.details.*: boolean | number | string | null
+restAuditEventSchema.id: string
+restAuditEventSchema.outcome: "done" | "failed" | "refused"
+restAuditEventSchema.target: string | null
+restAuditEventsSchema: object
+restAuditEventsSchema.items: restAuditEventSchema[]
+restAuditEventsSchema.nextCursor: string | null
+restAuthorizationDecisionSchema: object
+restAuthorizationDecisionSchema.redirect: string
+restAuthorizationSchema: object
+restAuthorizationSchema.address: string
+restAuthorizationSchema.client: object
+restAuthorizationSchema.client.loopback: boolean
+restAuthorizationSchema.client.name: string
+restAuthorizationSchema.client.redirectHost: string
+restAuthorizationSchema.client.redirectUri?: string
+restAuthorizationSchema.client.uri: string | null
+restAuthorizationSchema.installUrl: string | null
+restAuthorizationSchema.scope: string[]
+restAuthorizationSchema.user: restUserSchema | null
+restAuthorizationSchema.visible: boolean | null
+restAutoConnectChangeSchema: object
+restAutoConnectChangeSchema.enabled: boolean
+restAutoConnectIssuerRequestSchema: object
+restAutoConnectIssuerRequestSchema.issuer: string
+restAutoConnectIssuerRequestSchema.tenant?: string
+restAutoConnectItemSchema: object
+restAutoConnectItemSchema.item: object
+restAutoConnectItemSchema.item.address: string
+restAutoConnectItemSchema.item.createdAt: string
+restAutoConnectItemSchema.item.enabled: boolean
+restAutoConnectItemSchema.item.id: string
+restAutoConnectItemSchema.item.issuers: object[]
+restAutoConnectItemSchema.item.issuers[].createdAt: string
+restAutoConnectItemSchema.item.issuers[].id: string
+restAutoConnectItemSchema.item.issuers[].issuer: string
+restAutoConnectItemSchema.item.issuers[].tenant: string | null
+restAutoConnectItemSchema.item.lastUsedAt: string | null
+restAutoConnectItemSchema.item.tenant: string
+restAutoConnectRequestSchema: object
+restAutoConnectRequestSchema.address: string
+restAutoConnectsSchema: object
+restAutoConnectsSchema.issuerLimit: integer(0..)
+restAutoConnectsSchema.items: object[]
+restAutoConnectsSchema.items[].address: string
+restAutoConnectsSchema.items[].createdAt: string
+restAutoConnectsSchema.items[].enabled: boolean
+restAutoConnectsSchema.items[].id: string
+restAutoConnectsSchema.items[].issuers: object[]
+restAutoConnectsSchema.items[].issuers[].createdAt: string
+restAutoConnectsSchema.items[].issuers[].id: string
+restAutoConnectsSchema.items[].issuers[].issuer: string
+restAutoConnectsSchema.items[].issuers[].tenant: string | null
+restAutoConnectsSchema.items[].lastUsedAt: string | null
+restAutoConnectsSchema.items[].tenant: string
+restAutoConnectsSchema.limit: integer(0..)
+restBrowseEntrySchema: object
+restBrowseEntrySchema.browsePath?: string
+restBrowseEntrySchema.describedOnly?: boolean
+restBrowseEntrySchema.description: string | null
+restBrowseEntrySchema.documentCount: integer(0..)
+restBrowseEntrySchema.imageCount?: integer(0..)
+restBrowseEntrySchema.kind: "directory" | "file" | "skill"
+restBrowseEntrySchema.language: string | null
+restBrowseEntrySchema.license?: restLicenseSchema
+restBrowseEntrySchema.manifestPath: string | null
+restBrowseEntrySchema.name: string | null
+restBrowseEntrySchema.overviewPath?: string
+restBrowseEntrySchema.path: string
+restBrowseEntrySchema.size: integer(0..) | null
+restBrowseEntrySchema.skillCount: integer(0..)
+restBrowseSchema: object{status="failed"} | object{status="indexing"} | object{status="ready"}
+restBrowseSchema{status="failed"}.errorCode: string
+restBrowseSchema{status="failed"}.status: "failed"
+restBrowseSchema{status="indexing"}.status: "indexing"
+restBrowseSchema{status="ready"}.commit: string
+restBrowseSchema{status="ready"}.diagnostics?: restDiagnosticSchema[]
+restBrowseSchema{status="ready"}.entries: restBrowseEntrySchema[]
+restBrowseSchema{status="ready"}.manifestPath?: string
+restBrowseSchema{status="ready"}.nextCursor: string | null
+restBrowseSchema{status="ready"}.outline?: restFileOutlineSchema
+restBrowseSchema{status="ready"}.overview?: restFolderOverviewSchema
+restBrowseSchema{status="ready"}.path: string
+restBrowseSchema{status="ready"}.status: "ready"
+restClientPlaceSchema: object
+restClientPlaceSchema.address: string | null
+restClientPlaceSchema.city: string | null
+restClientPlaceSchema.country: string | null
+restClientPlaceSchema.region: string | null
+restCodeSchema: object{status="failed"} | object{status="indexing"} | object{status="ready"}
+restCodeSchema{status="failed"}.errorCode: string
+restCodeSchema{status="failed"}.status: "failed"
+restCodeSchema{status="indexing"}.status: "indexing"
+restCodeSchema{status="ready"}.blocks: restDataCodeBlockSchema[]
+restCodeSchema{status="ready"}.commit: string
+restCodeSchema{status="ready"}.nextCursor: string | null
+restCodeSchema{status="ready"}.path: string
+restCodeSchema{status="ready"}.status: "ready"
+restConnectClaimSchema: object
+restConnectClaimSchema.secret: string
+restConnectClaimedSchema: object{status="connected"} | object{status="pending"}
+restConnectClaimedSchema{status="connected"}.item: object
+restConnectClaimedSchema{status="connected"}.item.address: string
+restConnectClaimedSchema{status="connected"}.item.createdAt: string
+restConnectClaimedSchema{status="connected"}.item.expiresAt: string | null
+restConnectClaimedSchema{status="connected"}.item.id: string
+restConnectClaimedSchema{status="connected"}.item.label: string
+restConnectClaimedSchema{status="connected"}.item.lastUsedAt: string | null
+restConnectClaimedSchema{status="connected"}.status: "connected"
+restConnectClaimedSchema{status="connected"}.token: string
+restConnectClaimedSchema{status="pending"}.expiresAt: string
+restConnectClaimedSchema{status="pending"}.status: "pending"
+restConnectDecidedSchema: object
+restConnectDecidedSchema.status: "approved" | "denied"
+restConnectDecisionSchema: object
+restConnectDecisionSchema.approve: boolean
+restConnectDecisionSchema.expiresInDays?: integer | null
+restConnectDecisionSchema.label?: string
+restConnectRequestSchema: object
+restConnectRequestSchema.address: string
+restConnectRequestSchema.agent: string
+restConnectRequestSchema.may?: "publish" | "read"
+restConnectStartedSchema: object
+restConnectStartedSchema.code: string
+restConnectStartedSchema.expiresAt: string
+restConnectStartedSchema.intervalSeconds: integer
+restConnectStartedSchema.secret: string
+restConnectStartedSchema.url: string
+restConnectViewSchema: object
+restConnectViewSchema.address: string
+restConnectViewSchema.agent: string
+restConnectViewSchema.approved: boolean
+restConnectViewSchema.code: string
+restConnectViewSchema.command: object | null
+restConnectViewSchema.command.platform: string | null
+restConnectViewSchema.command.version: string | null
+restConnectViewSchema.createdAt: string
+restConnectViewSchema.expiresAt: string
+restConnectViewSchema.from: restClientPlaceSchema
+restConnectViewSchema.installUrl: string | null
+restConnectViewSchema.may: "publish" | "read"
+restConnectViewSchema.sameAddress: boolean | null
+restConnectViewSchema.user: restUserSchema
+restConnectViewSchema.visible: boolean | null
+restDataCodeBlockSchema: object
+restDataCodeBlockSchema.heading: string[]
+restDataCodeBlockSchema.language: string
+restDataCodeBlockSchema.path: string
+restDataCodeBlockSchema.text: string
+restDataTableSchema: object
+restDataTableSchema.columns: string[]
+restDataTableSchema.heading: string[]
+restDataTableSchema.path: string
+restDataTableSchema.rows: string[][]
+restDiagnosticSchema: object
+restDiagnosticSchema.code: string
+restDiagnosticSchema.message: string
+restDiagnosticSchema.path: string
+restDirectoryEntrySchema: object
+restDirectoryEntrySchema.kind: "directory" | "file"
+restDirectoryEntrySchema.path: string
+restDirectoryEntrySchema.size: integer(0..) | null
+restDirectoryPackSchema: object
+restDirectoryPackSchema.address: string
+restDirectoryPackSchema.commit: string | null
+restDirectoryPackSchema.embedding: object | null
+restDirectoryPackSchema.embedding.status: "completed" | "none" | "under_way"
+restDirectoryPackSchema.index: object | null
+restDirectoryPackSchema.index.errorCode: string | null
+restDirectoryPackSchema.index.status: "failed" | "indexing" | "pending" | "ready"
+restDirectoryPackSchema.lastPublication: restPublicationSchema | null
+restDirectoryPackSchema.published: restPackVersionSchema | null
+restDirectoryPackSchema.versions: restPackVersionSchema[]
+restDirectoryPackSchema.visibility?: restPackVisibilitySchema
+restDirectoryPacksSchema: object
+restDirectoryPacksSchema.items: restDirectoryPackSchema[]
+restDirectoryPacksSchema.nextCursor: string | null
+restDirectoryPacksSchema.total: integer(0..)
+restDirectoryPacksSchema.visibility?: object
+restDirectoryPacksSchema.visibility.default: restPackVisibilityValueSchema
+restDirectoryPacksSchema.visibility.owners: object[]
+restDirectoryPacksSchema.visibility.owners[].owner: string
+restDirectoryPacksSchema.visibility.owners[].visibility: restPackVisibilityValueSchema
+restDocumentImageSchema: object
+restDocumentImageSchema.alt: string
+restDocumentImageSchema.path: string
+restDocumentSourceSchema: object
+restDocumentSourceSchema.path?: string
+restDocumentSourceSchema.text: string
+restDocumentSourceSchema.url?: string
+restDocumentSummarySchema: object
+restDocumentSummarySchema.path: string
+restDocumentSummarySchema.summary: string | null
+restDocumentSummarySchema.title: string | null
+restErrorSchema: object
+restErrorSchema.error: object
+restErrorSchema.error.code: string
+restErrorSchema.error.directories?: string[]
+restErrorSchema.error.message: string
+restErrorSchema.error.sourceUrl?: string
+restFeaturedSchema: object
+restFeaturedSchema.items: restRepositoryCardSchema[]
+restFileOutlineSchema: object
+restFileOutlineSchema.codeBlocks?: integer(0..)
+restFileOutlineSchema.data?: object
+restFileOutlineSchema.data.code?: string
+restFileOutlineSchema.data.rows?: string
+restFileOutlineSchema.headings: restOutlineHeadingSchema[]
+restFileOutlineSchema.images?: restDocumentImageSchema[]
+restFileOutlineSchema.lfs?: object
+restFileOutlineSchema.lfs.size: integer(0..)
+restFileOutlineSchema.license?: restLicenseSchema
+restFileOutlineSchema.path: string
+restFileOutlineSchema.size: integer(0..)
+restFileOutlineSchema.sourceUrl?: string
+restFileOutlineSchema.sources?: restDocumentSourceSchema[]
+restFileOutlineSchema.tables?: object
+restFileOutlineSchema.tables.count: integer(0..)
+restFileOutlineSchema.tables.rows: integer(0..)
+restFileOutlineSchema.totalLength: integer(0..) | null
+restFileOutlineSchema.truncated: boolean
+restFileOutlineSchema.unavailable?: "described_only" | "not_markdown" | "not_text" | "too_large"
+restFileSchema: object{kind="directory"} | object{kind="file"}
+restFileSchema{kind="directory"}.commit?: string
+restFileSchema{kind="directory"}.entries: restDirectoryEntrySchema[]
+restFileSchema{kind="directory"}.kind: "directory"
+restFileSchema{kind="directory"}.path: string
+restFileSchema{kind="directory"}.truncated: boolean
+restFileSchema{kind="file"}.commit?: string
+restFileSchema{kind="file"}.content: string
+restFileSchema{kind="file"}.kind: "file"
+restFileSchema{kind="file"}.nextOffset: integer(0..) | null
+restFileSchema{kind="file"}.offset: integer(0..)
+restFileSchema{kind="file"}.packReferences?: restPackReferenceSchema[]
+restFileSchema{kind="file"}.path: string
+restFileSchema{kind="file"}.references?: restReferenceSchema[]
+restFileSchema{kind="file"}.sources?: restDocumentSourceSchema[]
+restFileSchema{kind="file"}.totalLength: integer(0..)
+restFindItemSchema: object{kind="document"} | object{kind="skill"}
+restFindItemSchema{kind="document"}.derived?: boolean
+restFindItemSchema{kind="document"}.kind: "document"
+restFindItemSchema{kind="document"}.match?: restFindMatchSchema
+restFindItemSchema{kind="document"}.overview?: boolean
+restFindItemSchema{kind="document"}.path: string
+restFindItemSchema{kind="document"}.sections?: restFindSectionSchema[]
+restFindItemSchema{kind="document"}.skillDirectory: string | null
+restFindItemSchema{kind="document"}.summary: string | null
+restFindItemSchema{kind="document"}.title: string | null
+restFindItemSchema{kind="skill"}.describedOnly?: boolean
+restFindItemSchema{kind="skill"}.description: string
+restFindItemSchema{kind="skill"}.directory: string
+restFindItemSchema{kind="skill"}.files: restDocumentSummarySchema[]
+restFindItemSchema{kind="skill"}.kind: "skill"
+restFindItemSchema{kind="skill"}.license?: restLicenseSchema
+restFindItemSchema{kind="skill"}.match?: restFindMatchSchema
+restFindItemSchema{kind="skill"}.moreFiles: integer(0..)
+restFindItemSchema{kind="skill"}.name: string
+restFindItemSchema{kind="skill"}.path?: string
+restFindItemSchema{kind="skill"}.translations: restSkillTranslationsSchema
+restFindMatchSchema: object
+restFindMatchSchema.by?: ("meaning" | "reranker" | "words")[]
+restFindMatchSchema.relevance?: number
+restFindMatchSchema.similarity?: number
+restFindMatchSchema.strength?: "close" | "loose"
+restFindMatchSchema.words?: number
+restFindSchema: object{status="failed"} | object{status="indexing"} | object{status="ready"}
+restFindSchema{status="failed"}.errorCode: string
+restFindSchema{status="failed"}.status: "failed"
+restFindSchema{status="indexing"}.status: "indexing"
+restFindSchema{status="ready"}.commit?: string
+restFindSchema{status="ready"}.diagnostics?: restDiagnosticSchema[]
+restFindSchema{status="ready"}.items: restFindItemSchema[]
+restFindSchema{status="ready"}.nextCursor?: string | null
+restFindSchema{status="ready"}.path?: string
+restFindSchema{status="ready"}.query: string | null
+restFindSchema{status="ready"}.ranking?: object
+restFindSchema{status="ready"}.ranking.embedding?: object
+restFindSchema{status="ready"}.ranking.embedding.embedded: integer(0..)
+restFindSchema{status="ready"}.ranking.embedding.total: integer(0..)
+restFindSchema{status="ready"}.ranking.identifiers?: boolean
+restFindSchema{status="ready"}.ranking.meaning: boolean
+restFindSchema{status="ready"}.ranking.reranked: boolean
+restFindSchema{status="ready"}.ranking.words?: boolean
+restFindSchema{status="ready"}.status: "ready"
+restFindSchema{status="ready"}.totals: object | null
+restFindSchema{status="ready"}.totals.documents: integer(0..)
+restFindSchema{status="ready"}.totals.skills: integer(0..)
+restFindSectionSchema: object
+restFindSectionSchema.excerpt: string | null
+restFindSectionSchema.heading: string[]
+restFindSectionSchema.length: integer(0..)
+restFindSectionSchema.offset: integer(0..)
+restFolderOverviewSchema: object
+restFolderOverviewSchema.description: string | null
+restFolderOverviewSchema.path: string
+restFolderOverviewSchema.title: string | null
+restGrantsSchema: object
+restGrantsSchema.items: object[]
+restGrantsSchema.items[].address: string
+restGrantsSchema.items[].client: object
+restGrantsSchema.items[].client.name: string
+restGrantsSchema.items[].client.uri: string | null
+restGrantsSchema.items[].createdAt: string
+restGrantsSchema.items[].id: string
+restGrantsSchema.items[].lastUsedAt: string | null
+restHubItemSchema: object
+restHubItemSchema.address: string
+restHubItemSchema.item: restFindItemSchema
+restHubItemSchema.pack?: restHubPackSchema
+restHubItemSchema.repository: string
+restHubPackSchema: object
+restHubPackSchema.avatar?: string
+restHubPackSchema.kind: "documents" | "repository" | "skills"
+restHubPackSchema.skills: integer(0..)
+restHubPackSchema.verified: boolean
+restHubPackSchema.visibility?: "private"
+restIndexNowSchema: object
+restIndexNowSchema.queued: boolean
+restLegalDocumentSchema: object
+restLegalDocumentSchema.kind: "privacy" | "terms"
+restLegalDocumentSchema.revised: string | null
+restLegalDocumentSchema.texts: map
+restLegalDocumentSchema.texts.*: legalTextsSchema
+restLicenseSchema: object
+restLicenseSchema.kind: "none" | "permissive" | "restrictive"
+restLicenseSchema.name: string | null
+restLicenseSchema.source: string | null
+restListedItemSchema: object{kind="directory"} | object{kind="file"} | object{kind="skill"}
+restListedItemSchema{kind="directory"}.kind: "directory"
+restListedItemSchema{kind="directory"}.resources: object[]
+restListedItemSchema{kind="directory"}.resources[].mimeType: string
+restListedItemSchema{kind="directory"}.resources[].name: string
+restListedItemSchema{kind="directory"}.resources[].uri: string
+restListedItemSchema{kind="directory"}.uri: string
+restListedItemSchema{kind="file"}.blob: string | null
+restListedItemSchema{kind="file"}.digest: string
+restListedItemSchema{kind="file"}.kind: "file"
+restListedItemSchema{kind="file"}.mimeType: string
+restListedItemSchema{kind="file"}.text: string | null
+restListedItemSchema{kind="file"}.uri: string
+restListedItemSchema{kind="skill"}.digest: string
+restListedItemSchema{kind="skill"}.document: string
+restListedItemSchema{kind="skill"}.kind: "skill"
+restListedItemSchema{kind="skill"}.skill: restListedSkillSchema
+restListedSchema: object{status="failed"} | object{status="indexing"} | object{status="ready"}
+restListedSchema{status="failed"}.errorCode: string
+restListedSchema{status="failed"}.status: "failed"
+restListedSchema{status="indexing"}.status: "indexing"
+restListedSchema{status="ready"}.commit: string
+restListedSchema{status="ready"}.item: restListedItemSchema
+restListedSchema{status="ready"}.status: "ready"
+restListedSkillSchema: object
+restListedSkillSchema.frontmatter: map
+restListedSkillSchema.frontmatter.*: unknown
+restListedSkillSchema.resources: object[]
+restListedSkillSchema.resources[].digest: string
+restListedSkillSchema.resources[].size: integer(0..)
+restListedSkillSchema.resources[].uri: string
+restListedSkillSchema.uri: string
+restListingSchema: object{status="failed"} | object{status="indexing"} | object{status="ready"}
+restListingSchema{status="failed"}.errorCode: string
+restListingSchema{status="failed"}.status: "failed"
+restListingSchema{status="indexing"}.status: "indexing"
+restListingSchema{status="ready"}.commit: string
+restListingSchema{status="ready"}.nextCursor: string | null
+restListingSchema{status="ready"}.skills: restListedSkillSchema[]
+restListingSchema{status="ready"}.status: "ready"
+restListingSchema{status="ready"}.total: integer(0..)
+restLocalAccountItemSchema: object
+restLocalAccountItemSchema.item: restLocalAccountSchema
+restLocalAccountPasswordSchema: object
+restLocalAccountPasswordSchema.item: restLocalAccountSchema
+restLocalAccountPasswordSchema.password: string
+restLocalAccountSchema: object
+restLocalAccountSchema.createdAt: string
+restLocalAccountSchema.disabledAt: string | null
+restLocalAccountSchema.email: string
+restLocalAccountSchema.grants: restAccountGrantSchema[]
+restLocalAccountSchema.id: string
+restLocalAccountSchema.name: string | null
+restLocalAccountSchema.passwordMustChange: boolean
+restLocalAccountSchema.passwordSetAt: string
+restLocalAccountSchema.role: "admin" | "member"
+restLocalAccountsSchema: object
+restLocalAccountsSchema.items: restLocalAccountSchema[]
+restLocalAccountsSchema.nextCursor: string | null
+restLocalAccountsSchema.total: integer(0..)
+restLocalPasswordRequestSchema: object
+restLocalPasswordRequestSchema.current: string
+restLocalPasswordRequestSchema.email?: string
+restLocalPasswordRequestSchema.password: string
+restLocalPasswordSchema: object
+restLocalPasswordSchema.ended: integer(0..)
+restLocalSignInRequestSchema: object
+restLocalSignInRequestSchema.email: string
+restLocalSignInRequestSchema.password: string
+restLocalSignInSchema: object
+restLocalSignInSchema.status: "password_change_required" | "signed_in"
+restManageSummarySchema: object
+restManageSummarySchema.attention: object
+restManageSummarySchema.attention.ending: restPackTokenSchema[]
+restManageSummarySchema.attention.failed: object[]
+restManageSummarySchema.attention.failed[].address: string
+restManageSummarySchema.attention.failed[].errorCode: string | null
+restManageSummarySchema.attention.waiting: restLocalAccountSchema[]
+restManageSummarySchema.packs: object | null
+restManageSummarySchema.packs.failed: integer(0..)
+restManageSummarySchema.packs.indexing: integer(0..)
+restManageSummarySchema.packs.ready: integer(0..)
+restManageSummarySchema.packs.total: integer(0..)
+restManageSummarySchema.people: object | null
+restManageSummarySchema.people.admins: integer(0..)
+restManageSummarySchema.people.disabled: integer(0..)
+restManageSummarySchema.people.total: integer(0..)
+restManageSummarySchema.people.waiting: integer(0..)
+restManageSummarySchema.tokens: object | null
+restManageSummarySchema.tokens.ending: integer(0..)
+restManageSummarySchema.tokens.publish: integer(0..)
+restManageSummarySchema.tokens.total: integer(0..)
+restMeSchema: object
+restMeSchema.user: restUserSchema | null
+restMountSchema: object
+restMountSchema.address: string
+restMountSchema.commit: string
+restMountSchema.image: string | null
+restMountSchema.index: object{status="failed"} | object{status="indexing"} | object{status="ready"}
+restMountSchema.index{status="failed"}.errorCode: string
+restMountSchema.index{status="failed"}.status: "failed"
+restMountSchema.index{status="indexing"}.status: "indexing"
+restMountSchema.index{status="ready"}.diagnostics: restDiagnosticSchema[]
+restMountSchema.index{status="ready"}.documentCount: integer(0..)
+restMountSchema.index{status="ready"}.documents: restDocumentSummarySchema[]
+restMountSchema.index{status="ready"}.groupCount?: integer(0..)
+restMountSchema.index{status="ready"}.groups?: restBrowseEntrySchema[]
+restMountSchema.index{status="ready"}.license?: restLicenseSchema
+restMountSchema.index{status="ready"}.manifest: object | null
+restMountSchema.index{status="ready"}.manifest.description: string
+restMountSchema.index{status="ready"}.manifest.language: string | null
+restMountSchema.index{status="ready"}.manifest.name: string | null
+restMountSchema.index{status="ready"}.manifest.path: string | null
+restMountSchema.index{status="ready"}.manifest.start?: string
+restMountSchema.index{status="ready"}.manifest.translations: restRepoTranslationsSchema
+restMountSchema.index{status="ready"}.overview?: restFolderOverviewSchema
+restMountSchema.index{status="ready"}.search?: object
+restMountSchema.index{status="ready"}.search.embedding: object{status="complete"} | object{status="in_progress"} | null
+restMountSchema.index{status="ready"}.search.embedding{status="complete"}.status: "complete"
+restMountSchema.index{status="ready"}.search.embedding{status="in_progress"}.embedded: integer(0..)
+restMountSchema.index{status="ready"}.search.embedding{status="in_progress"}.status: "in_progress"
+restMountSchema.index{status="ready"}.search.embedding{status="in_progress"}.total: integer(0..)
+restMountSchema.index{status="ready"}.search.meaning: boolean
+restMountSchema.index{status="ready"}.skillCount: integer(0..)
+restMountSchema.index{status="ready"}.skills: restSkillSummarySchema[]
+restMountSchema.index{status="ready"}.status: "ready"
+restMountSchema.index{status="ready"}.truncated: boolean
+restMountSchema.newest?: object | null
+restMountSchema.newest.commit: string
+restMountSchema.newest.errorCode: string | null
+restMountSchema.newest.status: "failed" | "indexing"
+restMountSchema.path: string
+restMountSchema.pinned: boolean
+restMountSchema.ref: string | null
+restMountSchema.repository: restRepositorySchema
+restMountSchema.verified: boolean
+restMyIndexSchema: object
+restMyIndexSchema.administers: boolean
+restMyRepositoriesSchema: object
+restMyRepositoriesSchema.installUrl: string | null
+restMyRepositoriesSchema.installations: object[]
+restMyRepositoriesSchema.installations[].account: object
+restMyRepositoriesSchema.installations[].account.avatar: string
+restMyRepositoriesSchema.installations[].account.kind: "organization" | "user"
+restMyRepositoriesSchema.installations[].account.login: string
+restMyRepositoriesSchema.installations[].manageUrl: string | null
+restMyRepositoriesSchema.installations[].repositories: object[]
+restMyRepositoriesSchema.installations[].repositories[].address: string
+restMyRepositoriesSchema.installations[].repositories[].description: string | null
+restMyRepositoriesSchema.installations[].repositories[].name: string
+restMyRepositoriesSchema.installations[].repositories[].owner: string
+restMyRepositoriesSchema.installations[].repositories[].visibility: "private" | "public"
+restMyRepositoriesSchema.installations[].selection: "all" | "selected"
+restMyRepositoriesSchema.installations[].truncated: boolean
+restMyRepositoriesSchema.truncated: boolean
+restNewAccountTokenSchema: object
+restNewAccountTokenSchema.item: restAccountTokenSchema
+restNewAccountTokenSchema.token: string
+restNewPackTokenSchema: object
+restNewPackTokenSchema.item: restPackTokenSchema
+restNewPackTokenSchema.token: string
+restNewRepoTokenSchema: object
+restNewRepoTokenSchema.item: object
+restNewRepoTokenSchema.item.address: string
+restNewRepoTokenSchema.item.createdAt: string
+restNewRepoTokenSchema.item.expiresAt: string | null
+restNewRepoTokenSchema.item.id: string
+restNewRepoTokenSchema.item.label: string
+restNewRepoTokenSchema.item.lastUsedAt: string | null
+restNewRepoTokenSchema.token: string
+restOutlineHeadingSchema: object
+restOutlineHeadingSchema.length: integer(0..)
+restOutlineHeadingSchema.level: integer(1..6)
+restOutlineHeadingSchema.offset: integer(0..)
+restOutlineHeadingSchema.rows?: integer(0..)
+restOutlineHeadingSchema.text: string
+restOwnerSchema: object
+restOwnerSchema.indexed: restRepositoryCardSchema[]
+restOwnerSchema.nextPage: integer | null
+restOwnerSchema.owner: object
+restOwnerSchema.owner.avatar: string
+restOwnerSchema.owner.bio: string | null
+restOwnerSchema.owner.host: "gh"
+restOwnerSchema.owner.kind: "organization" | "user"
+restOwnerSchema.owner.login: string
+restOwnerSchema.owner.name: string | null
+restOwnerSchema.owner.publicRepositories: integer(0..)
+restOwnerSchema.owner.url: string
+restOwnerSchema.repositories: object[]
+restOwnerSchema.repositories[].address: string
+restOwnerSchema.repositories[].archived: boolean
+restOwnerSchema.repositories[].description: string | null
+restOwnerSchema.repositories[].fork: boolean
+restOwnerSchema.repositories[].name: string
+restOwnerSchema.repositories[].pushedAt: string | null
+restOwnerSchema.repositories[].stars: integer(0..)
+restPackChangeListSchema: object
+restPackChangeListSchema.added: string[]
+restPackChangeListSchema.changed: string[]
+restPackChangeListSchema.removed: string[]
+restPackChangeListSchema.total: integer(0..)
+restPackChangesSchema: object
+restPackChangesSchema.first: boolean
+restPackChangesSchema.others: restPackChangeListSchema
+restPackChangesSchema.rules: restPackChangeListSchema
+restPackChangesSchema.scripts: object
+restPackChangesSchema.scripts.items: string[]
+restPackChangesSchema.scripts.total: integer(0..)
+restPackChangesSchema.skills: restPackChangeListSchema
+restPackNoteSchema: object
+restPackNoteSchema.code: string
+restPackNoteSchema.message: string
+restPackNoteSchema.subject: string
+restPackOwnerSchema: object
+restPackOwnerSchema.apart: integer(0..)
+restPackOwnerSchema.owner: string
+restPackOwnerSchema.packs: integer(0..)
+restPackOwnerSchema.visibility: restPackVisibilityValueSchema | null
+restPackOwnersSchema: object
+restPackOwnersSchema.default: restPackVisibilityValueSchema
+restPackOwnersSchema.items: restPackOwnerSchema[]
+restPackOwnersSchema.nextCursor: string | null
+restPackOwnersSchema.total: integer(0..)
+restPackReferenceSchema: object
+restPackReferenceSchema.href: string
+restPackReferenceSchema.pack: string
+restPackReferenceSchema.path: string
+restPackReferenceSchema.source?: string
+restPackSchema: object
+restPackSchema.address: string
+restPackSchema.commit: string | null
+restPackSchema.index: string
+restPackSchema.published: restPackVersionSchema | null
+restPackSchema.versions: restPackVersionSchema[]
+restPackSchema.visibility?: restPackVisibilitySchema
+restPackTokenSchema: object
+restPackTokenSchema.address: string
+restPackTokenSchema.createdAt: string
+restPackTokenSchema.expiresAt: string | null
+restPackTokenSchema.id: string
+restPackTokenSchema.label: string
+restPackTokenSchema.lastUsedAt: string | null
+restPackTokenSchema.madeBy: string | null
+restPackTokenSchema.maker: restTokenAuthorSchema | null
+restPackTokenSchema.may: "publish" | "read"
+restPackTokensSchema: object
+restPackTokensSchema.items: restPackTokenSchema[]
+restPackTokensSchema.nextCursor: string | null
+restPackTokensSchema.total: integer(0..)
+restPackVersionSchema: object
+restPackVersionSchema.bytes: integer(0..)
+restPackVersionSchema.commit: string | null
+restPackVersionSchema.files: integer(0..)
+restPackVersionSchema.id: string
+restPackVersionSchema.publishedAt: string | null
+restPackVersionSchema.publishedBy: restPublisherSchema | null
+restPackVisibilityRequestSchema: object
+restPackVisibilityRequestSchema.visibility: restPackVisibilityValueSchema | null
+restPackVisibilitySchema: object
+restPackVisibilitySchema.effective: restPackVisibilityValueSchema
+restPackVisibilitySchema.from: "installation" | "owner" | "pack"
+restPackVisibilitySchema.own: restPackVisibilityValueSchema | null
+restPackVisibilitySchema.owner: restPackVisibilityValueSchema | null
+restPackVisibilitySetSchema: object
+restPackVisibilitySetSchema.address: string
+restPackVisibilitySetSchema.effective: restPackVisibilityValueSchema
+restPackVisibilitySetSchema.visibility: restPackVisibilityValueSchema | null
+restPackVisibilityValueSchema: "private" | "public"
+restPacksSchema: object
+restPacksSchema.items: restRepositoryCardSchema[]
+restPacksSchema.nextCursor: string | null
+restPacksSchema.restricted?: boolean
+restPublicationSchema: object
+restPublicationSchema.action: "publish" | "restore" | "withdraw"
+restPublicationSchema.address: string
+restPublicationSchema.by: restPublisherSchema
+restPublicationSchema.bytes: integer(0..) | null
+restPublicationSchema.changes: restPackChangesSchema | null
+restPublicationSchema.clientAddress: string | null
+restPublicationSchema.commitAfter: string | null
+restPublicationSchema.commitBefore: string | null
+restPublicationSchema.createdAt: string
+restPublicationSchema.diagnostics: integer(0..)
+restPublicationSchema.files: integer(0..) | null
+restPublicationSchema.id: string
+restPublicationSchema.outcome: "published" | "refused" | "restored" | "unchanged" | "withdrawn"
+restPublicationSchema.reason: string | null
+restPublicationSchema.version: string | null
+restPublicationsSchema: object
+restPublicationsSchema.items: restPublicationSchema[]
+restPublicationsSchema.nextCursor: string | null
+restPublishRefusedSchema: object
+restPublishRefusedSchema.error: object
+restPublishRefusedSchema.error.code: string
+restPublishRefusedSchema.error.failures: restDiagnosticSchema[]
+restPublishRefusedSchema.error.message: string
+restPublishRefusedSchema.error.total: integer(0..)
+restPublishedSchema: object
+restPublishedSchema.address: string
+restPublishedSchema.bytes: integer(0..)
+restPublishedSchema.changes: restPackChangesSchema
+restPublishedSchema.commit: string | null
+restPublishedSchema.files: integer(0..)
+restPublishedSchema.index: string
+restPublishedSchema.leftOut: string[]
+restPublishedSchema.notes: restPackNoteSchema[]
+restPublishedSchema.notesTotal: integer(0..)
+restPublishedSchema.outcome: "published" | "restored" | "unchanged"
+restPublishedSchema.previousCommit: string | null
+restPublishedSchema.truncated: boolean
+restPublishedSchema.unchanged: boolean
+restPublishedSchema.version: string
+restPublishedSchema.warnings: object[]
+restPublishedSchema.warnings[].message: string
+restPublishedSchema.warnings[].path: string
+restPublishedSchema.warningsTotal: integer(0..)
+restPublisherSchema: object{kind="account"} | object{kind="operator"} | object{kind="token"}
+restPublisherSchema{kind="account"}.id: string | null
+restPublisherSchema{kind="account"}.kind: "account"
+restPublisherSchema{kind="account"}.label: string
+restPublisherSchema{kind="operator"}.kind: "operator"
+restPublisherSchema{kind="token"}.account: restTokenAuthorSchema | null
+restPublisherSchema{kind="token"}.id: string | null
+restPublisherSchema{kind="token"}.kind: "token"
+restPublisherSchema{kind="token"}.label: string
+restReferenceSchema: object
+restReferenceSchema.href: string
+restReferenceSchema.path: string
+restReferenceSchema.section?: object
+restReferenceSchema.section.length: integer(0..)
+restReferenceSchema.section.offset: integer(0..)
+restReferenceSchema.source?: string
+restReferenceSchema.status: "available" | "blocked" | "missing" | "outside_mount"
+restRepoTokenRequestSchema: object
+restRepoTokenRequestSchema.address: string
+restRepoTokenRequestSchema.expiresInDays: integer | null
+restRepoTokenRequestSchema.label: string
+restRepoTokensSchema: object
+restRepoTokensSchema.items: object[]
+restRepoTokensSchema.items[].address: string
+restRepoTokensSchema.items[].createdAt: string
+restRepoTokensSchema.items[].expiresAt: string | null
+restRepoTokensSchema.items[].id: string
+restRepoTokensSchema.items[].label: string
+restRepoTokensSchema.items[].lastUsedAt: string | null
+restRepoTokensSchema.limit: integer(0..)
+restRepoTranslationSchema: object
+restRepoTranslationSchema.description: string | null
+restRepoTranslationSchema.name: string | null
+restRepoTranslationsSchema: map
+restRepoTranslationsSchema.*: restRepoTranslationSchema
+restRepositoryCardSchema: object
+restRepositoryCardSchema.address: string
+restRepositoryCardSchema.documentCount?: integer(0..) | null
+restRepositoryCardSchema.image: string | null
+restRepositoryCardSchema.manifest: object | null
+restRepositoryCardSchema.manifest.description: string
+restRepositoryCardSchema.manifest.name: string | null
+restRepositoryCardSchema.manifest.translations: restRepoTranslationsSchema
+restRepositoryCardSchema.repository: restRepositorySchema
+restRepositoryCardSchema.skillCount: integer(0..) | null
+restRepositoryCardSchema.skills: string[]
+restRepositoryCardSchema.status: "failed" | "indexing" | "ready"
+restRepositoryCardSchema.verified: boolean
+restRepositorySchema: object
+restRepositorySchema.avatar: string
+restRepositorySchema.defaultBranch: string
+restRepositorySchema.description: string | null
+restRepositorySchema.host: "gh" | "local"
+restRepositorySchema.name: string
+restRepositorySchema.owner: string
+restRepositorySchema.visibility?: "private" | "public"
+restRowsSchema: object{status="failed"} | object{status="indexing"} | object{status="ready"}
+restRowsSchema{status="failed"}.errorCode: string
+restRowsSchema{status="failed"}.status: "failed"
+restRowsSchema{status="indexing"}.status: "indexing"
+restRowsSchema{status="ready"}.commit: string
+restRowsSchema{status="ready"}.nextCursor: string | null
+restRowsSchema{status="ready"}.path: string
+restRowsSchema{status="ready"}.rowCount: integer(0..)
+restRowsSchema{status="ready"}.status: "ready"
+restRowsSchema{status="ready"}.tables: restDataTableSchema[]
+restSearchSchema: object
+restSearchSchema.items: restHubItemSchema[]
+restSearchSchema.packs: integer(0..)
+restSearchSchema.query: string
+restSearchSchema.ranking?: object
+restSearchSchema.ranking.embedding?: object
+restSearchSchema.ranking.embedding.embedded: integer(0..)
+restSearchSchema.ranking.embedding.total: integer(0..)
+restSearchSchema.ranking.identifiers?: boolean
+restSearchSchema.ranking.meaning: boolean
+restSearchSchema.ranking.reranked: boolean
+restSearchSchema.ranking.words?: boolean
+restSearchSchema.status: "ready"
+restSessionsEndedSchema: object
+restSessionsEndedSchema.ended: integer(0..)
+restSessionsSchema: object
+restSessionsSchema.historyDays: integer(0..)
+restSessionsSchema.idleDays: integer(0..)
+restSessionsSchema.items: object[]
+restSessionsSchema.items[].browser: string | null
+restSessionsSchema.items[].browserVersion: string | null
+restSessionsSchema.items[].createdAt: string
+restSessionsSchema.items[].current: boolean
+restSessionsSchema.items[].device: "desktop" | "phone" | "tablet" | null
+restSessionsSchema.items[].expiresAt: string
+restSessionsSchema.items[].id: string
+restSessionsSchema.items[].lastSeenAt: string
+restSessionsSchema.items[].lastSeenFrom: restClientPlaceSchema
+restSessionsSchema.items[].model: string | null
+restSessionsSchema.items[].platform: string | null
+restSessionsSchema.items[].platformVersion: string | null
+restSessionsSchema.items[].signedInFrom: restClientPlaceSchema
+restSessionsSchema.items[].signedInWith: "gh" | "local" | null
+restSessionsSchema.past: object[]
+restSessionsSchema.past[].browser: string | null
+restSessionsSchema.past[].browserVersion: string | null
+restSessionsSchema.past[].createdAt: string
+restSessionsSchema.past[].device: "desktop" | "phone" | "tablet" | null
+restSessionsSchema.past[].endedAt: string
+restSessionsSchema.past[].endedBy: "access" | "ended" | "expired" | "sign_out"
+restSessionsSchema.past[].id: string
+restSessionsSchema.past[].lastSeenAt: string
+restSessionsSchema.past[].lastSeenFrom: restClientPlaceSchema
+restSessionsSchema.past[].model: string | null
+restSessionsSchema.past[].platform: string | null
+restSessionsSchema.past[].platformVersion: string | null
+restSessionsSchema.past[].signedInFrom: restClientPlaceSchema
+restSessionsSchema.past[].signedInWith: "gh" | "local" | null
+restShowcaseCutSchema: object
+restShowcaseCutSchema.link: string | null
+restShowcaseCutSchema.media: object
+restShowcaseCutSchema.media.animation: showcaseMediaSchema | null
+restShowcaseCutSchema.media.clip: showcaseMediaSchema | null
+restShowcaseCutSchema.media.poster: showcaseMediaSchema | null
+restShowcaseCutSchema.media.social: showcaseMediaSchema | null
+restShowcaseEntrySchema: object
+restShowcaseEntrySchema.address: string
+restShowcaseEntrySchema.cuts?: map
+restShowcaseEntrySchema.cuts.*: restShowcaseCutSchema
+restShowcaseEntrySchema.durationMs: integer | null
+restShowcaseEntrySchema.height: integer
+restShowcaseEntrySchema.id: string
+restShowcaseEntrySchema.link?: string | null
+restShowcaseEntrySchema.linkType?: string | null
+restShowcaseEntrySchema.media: object
+restShowcaseEntrySchema.media.animation: showcaseMediaSchema | null
+restShowcaseEntrySchema.media.clip: showcaseMediaSchema | null
+restShowcaseEntrySchema.media.picture: showcaseMediaSchema | null
+restShowcaseEntrySchema.media.poster: showcaseMediaSchema
+restShowcaseEntrySchema.media.reference: showcaseMediaSchema | null
+restShowcaseEntrySchema.media.social: showcaseMediaSchema | null
+restShowcaseEntrySchema.origin?: "builder" | "pack"
+restShowcaseEntrySchema.position: integer
+restShowcaseEntrySchema.published: string | null
+restShowcaseEntrySchema.texts: map
+restShowcaseEntrySchema.texts.*: showcaseTextsSchema
+restShowcaseEntrySchema.width: integer
+restShowcaseOrganizationSchema: object
+restShowcaseOrganizationSchema.id: string
+restShowcaseOrganizationSchema.logo: showcaseMediaSchema
+restShowcaseOrganizationSchema.name: string
+restShowcaseOrganizationSchema.position: integer
+restShowcaseOrganizationSchema.url: string
+restShowcaseSchema: object
+restShowcaseSchema.items: restShowcaseEntrySchema[]
+restShowcaseSchema.organizations?: restShowcaseOrganizationSchema[]
+restSkillSchema: object{status="failed"} | object{status="indexing"} | object{status="ready"}
+restSkillSchema{status="failed"}.errorCode: string
+restSkillSchema{status="failed"}.status: "failed"
+restSkillSchema{status="indexing"}.status: "indexing"
+restSkillSchema{status="ready"}.commit?: string
+restSkillSchema{status="ready"}.skill: object
+restSkillSchema{status="ready"}.skill.allowedTools: string | null
+restSkillSchema{status="ready"}.skill.body: string
+restSkillSchema{status="ready"}.skill.compatibility: string | null
+restSkillSchema{status="ready"}.skill.complete?: boolean
+restSkillSchema{status="ready"}.skill.description: string
+restSkillSchema{status="ready"}.skill.directory: string
+restSkillSchema{status="ready"}.skill.files: string[]
+restSkillSchema{status="ready"}.skill.filesTruncated: boolean
+restSkillSchema{status="ready"}.skill.included: string[]
+restSkillSchema{status="ready"}.skill.includedContents?: object[]
+restSkillSchema{status="ready"}.skill.includedContents[].content: string | null
+restSkillSchema{status="ready"}.skill.includedContents[].path: string
+restSkillSchema{status="ready"}.skill.includedContents[].truncated: boolean
+restSkillSchema{status="ready"}.skill.license: string | null
+restSkillSchema{status="ready"}.skill.metadata: map
+restSkillSchema{status="ready"}.skill.metadata.*: string
+restSkillSchema{status="ready"}.skill.name: string
+restSkillSchema{status="ready"}.skill.nextCursor?: string | null
+restSkillSchema{status="ready"}.skill.oversized?: object[]
+restSkillSchema{status="ready"}.skill.oversized[].path: string
+restSkillSchema{status="ready"}.skill.oversized[].size: integer(0..)
+restSkillSchema{status="ready"}.skill.oversized[].sourceUrl: string
+restSkillSchema{status="ready"}.skill.packReferences?: restPackReferenceSchema[]
+restSkillSchema{status="ready"}.skill.pagesLeft?: integer(0..)
+restSkillSchema{status="ready"}.skill.path?: string
+restSkillSchema{status="ready"}.skill.references?: restReferenceSchema[]
+restSkillSchema{status="ready"}.skill.ruleChain?: object[]
+restSkillSchema{status="ready"}.skill.ruleChain[].body: string
+restSkillSchema{status="ready"}.skill.ruleChain[].path: string
+restSkillSchema{status="ready"}.skill.ruleChain[].truncated: boolean
+restSkillSchema{status="ready"}.skill.rules: object | null
+restSkillSchema{status="ready"}.skill.rules.body: string
+restSkillSchema{status="ready"}.skill.rules.path: string | null
+restSkillSchema{status="ready"}.skill.rules.truncated: boolean
+restSkillSchema{status="ready"}.skill.serving?: object
+restSkillSchema{status="ready"}.skill.serving.full: boolean
+restSkillSchema{status="ready"}.skill.serving.license: restLicenseSchema
+restSkillSchema{status="ready"}.skill.serving.sourceUrl: string
+restSkillSchema{status="ready"}.skill.tableHead?: string
+restSkillSchema{status="ready"}.skill.translations: restSkillTranslationsSchema
+restSkillSchema{status="ready"}.skill.warnings: string[]
+restSkillSchema{status="ready"}.status: "ready"
+restSkillSummarySchema: object
+restSkillSummarySchema.description: string
+restSkillSummarySchema.directory: string
+restSkillSummarySchema.name: string
+restSkillSummarySchema.path?: string
+restSkillSummarySchema.translations: restSkillTranslationsSchema
+restSkillSummarySchema.warnings: string[]
+restSkillTranslationSchema: object
+restSkillTranslationSchema.description: string | null
+restSkillTranslationSchema.title: string | null
+restSkillTranslationsSchema: map
+restSkillTranslationsSchema.*: restSkillTranslationSchema
+restTokenAuthorSchema: object
+restTokenAuthorSchema.email: string
+restTokenAuthorSchema.name: string | null
+restUserSchema: object
+restUserSchema.avatar: string
+restUserSchema.host: "gh" | "local"
+restUserSchema.login: string
+restUserSchema.name: string | null
+restUserSchema.role: "admin" | "member" | null
+restWithdrawnSchema: object
+restWithdrawnSchema.address: string
+restWithdrawnSchema.bytes: integer(0..)
+restWithdrawnSchema.commit: string | null
+restWithdrawnSchema.files: integer(0..)
+restWithdrawnSchema.outcome: "withdrawn"
+restWithdrawnSchema.version: string
+showcaseCutInputSchema: object
+showcaseCutInputSchema.link?: string(1..2048) | null
+showcaseCutInputSchema.media?: object
+showcaseCutInputSchema.media.animation?: string /^[0-9a-f]{64}$/ | null
+showcaseCutInputSchema.media.clip?: string /^[0-9a-f]{64}$/ | null
+showcaseCutInputSchema.media.poster?: string /^[0-9a-f]{64}$/ | null
+showcaseCutInputSchema.media.social?: string /^[0-9a-f]{64}$/ | null
+showcaseDemoSchema: object
+showcaseDemoSchema.answer: string(1..400)
+showcaseDemoSchema.approval: string(1..120)
+showcaseDemoSchema.consent: string(1..200)
+showcaseDemoSchema.picture: string(1..60)
+showcaseDemoSchema.plan: string(1..600)
+showcaseDemoSchema.prompt: string(1..300)
+showcaseDemoSchema.question: string(1..400)
+showcaseDemoSchema.reference: string(1..60)
+showcaseDemoSchema.result: string(1..200)
+showcaseDemoSchema.working: string(1..80)
+showcaseInputSchema: object
+showcaseInputSchema.address: string(1..512)
+showcaseInputSchema.cuts?: map keyed by string /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/
+showcaseInputSchema.cuts.*: showcaseCutInputSchema
+showcaseInputSchema.durationMs?: integer(1..3600000) | null
+showcaseInputSchema.height: integer(1..8192)
+showcaseInputSchema.link?: string(1..2048) | null
+showcaseInputSchema.media: object
+showcaseInputSchema.media.animation?: string /^[0-9a-f]{64}$/ | null
+showcaseInputSchema.media.clip?: string /^[0-9a-f]{64}$/ | null
+showcaseInputSchema.media.picture?: string /^[0-9a-f]{64}$/ | null
+showcaseInputSchema.media.poster: string /^[0-9a-f]{64}$/
+showcaseInputSchema.media.reference?: string /^[0-9a-f]{64}$/ | null
+showcaseInputSchema.media.social?: string /^[0-9a-f]{64}$/ | null
+showcaseInputSchema.origin?: "builder" | "pack"
+showcaseInputSchema.position?: integer(-1000000..1000000)
+showcaseInputSchema.published?: string /^\d{4}-\d{2}-\d{2}$/ | null
+showcaseInputSchema.texts: map keyed by string /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/
+showcaseInputSchema.texts.*: showcaseTextsInputSchema
+showcaseInputSchema.width: integer(1..8192)
+showcaseMediaSchema: object
+showcaseMediaSchema.type: string
+showcaseMediaSchema.url: string
+showcaseOrganizationInputSchema: object
+showcaseOrganizationInputSchema.logo: string /^[0-9a-f]{64}$/
+showcaseOrganizationInputSchema.name: string(1..80)
+showcaseOrganizationInputSchema.position?: integer(-1000000..1000000)
+showcaseOrganizationInputSchema.url: string(1..2048)
+showcaseTextsInputSchema: object
+showcaseTextsInputSchema.action: string(1..60)
+showcaseTextsInputSchema.body: string(1..600)
+showcaseTextsInputSchema.clip?: string(1..600) | null
+showcaseTextsInputSchema.credit?: string(1..80) | null
+showcaseTextsInputSchema.demo?: showcaseDemoSchema | null
+showcaseTextsInputSchema.requirement?: string(1..120) | null
+showcaseTextsInputSchema.tags?: string(1..40)[](..4)
+showcaseTextsInputSchema.title: string(1..120)
+showcaseTextsSchema: object
+showcaseTextsSchema.action: string(1..60)
+showcaseTextsSchema.body: string(1..600)
+showcaseTextsSchema.clip: string(1..600) | null
+showcaseTextsSchema.credit: string(1..80) | null
+showcaseTextsSchema.demo: showcaseDemoSchema | null
+showcaseTextsSchema.requirement: string(1..120) | null
+showcaseTextsSchema.tags: string(1..40)[](..4)
+showcaseTextsSchema.title: string(1..120)

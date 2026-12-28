@@ -1,0 +1,54 @@
+# The SkillCDN Format as the parsers read it (src/format-keys.ts): the keys of a front
+# matter, under `manifest` for SKILLCDN.md, `skill` for SKILL.md and `document` for any
+# other Markdown file, and `*` for a language tag. Then the bounds on what a file may hold.
+
+document.derived
+document.derived.at
+document.derived.by
+document.derived.from
+document.derived.kind
+document.description
+document.source
+document.title
+manifest.description
+manifest.documents
+manifest.exclude
+manifest.image
+manifest.language
+manifest.license
+manifest.metadata
+manifest.name
+manifest.search
+manifest.search.hub
+manifest.search.meaning
+manifest.start
+manifest.translations
+manifest.translations.*.description
+manifest.translations.*.name
+skill.allowed-tools
+skill.compatibility
+skill.description
+skill.license
+skill.metadata
+skill.name
+skill.skillcdn
+skill.skillcdn.include
+skill.skillcdn.translations
+skill.skillcdn.translations.*.description
+skill.skillcdn.translations.*.title
+
+MAX_DOCUMENT_DIRECTORIES = 20
+MAX_EXCLUDED_PATHS = 100
+MAX_FRONT_MATTER_DEPTH = 16
+MAX_FRONT_MATTER_LENGTH = 16384
+MAX_INCLUDED_FILES = 20
+MAX_OPTIONAL_FIELD_LENGTH = 1024
+MAX_REPO_DESCRIPTION_LENGTH = 1024
+MAX_REPO_MANIFEST_LENGTH = 262144
+MAX_REPO_NAME_LENGTH = 100
+MAX_SKILL_COMPATIBILITY_LENGTH = 500
+MAX_SKILL_DESCRIPTION_LENGTH = 1024
+MAX_SKILL_MANIFEST_LENGTH = 262144
+MAX_SKILL_NAME_LENGTH = 64
+MAX_SKILL_TITLE_LENGTH = 200
+MAX_TRANSLATIONS = 32

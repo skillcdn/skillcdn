@@ -12,7 +12,6 @@ import {
   readFileTool,
   searchInputSchema,
   searchTool,
-  TOOL_NAMES,
 } from "./contracts.js";
 import {
   describeSource,
@@ -75,20 +74,14 @@ const skillResult = (patch: Partial<SkillResult> = {}): SkillResult => ({
 });
 
 describe("tool contracts", () => {
-  it("keeps the public tool names stable", () => {
-    expect(TOOL_NAMES).toEqual(["browse_repo", "search_repo", "load_skill", "read_repo_file"]);
-  });
-
+  // The names of the tools and the fields of their inputs, with which of them a call must give,
+  // are recorded in `surface/tools.txt` and compared by `src/surface.test.ts`.
   it("exports input schemas that convert to JSON Schema objects", () => {
     for (const tool of [browseTool, searchTool, getSkillTool, readFileTool]) {
       const schema = z.toJSONSchema(tool.inputSchema);
       expect(schema.type).toBe("object");
       expect(tool.description.length).toBeGreaterThan(40);
     }
-    expect(z.toJSONSchema(getSkillInputSchema).required).toEqual(["path"]);
-    expect(z.toJSONSchema(readFileInputSchema).required).toEqual(["path"]);
-    expect(z.toJSONSchema(searchInputSchema).required).toEqual(["query"]);
-    expect(z.toJSONSchema(browseInputSchema).required).toBeUndefined();
   });
 
   it("tells the model that search is by words, in the language of the content", () => {

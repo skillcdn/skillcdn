@@ -1,0 +1,33 @@
+# The address scheme as @skillcdn/core/address declares it: its constants, how each host
+# spells a name, and the codes of what is refused. The grammar itself is held case by
+# case in src/address.test.ts, src/git-ref.test.ts and src/repo-path.test.ts.
+
+ADDRESS_HOST_KEYS = "gh", "local"
+GIT_HOST_KEYS = "gh"
+LOCAL_HOST_KEY = "local"
+MAX_ADDRESS_LENGTH = 2048
+MAX_REF_LENGTH = 255
+MAX_REPO_PATH_LENGTH = 1024
+ROOT_PATH = ""
+SKILL_URI_SCHEME = "skill"
+
+gh.caseInsensitive = true
+gh.owner = /^[a-z0-9][a-z0-9_-]{0,38}$/i
+gh.repo = /^[a-z0-9._-]{1,100}$/i
+local.caseInsensitive = false
+local.owner = /^[a-z0-9_][a-z0-9._-]{0,99}$/i
+local.repo = /^[a-z0-9_][a-z0-9._-]{0,99}$/i
+
+error bad_encoding
+error dot_segment
+error empty_ref
+error empty_segment
+error forbidden_character
+error invalid_owner
+error invalid_path
+error invalid_ref
+error invalid_repo
+error missing_repo
+error not_absolute
+error too_long
+error unknown_host

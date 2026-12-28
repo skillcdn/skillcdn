@@ -6,5 +6,8 @@ export default defineConfig({
     // modules themselves: under `pnpm check`, on an empty cache and beside every other package,
     // one of them passes the default five seconds.
     testTimeout: 30_000,
+    // The records of the surface (`surface/`) are written by `pnpm surface:write` and by nothing
+    // else: a plain run compares, and fails where a record is missing.
+    update: "none",
   },
 });

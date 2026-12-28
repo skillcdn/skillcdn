@@ -20,6 +20,7 @@
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
+    "surface:write": "turbo run surface:write",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "check": "biome ci . && node scripts/check-text-safety.mjs && node scripts/check-agent-files.mjs && node scripts/check-decisions.mjs && node scripts/check-doc-lines.mjs && node scripts/check-licenses.mjs && node scripts/stamp-documentation-version.mjs --check && node scripts/release-notes.mjs --check && node --test \"scripts/*.test.mjs\" && turbo run build typecheck test && node scripts/check-readme-examples.mjs",

@@ -50,20 +50,23 @@ export function isGitHostAddress(address: Address): address is GitHostAddress {
   return isGitHostKey(address.host);
 }
 
-export type AddressErrorCode =
-  | "not_absolute"
-  | "too_long"
-  | "bad_encoding"
-  | "forbidden_character"
-  | "empty_segment"
-  | "dot_segment"
-  | "unknown_host"
-  | "missing_repo"
-  | "invalid_owner"
-  | "invalid_repo"
-  | "empty_ref"
-  | "invalid_ref"
-  | "invalid_path";
+/** Why a text is no address. A list, so that `surface/address.txt` records it. */
+export const ADDRESS_ERROR_CODES = [
+  "not_absolute",
+  "too_long",
+  "bad_encoding",
+  "forbidden_character",
+  "empty_segment",
+  "dot_segment",
+  "unknown_host",
+  "missing_repo",
+  "invalid_owner",
+  "invalid_repo",
+  "empty_ref",
+  "invalid_ref",
+  "invalid_path",
+] as const;
+export type AddressErrorCode = (typeof ADDRESS_ERROR_CODES)[number];
 
 export interface AddressError {
   readonly code: AddressErrorCode;
@@ -76,7 +79,8 @@ interface HostNamingRules {
   readonly caseInsensitive: boolean;
 }
 
-const HOST_NAMING_RULES: Record<AddressHost, HostNamingRules> = {
+/** How a host spells the names of an owner and of a repository. Recorded with the codes above. */
+export const HOST_NAMING_RULES: Record<AddressHost, HostNamingRules> = {
   gh: {
     // Managed-user accounts carry an underscore suffix, so "_" is allowed after the first character.
     owner: /^[a-z0-9][a-z0-9_-]{0,38}$/i,

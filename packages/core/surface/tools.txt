@@ -1,0 +1,22 @@
+# The MCP tools as their contracts declare them (src/tools/contracts.ts): the name of each
+# and the fields of its input. What a server mounts of them is in packages/serve/surface.
+
+browse_repo: object
+browse_repo.cursor?: string(..4096)
+browse_repo.limit?: integer(1..200)
+browse_repo.path?: string(..1024)
+load_skill: object
+load_skill.cursor?: string(..4096)
+load_skill.path: string(1..1024)
+read_repo_file: object
+read_repo_file.limit?: integer(1..100000)
+read_repo_file.offset?: integer(0..)
+read_repo_file.path: string(1..1024)
+search_packs: object
+search_packs.limit?: integer(1..20)
+search_packs.query: string(1..500)
+search_repo: object
+search_repo.cursor?: string(..4096)
+search_repo.limit?: integer(1..25)
+search_repo.path?: string(..1024)
+search_repo.query: string(1..500)
