@@ -13,5 +13,3 @@ A license that keeps the content in words of its own is read as restrictive in m
 - Words that forbid without a verb: `Not for redistribution`.
 
 What such words are said of decides. Said of a name, a logo or a trademark, or of packages vendored or bundled from others, they keep nothing of the content, and an open license stays open beside `Logos: All rights reserved.`, `The packages under vendor/ do not share this license.` or `You may not redistribute the Acme logo.` So it does beside the notice of a holder, however the name is written (`Copyright (c) 2026 Acme Inc. and contributors: All rights reserved.`), and beside a condition that open licenses make too (`Please do not redistribute this package without this license file.`).
-
-An index is read again under these rules (`INDEX_VERSION` 26) when its commit is next asked for; until then the one that is kept is served.
