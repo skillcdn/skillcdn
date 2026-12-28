@@ -1,3 +1,4 @@
+import type { FormatFields } from "./format-keys.js";
 import { parseFrontMatter, splitFrontMatter } from "./front-matter.js";
 import { consumeBlockLine, MAX_HEADING_LINE_LENGTH, openBlocks } from "./markdown-blocks.js";
 import { cutWhole, hasForbiddenCodePoint } from "./text-safety.js";
@@ -47,15 +48,17 @@ export function documentDerivation(text: string): DocumentDerivation | undefined
   if (!parsed.ok) {
     return undefined;
   }
-  const derived = parsed.value.get("derived");
+  const fields: FormatFields<"document"> = parsed.value;
+  const derived = fields.get("derived");
   if (derived instanceof Map) {
-    const from: unknown = derived.get("from");
+    const said: FormatFields<"document.derived"> = derived;
+    const from: unknown = said.get("from");
     const list: unknown[] = Array.isArray(from) ? from : [from];
     return {
-      kind: field(derived.get("kind")),
+      kind: field(said.get("kind")),
       from: list.flatMap((item) => field(item) ?? []).slice(0, MAX_DERIVED_FROM),
-      by: field(derived.get("by")),
-      at: field(derived.get("at")),
+      by: field(said.get("by")),
+      at: field(said.get("at")),
     };
   }
   const kind = field(derived);

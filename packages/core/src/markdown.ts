@@ -1,3 +1,4 @@
+import type { FormatFields } from "./format-keys.js";
 import { parseFrontMatter, splitFrontMatter } from "./front-matter.js";
 import {
   BLANK,
@@ -217,7 +218,9 @@ export function summarizeMarkdown(text: string): MarkdownSummary {
     return { title: top.title, description: snippet(top.paragraph), body };
   }
   const frontMatter = parseFrontMatter(split.source);
-  const fields = frontMatter.ok ? frontMatter.value : undefined;
+  const fields: FormatFields<"document"> | undefined = frontMatter.ok
+    ? frontMatter.value
+    : undefined;
   const top = scanTop(split.body);
   return {
     title: shortText(fields?.get("title"), MAX_TITLE_LENGTH) ?? top.title,
@@ -246,7 +249,8 @@ export function documentSources(text: string): string[] {
   if (!parsed.ok) {
     return [];
   }
-  const value = parsed.value.get("source");
+  const fields: FormatFields<"document"> = parsed.value;
+  const value = fields.get("source");
   const values: unknown[] = Array.isArray(value) ? value : [value];
   return values
     .flatMap((item) => {

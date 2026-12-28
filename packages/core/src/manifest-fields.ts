@@ -1,3 +1,4 @@
+import type { FormatFields, FormatKey, FormatPart } from "./format-keys.js";
 import { hasForbiddenCodePoint } from "./text-safety.js";
 
 // Field rules shared by the two manifests, SKILL.md and SKILLCDN.md; see docs/specs/skill-repo.md.
@@ -39,9 +40,9 @@ export function requiredLine(value: unknown, maxLength: number): string | undefi
 }
 
 /** An optional text field: absent is fine; present but unusable is reported and ignored. */
-export function optionalText(
-  fields: ReadonlyMap<unknown, unknown>,
-  field: string,
+export function optionalText<Part extends FormatPart>(
+  fields: FormatFields<Part>,
+  field: FormatKey<Part>,
   maxLength: number,
   ignored: (message: string) => void,
 ): string | undefined {
@@ -58,7 +59,7 @@ export function optionalText(
 
 /** The optional `language` field: the tag of the language the content is written in. */
 export function optionalLanguage(
-  fields: ReadonlyMap<unknown, unknown>,
+  fields: FormatFields<"manifest">,
   ignored: (message: string) => void,
 ): string | undefined {
   const value = fields.get("language");

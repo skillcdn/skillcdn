@@ -1,3 +1,4 @@
+import type { FormatFields } from "./format-keys.js";
 import { parseFrontMatter, splitFrontMatter } from "./front-matter.js";
 import { isImageUrl } from "./image-source.js";
 import {
@@ -118,7 +119,9 @@ function fail(
   return err({ code, message });
 }
 
-function pickRepoTranslation(fields: ReadonlyMap<unknown, unknown>): RepoTranslation | undefined {
+function pickRepoTranslation(
+  fields: FormatFields<"manifest.translations.*">,
+): RepoTranslation | undefined {
   const name = requiredLine(fields.get("name"), MAX_REPO_NAME_LENGTH);
   const description = requiredText(fields.get("description"), MAX_REPO_DESCRIPTION_LENGTH);
   return name === undefined && description === undefined ? undefined : { name, description };
@@ -143,7 +146,7 @@ export function parseRepoManifest(text: string): Result<ParsedRepoManifest, Repo
   if (!frontMatter.ok) {
     return fail("invalid_front_matter", frontMatter.error.message);
   }
-  const fields = frontMatter.value;
+  const fields: FormatFields<"manifest"> = frontMatter.value;
 
   const description = requiredText(fields.get("description"), MAX_REPO_DESCRIPTION_LENGTH);
   if (description === undefined) {
@@ -202,9 +205,10 @@ function readSearch(value: unknown, ignored: (message: string) => void): RepoSea
     ignored('"search" is ignored: expected a mapping such as "meaning: false"');
     return SEARCH_ALL;
   }
+  const flags: FormatFields<"manifest.search"> = value;
   return {
-    meaning: readSearchFlag(value.get("meaning"), "meaning", ignored),
-    hub: readSearchFlag(value.get("hub"), "hub", ignored),
+    meaning: readSearchFlag(flags.get("meaning"), "meaning", ignored),
+    hub: readSearchFlag(flags.get("hub"), "hub", ignored),
   };
 }
 

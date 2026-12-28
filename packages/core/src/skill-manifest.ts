@@ -1,3 +1,4 @@
+import type { FormatFields } from "./format-keys.js";
 import { MAX_FRONT_MATTER_LENGTH, parseFrontMatter, splitFrontMatter } from "./front-matter.js";
 import {
   commentedValueWarnings,
@@ -139,7 +140,9 @@ function readIncludedFiles(
   return files;
 }
 
-function pickSkillTranslation(fields: ReadonlyMap<unknown, unknown>): SkillTranslation | undefined {
+function pickSkillTranslation(
+  fields: FormatFields<"skill.skillcdn.translations.*">,
+): SkillTranslation | undefined {
   const title = requiredLine(fields.get("title"), MAX_SKILL_TITLE_LENGTH);
   const description = requiredText(fields.get("description"), MAX_SKILL_DESCRIPTION_LENGTH);
   return title === undefined && description === undefined ? undefined : { title, description };
@@ -167,7 +170,7 @@ export function parseSkillManifest(
   if (!frontMatter.ok) {
     return fail("invalid_front_matter", frontMatter.error.message);
   }
-  const fields = frontMatter.value;
+  const fields: FormatFields<"skill"> = frontMatter.value;
 
   const name = requiredLine(fields.get("name"), MAX_SKILL_NAME_LENGTH);
   if (name === undefined) {
@@ -211,8 +214,9 @@ export function parseSkillManifest(
   let translations: Readonly<Record<string, SkillTranslation>> = Object.create(null);
   const own = fields.get("skillcdn");
   if (own instanceof Map) {
-    include = readIncludedFiles(own.get("include"), context.directory, ignored);
-    translations = readTranslations(own.get("translations"), pickSkillTranslation, ignored);
+    const added: FormatFields<"skill.skillcdn"> = own;
+    include = readIncludedFiles(added.get("include"), context.directory, ignored);
+    translations = readTranslations(added.get("translations"), pickSkillTranslation, ignored);
   } else if (own !== undefined && own !== null) {
     ignored('"skillcdn" is ignored: expected a mapping');
   }
