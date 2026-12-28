@@ -24,3 +24,4 @@ What a release may change is [what a release keeps](../specs/stability.md): read
 From the merge of that pull request until the release is on the git host, push nothing.
 A job of that run that fails is mended by `Re-run failed jobs` of the same run: a push that carries a changeset would propose the next version, and this one would never be published.
 Nobody publishes by hand, except a maintainer who holds a new package's name with a placeholder `0.0.0` before its first release ([ADR-0102](../adr/packages.md)).
+What the registry and the git host have to be told once for all of this is in [what is set there](repository-settings.md).

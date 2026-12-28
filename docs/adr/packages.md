@@ -76,7 +76,7 @@ A new package's name is first held by an empty placeholder a maintainer publishe
 A package carries its compiled output, a README for whoever installs it, and the repository's license and notice.
 Why: a public package registry is a product channel, the same for everyone who installs, so publishing to it ties the repository to no deployment; a version built on one person's machine names no commit and no workflow.
 Rejected: a registry token as a repository secret; a real first version published by hand, the one version without provenance; versions derived from commit messages, which say what changed in the repository, not what a package's user needs to know.
-Spec: [stack.md](../architecture/stack.md), "Delivery"; [sharing-main.md](../agreement/sharing-main.md), "Releases"; [deploy/README.md](../../deploy/README.md), "Repository settings checklist".
+Spec: [stack.md](../architecture/stack.md), "Delivery"; [sharing-main.md](../agreement/sharing-main.md), "Releases"; [repository-settings.md](../agreement/repository-settings.md).
 
 ## ADR-0058: The published packages share one version, read as semantic versioning for a major of 0
 
