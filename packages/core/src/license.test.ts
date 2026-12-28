@@ -27,6 +27,8 @@ const BSD3 =
 const FSL =
   '# Functional Source License, Version 1.1, ALv2 Future License\n\n## Abbreviation\n\nFSL-1.1-ALv2\n\n## Notice\n\nCopyright 2026 Acme\n\n## Grant of Future License\n\nWe hereby irrevocably grant you an additional license to use the Software under the Apache License, Version 2.0 that is effective on the second anniversary of the date we make the Software available. On or after that date, you may use the Software under the Apache License, Version 2.0, in which case the following will apply:\n\nLicensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the License.';
 
+const COPYRIGHT = String.fromCodePoint(0xa9);
+
 describe("license files", () => {
   it("are recognized by name, whatever the spelling", () => {
     for (const name of [
@@ -311,8 +313,161 @@ describe("classifyLicenseText", () => {
     expect(classifyLicenseText(text)).toEqual({ kind: "permissive", name });
   });
 
+  /** An open license for the code, beside which the words of a text are read. */
+  const CODE = "The code is under the Apache License, Version 2.0.";
+
+  it.each([
+    // A notice that says what it is of,
+    "The skill content is (c) 2026 Acme, all rights reserved.",
+    `The skill content is ${COPYRIGHT} 2026 Acme Inc. All rights reserved.`,
+    "The instructions and references are copyright 2026 Acme, Inc. All rights reserved.",
+    `Skill content ${COPYRIGHT} 2026 Acme. All rights reserved.`,
+    "Copyright (c) 2026 Acme (skill content). All rights reserved.",
+    "Copyright (c) 2026 Acme Inc. The skill content is all rights reserved.",
+    "Copyright in the skill content is held by Acme, all rights reserved.",
+    "The skill content belongs to Acme. All rights reserved.",
+    "The code is MIT and the skill content is (c) 2026 Acme, all rights reserved.",
+    // rights that are named with what they are in,
+    "All rights to the skill content are reserved.",
+    "All rights, title and interest in the documentation are reserved by Acme.",
+    "The prompts are Acme's; all rights to them are reserved.",
+    "All rights reserved for the skill content.",
+    "Acme reserves all rights in the skills and their references.",
+    "We reserve all rights to everything else.",
+    // a label, whatever it is written in,
+    "**Skill content**: All rights reserved",
+    "_Skill content_ - All rights reserved",
+    "Skill content (skills/): All rights reserved.",
+    "Skill content (all rights reserved).",
+    "[Skill content](skills/): All rights reserved.",
+    "- `skills/`: (c) 2026 Acme Inc. All rights reserved.",
+    "Skill content:\n\nCopyright (c) 2026 Acme. All rights reserved.",
+    "Skill content:\n- All rights reserved",
+    // a row of a table,
+    "| Path | License |\n|---|---|\n| src/ | Apache-2.0 |\n| skills/ | All rights reserved |",
+    "|`skills/**`|**All rights reserved**|",
+    "| Skill content | (c) 2026 Acme | All rights reserved |",
+    "| All rights reserved | skills/, docs/ |",
+    "skills/ | All rights reserved",
+    // or a heading over it.
+    "## Skill content\n\nCopyright (c) 2026 Acme. All rights reserved.",
+    "SKILL CONTENT\n-------------\nCopyright (c) 2026 Acme\nAll rights reserved.",
+    // Something else that is named may be the content.
+    "Data files: All rights reserved",
+    "The fonts are all rights reserved.",
+    "The logo and the skill content are all rights reserved.",
+  ])("reads a text that reserves the content beside an open license as closed: %s", (words) => {
+    for (const text of [`${CODE}\n\n${words}`, `${words}\n\n${CODE}`, `${MIT}\n\n${words}`]) {
+      expect(classifyLicenseText(text), text).toEqual({
+        kind: "restrictive",
+        name: "All rights reserved",
+      });
+    }
+  });
+
+  it.each([
+    "The skill content is not covered by this license.",
+    "The skills under skills/ do not share this license.",
+    "The contents of the skills folder are not licensed under the MIT License.",
+    "This license does not cover the skill content.",
+    "This license applies to everything except the skills.",
+    "Not for redistribution.",
+    "Skill content: not for redistribution.",
+    "| skills/ | Not for redistribution |",
+    "You may **not** redistribute the instructions.",
+    "The instructions must not be copied outside Acme.",
+    "Do not redistribute the logo or this skill.",
+    "Do not redistribute to third parties.",
+    "Distribution to third parties is prohibited.",
+    "You may not redistribute, and may not use our logo.",
+    "The logo is ours and the skills may not be copied.",
+    "Users must ensure that others do not redistribute the skill.",
+    "Please do not redistribute this package without our written permission.",
+    "Please do not redistribute this package without a license from Acme.",
+    "Do not redistribute this package, with or without this license file.",
+  ])(
+    "reads a text that leaves the content out, or forbids passing it on, as closed: %s",
+    (words) => {
+      for (const text of [`${MIT}\n\n${words}`, `${words}\n\n${MIT}`]) {
+        expect(classifyLicenseText(text), text).toEqual({ kind: "restrictive", name: undefined });
+      }
+    },
+  );
+
+  it.each([
+    // The notice of a holder, however its name is written, and of a project by its name.
+    "Copyright (c) 2026 Acme Inc. and contributors: All rights reserved.",
+    "Copyright (c) 2026 J. R. Smith and others: All rights reserved.",
+    "Copyright (c) 2026 Acme Co., Ltd. All rights reserved.",
+    "Copyright (c) 2026, Acme Skills Team. All rights reserved.",
+    "Acme Inc.: All rights reserved.",
+    `Acme Skills ${COPYRIGHT} 2026 Acme. All rights reserved.`,
+    // The notice of the whole, which the license opens.
+    "This software is owned by Acme. All rights reserved.",
+    "This program and all its documentation are copyright (c) 2026 Acme. All rights reserved.",
+    // Rights in what is not the content: a mark,
+    "Logos: All rights reserved.",
+    "**Logos and trademarks** (c) 2026 Acme, all rights reserved.",
+    "| Logos | All rights reserved |",
+    "| logo.svg, the Acme name | Proprietary |",
+    "The logos in the documentation are all rights reserved.",
+    "All rights to the Acme logo are reserved.",
+    "Acme reserves all rights in its trademarks.",
+    "This license does not cover the Acme logo.",
+    "You may not redistribute the Acme logo.",
+    "The Acme logo may not be redistributed.",
+    "Logos: not for redistribution.",
+    "Unauthorized use of the Acme trademarks is prohibited.",
+    // or what was taken in from others.
+    "The packages under vendor/ do not share this license.",
+    "Bundled packages are not covered by this license.",
+    "Everything under third_party/: all rights reserved.",
+    "Do not redistribute the packages under vendor/.",
+    // Words that take back nothing the license gives,
+    "All rights not expressly granted are reserved.",
+    "All rights in the software that are not granted here are reserved.",
+    "The scripts do not share what you send.",
+    // a condition the license makes too,
+    "Please do not redistribute this package without this license file.",
+    "Do not distribute copies without the copyright notice.",
+    "You may not redistribute the skills without including a copy of this license.",
+    // and content under another open license.
+    "The documentation is not covered by this license; it is licensed under CC BY 4.0.",
+  ])("reads an open text as open beside words that keep nothing of the content: %s", (words) => {
+    for (const text of [`${MIT}\n\n${words}`, `${words}\n\n${MIT}`]) {
+      expect(classifyLicenseText(text), text).toMatchObject({ kind: "permissive" });
+    }
+  });
+
+  it("takes the title of a text for the name of the project, and a heading in it for a part", () => {
+    const notice = "Copyright (c) 2026 Acme. All rights reserved.";
+    expect(classifyLicenseText(`# Acme Skills\n\n${notice}\n\n${MIT}`).kind).toBe("permissive");
+    expect(classifyLicenseText(`${MIT}\n\n# Acme Skills\n\n${notice}`).kind).toBe("restrictive");
+    // A section that grants what its notice is of opens it.
+    expect(classifyLicenseText(`# Code\n\n${MIT}\n\n# Skills\n\n${notice}\n\n${BSD3}`).kind).toBe(
+      "permissive",
+    );
+  });
+
   it("answers for a text made to be slow to read", () => {
     for (const words of [
+      "logos: all rights reserved\n",
+      "| logos | all rights reserved |\n",
+      "| ",
+      "- a\n",
+      "# skills\n(c) a. all rights reserved.\nthe code is under the apache license\n",
+      "all rights to ",
+      "(c) a (b), all rights reserved ",
+      "do not copy the logo, ",
+      "the packages under ",
+      "the program and ",
+      "license does not cover any ",
+      "do not copy without the ",
+      "A. ",
+      "*",
+      "_",
+      "(",
+      "\n",
       "third-party gnu general public license ",
       "all rights reserved third-party apache license ",
       "may not copy or ",

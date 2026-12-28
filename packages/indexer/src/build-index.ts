@@ -117,7 +117,9 @@ import { gitBlobHash, sha256Hex } from "./git-hash.js";
  *     part, and a permissive one goes by the license it names first.
  * 26: a license text that says of a part that all rights in it are reserved, or that forbids
  *     passing the content on without a verb such as `may not`, is restrictive, and so is a
- *     `license` field that points elsewhere and keeps the content in its own words. The
+ *     `license` field that points elsewhere and keeps the content in its own words. What such
+ *     words are said of decides, in a sentence, a label, a table or under a heading: the content
+ *     is kept, a logo or a vendored package keeps nothing of it. The
  *     manifest at the root says where the pack is listed, `listings`, kept with it as written
  *     (ADR-0209).
  */

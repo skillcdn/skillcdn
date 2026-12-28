@@ -520,11 +520,19 @@ A license is **permissive** when it allows copies to be passed on with its notic
 It is **restrictive** when it reserves all rights, forbids redistribution or derivatives, allows non-commercial use only (in words, or in the letters of a short name or a deed's address: `CC BY-NC 4.0`, `/licenses/by-nc-sa/4.0/`), or is a text the reader does not know, which is the safe mistake; a license file that cannot be read, or is over 64 KiB, counts as unrecognized.
 A text is read as the license it names itself, not as one it quotes.
 The permissive license it names first is its own, except where the sentence speaks of third-party or bundled parts, or where the text has reserved all rights before it comes to them.
-A text that reserves its content in words of its own is restrictive, whatever license it names for a part: one that calls the content proprietary, says of a part that all rights in it are reserved, forbids passing it on, or allows personal, internal, evaluation or non-commercial use only.
+A text that keeps its content in words of its own is restrictive, whatever license it names for a part: one that calls the content proprietary, reserves all rights in it, says that it is not under the license, forbids passing it on (`Do not redistribute ...`, `Not for redistribution`), or allows personal, internal, evaluation or non-commercial use only.
 So are a source-available license that turns into a permissive one later (the Functional Source License, the Business Source License) and a permissive text with a condition added to it (the Commons Clause).
-`The code is under the Apache License, Version 2.0. The skill content is all rights reserved.` is such a text, and so is the text of the MIT license with `You are not permitted to redistribute ...` or `Do not redistribute ...` behind it.
+
+What such words are said of decides, whether they stand in a sentence, behind a label, in a row of a table or under a heading, with or without markup:
+
+- Said of the content, its skills, instructions, references or documents, by name or by path, they keep it: `The code is under the Apache License, Version 2.0. The skill content is (c) 2026 Acme, all rights reserved.`, `All rights to the skill content are reserved.`, `| skills/ | All rights reserved |`.
+  So does `The skill content is not covered by this license.` behind the text of the MIT license.
+- Said of something else that is named, they keep it as well, since it may be the content (`Data files: All rights reserved`), and so do words that forbid and name nothing.
+- Said of a part that is not the content of a pack, a name, logo or trademark, or packages vendored or bundled from others, they keep nothing of it: `Logos: All rights reserved.`, `The packages under vendor/ do not share this license.`
+- The notice of a holder reserves nothing by itself, however the name is written: `Copyright (c) 2026 Acme Inc. and contributors: All rights reserved.`
+- Neither does what a permissive license says to whoever does not accept it (`If you do not agree, do not copy ...`), or as its own condition (`Do not redistribute this package without this license file.`).
+
 A `license` field that names a permissive license for a part and reserves the rest (`Code is Apache-2.0, skill content is all rights reserved`) is no expression of identifiers, so it is a text the reader does not know, and restrictive as well.
-The words of a copyright line (`Copyright (c) 2026 Acme. All rights reserved.`) reserve nothing, and neither does what a permissive license says to whoever does not accept it (`If you do not agree, do not copy ...`).
 A repository that says nothing has **no license**.
 
 - A permissive skill is served in full, and results name the license and where it was found: `License: MIT (LICENSE)`.
