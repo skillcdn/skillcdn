@@ -53,11 +53,25 @@ export async function tryLockInstallation(
   return rows[0]?.taken === true;
 }
 
-/** Waits for those that hold {@link lockInstallation} of it, and keeps them out: never each other. */
+/**
+ * How long {@link shareInstallation} waits, in place of the few seconds any other lock is waited
+ * for: a removal of many bodies takes longer than those on a small machine, and whoever gives up
+ * on it throws away an index that was all but written.
+ */
+const SHARE_WAIT_MS = 30_000;
+
+/**
+ * Waits for those that hold {@link lockInstallation} of it, and keeps them out: never each other.
+ * For the end of a transaction, whose statements from here on may each take that long.
+ */
 export async function shareInstallation(
   tx: Pick<Drizzle, "execute">,
   bound: "bodies",
 ): Promise<void> {
+  const wait = String(SHARE_WAIT_MS);
+  await tx.execute(
+    sql`select set_config('lock_timeout', ${wait}, true), set_config('statement_timeout', ${wait}, true)`,
+  );
   await tx.execute(sql`select pg_advisory_xact_lock_shared(${LOCK_KEYS[bound]})`);
 }
 

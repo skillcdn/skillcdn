@@ -10,7 +10,7 @@ import {
 } from "@skillcdn/core";
 import { eq, isNotNull, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { drizzleOf } from "./client.js";
+import { createDatabase, drizzleOf } from "./client.js";
 import {
   addOperatorRepository,
   addUsage,
@@ -709,6 +709,34 @@ describe("snapshot lifecycle", () => {
     await store.write(read, new TextEncoder().encode("# A\n"));
     expect(await writeSnapshotIndex(database, scope, "first", index, T0)).toBe(true);
     expect(await servedPaths(scope)).toEqual(["a.md", "b.md", "c.pdf"]);
+  });
+
+  it("waits for a removal of bodies longer than for any other lock", async () => {
+    const read = "lifecycle-patient";
+    await createBlobStore(database).write(read, new TextEncoder().encode("# A\n"));
+    const scope = await pendingSnapshot();
+    await claimSnapshot(database, scope, "first", T0, 60_000);
+    const index = indexOf([entry({ path: "a.md", blobSha: read, digest: "a".repeat(64) })]);
+
+    // One connection, which gives up on a lock and on a statement sooner than the removal ends.
+    const { connectionString } = testDatabase;
+    const hasty = createDatabase({ connectionString, maxConnections: 1 });
+    try {
+      await drizzleOf(hasty).execute(sql`set lock_timeout = '50ms'`);
+      await drizzleOf(hasty).execute(sql`set statement_timeout = '1s'`);
+      const { written } = await drizzleOf(database).transaction(async (tx) => {
+        await deleteUnreferencedBodies(tx, ["lifecycle-removed"]);
+        const writing = writeSnapshotIndex(hasty, scope, "first", index, T0);
+        // Read below, once the removal is over: a refusal before that is not one nobody handles.
+        writing.catch(() => {});
+        await tx.execute(sql`select pg_sleep(1.3)`);
+        return { written: writing };
+      });
+      expect(await written).toBe(true);
+    } finally {
+      await hasty.close();
+    }
+    expect(await servedPaths(scope)).toEqual(["a.md"]);
   });
 
   it("sends an index that older reading rules built back for a rebuild", async () => {
