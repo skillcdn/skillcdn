@@ -1,11 +1,14 @@
-import { listPublications, recordPublication } from "@skillcdn/db";
+import { createBlobStore, listPublications, recordPublication } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Janitor } from "./janitor.js";
+import { movableClock } from "./testing/clock.js";
+import { recordingLogger } from "./testing/logs.js";
 
-// What the janitor removes for a deployment that takes published packs (ADR-0173): the rows of
-// the record past the time they are kept, and what a process left unpacked in the directory.
+// What the janitor removes of the stored bodies, those no index came to name (ADR-0139); and
+// for a deployment that takes published packs (ADR-0173): the rows of the record past the time
+// they are kept, and what a process left unpacked in the directory.
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-12-13T12:00:00Z");
@@ -16,6 +19,39 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await testDatabase?.drop();
+});
+
+describe("the stored bodies no index names", () => {
+  it("go once an indexing can no longer be what stored them, whatever the pass begins at", async () => {
+    const { database } = testDatabase;
+    const store = createBlobStore(database);
+    const shas = ["0", "8", "f"].map((digit) => digit.repeat(40));
+    for (const sha of shas) {
+      await store.write(sha, new TextEncoder().encode(sha));
+    }
+    const { logger, lines } = recordingLogger();
+    const clock = movableClock();
+    const janitor = new Janitor({
+      database,
+      clock,
+      logger,
+      sessionHistoryMs: 0,
+      strayBodyMs: 600_000,
+    });
+    // Two passes see them all: from anywhere among them to the last, and from the first on.
+    const passes = async (): Promise<void> => {
+      await janitor.sweep();
+      await janitor.sweep();
+    };
+    await passes();
+    expect(await store.missing(shas)).toEqual(new Set());
+
+    clock.advance(660_000);
+    await passes();
+    expect(await store.missing(shas)).toEqual(new Set(shas));
+    const removed = lines.map((line) => Number(line.strayBodies ?? 0));
+    expect(removed.reduce((sum, count) => sum + count, 0)).toBe(3);
+  });
 });
 
 describe("the janitor of a deployment that takes published packs", () => {

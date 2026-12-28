@@ -92,7 +92,8 @@ src/
                  off removed
   janitor.ts     ends the sessions nobody used and removes what time has ended: past sign-ins, tokens, express setup's tokens, the
                  assertions remembered against replay, answers of the git host that nothing
-                 believes any more, the events of the audit record past their days and,
+                 believes any more, the events of the audit record past their days, the stored
+                 bodies no index came to name (ADR-0139) and,
                  where packs are published, the rows of that record past their time and the
                  uploads a process left half-way
   audit/         the audit record (ADR-0170): the vocabulary of actions and the one helper that

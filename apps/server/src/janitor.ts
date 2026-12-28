@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import type { Clock } from "@skillcdn/core";
 import {
   type Database,
@@ -11,6 +12,7 @@ import {
   deleteStaleMissingRefs,
   deleteStaleMissingRepos,
   deleteStaleRepoPermissions,
+  deleteStrayBodies,
   deleteUnusedOAuthClients,
   expireSessions,
 } from "@skillcdn/db";
@@ -24,6 +26,11 @@ const UNUSED_CLIENT_MS = 7 * 24 * 60 * 60_000;
  * what a person may see, that a name was nothing to the public, and that a ref was nothing.
  */
 const STALE_ANSWER_MS = 24 * 60 * 60_000;
+/**
+ * How many stored bodies a pass looks at for those no index names (ADR-0139): some tens of
+ * milliseconds of the database a pass, and near half a million bodies a day.
+ */
+export const BODIES_A_PASS = 5000;
 
 /** What a deployment that takes published packs has the janitor remove (ADR-0173). */
 export interface JanitorPublishing {
@@ -41,8 +48,10 @@ export interface JanitorPublishing {
  * those are kept (ADR-0166). None of it is needed for correctness, since every read checks the
  * time itself; this only keeps the tables from growing. Every process may run it: deleting
  * twice deletes once. The events of the audit record older than the deployment keeps them go the
- * same way (ADR-0170). Where the deployment takes published packs (ADR-0173) it also removes the
- * rows of that record past their time, and the uploads a process left unpacked in the directory.
+ * same way (ADR-0170), and so do the bodies an indexing stored and no index came to name, a page
+ * of the stored bodies a pass (ADR-0139). Where the deployment takes published packs (ADR-0173)
+ * it also removes the rows of that record past their time, and the uploads a process left
+ * unpacked in the directory.
  */
 export class Janitor {
   readonly #database: Database;
@@ -51,6 +60,12 @@ export class Janitor {
   readonly #sessionHistoryMs: number;
   readonly #auditRetentionMs: number;
   readonly #publishing: JanitorPublishing | undefined;
+  readonly #strayBodyMs: number | undefined;
+  /**
+   * The hash the next look at the stored bodies goes on after. The first is anywhere among them,
+   * so that a process that never runs for long does not look at the same ones each time.
+   */
+  #bodiesAfter = randomBytes(20).toString("hex");
   #timer: ReturnType<typeof setInterval> | undefined;
   #running: Promise<void> = Promise.resolve();
 
@@ -63,6 +78,11 @@ export class Janitor {
     /** How long an event of the audit record is kept; 0 or left out, none is removed. */
     readonly auditRetentionMs?: number | undefined;
     readonly publishing?: JanitorPublishing | undefined;
+    /**
+     * How old a stored body no index names is before it is taken for left behind: no less than
+     * one indexing may take. Left out, none is removed.
+     */
+    readonly strayBodyMs?: number | undefined;
   }) {
     this.#database = options.database;
     this.#clock = options.clock;
@@ -70,6 +90,22 @@ export class Janitor {
     this.#sessionHistoryMs = options.sessionHistoryMs;
     this.#auditRetentionMs = options.auditRetentionMs ?? 0;
     this.#publishing = options.publishing;
+    this.#strayBodyMs = options.strayBodyMs;
+  }
+
+  /** Removes the bodies no index names among the next page of those stored, and says how many. */
+  async #strayBodies(now: Date): Promise<number> {
+    if (this.#strayBodyMs === undefined) {
+      return 0;
+    }
+    const looked = await deleteStrayBodies(this.#database, {
+      after: this.#bodiesAfter,
+      limit: BODIES_A_PASS,
+      before: new Date(now.getTime() - this.#strayBodyMs),
+    });
+    // Past the last, the next pass begins at the first.
+    this.#bodiesAfter = looked.next ?? "";
+    return looked.blobs;
   }
 
   /** One pass. Resolves when it is done, or given up on: a failed pass is the next one's work. */
@@ -113,6 +149,7 @@ export class Janitor {
               );
         const uploads =
           publishing === undefined ? 0 : await publishing.store.sweep(publishing.stagingMs);
+        const strayBodies = await this.#strayBodies(now);
         const removed = {
           sessions,
           pastSessions,
@@ -128,6 +165,7 @@ export class Janitor {
           auditEvents,
           publications,
           uploads,
+          strayBodies,
         };
         if (Object.values(removed).some((count) => count > 0)) {
           this.#logger.info(removed, "what time has ended was removed");

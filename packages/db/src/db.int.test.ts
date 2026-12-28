@@ -28,6 +28,7 @@ import {
   deleteRepoAlias,
   deleteStaleMissingRefs,
   deleteStaleMissingRepos,
+  deleteStrayBodies,
   ensureSnapshot,
   expireRepoAliases,
   expireRepoRefs,
@@ -1129,6 +1130,32 @@ describe("blob store", () => {
     await store.write("hash-binary", binary);
     expect(await store.readBytes("hash-binary")).toEqual(binary);
     expect(await store.read("hash-binary")).toBeUndefined();
+  });
+
+  it("removes the bodies no index names a page at a time, in their order, and none stored lately", async () => {
+    const store = createBlobStore(database);
+    // Hashes after every other the file stores, so that a page holds these alone.
+    const stray = ["z-stray-1", "z-stray-3", "z-stray-4"];
+    const named = "z-stray-2";
+    for (const sha of [...stray, named]) {
+      await store.write(sha, encode(sha));
+    }
+    await readySnapshot([entry({ path: "a.md", blobSha: named })]);
+    const page = { limit: 2, before: new Date(Date.now() + 60_000) };
+
+    // Stored since: the indexing that stored them may be under way.
+    expect(
+      await deleteStrayBodies(database, { after: "z", limit: 10, before: new Date(0) }),
+    ).toEqual({ blobs: 0, next: undefined });
+    const first = await deleteStrayBodies(database, { ...page, after: "z" });
+    expect(first).toEqual({ blobs: 1, next: named });
+    const second = await deleteStrayBodies(database, { ...page, after: first.next ?? "" });
+    expect(second).toEqual({ blobs: 2, next: "z-stray-4" });
+    expect(await deleteStrayBodies(database, { ...page, after: second.next ?? "" })).toEqual({
+      blobs: 0,
+      next: undefined,
+    });
+    expect(await store.missing([...stray, named])).toEqual(new Set(stray));
   });
 
   it("reads a row from before bytes were stored, counts it as missing, and fills it in", async () => {

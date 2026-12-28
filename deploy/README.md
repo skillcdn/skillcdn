@@ -717,7 +717,8 @@ Every process that indexes holds to them, `api` and `worker` alike, so they hold
   Room is made by what goes unread for `INDEX_RETENTION_DAYS`, by a purge ([the admin API](#the-admin-api)), or by a larger bound.
   Meanwhile the worker leaves a repository whose new commit was given no index alone for five minutes at least, and an indexing somebody asked for by name fails and is tried again by the queue.
 
-What the bounds do not count is small: the row of a repository, of a ref, and of a commit that was asked for and never indexed.
+What the bounds do not count is small: the row of a repository, of a ref, and of a commit that was asked for and never indexed, and the files an indexing stored that failed before its index was written.
+Those files go by themselves once one indexing can no longer be under way, `INDEX_TIMEOUT_SECONDS`: every `api` process looks at five thousand of the stored files each quarter of an hour, and says how many it removed as `strayBodies` in `what time has ended was removed`.
 
 ## The admin API
 

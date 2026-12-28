@@ -974,6 +974,7 @@ export async function startApi(config: Config, logger: Logger): Promise<RunningA
     logger,
     sessionHistoryMs: config.auth?.sessionHistoryMs ?? config.accounts?.sessionHistoryMs ?? 0,
     auditRetentionMs: config.audit.retentionMs,
+    strayBodyMs: config.indexing.timeoutMs,
     publishing:
       packStore === undefined || publish === undefined
         ? undefined

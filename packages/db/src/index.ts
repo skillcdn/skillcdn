@@ -66,7 +66,7 @@ export {
   setUpAutoConnect,
   takeAutoConnectSetup,
 } from "./queries/auto-connect.js";
-export { createBlobStore } from "./queries/blobs.js";
+export { createBlobStore, deleteStrayBodies, type StrayBodies } from "./queries/blobs.js";
 export {
   approveConnectRequest,
   type ConnectApproval,
