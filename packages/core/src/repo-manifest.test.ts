@@ -222,6 +222,9 @@ describe("parseRepoManifest", () => {
       // Nothing is made of an address: neither its case nor a port a parser would leave out.
       const written = "https://Directory.Example:443/Connectors/acme%2Dhandbook";
       expect(listing(written).manifest.listings).toEqual([written]);
+      // A number is a part of a name wherever it is not the last one.
+      const numbered = "https://127.0.0.1.0x7f.acme7.example/connectors/7";
+      expect(listing(numbered).manifest.listings).toEqual([numbered]);
     });
 
     it.each([
@@ -295,6 +298,16 @@ describe("parseRepoManifest", () => {
         "a host with a letter of another script",
         `https://directory.ex${String.fromCodePoint(0x430)}mple/connectors/acme`,
       ],
+      // An address in numbers, in each of the ways a browser reads one.
+      ["an IPv4 address", "https://127.0.0.1/connectors/acme"],
+      ["an IPv4 address with a port", "https://127.0.0.1:8443/connectors/acme"],
+      ["an IPv4 address with parts left out", "https://127.1/connectors/acme"],
+      ["an IPv4 address in one number", "https://2130706433/connectors/acme"],
+      ["an IPv4 address in octal numbers", "https://0177.0.0.01/connectors/acme"],
+      ["an IPv4 address in a hexadecimal number", "https://0x7f000001"],
+      ["an IPv4 address in hexadecimal numbers", "https://0X7F.0.0.0x1/connectors/acme"],
+      ["an IPv4 address that ends in no digit", "https://127.0.0.0x?q=acme"],
+      ["a name that ends in a number", "https://directory.example.7/connectors/acme"],
       ["a port that is no number", "https://directory.example:port/connectors/acme"],
       ["a port past the last one", "https://directory.example:65536/connectors/acme"],
       // What a browser would read as another host than the one the eye does.

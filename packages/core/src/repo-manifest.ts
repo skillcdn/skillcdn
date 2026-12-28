@@ -297,15 +297,23 @@ function readStart(value: unknown, ignored: (message: string) => void): RepoPath
  * percent-encoded, and a host in its `xn--` form.
  */
 const LISTING_URL =
-  /^https:\/\/(?:[A-Za-z0-9-]+\.)*[A-Za-z0-9-]+(?::(\d{1,5}))?(?:[/?#][!-[\]-~]*)?$/;
+  /^https:\/\/((?:[A-Za-z0-9-]+\.)*[A-Za-z0-9-]+)(?::(\d{1,5}))?(?:[/?#][!-[\]-~]*)?$/;
 const LAST_PORT = 65_535;
+/**
+ * A host whose last label is a number, which a browser reads as an IPv4 address however it is
+ * spelled: `127.1`, `2130706433` and `0x7f000001` are all `127.0.0.1`. None is a host name.
+ */
+const HOST_IN_NUMBERS = /(?:^|\.)(?:\d+|0x[\da-f]*)$/i;
 
 function isListingUrl(value: string): boolean {
   if (value.length > MAX_LISTING_URL_LENGTH) {
     return false;
   }
-  const match = LISTING_URL.exec(value);
-  return match !== null && (match[1] === undefined || Number(match[1]) <= LAST_PORT);
+  const [, host, port] = LISTING_URL.exec(value) ?? [];
+  if (host === undefined || HOST_IN_NUMBERS.test(host)) {
+    return false;
+  }
+  return port === undefined || Number(port) <= LAST_PORT;
 }
 
 /**

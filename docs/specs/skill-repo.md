@@ -395,6 +395,7 @@ listings:
 
 - **An address is an absolute `https` URL in ASCII**, of at most 512 characters: `https://` in lower case, a host name, a port where it has one, then the path, the query and the fragment of the page.
   One with another scheme, a user or a password, no host name, a space, a backslash or a character outside printable ASCII is dropped, and so is every address after the tenth.
+  An IP address is no host name, however it is spelled: a host whose last part is a number (`127.0.0.1`, `127.1`, `2130706433`, `0x7f000001`) is dropped, since a browser reads another host in it than the one that is written.
   A dropped entry leaves the others, and the manifest's warning says how many were dropped; a value that is not a sequence is ignored whole and reported.
 - **It is kept and passed on as written.**
   Nothing is trimmed, lower-cased or resolved: whoever opens an address parses it, and compares what the parser made of it.
