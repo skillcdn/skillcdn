@@ -21,6 +21,7 @@ import {
 } from "./testing/harness.js";
 import { newcomer, OTHER, SECRET, whileAnotherHasTheName } from "./testing/people.js";
 import { bearer, codeOf, fromPage, get, jsonPost, mcp } from "./testing/requests.js";
+import { inWaves } from "./testing/waves.js";
 
 let testDatabase: TestDatabase;
 
@@ -211,9 +212,7 @@ describe("making a token", () => {
     const h = harness({ clock });
     const cookie = await h.signIn(newcomer(h.login));
     const first = await tokenFor(h, cookie, SECRET, 1);
-    await Promise.all(
-      Array.from({ length: MAX_REPO_TOKENS_PER_USER - 1 }, () => tokenFor(h, cookie, SECRET, 30)),
-    );
+    await inWaves(MAX_REPO_TOKENS_PER_USER - 1, () => tokenFor(h, cookie, SECRET, 30));
     const full = await make(h, cookie, { address: SECRET, label: "One more", expiresInDays: 30 });
     expect(full.status).toBe(409);
     expect(await codeOf(full)).toBe("token.limit");

@@ -50,6 +50,7 @@ import { movableClock } from "./testing/clock.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 import { packFiles, tarOf, writePack } from "./testing/local-packs.js";
 import { BROWSER, bearer, codeOf, fromPage, get, jsonPost, mcp } from "./testing/requests.js";
+import { inWaves } from "./testing/waves.js";
 import { createWebBuild } from "./testing/web-build.js";
 
 // What an account of the installation hands its agents (ADR-0178, ADR-0179): a pack token it
@@ -406,11 +407,7 @@ describe("the tokens an account makes for its agents", () => {
 
     const command = await started(h, RIVERS);
     expect((await decide(h, member, command.code, YES)).status).toBe(200);
-    await Promise.all(
-      Array.from({ length: MAX_PACK_TOKENS_PER_ACCOUNT }, () =>
-        makeMine(h, member, { address: RIVERS }),
-      ),
-    );
+    await inWaves(MAX_PACK_TOKENS_PER_ACCOUNT, () => makeMine(h, member, { address: RIVERS }));
     const over = await ask(h, member, { address: RIVERS, label: "one more" });
     expect(over.status).toBe(409);
     expect(await codeOf(over)).toBe("token.limit");

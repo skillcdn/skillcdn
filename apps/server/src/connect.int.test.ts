@@ -27,6 +27,7 @@ import { createFixtureLogin } from "./testing/fixture-login.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 import { newcomer, OTHER, SECRET } from "./testing/people.js";
 import { codeOf, fromPage, get, jsonPost, mcp } from "./testing/requests.js";
+import { inWaves } from "./testing/waves.js";
 
 // A command connecting with a code a person approves (docs/specs/permissions.md, ADR-0059).
 
@@ -480,10 +481,8 @@ describe("claiming", () => {
     const { code, secret } = await started(h);
     await decide(h, cookie, code, { approve: true });
     const body = { address: SECRET, label: "The nightly job", expiresInDays: 30 };
-    await Promise.all(
-      Array.from({ length: MAX_REPO_TOKENS_PER_USER }, () =>
-        fromPage(h, cookie, "POST", `${REST_ROUTES.me}/tokens`, body),
-      ),
+    await inWaves(MAX_REPO_TOKENS_PER_USER, () =>
+      fromPage(h, cookie, "POST", `${REST_ROUTES.me}/tokens`, body),
     );
     const full = await claim(h, secret);
     expect(full.status).toBe(409);
