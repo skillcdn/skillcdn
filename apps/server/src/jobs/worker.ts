@@ -4,6 +4,7 @@ import {
   type Clock,
   discardUsage,
   type Embedder,
+  type EmbedLimits,
   type Entitlements,
   type GitHost,
   type UsageSink,
@@ -77,6 +78,11 @@ export type WorkerConfig = Pick<Config, "mounts" | "indexing"> & {
   readonly embedConcurrency: number;
   /** Which repositories are embedded (ADR-0064, point 4). Under `none` the worker embeds nothing. */
   readonly scope: EmbeddingScope;
+  /**
+   * How much text is embedded of a repository the operator does not list, and of the
+   * repositories of one account in a day (`EMBEDDINGS_MAX_*`, ADR-0203); a bound left out is none.
+   */
+  readonly embedBounds: Partial<EmbedLimits>;
   /** The directory of packs served at `local` addresses (ADR-0071); left out, there is none. */
   readonly packs?: Config["packs"];
   /**
@@ -93,7 +99,10 @@ export interface WorkerPorts {
   readonly gitHost?: GitHost | undefined;
   /** Left out, the worker indexes on request and embeds nothing. */
   readonly embedder: Embedder | undefined;
-  /** Who may have what embedded, and within which bounds; everything, when left out. */
+  /**
+   * Who may have what embedded, and within which bounds beside the deployment's own; everything,
+   * when left out.
+   */
   readonly entitlements?: Entitlements | undefined;
   /** Where the embedding events go; nowhere, when left out. */
   readonly usage?: UsageSink | undefined;
@@ -231,7 +240,7 @@ export function createWorker(config: WorkerConfig, ports: WorkerPorts): Worker {
       }
       const embedding =
         embedder !== undefined && supported && key !== undefined && config.scope !== "none";
-      const policy = { scope: config.scope, entitlements };
+      const policy = { scope: config.scope, entitlements, bounds: config.embedBounds };
       const queues: string[] = [INDEX_QUEUE];
       await jobs.work(
         INDEX_QUEUE,

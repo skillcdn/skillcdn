@@ -888,6 +888,7 @@ describe("the search by meaning", () => {
       textChars: 8000,
       textTokens: 4096,
       queryTokens: 128,
+      bounds: { maxBytesPerRepository: 8_388_608, maxBytesPerAccountPerDay: 33_554_432 },
     });
     expect(meaning.reranker).toEqual({
       url: "http://inference.internal:8081/v1/rerank",
@@ -943,6 +944,39 @@ describe("the search by meaning", () => {
       concurrency: 1,
       candidates: 20,
     });
+  });
+
+  it("bounds what is embedded for a repository and for an account's day, unless told 0 (ADR-0203)", () => {
+    const servers = {
+      EMBEDDINGS_URL: "http://inference.internal/v1/embeddings",
+      EMBEDDINGS_MODEL: "m",
+    };
+    const boundsOf = (variables: Variables) =>
+      load({ ...servers, ...variables }).meaning.embeddings?.bounds;
+    // Eight mebibytes a repository, thirty-two a day for the repositories of one account.
+    expect(boundsOf({})).toEqual({
+      maxBytesPerRepository: 8_388_608,
+      maxBytesPerAccountPerDay: 33_554_432,
+    });
+    expect(
+      boundsOf({
+        EMBEDDINGS_MAX_REPOSITORY_BYTES: "1048576",
+        EMBEDDINGS_MAX_ACCOUNT_DAY_BYTES: "4194304",
+      }),
+    ).toEqual({ maxBytesPerRepository: 1_048_576, maxBytesPerAccountPerDay: 4_194_304 });
+    // 0 is no bound, each for itself: the bound is left out, not held at nothing.
+    const daily = boundsOf({ EMBEDDINGS_MAX_REPOSITORY_BYTES: "0" });
+    expect(daily).toEqual({ maxBytesPerAccountPerDay: 33_554_432 });
+    expect(daily).not.toHaveProperty("maxBytesPerRepository");
+    const neither = boundsOf({
+      EMBEDDINGS_MAX_REPOSITORY_BYTES: "0",
+      EMBEDDINGS_MAX_ACCOUNT_DAY_BYTES: "0",
+    });
+    expect(neither).toEqual({});
+    expect(neither).not.toHaveProperty("maxBytesPerAccountPerDay");
+    for (const name of ["EMBEDDINGS_MAX_REPOSITORY_BYTES", "EMBEDDINGS_MAX_ACCOUNT_DAY_BYTES"]) {
+      expectRefused(name, ["-1", "1.5", "many", "1099511627777"], servers);
+    }
   });
 
   it("reads what the numbers of the models mean, which has no default (ADR-0138)", () => {

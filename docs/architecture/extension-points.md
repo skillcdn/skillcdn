@@ -10,7 +10,8 @@ What the code provides is structure that commercial and enterprise builds can at
 
 - **Account** is the tenant unit and maps to a git-host organization or user, so the same model serves teams and individuals.
 - **`Entitlements` port:** answers "may this account do X, and within what limits": serve a repository, index a commit, or embed a commit's sections for the search by meaning, the last with bounds on the bytes embedded per repository and per account and day ([ADR-0064](../adr/search.md)).
-  The default implementation allows everything without bounds; the composition root wraps it with the operator's blocked list, which denies as if the repository did not exist.
+  The default implementation allows everything and names no bound; the composition root wraps it with the operator's blocked list, which denies as if the repository did not exist.
+  A bound the operator sets for the safety of their own installation is configuration and not an entitlement: the bounds on what is embedded that a deployment has with nothing set stand beside the port's, the smaller of the two where both name one ([ADR-0203](../adr/embedding.md)).
   Enforcement points ask this port and never branch on a plan name.
 - **`UsageSink` port:** receives neutral usage events (what happened, for which account, how much): tool calls, commits indexed, and the tokens an embedding model read.
   The default implementation discards them.

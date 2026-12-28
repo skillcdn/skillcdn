@@ -1,6 +1,6 @@
 # Decisions: embedding
 
-How the texts of an index get their vectors: the order the worker embeds in, what is given a vector it already had, and how a text is cut for the model.
+How the texts of an index get their vectors: the order the worker embeds in, what is given a vector it already had, how a text is cut for the model, and how much a deployment embeds.
 How a commit is indexed and kept is in [indexing.md](indexing.md), and the search that reads the vectors in [search.md](search.md).
 How these pages are kept is in [README.md](README.md).
 
@@ -47,3 +47,11 @@ A call whose time runs out is made again one text at a time, each cut to a fract
 Why: what a server takes to embed a text grows with its tokens, and the same characters are several times as many tokens in one script as in another, so under a bound in characters any repository can hold a section no call embeds in its time, which the queue tries again without end.
 Rejected: asking the server for the count, since the common API has no such call; leaving out a text that cannot be embedded, since its body would never count as done; fewer characters for every text, which cuts sections that embed quickly.
 Spec: [deploy/README.md](../../deploy/README.md), "Environment contract"; [packages/inference/README.md](../../packages/inference/README.md), "What it exports".
+
+## ADR-0203: A deployment bounds what it embeds by configuration, beside the `Entitlements` port
+
+A deployment has bounds of its own on the text embedded of one repository and of one account's repositories in a day, read from configuration with defaults (`EMBED_BOUND_DEFAULTS`), and the worker holds an embedding to them and to those the `Entitlements` port names (ADR-0064), the smaller where both name one.
+A repository of the `listed` rank (ADR-0072) is held to the port's alone.
+Why: a search by meaning has a deployment embed a repository nobody chose, so an installation needs a bound with nothing set; a bound an operator sets for the safety of their own installation is configuration, not an entitlement, and what they list they chose.
+Rejected: the bounds as the answer of the default `Entitlements`, which would no longer allow everything, and a build that brings its own port would lose them; the port's bound in place of the configured one, as an index limit is replaced, since a setting named a maximum would not be one; the bounds for listed repositories too, whose embedding the operator asked for.
+Spec: [deploy/README.md](../../deploy/README.md), "Environment contract".

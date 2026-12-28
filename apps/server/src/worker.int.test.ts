@@ -4,10 +4,12 @@ import {
   type Embedder,
   type EmbedLimits,
   type Entitlements,
+  embeddable,
   embeddedTextsOf,
   estimatedTokens,
   HEAD_SECTION,
   headTextOf,
+  meaningSearchOf,
   sectionsOf,
   type UsageEvent,
 } from "@skillcdn/core";
@@ -15,12 +17,14 @@ import {
   blobsWithoutVectors,
   createBlobStore,
   createJobQueue,
+  embeddedBytesOfRepository,
   ensureSnapshot,
   findRepoByAlias,
   getEmbeddingUsage,
   getSnapshot,
   getSnapshotEmbedding,
   type JobQueue,
+  type QueuedJob,
   recordSnapshotEmbedding,
   type SectionVector,
   type SnapshotScope,
@@ -83,7 +87,7 @@ import {
   makeSnapshot,
   SKILL_FILE,
 } from "./testing/made-snapshot.js";
-import { addressOf } from "./testing/mounts.js";
+import { addressOf, findIn, mountOf, servedFrom } from "./testing/mounts.js";
 
 // The worker role (ADR-0064, point 3) against the fixture git host and an embedder that answers
 // in the process: a repository indexed on request and then embedded ahead of the rest, the
@@ -918,6 +922,295 @@ describe("the worker", () => {
     expect(
       await bounded(jobOf(second, "searched"), { maxBytesPerAccountPerDay: 100_000 }),
     ).toMatchObject({ status: "embedded", bodies: 1, next: undefined });
+  });
+
+  /** A slice of a deployment that configured these bounds (ADR-0203), under a port that names its own where said. */
+  const configured = (
+    job: EmbedJob,
+    bounds: Partial<EmbedLimits>,
+    options: Partial<EmbedSliceDependencies> = {},
+    named?: Partial<EmbedLimits>,
+  ) =>
+    slice(job, {
+      policy: {
+        scope: "public",
+        entitlements:
+          named === undefined
+            ? allowEverything
+            : { check: async () => ({ allowed: true, embed: named }) },
+        bounds,
+      },
+      ...options,
+    });
+  /** A document in words of its own, so that none of its text has a vector already. */
+  const documentOf = (name: string) => ({
+    path: `docs/${name}.md`,
+    text: `# ${name}\n\n${`A sentence about the ${name}. `.repeat(8)}\n`,
+  });
+  /** The operator's lists, with the repository of a snapshot on them. */
+  const listing = (made: MadeSnapshot) => ({
+    listedKeys: async () => [
+      `/gh/${made.repository.owner.login}/${made.repository.name}`.toLowerCase(),
+    ],
+  });
+  const two = (made: MadeSnapshot) => {
+    const [first, second] = made.entries;
+    if (first === undefined || second === undefined) throw new Error("two entries");
+    return [first, second] as const;
+  };
+
+  it("holds a repository nobody listed to the bounds the deployment configured, and one the operator lists to none of them (ADR-0203)", async () => {
+    // A repository of an account nobody listed, which is no pack: a search had it queued.
+    const unlisted = await publicSnapshot(documentOf("anvil"), documentOf("bellows"));
+    const [a, b] = two(unlisted);
+    const bounds = { maxBytesPerRepository: a.size + b.size - 1 };
+    const logged = logs.length;
+    expect(await configured(jobOf(unlisted, "searched"), bounds)).toMatchObject({
+      status: "limited",
+      bound: "repository",
+      bodies: 1,
+      bytes: a.size,
+    });
+    // Whoever runs the deployment is told which repository stopped, and at which bound.
+    expect(logs.slice(logged)).toContainEqual(
+      expect.objectContaining({
+        msg: "the embedding stopped at a bound",
+        address: `/gh/${unlisted.repository.owner.login}/${unlisted.repository.name}`,
+        bound: "repository",
+        limit: bounds.maxBytesPerRepository,
+      }),
+    );
+    // What fitted is embedded, and the rest stays under way, found by its words (ADR-0126).
+    expect(await withoutVectors([a.blobSha, b.blobSha])).toEqual(new Set([b.blobSha]));
+    expect((await embeddingOf(unlisted.scope))?.completedAt).toBeNull();
+    // Asking for it by hand puts it first in the queue, and past no bound: whoever administers
+    // a repository may ask, and only what the operator lists is the operator's.
+    expect(await configured(jobOf(unlisted, "designated"), bounds)).toMatchObject({
+      status: "limited",
+      bound: "repository",
+      bodies: 0,
+    });
+
+    // As much in a repository the operator lists: the deployment's bounds are not for it.
+    const listed = await publicSnapshot(documentOf("chisel"), documentOf("dowel"));
+    expect(
+      await configured(jobOf(listed, "indexed"), bounds, { lists: listing(listed) }),
+    ).toMatchObject({ status: "embedded", bodies: 2, next: undefined });
+    // What the port names for a listed repository holds all the same.
+    const vouched = await publicSnapshot(documentOf("easel"), documentOf("ferrule"));
+    const [e, f] = two(vouched);
+    expect(
+      await configured(
+        jobOf(vouched, "indexed"),
+        bounds,
+        { lists: listing(vouched) },
+        { maxBytesPerRepository: e.size + f.size - 1 },
+      ),
+    ).toMatchObject({ status: "limited", bound: "repository", bodies: 1 });
+    // And for a repository nobody listed, the smaller of the port's and the deployment's.
+    const both = await publicSnapshot(documentOf("gimlet"), documentOf("hasp"));
+    const [g, h] = two(both);
+    expect(
+      await configured(
+        jobOf(both, "searched"),
+        { maxBytesPerRepository: g.size + h.size },
+        {},
+        { maxBytesPerRepository: g.size + h.size - 1 },
+      ),
+    ).toMatchObject({ status: "limited", bound: "repository", bodies: 1 });
+    expect(
+      await configured(
+        jobOf(both, "searched"),
+        { maxBytesPerRepository: g.size + h.size },
+        {},
+        { maxBytesPerRepository: 1_000_000 },
+      ),
+    ).toMatchObject({ status: "embedded", bodies: 1, next: undefined });
+  });
+
+  it("counts an account's day by the time it is told, so that a bound reached on one day holds no longer on the next", async () => {
+    // Ten minutes before the day (UTC) is over.
+    const late = standingClock("2026-03-04T23:50:00.000Z");
+    const first = await madeSnapshot({
+      visibility: "public",
+      owner: "by-the-day",
+      files: [documentOf("inkwell")],
+    });
+    const second = await madeSnapshot({
+      visibility: "public",
+      owner: "by-the-day",
+      files: [documentOf("jig")],
+    });
+    const [i] = first.entries;
+    const [j] = second.entries;
+    if (i === undefined || j === undefined) throw new Error("an entry each");
+    const bounds = { maxBytesPerAccountPerDay: i.size + j.size - 1 };
+    const told = (made: MadeSnapshot) =>
+      configured(jobOf(made, "searched"), bounds, { clock: late });
+    expect(await told(first)).toMatchObject({ status: "embedded", bodies: 1, next: undefined });
+    // The account's other repository on the same day: over, with what the first took.
+    expect(await told(second)).toMatchObject({ status: "limited", bound: "account", bodies: 0 });
+    // Past midnight the day is another, and none of it is spent.
+    late.advance(20 * 60_000);
+    expect(await told(second)).toMatchObject({ status: "embedded", bodies: 1, next: undefined });
+    const spentOn = (day: string) =>
+      getEmbeddingUsage(testDatabase.database, first.repo.accountId, day);
+    expect(await spentOn("2026-03-04")).toMatchObject({ bytes: i.size });
+    expect(await spentOn("2026-03-05")).toMatchObject({ bytes: j.size });
+  });
+
+  it("holds a repository to its own bound and to the day of its account at once", async () => {
+    // On a day of its own, so that a run around midnight counts as any other.
+    const noon = standingClock("2026-03-06T12:00:00.000Z");
+    const first = await madeSnapshot({
+      visibility: "public",
+      owner: "bounded-twice",
+      files: [documentOf("kiln"), documentOf("lathe")],
+    });
+    const second = await madeSnapshot({
+      visibility: "public",
+      owner: "bounded-twice",
+      files: [documentOf("mallet")],
+    });
+    const [k, l] = two(first);
+    const [m] = second.entries;
+    if (m === undefined) throw new Error("an entry");
+    const bounds = {
+      maxBytesPerRepository: k.size + l.size - 1,
+      maxBytesPerAccountPerDay: k.size + m.size - 1,
+    };
+    const under = (made: MadeSnapshot, held: Partial<EmbedLimits> = bounds) =>
+      configured(jobOf(made, "searched"), held, { clock: noon });
+    // The first repository stops at its own bound, while the day of its account has room.
+    expect(await under(first)).toMatchObject({
+      status: "limited",
+      bound: "repository",
+      bodies: 1,
+      bytes: k.size,
+    });
+    // The second has room under its own, and the day has none, with what the first took.
+    expect(await under(second)).toMatchObject({ status: "limited", bound: "account", bodies: 0 });
+    // A body that both keep out is said to be kept out by the repository's.
+    expect(await under(first, { ...bounds, maxBytesPerAccountPerDay: k.size })).toMatchObject({
+      status: "limited",
+      bound: "repository",
+      bodies: 0,
+    });
+    // Without a bound on the day, the second is embedded under its repository's.
+    expect(
+      await under(second, { maxBytesPerRepository: bounds.maxBytesPerRepository }),
+    ).toMatchObject({ status: "embedded", bodies: 1, next: undefined });
+  });
+
+  it("embeds what a request from nobody in particular had queued up to the bound, and goes on answering by the words", async () => {
+    // A host of its own, whose commit nobody else indexed, with documents no test embedded.
+    const VARIANT = "bounded-embedding";
+    const pushing = createFixtureHost(VARIANT);
+    pushing.addFile("docs/quern.md", "# Quern\n\nThe quern is dressed before the harvest.\n");
+    pushing.addFile("docs/treadle.md", "# Treadle\n\nThe treadle is waxed after every bolt.\n");
+    const commit = fixtureCommits(VARIANT).main;
+    const PACK = `/gh/acme/document-pack@${commit}`;
+    const { jobs: recording, sent } = recordingQueue();
+    const h = createHarness(testDatabase, {
+      host: pushing,
+      embedding: { jobs: recording, key: KEY, scope: "public", vectors: true },
+      meaning: {
+        embedder: fake.embedder,
+        reranker: undefined,
+        rerankCandidates: undefined,
+        key: KEY,
+      },
+    });
+    // Nobody is signed in, and nobody listed the repository or its account: the request has the
+    // commit indexed, and its embedding queued.
+    await servedFrom(h, PACK, commit);
+    await h.snapshots.idle();
+    await vi.waitFor(() => expect(sent.length).toBeGreaterThanOrEqual(1));
+    const job = sent[0]?.job;
+    if (job === undefined) throw new Error("no job was queued");
+    expect(job).toMatchObject({ commitSha: commit, key: KEY });
+
+    // What the worker has to embed of it, in the order it embeds: the first body fits the bound
+    // the deployment configured, and the second does not, nor any after it. The bound counts
+    // what the other commits of the repository had embedded, which another test may have done.
+    const before = await embeddedBytesOfRepository(
+      testDatabase.database,
+      { accountId: job.accountId, repoId: job.repoId },
+      job.key,
+    );
+    const scope = { accountId: job.accountId, snapshotId: job.snapshotId };
+    const served = await servedEntries(testDatabase.database, scope);
+    const allowed = meaningSearchOf(served);
+    const entries = served.filter((entry) => embeddable(entry) && allowed(entry.path));
+    const without = await withoutVectors(entries.map((entry) => entry.blobSha));
+    const left = entries.filter((entry) => without.has(entry.blobSha));
+    const [first, second] = left;
+    if (first === undefined || second === undefined) throw new Error("two bodies to embed");
+    expect(left.findIndex((entry) => entry.path === "docs/treadle.md")).toBeGreaterThan(0);
+    expect(
+      await configured(job, { maxBytesPerRepository: before + first.size + second.size - 1 }),
+    ).toMatchObject({ status: "limited", bound: "repository", bodies: 1, bytes: first.size });
+
+    // The pack is served as before. A document the bound kept from the model is found by its
+    // words, and the answer says how far the embedding came.
+    const found = await findIn(h, PACK, { query: "treadle waxed bolt" });
+    expect(found.items.map((item) => item.path)).toContain("docs/treadle.md");
+    const progress = found.ranking?.embedding;
+    if (progress === undefined) throw new Error("the embedding is under way");
+    expect(progress.embedded).toBeLessThan(progress.total);
+    // So does what the page of the pack is made from.
+    expect((await mountOf(h, PACK)).index).toMatchObject({
+      status: "ready",
+      search: { embedding: { status: "in_progress", embedded: progress.embedded } },
+    });
+  });
+
+  it("runs its slices under the bounds it was configured with (ADR-0203)", async () => {
+    const made = await publicSnapshot(documentOf("nib"), documentOf("oilstone"));
+    const [n, o] = two(made);
+    // A worker of a deployment that configured a bound, over a queue that hands the test what
+    // the worker would do with a job, and takes none itself.
+    const handlers = new Map<string, (job: QueuedJob) => Promise<void>>();
+    const bounded = createWorker(
+      workerConfig({
+        scope: "public",
+        embedBounds: { maxBytesPerRepository: n.size + o.size - 1 },
+      }),
+      {
+        database: testDatabase.database,
+        jobs: {
+          ...recordingQueue().jobs,
+          work: async (name, _options, handler) => {
+            handlers.set(name, handler);
+          },
+        },
+        gitHost: host,
+        embedder: fake.embedder,
+        clock,
+        logger,
+      },
+    );
+    await bounded.start();
+    const run = handlers.get(EMBED_QUEUE);
+    if (run === undefined) throw new Error("the worker takes the slices of embedding");
+    const logged = logs.length;
+    await run({
+      id: "a-slice",
+      data: jobOf(made, "searched"),
+      attempt: 0,
+      signal: new AbortController().signal,
+    });
+    expect(logs.slice(logged)).toContainEqual(
+      expect.objectContaining({
+        msg: "embedding slice done",
+        snapshot: made.scope.snapshotId,
+        status: "limited",
+        bound: "repository",
+        bodies: 1,
+        bytes: n.size,
+      }),
+    );
+    await bounded.close(0);
   });
 
   /** What queues the embedding of what is searched and indexed, over a queue that only records. */

@@ -168,7 +168,7 @@ Each table, with what a row of it is and its keys and indexes:
   Rows go with their snapshot (`on delete cascade`).
   Keys and indexes: primary key `(snapshot_id, model, dimensions, sectioning_version)`; `account_id`.
 - `embedding_usage_daily`: What was embedded for one account on one UTC `day`: the `bytes` of the bodies, the `sections` and the `tokens` the model read, added to by the worker with each slice (`addEmbeddingUsage`).
-  What the bound per account and day of the `Entitlements` port is held against, and what whoever meters a deployment reads.
+  What a bound per account and day is held against, the deployment's and the `Entitlements` port's ([ADR-0203](../../docs/adr/embedding.md)), and what whoever meters a deployment reads.
   Keys and indexes: primary key `(account_id, day)`.
 - `operator_repositories`: An entry of one of the operator's lists ([ADR-0026](../../docs/adr/format.md)): `kind` (`verified`, `featured`, `blocked`) and the `address` it names, written as the address grammar prints it (`/gh/owner/repo`, with a ref and a path only when `featured`).
   Not tenant-scoped: it is the operator's, read for every request.

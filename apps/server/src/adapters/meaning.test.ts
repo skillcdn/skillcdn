@@ -10,6 +10,7 @@ const EMBEDDINGS: EmbeddingsConfig = {
   url: "http://embeddings.test/v1/embeddings",
   model: "an-embedding-model",
   scope: "public",
+  bounds: {},
   dimensions: 3,
   queryInstruction: "Find what answers",
   key: "embeddings-key",

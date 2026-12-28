@@ -39,7 +39,7 @@ import { vectorKeyOf } from "../adapters/meaning.js";
 import type { Logger } from "../logger.js";
 import type { OperatorLists } from "../operator/lists.js";
 import type { EmbedJob } from "./queues.js";
-import { decideEmbedding, type EmbedPolicy } from "./scope.js";
+import { decideEmbedding, type EmbedPolicy, embedBoundsOf } from "./scope.js";
 
 // One slice of the embedding of a snapshot (ADR-0064): the sections of its bodies, in the order
 // of its entries, embedded and written body by body, for as long or as many sections as a slice
@@ -49,9 +49,10 @@ import { decideEmbedding, type EmbedPolicy } from "./scope.js";
 // call to the embedder and leaves the body it was at to the next attempt. What may be embedded
 // at all is the scope's and the entitlements' to say, a repository that is no pack is embedded
 // only for a search or a request (ADR-0072), and a manifest may keep the documents it governs
-// out; the bounds are measured in the bytes of the bodies. A section whose text has a vector
-// under the model is given that one and costs no call (ADR-0093): a file that changed in one
-// place is a new body whose other sections say what they said. A skill is embedded as its
+// out; the bounds, the deployment's and the port's (ADR-0203), are measured in the bytes of the
+// bodies, and a slice that reaches one leaves the rest to the words. A section whose text has a
+// vector under the model is given that one and costs no call (ADR-0093): a file that changed in
+// one place is a new body whose other sections say what they said. A skill is embedded as its
 // sections and as its head, its name and description as one text (ADR-0094).
 
 /**
@@ -95,8 +96,8 @@ export type EmbedSliceOutcome =
       /** The path the next slice continues after; `undefined` when the snapshot is done. */
       readonly next: string | undefined;
       /**
-       * The rank the slice found the repository at, where it asked, for a backfill or an index:
-       * the slice after it carries it, whatever the job was queued with (ADR-0073).
+       * The rank the slice found the repository at, said for a backfill or an index: the slice
+       * after it carries it, whatever the job was queued with (ADR-0073).
        */
       readonly tier?: EmbedTier | undefined;
     })
@@ -548,13 +549,13 @@ export async function embedSnapshotSlice(
   }
   // The rank is asked again as the scope is (ADR-0072): a repository that is no pack is embedded
   // for a search or a request, never for the backfill or an index, whatever queued the job.
-  const tier =
-    job.reason === "backfill" || job.reason === "indexed"
-      ? await tierOfSnapshot(database, scope, await deps.lists.listedKeys())
-      : undefined;
-  if (tier === "other") {
+  const rank = await tierOfSnapshot(database, scope, await deps.lists.listedKeys());
+  const unasked = job.reason === "backfill" || job.reason === "indexed";
+  if (unasked && rank === "other") {
     return { status: "skipped", reason: "unasked" };
   }
+  // And it says which bounds hold: the deployment's are for what its operator did not list.
+  const bounds = embedBoundsOf(deps.policy.bounds, decision.limits, rank === "listed");
 
   const served = await servedEntries(database, scope);
   const allowed = meaningSearchOf(served);
@@ -582,7 +583,7 @@ export async function embedSnapshotSlice(
     );
   }
   const day = usageDayOf(clock.now());
-  const soFar = await embeddedSoFar(deps, job, key, decision.limits, day);
+  const soFar = await embeddedSoFar(deps, job, key, bounds, day);
   const limit = deps.sliceSections ?? SLICE_SECTIONS;
   const started = clock.now().getTime();
   const seen = new Set<string>();
@@ -592,7 +593,7 @@ export async function embedSnapshotSlice(
   let interrupted = false;
   for (const [index, entry] of entries.entries()) {
     if (missing.has(entry.blobSha) && !seen.has(entry.blobSha)) {
-      const { maxBytesPerRepository, maxBytesPerAccountPerDay } = decision.limits;
+      const { maxBytesPerRepository, maxBytesPerAccountPerDay } = bounds;
       if (
         maxBytesPerRepository !== undefined &&
         soFar.repository + counts.bytes + entry.size > maxBytesPerRepository
@@ -665,8 +666,19 @@ export async function embedSnapshotSlice(
     return { status: "interrupted", ...counts };
   }
   if (bound !== undefined) {
-    logger.info({ bound, ...counts }, "the embedding stopped at a bound");
+    // Named by its address and with the bound it reached, for the operator who reads the line to
+    // list the repository or to raise the bound; the rest is found by its words until then.
+    logger.info(
+      {
+        address: `/${repo.host}/${repo.repository.owner.login}/${repo.repository.name}`,
+        bound,
+        limit:
+          bound === "repository" ? bounds.maxBytesPerRepository : bounds.maxBytesPerAccountPerDay,
+        ...counts,
+      },
+      "the embedding stopped at a bound",
+    );
     return { status: "limited", bound, ...counts };
   }
-  return { status: "embedded", ...counts, next, ...(tier === undefined ? {} : { tier }) };
+  return { status: "embedded", ...counts, next, ...(unasked ? { tier: rank } : {}) };
 }

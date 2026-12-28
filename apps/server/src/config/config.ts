@@ -1,6 +1,7 @@
 import { createPrivateKey } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
+  type EmbedLimits,
   GIT_HOST_KEYS,
   type GitHostKey,
   hasForbiddenCodePoint,
@@ -221,6 +222,23 @@ const securityPolicy = z
 /** How long one indexing may take with nothing configured (ADR-0159). */
 export const INDEX_TIMEOUT_MS = 600_000;
 
+/**
+ * How much text is embedded with nothing configured, of what the operator does not list
+ * (ADR-0203), in bytes. Both follow from what an index admits by default (`INDEX_LIMIT_DEFAULTS`
+ * of the indexer). Of one repository, a quarter of the bytes an index admits, which is as many
+ * files as it admits at four kibibytes each: a pack of documents stays far under it, and a
+ * repository that merely holds much text is not embedded whole because one search asked. Of the
+ * repositories of one account in a day, the bytes one index admits, four repositories at their
+ * bound: an account's packs are embedded on the day they are first read, and no one account has
+ * the embedding server for more than that.
+ */
+export const EMBED_BOUND_DEFAULTS: EmbedLimits = {
+  maxBytesPerRepository: 8 * 1024 ** 2,
+  maxBytesPerAccountPerDay: 32 * 1024 ** 2,
+};
+/** The most a bound on what is embedded may be set to: more is no bound, which `0` says. */
+const MAX_EMBED_BOUND = 1024 ** 4;
+
 /** How many social previews one process draws at once with nothing configured (ADR-0157). */
 export const SOCIAL_CARD_CONCURRENCY = 2;
 
@@ -417,6 +435,17 @@ export const environmentSchema = z.object({
   EMBEDDINGS_URL: z.url({ protocol: /^https?$/ }).optional(),
   EMBEDDINGS_MODEL: z.string().min(1).max(200).optional(),
   EMBEDDINGS_SCOPE: z.enum(["none", "public", "all"]).optional(),
+  // 0: no bound of the deployment's (ADR-0203).
+  EMBEDDINGS_MAX_REPOSITORY_BYTES: integer(
+    EMBED_BOUND_DEFAULTS.maxBytesPerRepository,
+    0,
+    MAX_EMBED_BOUND,
+  ),
+  EMBEDDINGS_MAX_ACCOUNT_DAY_BYTES: integer(
+    EMBED_BOUND_DEFAULTS.maxBytesPerAccountPerDay,
+    0,
+    MAX_EMBED_BOUND,
+  ),
   EMBEDDINGS_DIMENSIONS: integer(1024, 32, 4096),
   EMBEDDINGS_QUERY_INSTRUCTION: z
     .string()
@@ -542,6 +571,11 @@ export interface EmbeddingsConfig {
   readonly model: string;
   /** Which repositories are embedded. `none` embeds nothing, and searches by what was embedded before. */
   readonly scope: EmbeddingScope;
+  /**
+   * How much text is embedded of a repository the operator does not list, and of the
+   * repositories of one account in a day (ADR-0203); a bound left out, as `0` says, is none.
+   */
+  readonly bounds: Partial<EmbedLimits>;
   /** How many numbers every vector has; a longer vector the model answers is cut to them. */
   readonly dimensions: number;
   /** The one-line task told to the model in front of a query, never of a document. Unset: none. */
@@ -1039,6 +1073,14 @@ function meaningOf(env: z.infer<typeof environmentSchema>, problems: string[]): 
       url: env.EMBEDDINGS_URL,
       model: env.EMBEDDINGS_MODEL,
       scope: env.EMBEDDINGS_SCOPE ?? "none",
+      bounds: {
+        ...(env.EMBEDDINGS_MAX_REPOSITORY_BYTES === 0
+          ? {}
+          : { maxBytesPerRepository: env.EMBEDDINGS_MAX_REPOSITORY_BYTES }),
+        ...(env.EMBEDDINGS_MAX_ACCOUNT_DAY_BYTES === 0
+          ? {}
+          : { maxBytesPerAccountPerDay: env.EMBEDDINGS_MAX_ACCOUNT_DAY_BYTES }),
+      },
       dimensions: env.EMBEDDINGS_DIMENSIONS,
       queryInstruction: env.EMBEDDINGS_QUERY_INSTRUCTION,
       key: env.EMBEDDINGS_KEY,

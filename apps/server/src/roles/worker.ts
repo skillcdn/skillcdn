@@ -54,6 +54,7 @@ export async function runWorker(config: Config, logger: Logger): Promise<void> {
       indexing: config.indexing,
       embedConcurrency: config.meaning.embeddings?.concurrency ?? 1,
       scope: config.meaning.embeddings?.scope ?? "none",
+      embedBounds: config.meaning.embeddings?.bounds ?? {},
       packs: config.packs,
       hub: config.hub.enabled,
     },
@@ -63,7 +64,13 @@ export async function runWorker(config: Config, logger: Logger): Promise<void> {
   );
   const { queues } = await worker.start();
   logger.info(
-    { queues, model: embedder?.model, scope: config.meaning.embeddings?.scope },
+    {
+      queues,
+      model: embedder?.model,
+      scope: config.meaning.embeddings?.scope,
+      // What it embeds within (ADR-0203), said where an operator who set nothing reads it.
+      bounds: config.meaning.embeddings?.bounds,
+    },
     "worker started",
   );
 

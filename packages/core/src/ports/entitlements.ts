@@ -21,7 +21,9 @@ export interface IndexLimits {
 
 /**
  * Bounds on what is embedded for the search by meaning (ADR-0064): the bytes of the bodies sent
- * to the embedding model. There are no defaults; a bound an implementation leaves out is none.
+ * to the embedding model. The port has no defaults: a bound an implementation leaves out is none
+ * of its own. A deployment may configure bounds of its own for the repositories its operator
+ * does not list, and where both name a bound the smaller holds (ADR-0203).
  */
 export interface EmbedLimits {
   /** Bytes of bodies embedded for one repository, over every commit of it, under the model in use. */
@@ -56,7 +58,7 @@ export type EntitlementDecision =
   | {
       readonly allowed: true;
       readonly limits?: Partial<IndexLimits>;
-      /** For `embed`: the bounds of the embedding; a bound left out is none. */
+      /** For `embed`: the bounds this answer holds the embedding to; a bound left out is none of its own. */
       readonly embed?: Partial<EmbedLimits>;
     }
   /**

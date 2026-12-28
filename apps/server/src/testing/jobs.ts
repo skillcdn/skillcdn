@@ -66,6 +66,7 @@ export function workerConfig(
     mounts: { repoTtlMs: 60_000, refTtlMs: 60_000 },
     embedConcurrency: 1,
     scope: "none",
+    embedBounds: {},
     ...options,
     indexing: {
       waitMs: 10_000,

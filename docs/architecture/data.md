@@ -49,7 +49,9 @@ Conceptual entities (the actual schema is documented in [`packages/db/README.md`
 - **Unfinished bodies** per blob hash and key: a body some of whose sections were given the vectors their texts had already when its commit was indexed, and the rest not yet embedded, which the worker still embeds ([ADR-0107](../adr/embedding.md)).
 - **Snapshot embeddings** per snapshot and key: how far the worker has embedded a snapshot's sections, in bodies, sections, bytes and tokens, and when it finished, which is what tells a served snapshot still to embed from one that is done;
   the row is there from the moment the embedding of a commit just indexed is queued, so that a search knows which snapshots are being embedded ([ADR-0126](../adr/search.md)); a rebuilt index drops them.
-  **Embedding usage** per account and day: the bytes, sections and tokens embedded, which the bound per account and day is held against.
+  Its bytes, over the snapshots of a repository, are what a bound per repository is held against.
+  **Embedding usage** per account and day: the bytes, sections and tokens embedded, which a bound per account and day is held against.
+  The bounds are the deployment's own, which it has with nothing set for the repositories its operator does not list, and those the `Entitlements` port names ([deploy](../../deploy/README.md#environment-contract), [ADR-0203](../adr/embedding.md)).
   **Jobs** of the queue, in the `pgboss` schema the `migrate` role installs: the slices of embedding, the indexing on request and ahead of requests, the hourly removal of the indexes nothing keeps, the copying of the entries searched across the packs, and the hourly sweep ([ADR-0064](../adr/search.md)).
 
 Indexing first identifies declaration boundaries, then reads manifests and skills, discovers declared documents, and expands local Markdown references within bounded work;

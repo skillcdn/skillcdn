@@ -359,6 +359,7 @@ describe("a deployment that reads the packs of its directory with a token only",
         },
         embedConcurrency: 1,
         scope: "none",
+        embedBounds: {},
         packs: { root, access: "token" },
       },
       {

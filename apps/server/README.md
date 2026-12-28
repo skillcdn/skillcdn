@@ -70,7 +70,8 @@ src/
                  (index-ahead.ts), the hourly removal of the indexes nothing keeps (prune.ts), the pass
                  that keeps the copy of the entries searched across the packs (hub-entries.ts, ADR-0104), the sweep that puts what waits in order, backfills the ranked
                  repositories and drops a replaced model (sweep.ts), what may be embedded under the scope and the
-                 entitlements (scope.ts), when the api queues an embedding (triggers.ts), what the operator
+                 entitlements, and within which bounds of the deployment's and the port's (scope.ts, ADR-0203),
+                 when the api queues an embedding (triggers.ts), what the operator
                  reads and asks of it through the admin API (reads.ts), and the worker wired to its
                  ports (worker.ts), which the role and the tests run alike
   auth/          signing in and what follows from it (ADR-0035, ADR-0036): secrets.ts (sealing, token
@@ -215,7 +216,7 @@ Do not add empty scaffolding.
   and a search while a commit just pushed waits to be embedded (ADR-0126): a skill under a new name first for its name, in its pack and across the packs, until the worker has embedded it.
 - `src/worker.int.test.ts` covers the worker against the fixture host and an embedder in the process:
   a repository indexed on request and then embedded ahead of the rest, every section of a snapshot embedded once in slices that take turns on the queue, a slice tried again after the embedder failed, the sweep that backfills what is served and drops a replaced model's vectors once nothing is left,
-  the api queueing the commits it indexes and the snapshots a search asks for, and what is not embedded: a repository out of the scope, one the entitlements refuse, the documents a manifest keeps to the words, and what lies past the bounds per repository and per account and day, with the usage events of what was.
+  the api queueing the commits it indexes and the snapshots a search asks for, and what is not embedded: a repository out of the scope, one the entitlements refuse, the documents a manifest keeps to the words, and what lies past the bounds per repository and per account and day, the port's and the deployment's own (ADR-0203), with the usage events of what was.
 - `src/index-ahead.int.test.ts` covers the worker indexing ahead of requests (ADR-0085), on a clock the tests move:
   a push the host announced looked at first and indexed without a request, a ref looked at again when its time is up for the repositories the scope names, a commit sent back for a rebuild, a repository that is no pack left to requests, a ref the host no longer has forgotten, the packs of the directory found on disk, a host that gives no answer left alone, and a look run from the real queue.
 - `src/pack-tokens.int.test.ts` covers a deployment that reads the packs of its directory with a token only (ADR-0088): one answer for a pack and for a name that is nothing to a request that presents nothing, over REST, over MCP and on the pages;
