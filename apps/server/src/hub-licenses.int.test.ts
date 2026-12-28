@@ -1,10 +1,15 @@
 import { restSearchSchema } from "@skillcdn/core";
+import { findSnapshotOfCommit } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { vectorKeyOf } from "./adapters/meaning.js";
 import { HUB_DEFAULTS } from "./config/config.js";
+import { embedSnapshotSlice } from "./jobs/embed-snapshot.js";
+import { bagOfWords } from "./testing/embedders.js";
 import { createFixtureHost } from "./testing/fixture-host.js";
-import { createHarness, type Harness } from "./testing/harness.js";
-import { indexed } from "./testing/mounts.js";
+import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
+import { sliceDeps } from "./testing/jobs.js";
+import { indexed, repoOf } from "./testing/mounts.js";
 import { call } from "./testing/tool-text.js";
 
 // The search across every pack goes by the license of the place a file stands in, as a read of
@@ -46,7 +51,33 @@ const PLACES: readonly (readonly [path: string, watch: string, handedOut: boolea
   ["handbook/public/ledger.md", "first", true],
 ];
 
-function harbour(): Harness {
+const embed = bagOfWords();
+/** The search by meaning of a deployment that has said from where a section is near. */
+const meaning = {
+  embedder: embed.embedder,
+  key: vectorKeyOf(embed.embedder),
+  reranker: undefined,
+  rerankCandidates: 0,
+  scales: { near: 0.1 },
+};
+
+/** Embeds the commit the pack is served from, as the worker does. */
+async function embedPack(commit: string): Promise<void> {
+  const { accountId, id: repoId } = await repoOf(testDatabase.database, "licensed");
+  const repo = { accountId, repoId };
+  const snapshot = await findSnapshotOfCommit(testDatabase.database, repo, commit);
+  if (snapshot === undefined) throw new Error("the commit was not indexed");
+  const embedded = await embedSnapshotSlice(sliceDeps(testDatabase.database, embed.embedder), {
+    ...repo,
+    snapshotId: snapshot.id,
+    commitSha: commit,
+    key: meaning.key,
+    reason: "indexed",
+  });
+  expect(embedded).toMatchObject({ status: "embedded", next: undefined });
+}
+
+function harbour(options: Pick<HarnessOptions, "meaning"> = {}): Harness {
   const host = createFixtureHost("hub-licenses");
   host.addFile("skills/reserved/SKILL.md", skill("reserved", ""));
   host.addFile("skills/declared/SKILL.md", skill("declared", "license: CC-BY-NC-4.0\n"));
@@ -57,13 +88,13 @@ function harbour(): Harness {
     const title = path.replace(/\/(?:references\/)?ledger\.md$/, "").replaceAll("/", " ");
     host.addFile(path, ledger(`${title} ledger`, watch));
   }
-  return createHarness(testDatabase, { host, hub: { ...HUB_DEFAULTS, cacheMs: 0 } });
+  return createHarness(testDatabase, { host, hub: { ...HUB_DEFAULTS, cacheMs: 0 }, ...options });
 }
 
 describe("the search across every pack, of a pack whose places differ in license", () => {
   it("answers over REST with the sections of a file the pack hands out, and of no other", async () => {
-    const h = harbour();
-    await indexed(h, PACK);
+    const h = harbour({ meaning });
+    await embedPack((await indexed(h, PACK)).commit);
     const response = await h.request(
       `/api/v1/search?${new URLSearchParams({ query: QUERY, limit: "20" })}`,
     );
@@ -83,9 +114,18 @@ describe("the search across every pack, of a pack whose places differ in license
       expect(read.status, path).toBe(handedOut ? 200 : 403);
       expect(item?.sections !== undefined, path).toBe(handedOut);
       expect(answer.includes(`${watch} watch`), path).toBe(handedOut);
-      // The words of a file that is not read say nothing of how it matches.
-      expect(item?.match?.words !== undefined, path).toBe(handedOut);
+      // Of a file that is not read neither the words say how it matches, nor how near it is.
+      if (handedOut) {
+        expect(item?.match, path).toMatchObject({
+          by: expect.arrayContaining(["words", "meaning"]),
+          words: expect.any(Number),
+          similarity: expect.any(Number),
+        });
+      } else {
+        expect(item, path).not.toHaveProperty("match");
+      }
     }
+    expect(found.ranking).toMatchObject({ meaning: true });
   });
 
   it("answers the MCP tool the same, and names no section of a file a read of the pack refuses", async () => {

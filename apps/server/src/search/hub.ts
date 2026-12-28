@@ -621,8 +621,11 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
                 candidate.pack.language ?? undefined,
                 ...Object.keys(candidate.row.frontMatter?.translations ?? {}),
               ]),
+            // How near a document is that is only described is the word of a text not passed on.
             similarity:
-              near.length === 0 ? undefined : Math.max(...near.map((match) => match.similarity)),
+              near.length === 0 || made.withheld === true
+                ? undefined
+                : Math.max(...near.map((match) => match.similarity)),
           },
         });
         if (headed.includes(key)) {
@@ -692,7 +695,15 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
       /** Whether the text of the file at a path of the candidate's pack is handed out. */
       readonly handsOut: (path: RepoPath) => Promise<boolean>;
     },
-  ): Promise<{ readonly item: FindItem; readonly words: number | undefined } | undefined> {
+  ): Promise<
+    | {
+        readonly item: FindItem;
+        readonly words: number | undefined;
+        /** Set for a document the deployment only describes: nothing is said of its text. */
+        readonly withheld?: true;
+      }
+    | undefined
+  > {
     const { row } = candidate;
     const path = pathOf(row.path);
     if (path === undefined) {
@@ -740,8 +751,11 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
       skillDirectory,
       ...(row.frontMatter?.derived === undefined ? {} : { derived: true }),
     };
-    if (row.kind !== "markdown" || !(await context.handsOut(path))) {
+    if (row.kind !== "markdown") {
       return { item: plain, words: undefined };
+    }
+    if (!(await context.handsOut(path))) {
+      return { item: plain, words: undefined, withheld: true };
     }
     const text = await blobStore.read(row.blobSha);
     if (text === undefined) {
