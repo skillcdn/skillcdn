@@ -42,18 +42,15 @@ It offers ChatGPT, Claude, Cursor, VS Code, Claude Code, Codex CLI, Gemini CLI a
   ChatGPT's app-open link opens its Plugins page; none of these implies an undocumented installation API.
   Terminal clients show a copyable command.
   A generic client has no assumed universal JSON schema.
-- A pack says where it is listed ([format](../../docs/specs/skill-repo.md#where-a-pack-is-listed), [ADR-0209](../../docs/adr/format.md)), and the tab of the app whose directory holds one of those addresses leads with it:
-  one button that opens the page beside this one, marked `rel="noopener nofollow ugc"` as an address somebody else wrote, and one line under it that says the pack names the page as its listing.
-  The line vouches for nothing: nothing has fetched the address or checked whose page it is, and no word calls it verified or official.
-  The steps follow as they are, under a small heading that says they connect the pack by hand, with one difference: the link that fills the app's own dialog is the second action of the tab then, and is drawn as one.
-  A tab without such an address is to the letter what it is without the key.
+- A pack says where it is listed ([format](../../docs/specs/skill-repo.md#where-a-pack-is-listed), [ADR-0209](../../docs/adr/format.md)), and where one of those addresses is a page of an app's directory, the one-step button of that app's tab opens that page in place of the app's own dialog.
+  Only the button's link changes: the page says nothing of a directory, so the words around the button and in the steps are true of both, and a tab without such an address is to the letter the same but for that link.
+  The link is marked `rel="noopener nofollow ugc"`, as an address somebody else wrote: nothing has fetched it or checked whose page it is.
   The guide knows a directory by a host and the beginning of a path (`CLIENT_DIRECTORIES`), each taken from the app's own documentation or from a listing seen there, and never guessed: Claude's alone today, `claude.ai` under `/directory/`.
   An address is an app's only when the URL parser reads it as `https`, at exactly that host, with no other port and no user, and with a path that begins so; the first such address of the manifest is the one, and what opens is the parser's reading of it.
   An address under no directory the guide knows is shown nowhere, as a link or as text.
-  Only the page of the repository's own address has the button, `/gh/<owner>/<repo>` without a ref or a path: the page of a ref is of one version and the page of a folder of one folder, which a listing does not speak for.
-  A private pack's page has it like any other, for whoever may open that page.
-  Its words are made from the app's name, so another app with a directory takes a line in the list and no new sentence.
-  Not built: ChatGPT's tab leads with nothing, since the guide has no documented address for a page of its directory; and the Claude Code tab does not read a repository's `.claude-plugin/marketplace.json` to offer the pack as a plugin.
+  Only the page of the repository's own address opens it, `/gh/<owner>/<repo>` without a ref or a path: the page of a ref is of one version and the page of a folder of one folder, which a listing does not speak for.
+  A private pack's page does like any other, for whoever may open that page.
+  Not built: ChatGPT's tab keeps its own steps, since the guide has no documented address for a page of its directory; and the Claude Code tab does not read a repository's `.claude-plugin/marketplace.json` to offer the pack as a plugin.
 - A step says only what the app asks of the visitor.
   Claude and ChatGPT bring an added server into a chat on their own, so their last step is a message and nothing is switched on or mentioned per conversation.
   ChatGPT's steps are the same in its app and on the web: the Plugins page under Customize, Add, Create MCP app, a form with the name, a description the guide supplies (the repository's own, shortened, copyable from the illustration), the server URL, authentication chosen as none from a list whose default is OAuth, an acknowledgement to tick, and Create; Developer mode is not involved.

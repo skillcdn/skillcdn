@@ -35,8 +35,8 @@ Spec: [skill-repo.md](../specs/skill-repo.md), "The repository manifest: `SKILLC
 ## ADR-0209: A pack names where it is listed, and the reader that knows a host decides whose page it is
 
 `listings` in the manifest at the root names `https` addresses where the pack is listed, kept as written, and says nothing of whose pages they are.
-A reader that knows a directory by its host and path decides: the web UI leads an app's steps with the pack's page in that app's directory, and an address no reader knows is shown nowhere.
-The page vouches for nothing: it says the address is the pack's own word, and nothing fetches it.
+A reader that knows a directory by its host and path decides: the web UI opens the pack's page in an app's directory where it would open that app's own dialog, and an address no reader knows is shown nowhere.
+The web UI says nothing of a directory: the one link changes and no word does, and it is marked as an address somebody else wrote, which nothing fetches.
 A pack therefore cannot name a listing of an app the guide does not know, and the format gains no key for an app.
 Why: only the pack knows that it has a page in a directory, where an app adds it in one step, and hosts written into the format would age with every app.
 Rejected: a key for each app, since the format would name products and grow with them; a label beside an address, since a pack could call any page an app's; a link for an address nobody knows, since the page would lend its standing to wherever a pack points; reading the file a repository keeps for one app, since every app has its own.

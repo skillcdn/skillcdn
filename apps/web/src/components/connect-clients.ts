@@ -62,9 +62,9 @@ export interface DirectoryPrefix {
 
 /**
  * The directories the guide knows, by client. A pack names the addresses where it is listed and
- * says nothing of whose they are (ADR-0209): the guide leads with one only where it stands under
- * a line of this list, so a line is taken from the client's own documentation or from a listing
- * seen there, and is never a guess. A client without a line leads with nothing.
+ * says nothing of whose they are (ADR-0209): a client's one-step link opens one only where it
+ * stands under a line of this list, so a line is taken from the client's own documentation or
+ * from a listing seen there, and is never a guess. A client without a line keeps its own link.
  */
 export const CLIENT_DIRECTORIES: {
   readonly [client in ConnectClient]?: readonly DirectoryPrefix[];

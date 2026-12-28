@@ -305,7 +305,7 @@ a folder, a skill, a file or a search of it shows the content alone, since the g
 
 [`src/components/connect-guide.tsx`](src/components/connect-guide.tsx) assembles the app picker, address, walkthrough and first message, and for a private repository the note that the app signs in, with what each app does for that.
 [`connect-clients.ts`](src/components/connect-clients.ts) holds client metadata, setup commands and the sign-in commands of the terminal clients.
-It also holds the directories the guide knows (`CLIENT_DIRECTORIES`), a host and the beginning of a path for each: where a pack names its page in one ([format](../../docs/specs/skill-repo.md#where-a-pack-is-listed), [ADR-0209](../../docs/adr/format.md)), the tab of that client leads with it (`clientListing`, and `listingOf` for which page has it).
+It also holds the directories the guide knows (`CLIENT_DIRECTORIES`), a host and the beginning of a path for each: where a pack names its page in one ([format](../../docs/specs/skill-repo.md#where-a-pack-is-listed), [ADR-0209](../../docs/adr/format.md)), the one-step button of that client's tab opens it in place of the client's own dialog (`clientListing`, and `listingOf` for which page has it).
 A directory is one line there, taken from the client's own documentation or from a listing seen there, and never a guess; an address under no line is shown nowhere.
 Words live in `src/i18n/messages/connect-en.ts` and `connect-ko.ts`, imported by the main packs.
 The behavior and official setup references are in [the connection guide](connect-guide.md).

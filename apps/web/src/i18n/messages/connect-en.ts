@@ -18,18 +18,9 @@ export const connectEn = {
   guideHint: "Open the app and follow the steps in order.",
   add: (client: string) => `Add to ${client}`,
   installTitle: (client: string) => `Add it to ${client} in one step`,
-  installHint: "The app opens with the name and address filled in. Check them and confirm.",
+  /** True of the app's own dialog and of the pack's page in its directory (ADR-0209). */
+  installHint: "The app opens with it ready to add. Check it and confirm.",
   open: (client: string) => `Open ${client}`,
-  /**
-   * Where the pack names its page in the app's directory (ADR-0209): the action that opens it,
-   * one line that says whose word the address is, and the heading the steps then stand under.
-   * Made from the app's name, so that another app with a directory needs no sentence of its own.
-   */
-  listing: {
-    open: (client: string) => `Open in the ${client} directory`,
-    note: "The directory page this pack names as its listing.",
-    yourself: "Connect it yourself",
-  },
   manual: "Manual setup",
   nameHint: (name: string) => `If the app asks for a name, use “${name}” or any name you like.`,
   help: "Can’t find a menu?",
@@ -198,8 +189,8 @@ export const connectEn = {
       label: "Claude",
       titles: three("Add the connector", "Confirm it", "Use it in a chat"),
       steps: three(
-        "Select Add to Claude. Claude opens Customize → Connectors with the name and address filled in. Without the button, choose Add there, then Add custom connector, and paste them yourself.",
-        "Check the name and the MCP server URL, then select Continue.",
+        "Select Add to Claude. Claude opens with this connector ready to add. Without the button, open Customize → Connectors, choose Add, then Add custom connector, and paste the name and address yourself.",
+        "Check what you are adding, then select Continue or Connect.",
         "Start a new chat and send the first message below. Claude uses the connector on its own when a request calls for it.",
       ),
       note: "The same page opens from the account menu under Settings → Connectors. In a Team or Enterprise workspace, an owner may need to add the connector first.",

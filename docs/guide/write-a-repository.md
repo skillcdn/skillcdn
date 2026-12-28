@@ -134,7 +134,7 @@ A few things that make the page, and the agent's view, better:
   `image` in the manifest names a file of the repository or an `https` URL; the explorer's card and the page show it.
 - **Where the pack is listed.**
   `listings` in the manifest at the root names the pack's page in the directory of an app, as an `https` URL.
-  The connection guide on the pack's page then leads the steps of that app with a link to it, for the apps whose directory it knows; an address of another directory is kept and shown nowhere ([where a pack is listed](../specs/skill-repo.md#where-a-pack-is-listed)).
+  The one-step button of that app on the pack's page then opens it, for the apps whose directory the page knows; an address of another directory is kept and shown nowhere ([where a pack is listed](../specs/skill-repo.md#where-a-pack-is-listed)).
 - **A badge in your README**, so that readers see where the pack is served and how many skills it has ([the badge](../specs/rest.md#get-badgeaddress)):
 
   ```md

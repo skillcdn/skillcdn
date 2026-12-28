@@ -274,8 +274,8 @@ const ACME_SKILLS: FixtureRepository = {
       "The skills Acme's teams share. Use them for release notes, incident reviews and API design.",
     language: "en",
     translations: ACME_TRANSLATIONS,
-    // A made-up page of one directory the connect guide knows, which its tab then leads with,
-    // and one of a directory it does not know, which no page shows.
+    // A made-up page of one directory the connect guide knows, which that app's one-step button
+    // opens, and one of a directory it does not know, which no page shows.
     listings: [
       "https://directory.example/packs/acme-skills",
       "https://claude.ai/directory/connectors/acme-skills",

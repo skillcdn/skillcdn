@@ -77,7 +77,7 @@ export function claudeInstallLink(name: string, url: string): string {
 }
 
 /**
- * The page of a client's directory that the guide of an address leads with, where the pack names
+ * The page of a client's directory that the client's one-step link opens, where the pack names
  * one (ADR-0209). A listing is of the repository's own address, so the page of that address
  * alone has it: an address with a ref or a path is of one version or of one folder, which the
  * listing does not speak for.
@@ -138,14 +138,18 @@ export function ClientGuide({
   const shellMessage = signIn
     ? t.connect.shell.privateMessage(packName, packWord, origin, cliInstall)
     : t.connect.shell.message(packName, packWord, cliInstall);
+  // The one-step link: the pack's page in the client's directory where it names one, which adds
+  // the pack as the client's directory does, else the client's own dialog with the server filled
+  // in. Nothing around it says which of the two it is, so every word there is true of both.
   const install =
-    client === "cursor"
+    listing ??
+    (client === "cursor"
       ? cursorInstallLink(name, url)
       : client === "vscode"
         ? vscodeInstallLink(name, url)
         : client === "claude"
           ? claudeInstallLink(name, url)
-          : undefined;
+          : undefined);
   const configuration = clientConfiguration(client, name, url, signIn);
   const signInCommand = signIn ? clientSignInCommand(client, name) : undefined;
   const addressCard = (
@@ -174,8 +178,7 @@ export function ClientGuide({
   );
   // A client that takes a link with the server filled in leads with that link, where the
   // address would otherwise be: the one step that does most of the work comes first, and the
-  // address waits under manual setup for whoever needs it. Where the pack's listing leads the
-  // tab, that is the one action that stands out, and this link is drawn as the second.
+  // address waits under manual setup for whoever needs it.
   const installCard = install !== undefined && (
     <div className={styles.installCard}>
       <div className={styles.copyLabel}>
@@ -187,17 +190,22 @@ export function ClientGuide({
           <p>{t.connect.installHint}</p>
         </div>
       </div>
-      {/* A page opens beside this one; a link into an app on the computer has no tab to open. */}
+      {/* A page opens beside this one; a link into an app on the computer has no tab to open. The
+          address of a listing is the pack's own word, and marked as one somebody else wrote. */}
       <a
-        className={cx(
-          ui.button,
-          listing === undefined ? ui.primary : ui.secondary,
-          styles.openLink,
-        )}
+        className={cx(ui.button, ui.primary, styles.openLink)}
         href={install}
         target={install.startsWith("https://") ? "_blank" : undefined}
-        rel={install.startsWith("https://") ? "noopener noreferrer" : undefined}
-        onClick={() => track("connect_start", { client, method: "install" })}
+        rel={
+          listing !== undefined
+            ? "noopener nofollow ugc"
+            : install.startsWith("https://")
+              ? "noopener noreferrer"
+              : undefined
+        }
+        onClick={() =>
+          track("connect_start", { client, method: listing === undefined ? "install" : "listing" })
+        }
       >
         {t.connect.add(c.label)}
         <span aria-hidden="true">↗</span>
@@ -206,29 +214,6 @@ export function ClientGuide({
   );
   return (
     <div className={styles.clientGuide}>
-      {/* Where the pack names its page in this client's directory, that page comes first. The
-          address is the pack's own word: the link is marked as one somebody else wrote, and the
-          line under it says whose word it is and vouches for nothing. The steps follow as they
-          are without a listing, under a heading that says what they are, but for the link that
-          fills the app's dialog, which is then the second action and drawn so. */}
-      {listing !== undefined && (
-        <>
-          <div className={styles.listing}>
-            <a
-              className={cx(ui.button, ui.primary, styles.openLink, styles.listingLink)}
-              href={listing}
-              target="_blank"
-              rel="noopener nofollow ugc"
-              onClick={() => track("connect_start", { client, method: "listing" })}
-            >
-              {t.connect.listing.open(c.label)}
-              <span aria-hidden="true">↗</span>
-            </a>
-            <p className={styles.hint}>{t.connect.listing.note}</p>
-          </div>
-          <h3 className={styles.yourself}>{t.connect.listing.yourself}</h3>
-        </>
-      )}
       {install === undefined ? addressCard : installCard}
       <div className={styles.guideHeading}>
         <div>

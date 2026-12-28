@@ -24,9 +24,7 @@ import {
   serverNameOf,
   vscodeInstallLink,
 } from "./connect-guide.js";
-import styles from "./connect-guide.module.css";
 import { ConnectPreview } from "./connect-preview.js";
-import { cx } from "./ui.js";
 import ui from "./ui.module.css";
 
 const ORIGIN = "https://skills.example";
@@ -528,55 +526,27 @@ describe("the page of a client's directory that a pack names as its listing (ADR
   });
 
   it.each(LANGUAGES)(
-    "leads the tab with one action and one line, over the steps as they were, in %s",
+    "is where the client's one-step link leads, and changes nothing else on the tab, in %s",
     (language) => {
-      const t = messagesFor(language);
       const without = guideOf("claude", { language });
-      const led = guideOf("claude", { language }, { listing: LISTED });
-      // What was there is there still after what the listing puts first: the guide opens (after
-      // the pictures React asks the browser for early), and then it leads. One thing differs, and
-      // nothing else to the letter: the link that fills the app's dialog is the second action
-      // of the tab now, and is drawn as one.
-      const open = /^(?:<link[^>]*>)*<div[^>]*>/.exec(without)?.[0] ?? "";
-      const alone = without.slice(open.length);
-      const first = cx(ui.button, ui.primary, styles.openLink);
-      const second = cx(ui.button, ui.secondary, styles.openLink);
-      expect(alone.split(first)).toHaveLength(2);
-      const steps = alone.replace(first, second);
-      expect(open).not.toBe("");
-      expect(led.startsWith(open)).toBe(true);
-      expect(led.endsWith(steps)).toBe(true);
-      const lead = led.slice(open.length, led.length - steps.length);
-      // One link, which opens beside the page and is marked as an address somebody else wrote.
-      const links = lead.match(/<a [^>]*>/g) ?? [];
-      expect(links).toHaveLength(1);
-      expect(links[0]).toContain(`href="${LISTED}"`);
-      expect(links[0]).toContain('target="_blank"');
-      expect(links[0]).toContain('rel="noopener nofollow ugc"');
-      // Its words, then one line, then the heading the steps stand under; and no other word.
-      const label = t.connect.clients.claude.label;
-      const arrow = String.fromCodePoint(0x2197);
-      expect(lead.replace(/<[^>]*>/g, "")).toBe(
-        `${t.connect.listing.open(label)}${arrow}${t.connect.listing.note}${t.connect.listing.yourself}`,
-      );
-      expect(lead).toMatch(/<h3[^>]*>[^<]+<\/h3>$/);
-      expect(lead).not.toContain('style="');
+      const listed = guideOf("claude", { language }, { listing: LISTED });
+      const link = (html: string) => {
+        const links = html.match(/<a [^>]*>/g)?.filter((tag) => tag.includes(ui.primary ?? "-"));
+        expect(links).toHaveLength(1);
+        return links?.[0] ?? "";
+      };
+      // The dialog of the app gives way to the page the pack names, which opens beside this one
+      // and is marked as an address somebody else wrote.
+      expect(link(without)).toContain('href="https://claude.ai/customize/connectors?');
+      expect(link(without)).toContain('rel="noopener noreferrer"');
+      expect(link(listed)).toContain(`href="${LISTED}"`);
+      expect(link(listed)).toContain('target="_blank"');
+      expect(link(listed)).toContain('rel="noopener nofollow ugc"');
+      // To the letter the same page but for that link: no word tells of a directory.
+      expect(listed.replace(link(listed), link(without))).toBe(without);
+      expect(listed.replace(link(listed), "")).not.toContain(LISTED);
     },
   );
-
-  it("says what the page is in words made from the client's name, and vouches for nothing", () => {
-    const en = messagesFor("en").connect.listing;
-    expect(en.open("Claude")).toBe("Open in the Claude directory");
-    expect(en.note).toBe("The directory page this pack names as its listing.");
-    expect(en.yourself).toBe("Connect it yourself");
-    for (const language of LANGUAGES) {
-      const { open, note, yourself } = messagesFor(language).connect.listing;
-      // A second client with a directory needs no sentence of its own.
-      expect(open("Cursor"), language).toBe(open("Claude").replace("Claude", "Cursor"));
-      expect(open("Cursor"), language).toContain("Cursor");
-      expect(`${open("Claude")} ${note} ${yourself}`, language).not.toMatch(/verified|official/i);
-    }
-  });
 
   it.each(LANGUAGES)(
     "shows an address no client knows nowhere, and leaves every tab as it is without one, in %s",
@@ -598,7 +568,6 @@ describe("the page of a client's directory that a pack names as its listing (ADR
         const html = guideOf(client, { language }, { listing });
         expect(html, client).toBe(guideOf(client, { language }));
         expect(html, client).not.toContain("directory.example");
-        expect(html, client).not.toContain(messagesFor(language).connect.listing.yourself);
       }
     },
   );

@@ -401,7 +401,7 @@ listings:
   An address written twice is kept once, at its first place.
 - **It says nothing of whose page it is.**
   The format has no key for an app.
-  A reader that knows a directory knows its pages by their host and path, and decides: the web UI leads the steps of an app with the pack's page in that app's directory, and shows an address of a directory it does not know nowhere ([web UI](../../apps/web/README.md#the-steps-to-connect-each-client)).
+  A reader that knows a directory knows its pages by their host and path, and decides: the one-step button of an app in the web UI opens the pack's page in that app's directory, and an address of a directory the web UI does not know is shown nowhere ([web UI](../../apps/web/README.md#the-steps-to-connect-each-client)).
 - **It is the pack's own word.**
   Nothing fetches an address or checks that the page is the pack's, and a page that shows one says whose word it is.
 - **It is said of the repository's own address**, so the manifest at the root alone is read for it.
