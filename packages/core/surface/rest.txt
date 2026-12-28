@@ -1047,6 +1047,7 @@ error auto_connect.public_repository
 error connect.beyond_grants
 error connect.busy
 error connect.invalid
+error connect.limit
 error connect.not_found
 error connect.not_published
 error embeddings.invalid

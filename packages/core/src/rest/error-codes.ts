@@ -56,6 +56,7 @@ export const REST_ERROR_CODES = [
   "connect.beyond_grants",
   "connect.busy",
   "connect.invalid",
+  "connect.limit",
   "connect.not_found",
   "connect.not_published",
   "embeddings.invalid",
