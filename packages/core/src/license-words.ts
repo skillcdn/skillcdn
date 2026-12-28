@@ -296,10 +296,50 @@ const LEFT_OUT =
 const NOT_COVERED =
   /\b(?:licen[cs]e|grant|permission|terms) (?:[a-z]+ly )?(?:do|does) not (?:[a-z]+ly )?(?:cover|include|apply to|extend to)\b|\b(?:everything|all (?:the )?(?:files|code)|(?:appl(?:y|ies) to|covers?) [^.;,\n]{1,40}),? (?:except|excluding|but not|other than)\b/g;
 
+/** The end of a name for a kind of license; `not open source software's only home` goes on. */
+const KIND_END = String.raw`(?: (?:software|content|material|code|documentation))?(?=["')\]]* ?(?:[-.,;:!?|()\n\u2013\u2014]|(?:and|but|or|nor|so|yet|at|under|in)\b))`;
+/** Words that say of something that it is not open source; what it is stands before them. */
+const NOT_OPEN = new RegExp(
+  [
+    String.raw`(?:\b(?:is|are) (?:[^.;:|\n]{1,40}, (?:and |but )?)?not|\b(?:is|are)n['\u2019]t|[:|(\u2013\u2014-]["')\]]* ?not) (?:(?:yet|currently|released|published|licensed|available|provided|as|an?) ){0,4}(?:open[- ]sourced?|free software|openly licensed|freely (?:(?:re-?)?distributable|licensed|available))${KIND_END}`,
+    String.raw`(?:\b(?:is|are) |[:|(\u2013\u2014-]["')\]]* ?)(?:strictly )?closed[- ]source${KIND_END}`,
+  ].join("|"),
+  "g",
+);
+/** All of what a text stands over, as the subject of a sentence. */
+const THE_WHOLE =
+  /^\W*(?:(?:this|the|these|our|all) (?:(?:whole|entire) )?(?:files?|software|works?|repository|repo|project|program|product|code|package)|this) $/;
+/** `The skills are Acme's. They are not open source.`: what the statement before spoke of. */
+const OF_THEM = /^\W*(?:it|they|these|those) $/;
+/** Where a sentence turns to something else. */
+const TURNS = /[,;:|(]| (?:but|while|whereas|although|though|however) /;
+/** `prompts that are not open source`: the name right before the word is what is spoken of, */
+const WHICH = /([\w/.-]{1,40}),? (?:that|which) $/;
+/** and so is the one before a remark on it: `the editor this pack was made with`. */
+const REMARK = /^(\W*(?:the|an?|any) [\w-]{1,40}) (?:this|these|the|our|we|you|it) .*$/;
+
+/** Whether a text says of the content, or of all it stands over, that it is not open source. */
+function saysNotOpen(said: string, isElsewhere: (end: number) => boolean): boolean {
+  for (const { index, 0: whole } of said.matchAll(NOT_OPEN)) {
+    const before = leadingTo(said, index);
+    const which = WHICH.exec(before)?.[1];
+    const subject = before.split(TURNS).at(-1)?.replace(REMARK, "$1") || before;
+    const of = OF_THEM.test(before)
+      ? leadingTo(said, Math.max(0, index - before.length - 1))
+      : (which ?? subject);
+    const isKept = namedIn(of) === "content" || (which === undefined && THE_WHOLE.test(subject));
+    if (isKept && !isElsewhere(index + whole.length)) return true;
+  }
+  return false;
+}
+
 /** Where the name of a thing ends, and what is said of it begins. */
 const NAME_END = /[,;:]| (?:that|which|over|made|created|if|when|unless)\b/;
 
-/** Whether a text says that the content is not under its license, and names no open one for it. */
+/**
+ * Whether a text says that the content is not under its license, or not open source, and names no
+ * open license for it.
+ */
 function leavesContentOut(said: string, isOpen: (text: string) => boolean): boolean {
   const isElsewhere = (end: number): boolean => {
     const rest = following(said, end);
@@ -318,7 +358,7 @@ function leavesContentOut(said: string, isOpen: (text: string) => boolean): bool
     if (/^ (?:any|the other|other)\b/.test(named)) continue;
     if (namedIn(named) === "content" && !isElsewhere(end)) return true;
   }
-  return false;
+  return saysNotOpen(said, isElsewhere);
 }
 
 /** A text that calls itself, or what it is of, proprietary: in its title, a sentence or a word. */
@@ -348,12 +388,51 @@ const THE_LICENSE = /^ (?:this|the|its|that|our) (?:same )?licen[cs]e\b(?! (?:an
 /** How far into the rest of a sentence it may name the case it allows. */
 const MAX_EXCEPTION_DISTANCE = 160;
 
+/** What a license gives, by its names. */
+const PERMISSION = "(?:permissions?|rights?|licen[cs]es?|authori[sz]ation|consent)";
+const ANYONE =
+  "(?:you|users|recipients|licensees|anyone|others|(?:any |third )?(?:person|part(?:y|ies)))";
+/**
+ * Whoever has the text before them, as the one a statement is about: not the `you` of `files you do
+ * not have the right to share` and `if you need a commercial license`.
+ */
+const READER = String.raw`(?:(?<=(?:^|[\n.,;:!?|)"] ?|\b(?:and|but|so|or|as|because|since|therefore|then|means that|note that) ))you|\b(?:users|recipients|licensees|others))`;
+const DO_NOT = String.raw`\b(?:(?:do|does) not|(?:do|does)n['\u2019]t)`;
+const WHO_ALLOWS =
+  "\\b(?:licen[cs]e|terms|agreement|we|this|it|authors?|owners?|(?:copyright )?holders?)";
+const IS_GRANTED =
+  "(?:(?:is|are|has been|have been) )?(?:hereby )?(?:granted|given|conferred|provided)";
+/** What a text refuses to let somebody do: pass copies on, or use what it covers for business; */
+const DOING_SO = String.raw`(?:${PASSING_ON}|use\b(?=[^.;\n]{0,80}?\bcommercial))`;
+/** and the names of the same. */
+const PASSING_ON_ITSELF = String.raw`\b(?:(?:re-?)?distribution|copying|reproduction|duplication|resale|commercial use|publication)\b`;
+/**
+ * A license to be had first, or a word of the owner's, which no open license asks for: `a paid
+ * license`, `Acme's written consent`; not `a copy of this license` or `the license notice`.
+ */
+const FIRST_HAD = String.raw`(?:(?:an?|our|your own|[\w-]{1,40}['\u2019]s) )?(?:(?:paid|commercial|separate|written|prior|express|explicit|additional|special|specific|individual|enterprise|valid|signed)(?: and |, | )){0,4}(?:licen[cs]e|permission|consent|approval|authori[sz]ation|agreement|subscription)\b(?! (?:(?:file|notice|text|header|key)s?|under (?:this|these|the same))\b)`;
+/** Terms other than those of the text, for what the license beside it does not allow. */
+const OTHER_TERMS = String.raw`\b(?:closed[- ]source|proprietary|(?:other|different) (?:terms|licen[cs]es?)|(?:other than|except|beyond|outside(?: of)?) (?:as|under|what|(?:the|this|these) (?:terms|licen[cs]e|scope))|than (?:this|these))\b`;
+/** The words of a statement up to what is looked for, as long as they speak of its own terms. */
+const ON_THESE_TERMS = String.raw`(?:(?!${OTHER_TERMS})[^.;\n]){0,80}?`;
+const THESE_TERMS_ALONE = `(?!${ON_THESE_TERMS}${OTHER_TERMS})`;
+/** `Requires a paid license`, */
+const NEEDS_FIRST = String.raw`(?<!\b(?:may|might|could|not)) (?:requires?|needs?) ${FIRST_HAD}`;
+/** `you must buy a license from Acme`, */
+const YOU_NEED = String.raw` (?:(?:will |would |also |first )?(?:need|require)|must(?: first)?(?= (?:have|obtain|buy|purchase|get)))(?: (?:to )?(?:have|obtain|buy|purchase|get))? ${FIRST_HAD}(?: from [\w' -]{1,40}?)?`;
+/** and `a separate license from Acme is required`. */
+const IS_NEEDED = String.raw`(?<!\bno (?:[\w-]{1,20} ){0,3})\b${FIRST_HAD}(?: (?:from|of|by) [\w' -]{1,40}?)? (?:is|are) (?:required|needed|necessary)`;
+
 interface Refusal {
   readonly words: RegExp;
   /** On which side of the words the sentence names what may not be used or passed on. */
   readonly of: "before" | "after";
   /** Whether the sentence takes the words back where it names a case it allows. */
   readonly excepted?: true;
+  /** Whether they are read within a statement, and never run on from one to the next. */
+  readonly stated?: true;
+  /** Whether they refuse something only where the statement names the content behind them. */
+  readonly ofContent?: true;
 }
 
 /**
@@ -413,6 +492,80 @@ const REFUSALS: readonly Refusal[] = [
     of: "before",
   },
   { words: /\b(?:may|must|shall|can) ?not used?\b(?=[^.;]{0,80}?\bcommercial)/g, of: "after" },
+  // The same by a permission that nobody has: `You do not have permission to redistribute`.
+  {
+    words: new RegExp(
+      `(?:${[
+        String.raw`${READER} (?:(?:do not|don['\u2019]t) have|have no|(?:are|have) not (?:been )?(?:granted|given)) (?:any |the |a )?${PERMISSION}`,
+        String.raw`\b(?:nobody|no one) (?:has|is given|is granted) (?:any |the |a )?${PERMISSION}`,
+        String.raw`\b[\w-]{1,40} ${DO_NOT} (?:grant|give|confer) (?:${ANYONE} )?(?:any |the |a )?${PERMISSION}(?: to ${ANYONE})?`,
+        `${WHO_ALLOWS} ${DO_NOT} (?:allow|permit|authori[sz]e) ${ANYONE}`,
+        String.raw`\bno (?:such |other |further |express |implied )?${PERMISSION} ${IS_GRANTED}(?: to ${ANYONE})?`,
+        String.raw`\b(?:permission|right) is (?:expressly |hereby )?not (?:granted|given)(?: to ${ANYONE})?`,
+      ].join("|")}) to ${DOING_SO}`,
+      "g",
+    ),
+    of: "after",
+    excepted: true,
+    stated: true,
+  },
+  {
+    words: new RegExp(
+      [
+        String.raw`\b(?:permission|right) to ${DOING_SO}(?=[^.;\n]{0,100}? (?:is|are) (?:expressly |hereby )?(?:not (?:granted|given)|denied|withheld|refused)\b)`,
+        `${WHO_ALLOWS} ${DO_NOT} (?:allow|permit|authori[sz]e) (?:the |any |further )?${PASSING_ON_ITSELF}`,
+      ].join("|"),
+      "g",
+    ),
+    of: "after",
+    excepted: true,
+    stated: true,
+  },
+  // Open licenses give no right in much else: `No license is granted for the skills`.
+  {
+    words: new RegExp(
+      String.raw`\bno (?:such |other |further |express |implied )?${PERMISSION} (?:${IS_GRANTED} )?(?:to ${ANYONE} )?(?:to|for|in|over|on)\b`,
+      "g",
+    ),
+    of: "after",
+    excepted: true,
+    stated: true,
+    ofContent: true,
+  },
+  // Without a verb: `Redistribution of the skills prohibited`.
+  {
+    words: new RegExp(
+      String.raw`${PASSING_ON_ITSELF}(?=(?:(?!\b(?:is|are|you|if|where|when|unless)\b)[^.;()\n]){0,80}?[ :|] ?(?:strictly |expressly )?(?:prohibited|forbidden|not (?:permitted|allowed|authori[sz]ed)) ?(?:[.,;:!|)\n]|(?:without|by|under|in|outside)\b))`,
+      "g",
+    ),
+    of: "after",
+    stated: true,
+  },
+  // By what is to be had first: `Commercial use of the skills requires a paid license`.
+  {
+    words: new RegExp(
+      [
+        `${PASSING_ON_ITSELF}(?=${ON_THESE_TERMS}${NEEDS_FIRST})`,
+        String.raw`\bfor (?:any |all )?${PASSING_ON_ITSELF}(?=${ON_THESE_TERMS}(?: you${YOU_NEED}|${IS_NEEDED})${THESE_TERMS_ALONE})`,
+        `(?:${READER}${YOU_NEED}|${IS_NEEDED}) (?:to ${DOING_SO}|for (?:any |all )?${PASSING_ON_ITSELF})${THESE_TERMS_ALONE}`,
+      ].join("|"),
+      "g",
+    ),
+    of: "after",
+    stated: true,
+  },
+  {
+    words: new RegExp(
+      [
+        String.raw`\b(?:use|usage)\b(?=${ON_THESE_TERMS}${NEEDS_FIRST})`,
+        String.raw`(?:${READER}${YOU_NEED}|${IS_NEEDED}) to use\b${THESE_TERMS_ALONE}`,
+      ].join("|"),
+      "g",
+    ),
+    of: "after",
+    stated: true,
+    ofContent: true,
+  },
   {
     words: /\bunauthori[sz]ed (?:use|copying|reproduction|distribution|duplication|disclosure)\b/g,
     of: "after",
@@ -428,6 +581,9 @@ const NO_OBJECT = /^,? (?:and|or|nor|but)\b/;
 const STATED =
   /(?:^|[,;:] )(?:the|these|those|some|our|most|many|all|other) (?!.*\b(?:shall|must|will|agrees?|ensure|that|who|users?|you|recipients?|licensees?)\b)[\w./' -]{1,60} $/;
 
+/** `No rights are granted to third-party content` is said of what others hold. */
+const OF_OTHERS = /\bthird[- ]part(?:y|ies)\b/;
+
 /** Whether the sentence around a refusal takes it back, or is none for whoever has the license. */
 function isTakenBack(flat: string, start: number, end: number): boolean {
   const after = flat.slice(end, end + MAX_EXCEPTION_DISTANCE).split(".")[0] ?? "";
@@ -442,14 +598,18 @@ function isTakenBack(flat: string, start: number, end: number): boolean {
  * part that is not the content, and nothing beside it, forbids nothing of the content.
  */
 function refusesUse({ said, flat }: LicenseWords): boolean {
-  return REFUSALS.some(({ words, of, excepted }) => {
-    for (const { index, 0: whole } of flat.matchAll(words)) {
+  return REFUSALS.some(({ words, of, excepted, stated, ofContent }) => {
+    for (const { index, 0: whole } of (stated ? said : flat).matchAll(words)) {
       const end = index + whole.length;
       if (excepted && isTakenBack(flat, index, end)) continue;
       const before = leadingTo(said, index);
       if (/^do/.test(whole) && (STATED.test(before) || namedIn(before) === "part")) continue;
       const after = following(said, end);
       const object = NO_OBJECT.test(after) ? "" : (plainly(after).split(OBJECT_END)[0] ?? "");
+      if (ofContent) {
+        if (namedIn(object) === "content" && !OF_OTHERS.test(object)) return true;
+        continue;
+      }
       if (
         namedIn(of === "before" ? before : object) !== "part" ||
         namedIn(before + after) !== "part"

@@ -523,8 +523,9 @@ A license is **permissive** when it allows copies to be passed on with its notic
 It is **restrictive** when it reserves all rights, forbids redistribution or derivatives, allows non-commercial use only (in words, or in the letters of a short name or a deed's address: `CC BY-NC 4.0`, `/licenses/by-nc-sa/4.0/`), or is a text the reader does not know, which is the safe mistake; a license file that cannot be read, or is over 64 KiB, counts as unrecognized.
 A text is read as the license it names itself, not as one it quotes.
 The permissive license it names first is its own, except where the sentence speaks of third-party or bundled parts, or where the text has reserved all rights before it comes to them.
-A text that keeps its content in words of its own is restrictive, whatever license it names for a part: one that calls the content proprietary, reserves all rights in it, says that it is not under the license, forbids passing it on (`Do not redistribute ...`, `Not for redistribution`), or allows personal, internal, evaluation or non-commercial use only.
+A text that keeps its content in words of its own is restrictive, whatever license it names for a part: one that calls the content proprietary, reserves all rights in it, says that it is not under the license or not open source, forbids passing it on, or allows personal, internal, evaluation or non-commercial use only.
 So are a source-available license that turns into a permissive one later (the Functional Source License, the Business Source License) and a permissive text with a condition added to it (the Commons Clause).
+A text forbids passing its content on in plain words (`Do not redistribute ...`, `Not for redistribution`, `Redistribution of the skills prohibited`), by a permission that nobody has (`You do not have permission to redistribute the skills`), and by a license to be had first (`Commercial use of the skills requires a paid license`).
 
 What such words are said of decides, whether they stand in a sentence, behind a label, in a row of a table or under a heading, with or without markup:
 
