@@ -1,0 +1,140 @@
+# The skillcdn command as its table declares it (src/cli.ts): every command with what
+# follows its name and each option it takes, the verbs of `admin` with theirs, the
+# topics of the help, what a run exits with beside 0, and where it reads and serves
+# when nothing says otherwise. Every command takes --help; an option not listed for a
+# command is refused by it.
+
+skillcdn admin <verb>
+skillcdn admin --before <text>
+skillcdn admin --cursor <text>
+skillcdn admin --days <text>
+skillcdn admin --json
+skillcdn admin --label <text>
+skillcdn admin --limit <text>
+skillcdn admin --may <text>
+skillcdn admin --token-stdin
+skillcdn admin --url <text>
+skillcdn browse [<pack>] [<folder>]
+skillcdn browse --as <text>
+skillcdn browse --cursor <text>
+skillcdn browse --json
+skillcdn browse --limit <text>
+skillcdn browse --url <text>
+skillcdn catalog [<directory>]
+skillcdn catalog --check <text>...
+skillcdn catalog --folder <text>
+skillcdn catalog --write <text>...
+skillcdn check [<directory>]
+skillcdn check --offline
+skillcdn check --references
+skillcdn check --url <text>
+skillcdn code [<pack>] [<path>]
+skillcdn code --as <text>
+skillcdn code --grep <text>
+skillcdn code --heading <text>
+skillcdn code --json
+skillcdn code --out <text>
+skillcdn code --url <text>
+skillcdn embed <directory>
+skillcdn embed --as <text>
+skillcdn file [<pack>] <path>
+skillcdn file --as <text>
+skillcdn file --json
+skillcdn file --limit <text>
+skillcdn file --offset <text>
+skillcdn file --url <text>
+skillcdn find [<pack>] <words...>
+skillcdn find --as <text>
+skillcdn find --cursor <text>
+skillcdn find --full
+skillcdn find --json
+skillcdn find --limit <text>
+skillcdn find --path <text>
+skillcdn find --url <text>
+skillcdn login --url <origin> [<address>]
+skillcdn login --agent <text>
+skillcdn login --publish
+skillcdn login --token-stdin
+skillcdn login --url <text>
+skillcdn logins
+skillcdn logout --url <origin> [<address>]
+skillcdn logout --url <text>
+skillcdn mcp <directory>
+skillcdn mcp --as <text>
+skillcdn publish <directory> <address>
+skillcdn publish --json
+skillcdn publish --token-stdin
+skillcdn publish --url <text>
+skillcdn publish --wait
+skillcdn pull <address> <directory>
+skillcdn pull --token-stdin
+skillcdn pull --url <text>
+skillcdn rows [<pack>] [<path>]
+skillcdn rows --as <text>
+skillcdn rows --format <text>
+skillcdn rows --heading <text>
+skillcdn rows --json
+skillcdn rows --out <text>
+skillcdn rows --url <text>
+skillcdn search <words...>
+skillcdn search --full
+skillcdn search --json
+skillcdn search --limit <text>
+skillcdn search --url <text>
+skillcdn serve <directory>...
+skillcdn serve --allow-host <text>...
+skillcdn serve --as <text>
+skillcdn serve --host <text>
+skillcdn serve --port <text>
+skillcdn skill [<pack>] <path>
+skillcdn skill --as <text>
+skillcdn skill --cursor <text>
+skillcdn skill --json
+skillcdn skill --url <text>
+skillcdn skills [<pack>]
+skillcdn skills --as <text>
+skillcdn skills --cursor <text>
+skillcdn skills --json
+skillcdn skills --kinds
+skillcdn skills --url <text>
+skillcdn status
+skillcdn use <address>|<directory>
+skillcdn use --as <text>
+skillcdn use --url <text>
+skillcdn versions <address>
+skillcdn versions --json
+skillcdn versions --token-stdin
+skillcdn versions --url <text>
+
+skillcdn admin index (at most 1 word after the verb)
+skillcdn admin packs (at most 0 words after the verb)
+skillcdn admin packs --cursor <text>
+skillcdn admin packs --limit <text>
+skillcdn admin publications (at most 1 word after the verb)
+skillcdn admin publications --before <text>
+skillcdn admin publications --limit <text>
+skillcdn admin restore (at most 2 words after the verb)
+skillcdn admin tokens (at most 1 word after the verb)
+skillcdn admin tokens --cursor <text>
+skillcdn admin tokens --limit <text>
+skillcdn admin tokens end (at most 2 words after the verb)
+skillcdn admin tokens new (at most 2 words after the verb)
+skillcdn admin tokens new --days <text>
+skillcdn admin tokens new --label <text>
+skillcdn admin tokens new --may <text>
+skillcdn admin versions (at most 1 word after the verb)
+skillcdn admin visibility (at most 2 words after the verb)
+skillcdn admin withdraw (at most 1 word after the verb)
+
+skillcdn <command> --help -h
+skillcdn help pack
+
+EXIT_CONFIG = 78
+EXIT_FAILURE = 70
+EXIT_MISSING = 1
+EXIT_UNREADABLE = 2
+EXIT_USAGE = 64
+
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_ORIGIN = "https://skillcdn.ai"
+DEFAULT_PORT = 11189

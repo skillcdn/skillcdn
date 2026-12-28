@@ -239,8 +239,8 @@ interface CommandRow {
   readonly options: readonly Exclude<keyof typeof OPTIONS, "help">[];
 }
 
-/** Every command, in the order its group lists it. */
-const TABLE = {
+/** Every command, in the order its group lists it. Recorded in `surface/command.txt`. */
+export const TABLE = {
   status: {
     group: "read",
     takes: "",
@@ -893,7 +893,7 @@ installed package @skillcdn/cli.
  * The topics of the help: what is not one command's. A topic is asked for as a command's page
  * is, `skillcdn help <topic>`, and never takes a command's name, which a test holds.
  */
-const TOPICS: Readonly<Record<string, { readonly text: string; readonly says: string }>> = {
+export const TOPICS: Readonly<Record<string, { readonly text: string; readonly says: string }>> = {
   pack: { text: PACK_TOPIC, says: "what a pack is made of" },
 };
 
@@ -923,7 +923,8 @@ function usage(): string {
 /** A usage error: what was wrong, and the command's help after it, as for a read not asked right. */
 class Misuse extends ReadMisuse {}
 
-const OPTIONS = {
+/** Every option a command can take, as the parser reads it. Recorded with the table. */
+export const OPTIONS = {
   help: { type: "boolean", short: "h" },
   as: { type: "string" },
   url: { type: "string" },
@@ -2509,6 +2510,26 @@ async function versionsCommand(args: readonly string[], io: CliIo): Promise<numb
 const ADMIN_VERB_OPTIONS = ["limit", "cursor", "label", "may", "days", "before"] as const;
 
 /**
+ * The verbs of `admin`, and what `tokens` does beside listing: the options each takes of the
+ * ones above, and how many words may follow the verb. Recorded with the table of the commands.
+ */
+export const ADMIN_VERBS = {
+  tokens: { options: ["limit", "cursor"], words: 1 },
+  "tokens new": { options: ["label", "may", "days"], words: 2 },
+  "tokens end": { options: [], words: 2 },
+  packs: { options: ["limit", "cursor"], words: 0 },
+  visibility: { options: [], words: 2 },
+  publications: { options: ["limit", "before"], words: 1 },
+  index: { options: [], words: 1 },
+  versions: { options: [], words: 1 },
+  restore: { options: [], words: 2 },
+  withdraw: { options: [], words: 1 },
+} as const satisfies Record<
+  string,
+  { readonly options: readonly (typeof ADMIN_VERB_OPTIONS)[number][]; readonly words: number }
+>;
+
+/**
  * The operator's commands, under one word (ADR-0131): the tokens of the directory's packs, its
  * packs, the record of publications, an address indexed now, one pack with its kept versions, a
  * version put back and a pack withdrawn. All of it is asked of the admin API, which `--url`
@@ -2524,27 +2545,16 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
     return 0;
   }
   const [verb, ...words] = parsed.positionals;
-  const VERBS = [
-    "tokens",
-    "packs",
-    "visibility",
-    "publications",
-    "index",
-    "versions",
-    "restore",
-    "withdraw",
-  ];
+  const VERBS = Object.keys(ADMIN_VERBS).filter((name) => !name.includes(" "));
   if (verb === undefined || !VERBS.includes(verb)) {
     throw new Misuse(
       `${verb === undefined ? "Say what to do" : `Not a verb of skillcdn admin: ${verb}`}. The verbs are ${VERBS.join(", ")}.`,
     );
   }
   /** Refuses an option the verb does not take, and a word past what it takes. */
-  const taking = (
-    name: string,
-    options: readonly (typeof ADMIN_VERB_OPTIONS)[number][],
-    wordsAtMost: number,
-  ): void => {
+  const taking = (name: keyof typeof ADMIN_VERBS): void => {
+    const options: readonly string[] = ADMIN_VERBS[name].options;
+    const wordsAtMost = ADMIN_VERBS[name].words;
     const stray = ADMIN_VERB_OPTIONS.find(
       (option) => values[option] !== undefined && !options.includes(option),
     );
@@ -2584,7 +2594,7 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
     case "tokens": {
       const [sub, subject] = words;
       if (sub === undefined || sub === "list") {
-        taking("tokens", ["limit", "cursor"], 1);
+        taking("tokens");
         const limit = count(values.limit, "limit", MANAGE_PAGE_MAX);
         work = async (client) => {
           const tokens = await client.packTokens({ limit, cursor: values.cursor });
@@ -2592,7 +2602,7 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
           return { json: tokens, text: `${tokensText(tokens)}${next}` };
         };
       } else if (sub === "new") {
-        taking("tokens new", ["label", "may", "days"], 2);
+        taking("tokens new");
         const reach = subject === undefined ? undefined : `/${subject.replace(/^\/+/, "")}`;
         if (reach === undefined || !/^\/local(?:\/[^/]+){0,2}$/.test(reach)) {
           throw new Misuse(
@@ -2621,7 +2631,7 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
           };
         };
       } else if (sub === "end") {
-        taking("tokens end", [], 2);
+        taking("tokens end");
         if (subject === undefined) {
           throw new Misuse("Say which token: its id, as skillcdn admin tokens lists it.");
         }
@@ -2635,7 +2645,7 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
       break;
     }
     case "packs": {
-      taking("packs", ["limit", "cursor"], 0);
+      taking("packs");
       const limit = count(values.limit, "limit", MANAGE_PAGE_MAX);
       work = async (client) => {
         const packs = await client.directoryPacks({ limit, cursor: values.cursor });
@@ -2645,7 +2655,7 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
       break;
     }
     case "visibility": {
-      taking("visibility", [], 2);
+      taking("visibility");
       const [given, value] = words;
       const named =
         given === undefined
@@ -2673,7 +2683,7 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
       break;
     }
     case "publications": {
-      taking("publications", ["limit", "before"], 1);
+      taking("publications");
       const address = words[0] === undefined ? undefined : publishedAddressOf(words[0]);
       const limit = count(values.limit, "limit", 500);
       work = async (client) => {
@@ -2691,7 +2701,7 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
       break;
     }
     case "index": {
-      taking("index", [], 1);
+      taking("index");
       const address = addressOf(
         words[0],
         "which address to index: gh/<owner>/<repo>[@<ref>] or local/<owner>/<name>",
@@ -2708,7 +2718,7 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
       break;
     }
     case "versions": {
-      taking("versions", [], 1);
+      taking("versions");
       if (words[0] === undefined) {
         throw new Misuse("Say the address of the pack: local/<owner>/<name>.");
       }
@@ -2720,7 +2730,7 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
       break;
     }
     case "restore": {
-      taking("restore", [], 2);
+      taking("restore");
       const [given, version] = words;
       if (given === undefined || version === undefined) {
         throw new Misuse(
@@ -2735,7 +2745,7 @@ async function adminCommand(args: readonly string[], io: CliIo): Promise<number>
       break;
     }
     default: {
-      taking("withdraw", [], 1);
+      taking("withdraw");
       if (words[0] === undefined) {
         throw new Misuse("Say the address of the pack to withdraw: local/<owner>/<name>.");
       }
