@@ -1371,6 +1371,16 @@ describe("the deployment's own pages", () => {
         texts: { ...texts, ko: { title: "이용약관", body: "친절하세요." } },
       }),
     ).toBe("updated");
+    // Whatever the clock says: replaced again and again, within one instant for some.
+    for (let again = 0; again < 20; again += 1) {
+      expect(
+        await putLegalDocument(database, {
+          kind: "terms",
+          revised: "2026-10-01",
+          texts: { ...texts, ko: { title: "이용약관", body: "친절하세요." } },
+        }),
+      ).toBe("updated");
+    }
     expect(await listLegalDocuments(database)).toMatchObject([
       {
         kind: "terms",

@@ -46,12 +46,11 @@ export async function putLegalDocument(
       target: legalDocuments.kind,
       set: { revised: input.revised, texts: input.texts, updatedAt: sql`now()` },
     })
-    .returning({ createdAt: legalDocuments.createdAt, updatedAt: legalDocuments.updatedAt });
-  const [written] = rows;
-  // An insert sets both stamps in one statement; an update moves only the second.
-  return written !== undefined && written.createdAt.getTime() === written.updatedAt.getTime()
-    ? "created"
-    : "updated";
+    // A row the statement inserted was locked by no transaction before it; one it updated was, by
+    // the statement itself. The two stamps do not say it: both fall into one instant when a
+    // document is replaced right after it was written.
+    .returning({ inserted: sql<boolean>`${sql.raw("xmax")} = 0` });
+  return rows[0]?.inserted === true ? "created" : "updated";
 }
 
 /** True when the document was there. */
