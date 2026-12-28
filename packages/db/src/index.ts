@@ -106,6 +106,7 @@ export {
 export {
   countLexemes,
   type EntryRecord,
+  licensedEntries,
   searchEntries,
   servedEntries,
 } from "./queries/entries.js";

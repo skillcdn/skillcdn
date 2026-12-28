@@ -1,12 +1,14 @@
 import {
   type LexemeFrequencies,
+  type LicensedEntry,
+  type LicenseFact,
   type LicenseKind,
   type RepoFileKind,
   SEARCH_WEIGHTS,
   type SkillFrontMatter,
   serializeSearchQuery,
 } from "@skillcdn/core";
-import { and, eq, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
 import { type Database, drizzleOf } from "../client.js";
 import { indexEntries } from "../schema.js";
 import type { SnapshotScope } from "./snapshots.js";
@@ -193,4 +195,34 @@ export async function servedEntries(
     .from(indexEntries)
     .where(and(inSnapshot(scope), VISIBLE))
     .orderBy(BY_PATH);
+}
+
+/**
+ * What a snapshot's index says about licenses below the repository's own (ADR-0026): its skills,
+ * each with its directory and the license the index resolved for it, and its manifests, each with
+ * its `license` field. It is what `licenseOfPath` of `core` reads to say which license a path
+ * stands under, for a caller that reads no more of the served tree than that.
+ */
+export async function licensedEntries(
+  database: Database,
+  scope: SnapshotScope,
+): Promise<LicensedEntry[]> {
+  const rows = await drizzleOf(database)
+    .select({
+      path: indexEntries.path,
+      kind: indexEntries.kind,
+      skillDir: indexEntries.skillDir,
+      license: sql<string | null>`${indexEntries.frontMatter}->>'license'`,
+      licenseFact: sql<LicenseFact | null>`${indexEntries.frontMatter}->'licenseFact'`,
+    })
+    .from(indexEntries)
+    .where(and(inSnapshot(scope), inArray(indexEntries.kind, ["skill", "manifest"]), VISIBLE))
+    .orderBy(BY_PATH);
+  return rows.map((row) => ({
+    path: row.path,
+    kind: row.kind,
+    skillDir: row.skillDir ?? undefined,
+    license: row.license ?? undefined,
+    licenseFact: row.licenseFact ?? undefined,
+  }));
 }

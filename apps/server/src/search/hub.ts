@@ -13,6 +13,8 @@ import {
   type HubResult,
   isGitHostKey,
   isHeadedBy,
+  type LicensedEntry,
+  licenseOfPath,
   MAX_MATCHED_SECTIONS,
   type MatchEvidence,
   matchOf,
@@ -40,6 +42,7 @@ import {
   type HubEntryRecord,
   type HubSectionMatch,
   isStatementTimeout,
+  licensedEntries,
   listSearchablePacks,
   type SearchablePack,
   searchHubEntries,
@@ -484,6 +487,27 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
         }
         return vouched;
       };
+      // Whether the text of a file is handed out goes by the license of the place the file
+      // stands in, by the function every read of its pack calls (ADR-0026): the repository's
+      // own license, which the list of packs holds, says nothing of a skill or a folder that
+      // keeps its content. What the pack's index says of its skills and manifests is read
+      // once for a search, and not at all for a pack that is vouched for.
+      const places = new Map<string, Promise<readonly LicensedEntry[]>>();
+      const handsOut = async (
+        pack: SearchablePack,
+        address: Address,
+        path: RepoPath,
+      ): Promise<boolean> => {
+        if (await vouchedFor(pack, address)) {
+          return true;
+        }
+        let entries = places.get(pack.snapshotId);
+        if (entries === undefined) {
+          entries = licensedEntries(database, pack);
+          places.set(pack.snapshotId, entries);
+        }
+        return servesInFull(licenseOfPath(await entries, path, pack.license ?? NO_LICENSE), false);
+      };
       const legsEnded = clock.now().getTime();
       // The packs of the first results are asked about together, where they are to be asked
       // about at all: the results after them, one at a time, if these do not fill the answer.
@@ -512,10 +536,11 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
           first.map(async (row) => {
             const pack = byId.get(row.snapshotId);
             const address = pack === undefined ? undefined : addressOf(pack);
-            if (pack === undefined || address === undefined) {
+            const path = pathOf(row.path);
+            if (pack === undefined || address === undefined || path === undefined) {
               return false;
             }
-            if (!servesInFull(pack.license ?? NO_LICENSE, await vouchedFor(pack, address))) {
+            if (!(await handsOut(pack, address, path))) {
               return false;
             }
             const text = await blobStore.read(row.blobSha);
@@ -563,7 +588,12 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
         }
         const isVerified = await vouchedFor(candidate.pack, address);
         const near = (nearest ?? []).filter((match) => keyOf(match.snapshotId, match.path) === key);
-        const made = await itemOf(candidate, isVerified, { lexemes, weights, nearest: near });
+        const made = await itemOf(candidate, isVerified, {
+          lexemes,
+          weights,
+          nearest: near,
+          handsOut: (path) => handsOut(candidate.pack, address, path),
+        });
         if (made === undefined) {
           continue;
         }
@@ -645,11 +675,12 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
 
   /**
    * One result from an entry: a skill by its name and description, a document by its title and
-   * summary with the sections that matched, read from its body where the license lets the
-   * deployment pass it on (ADR-0026), none of them a section that holds nothing but its heading,
-   * as inside a mount (ADR-0194). An entry whose paths are not ones is left out. Beside it
-   * the share of the query's weight its words hold, where they were read (ADR-0141): a skill's
-   * name and description, in the original or a translation; a document's best section.
+   * summary with the sections that matched, read from its body where the license of the place
+   * it stands in lets the deployment pass it on (ADR-0026), none of them a section that holds
+   * nothing but its heading, as inside a mount (ADR-0194). An entry whose paths are not ones is
+   * left out. Beside it the share of the query's weight its words hold, where they were read
+   * (ADR-0141): a skill's name and description, in the original or a translation; a document's
+   * best section.
    */
   async function itemOf(
     candidate: Candidate,
@@ -658,9 +689,11 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
       readonly lexemes: readonly string[];
       readonly weights: readonly number[] | undefined;
       readonly nearest: readonly HubSectionMatch[];
+      /** Whether the text of the file at a path of the candidate's pack is handed out. */
+      readonly handsOut: (path: RepoPath) => Promise<boolean>;
     },
   ): Promise<{ readonly item: FindItem; readonly words: number | undefined } | undefined> {
-    const { row, pack } = candidate;
+    const { row } = candidate;
     const path = pathOf(row.path);
     if (path === undefined) {
       return undefined;
@@ -707,7 +740,7 @@ export function createHubSearch(options: HubSearchOptions): HubSearch {
       skillDirectory,
       ...(row.frontMatter?.derived === undefined ? {} : { derived: true }),
     };
-    if (row.kind !== "markdown" || !servesInFull(pack.license ?? NO_LICENSE, verified)) {
+    if (row.kind !== "markdown" || !(await context.handsOut(path))) {
       return { item: plain, words: undefined };
     }
     const text = await blobStore.read(row.blobSha);

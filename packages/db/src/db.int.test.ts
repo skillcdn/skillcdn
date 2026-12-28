@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import {
   type IndexEntry,
+  type LicenseFact,
   queryLexemes,
   queryWeights,
+  type RepoPath,
   ROOT_PATH,
   type ShowcaseTexts,
 } from "@skillcdn/core";
@@ -39,6 +41,7 @@ import {
   getSchemaStatus,
   getSnapshot,
   getSnapshotDiagnostics,
+  licensedEntries,
   listAliasIndexStates,
   listAliasNamesOfHost,
   listLegalDocuments,
@@ -939,6 +942,60 @@ describe("the index store", () => {
     expect(await stranger.entries()).toEqual([]);
     expect(await stranger.search(ROOT_PATH, queryLexemes("tides"))).toEqual([]);
     expect(await stranger.diagnostics()).toEqual([]);
+  });
+
+  it("says what a snapshot holds about licenses: its skills and manifests, of what is served", async () => {
+    const reserved: LicenseFact = {
+      kind: "restrictive",
+      name: "All rights reserved",
+      source: "tides/LICENSE" as RepoPath,
+    };
+    const manifest = (path: string, license?: string) =>
+      entry({
+        path,
+        kind: "manifest",
+        searchable: false,
+        frontMatter: { metadata: {}, warnings: [], ...(license === undefined ? {} : { license }) },
+      });
+    const skill = (skillDir: string, licenseFact?: LicenseFact, visible = true) =>
+      entry({
+        path: skillDir === "" ? "SKILL.md" : `${skillDir}/SKILL.md`,
+        kind: "skill",
+        skillDir,
+        name: "tides",
+        visible,
+        frontMatter: {
+          metadata: {},
+          warnings: [],
+          license: "MIT",
+          ...(licenseFact === undefined ? {} : { licenseFact }),
+        },
+      });
+    const scope = await readySnapshot([
+      manifest("SKILLCDN.md"),
+      manifest("handbook/SKILLCDN.md", "CC-BY-4.0"),
+      manifest("drafts/SKILLCDN.md", "Proprietary"),
+      skill("tides", reserved),
+      skill("", undefined),
+      skill("drafts/tides", reserved, false),
+      entry({ path: "handbook/tides.md", frontMatter: { metadata: {}, warnings: [] } }),
+      entry({ path: "tides/LICENSE", kind: "other", searchable: false }),
+    ]);
+    // The skill under `drafts` is one the root manifest leaves out: nothing is served of it.
+    expect(await licensedEntries(database, scope)).toEqual([
+      { path: "SKILL.md", kind: "skill", skillDir: "", license: "MIT" },
+      { path: "SKILLCDN.md", kind: "manifest" },
+      { path: "drafts/SKILLCDN.md", kind: "manifest", license: "Proprietary" },
+      { path: "handbook/SKILLCDN.md", kind: "manifest", license: "CC-BY-4.0" },
+      {
+        path: "tides/SKILL.md",
+        kind: "skill",
+        skillDir: "tides",
+        license: "MIT",
+        licenseFact: reserved,
+      },
+    ]);
+    expect(await licensedEntries(database, { ...scope, accountId: NO_ID })).toEqual([]);
   });
 });
 
