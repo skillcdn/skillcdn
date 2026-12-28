@@ -8,14 +8,14 @@ A future session starts with no memory of this one; the repository must be enoug
 
 | When you change... | Update in the same change |
 |---|---|
-| Public behavior: address grammar, tool names or schemas, the SkillCDN Format, REST API | `docs/specs/*`; root `README.md` if the overview changes |
+| Public behavior: address grammar, tool names or schemas, the SkillCDN Format, REST API | `docs/specs/*`; root `README.md` if the overview changes; the records of the surface, with `pnpm surface:write` ([code.md](code.md#testing)) |
 | What a repository author or a user of one has to do differently | the guide in `docs/guide/`; a new guide is listed in `docs/nav.json` to be published ([ADR-0049](../adr/docs-site.md)) |
 | What a published package does or exports | a changeset in `.changeset/`, which becomes the package's changelog; the package's `README.md` when its usage changes |
 | What the operator of an installation sees: a variable, a default, a role, the admin API | a changeset that names `@skillcdn/server`, which becomes the changelog of the image; what [a release keeps](../specs/stability.md) says whether it may change at all |
 | Packages, boundaries, runtime components, data flow, security model | the page of [`docs/architecture/`](../architecture/) it belongs to; the index [`docs/architecture.md`](../architecture.md) and the repository map in `AGENTS.md` only when they no longer say it |
 | A decision that is expensive to undo | its entry on the page of its area in [`docs/adr/`](../adr/README.md): the entry it changes, edited where it stands, or a new one under the next number |
 | Why a behavior is as it is | the commit that changes it, and a comment at the code where the next editor would otherwise undo it; no document |
-| Environment variables or configuration | config module, `.env.example`, the table in `deploy/README.md` |
+| Environment variables or configuration | config module, `.env.example`, the table in `deploy/README.md`; the record of the settings, with `pnpm surface:write` |
 | Database schema | migration, `packages/db/README.md` data model |
 | Build, image or CI | `deploy/README.md` |
 | A package's entry points or how it is used | that package's `README.md`, which names the entry points and what each is for, never every export; the example under "Usage" is a whole module, which `pnpm check` compiles, and is run by whoever changes it; a link from it into the repository is written to `blob/main`, and the package is packed with it at the tag of its release ([ADR-0190](../adr/docs-site.md)) |

@@ -35,6 +35,11 @@ Part of the working agreement ([`AGENTS.md`](../../AGENTS.md)): read it before y
   Who may read, what is refused, hostile input and deletion are the exception: every layer that guards them holds them.
 - One rule under several values is one `it.each`.
   A sentence is pinned where it is made; elsewhere a test looks for the part that tells it from the others.
+- What a release may not break without saying so ([the stability page](../specs/stability.md)) is recorded.
+  `surface/` of `packages/core`, `packages/serve`, `packages/cli` and `apps/server` holds one text file a part, one entry a line, and `src/surface*.test.ts` of the workspace prints the part from what the code declares and compares the two.
+  A change that is meant to change the surface writes the records again with `pnpm surface:write` and commits them with it; nothing else writes them, a run in CI least of all.
+  A line taken away, renamed or narrowed is a breaking change, which the stability page says how to make.
+  What a record holds, a name, a field or an option, no other test lists by hand.
 - A change that replaces a behavior takes the old behavior's tests out with it.
 - What several test files set up lives in the workspace's `src/testing/`, which its build leaves out (`apps/web/testing/` for the web UI, whose `src/` is published).
 - A new case is seen failing once, on the code without the change or on a deliberate break.

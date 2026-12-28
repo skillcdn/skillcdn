@@ -39,6 +39,7 @@ The everyday ones, `pnpm check` and the tests of one package or one file, are in
 | Build / typecheck / test | `pnpm build` · `pnpm typecheck` · `pnpm test` |
 | Lint and format | `pnpm lint` · `pnpm lint:fix` |
 | Record what a change means to a published package | `pnpm changeset` (writes `.changeset/<name>.md`; a file written by hand does the same) |
+| Write the records of the public surface again, with a change that is meant to change it (`surface/` of a workspace; needs PostgreSQL) | `pnpm surface:write` |
 | No control or invisible characters in tracked files (part of `pnpm check`) | `pnpm check:text` |
 | The files an agent is handed stay within their size (part of `pnpm check`) | `pnpm check:agents` |
 | Every decision that is cited is found, and the pages of decisions stay within their size (part of `pnpm check`) | `pnpm check:decisions` · the number a new decision takes: `node scripts/check-decisions.mjs --next` |
