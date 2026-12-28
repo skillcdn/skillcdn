@@ -8,4 +8,4 @@ A license text that reserves its content is read as restrictive, whatever licens
 
 A permissive text goes by the license it names first: the text of the GPL was called AGPL or LGPL, which it mentions further on, and that of the SIL Open Font License was called MIT. The license of the Python Software Foundation is recognized.
 
-An index is read again under these rules (`INDEX_VERSION` 25) when its commit is next asked for; until then the one that is kept is served.
+An index is read again under these rules (`INDEX_VERSION` 26) when its commit is next asked for; until then the one that is kept is served.
