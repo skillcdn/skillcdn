@@ -77,6 +77,7 @@ export const ko: Messages = {
   common: {
     copy: "복사",
     copied: "복사됨",
+    chats: { discord: "디스코드" },
     copyWithKeys: (keys: string) => `${keys}로 복사하세요`,
     showMore: (left: number) => `더 보기 (${left.toLocaleString("ko")}개 남음)`,
     loading: "불러오는 중…",

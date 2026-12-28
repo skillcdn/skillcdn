@@ -446,22 +446,17 @@ export const landingEn = {
     all: "See all featured packs",
     skills: (count: number) => (count === 1 ? "1 skill" : `${count} skills`),
   },
-  /**
-   * The builders, who are taken in from a waitlist while the beta lasts: the promise in two
-   * lines, as the first screen makes its own, the one call with what it asks for under it, and
-   * what a builder gets. How one is taken in is an answer of the questions, and the same call
-   * stands on the start page.
-   */
+  /** A short invitation on the page. The text for agents also lists benefits and requirements. */
   builders: {
     eyebrow: "SkillCDN Builders",
-    /** Beside the name, in the point colour. */
-    beta: "Beta open",
+    /** After the name, on its line, so that the two read as one. */
+    beta: "is open in beta",
     title: "The ark for the AI age.",
     titleAccent: "Board early. Go further.",
-    lead: "One person with a team of agents will build the next giant company. This is the ark that carries you through that shift: we work aboard it ourselves, and build it stronger every day.",
+    lead: "One person with a team of agents will build the next giant company.",
     /** What the drawing under the words shows, for whoever does not see it. */
     picture:
-      "An ark setting sail over a horizon at first light: three planets, the AI employees, ride aboard, and more planets come in after it.",
+      "A rocket flies between planets at dawn. Three planets representing AI employees look out through the windows.",
     gains: [
       {
         title: "A place for your agent",
@@ -480,7 +475,6 @@ export const landingEn = {
         body: "Ask when you are stuck, and share what you learned by doing, on Discord.",
       },
     ],
-    /** The call, and under it what it asks for and what pressing it leads to. */
     join: "Join the builders",
     needs:
       "You need a ChatGPT Pro or Claude Max subscription, or a higher one. You join the waitlist, and we take people in one at a time.",
@@ -518,7 +512,7 @@ export const landingEn = {
         for: "builders",
         question: "What do I need to join the builders?",
         answer:
-          "A ChatGPT Pro or Claude Max subscription, or a higher one, with a GitHub account and a Discord account. Apply on Discord with your GitHub name, what you want to build and the AI you use: we read every request and tell you the answer. We take people in one at a time, so it can take a while. Using skill packs alone asks for none of this.",
+          "A ChatGPT Pro or Claude Max subscription, or a higher one, with a GitHub account and a Discord account. Apply on Discord with your GitHub name, what you want to build and the AI you use: we read every request and tell you the answer.",
       },
     ] as readonly FaqItem[],
   },

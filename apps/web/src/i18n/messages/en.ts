@@ -90,6 +90,8 @@ export const en = {
   common: {
     copy: "Copy",
     copied: "Copied",
+    /** The places a link leads into, said to whoever does not see the mark it carries. */
+    chats: { discord: "Discord" },
     /** Where the browser lets nothing copy (a page over plain HTTP, say): the text is selected. */
     copyWithKeys: (keys: string) => `Press ${keys} to copy`,
     /** Under a list shown a page at a time: shows the next page, and says how many are not shown. */

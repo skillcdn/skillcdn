@@ -2,6 +2,7 @@ import { AUTH_META_NAME } from "@skillcdn/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { readsHead } from "../testing/head.js";
 import {
+  chatAt,
   ORIGIN_META_NAME,
   ORIGIN_PLACEHOLDER,
   readLegalLinks,
@@ -47,5 +48,18 @@ describe("what the browser reads of the deployment", () => {
       privacyUrl: "https://example.com/privacy",
       contactEmail: "abuse@example.com",
     });
+  });
+});
+
+describe("the chat an address leads into", () => {
+  it.each([
+    ["an invitation to Discord", "https://discord.gg/abc", "discord"],
+    ["a channel of Discord", "https://discord.com/channels/1/2", "discord"],
+    ["a page elsewhere", "https://builders.example/join", undefined],
+    ["a page that only names it", "https://discord.gg.example/abc", undefined],
+    ["an object's own words", "https://constructor/", undefined],
+    ["Discord without encryption", "http://discord.gg/abc", undefined],
+  ])("tells %s", (_which, address, chat) => {
+    expect(chatAt(address)).toBe(chat);
   });
 });

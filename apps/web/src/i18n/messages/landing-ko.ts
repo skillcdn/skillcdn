@@ -393,12 +393,12 @@ export const landingKo: LandingMessages = {
   },
   builders: {
     eyebrow: "SkillCDN Builders",
-    beta: "베타 모집 중",
+    beta: "베타 멤버 모집 중",
     title: "AI 시대의 방주.",
     titleAccent: "먼저 탄 사람이 멀리 갑니다.",
-    lead: "한 사람이 에이전트 팀과 함께 수천억 원 가치의 회사를 만드는 시대가 옵니다. 그\u00a0변화를 건널 방주를, 저희가 먼저 타고 일하며 매일 더 튼튼하게 짓고 있습니다.",
+    lead: "한 사람이 에이전트 팀과 함께 수천억\u00a0원 가치의 회사를 만드는 시대가 옵니다.",
     picture:
-      "새벽빛이 번지는 지평선 위로 돛을 올리고 떠나는 방주입니다. 에이전트 직원인 행성 셋이 타고 있고, 다른 행성들이 뒤따라 모여듭니다.",
+      "지평선 위로 떠오른 로켓이 행성 사이를 날아갑니다. 세 개의 창에 AI 직원을 나타내는 행성이 하나씩 보입니다.",
     gains: [
       {
         title: "내 에이전트의 자리",
@@ -454,7 +454,7 @@ export const landingKo: LandingMessages = {
         for: "builders",
         question: "빌더로 합류하려면 무엇이 필요한가요?",
         answer:
-          "ChatGPT Pro 또는 Claude Max 이상 구독과 GitHub 계정, 디스코드 계정이 필요합니다. 디스코드에 GitHub 아이디, 만들고 싶은 것, 지금 쓰는 AI를 적어 신청하시면 하나씩 읽고 결과를 알려 드립니다. 한 분씩 모시느라 시간이 조금 걸릴 수 있습니다. 스킬 팩만 쓰신다면 이 조건은 필요 없습니다.",
+          "ChatGPT Pro 또는 Claude Max 이상 구독과 GitHub 계정, 디스코드 계정이 필요합니다. 디스코드에 GitHub 아이디, 만들고 싶은 것, 지금 쓰는 AI를 적어 신청하시면 하나씩 읽고 결과를 알려 드립니다.",
       },
     ],
   },

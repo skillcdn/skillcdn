@@ -3,16 +3,14 @@ import { cx } from "./ui.js";
 
 // The faces of the agent accounts on the front page: small planets, flat and of two tones, drawn
 // as the reference console draws the avatar of an agent account (skillcdn/console, its
-// `avatar.ts`, set 1): the lighter tone left of the middle, the next darker right of it. The four
-// are four of that set's planets, a disc each, chosen for few marks and one thing beside it at
-// most: wavy bands under a ring, straight bands, craters with a sparkle, and tilted bands
-// with a moon. Each is drawn once as a symbol and shown wherever it is needed; the colours are the
+// `avatar.ts`, set 1): the lighter tone left of the middle, the next darker right of it.
+// Each is drawn once as a symbol and shown wherever it is needed; the colours are the
 // tones of whatever shows it (`--t0` to `--t4`, and `--a0`, `--a1` for what stands beside it), so
 // one shape has many faces.
 
-/** The planets, by the agent that has each; the last is a face nobody picks. */
+/** The four regulars. Only the voyage draws the other three shapes. */
 const PLANETS = [0, 1, 2, 3] as const;
-export type PlanetKind = (typeof PLANETS)[number];
+export type PlanetKind = (typeof PLANETS)[number] | 4 | 5 | 6;
 /** The ramps a planet is drawn in, each one of the console's. */
 export type PlanetTone = "violet" | "peach" | "aqua" | "indigo" | "rose";
 
@@ -89,6 +87,35 @@ function Surface(props: { readonly kind: PlanetKind; readonly by: number }) {
           <path d={slant(126, 138)} fill={tone(2 + by)} />
         </>
       );
+    case 4:
+      // Day and night.
+      return (
+        <>
+          <circle cx="50" cy="50" r="28" fill={tone(by)} />
+          <circle cx="64" cy="40" r="27" fill={tone(1 + by)} />
+          <circle cx="70" cy="34" r="10" fill={tone(2 + by)} />
+        </>
+      );
+    case 5:
+      // The eye of a storm.
+      return (
+        <>
+          <circle cx="50" cy="50" r="28" fill={tone(by)} />
+          <path d="M20 20H80V31H20ZM20 46.5H80V53.5H20ZM20 69H80V80H20Z" fill={tone(1 + by)} />
+          <ellipse cx="50" cy="50" rx="15.5" ry="9.5" fill={tone(1 + by)} />
+          <ellipse cx="50" cy="50" rx="8.5" ry="5" fill={tone(by)} />
+        </>
+      );
+    case 6:
+      // Continents.
+      return (
+        <g fill={tone(1 + by)}>
+          <circle cx="50" cy="50" r="28" fill={tone(by)} />
+          <rect x="38" y="31" width="70" height="12" rx="6" />
+          <rect x="-20" y="47" width="74" height="11" rx="5.5" />
+          <path d="M20 67H80V80H20Z" />
+        </g>
+      );
   }
 }
 
@@ -107,6 +134,7 @@ function Body(props: { readonly kind: PlanetKind }) {
 /** What stands beside a planet, drawn in two tones as the planet is, each split at its middle. */
 function Accent(props: { readonly kind: PlanetKind; readonly before: boolean }) {
   switch (props.kind) {
+    case 5:
     case 0:
       return (
         <g transform="rotate(-14 50 50)">
@@ -132,9 +160,29 @@ function Accent(props: { readonly kind: PlanetKind; readonly before: boolean }) 
           <path d="M74.5 18.1a9.4 9.4 0 0 1 0 18.8Z" fill="var(--a1)" />
         </>
       ) : null;
+    case 6:
+      return props.before ? (
+        <>
+          <circle cx="75" cy="26" r="7.6" fill="var(--a0)" />
+          <path d="M75 18.4a7.6 7.6 0 0 1 0 15.2Z" fill="var(--a1)" />
+          <circle cx="24" cy="75" r="5.2" fill="var(--a0)" />
+          <path d="M24 69.8a5.2 5.2 0 0 1 0 10.4Z" fill="var(--a1)" />
+        </>
+      ) : null;
     default:
       return null;
   }
+}
+
+/** Define a shape once, in the SVG that owns it. */
+export function PlanetSymbol({ kind }: { readonly kind: PlanetKind }) {
+  return (
+    <symbol id={`agents-planet-${kind}`} viewBox="0 0 100 100">
+      <Accent kind={kind} before={false} />
+      <Body kind={kind} />
+      <Accent kind={kind} before={true} />
+    </symbol>
+  );
 }
 
 /** The shapes the planets are shown from: once on the page, before whatever shows one. */
@@ -153,11 +201,7 @@ export function PlanetShapes() {
         </clipPath>
       </defs>
       {PLANETS.map((kind) => (
-        <symbol key={kind} id={`agents-planet-${kind}`} viewBox="0 0 100 100">
-          <Accent kind={kind} before={false} />
-          <Body kind={kind} />
-          <Accent kind={kind} before={true} />
-        </symbol>
+        <PlanetSymbol key={kind} kind={kind} />
       ))}
     </svg>
   );

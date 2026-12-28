@@ -11,7 +11,7 @@ import { clientConfiguration } from "../components/connect-clients.js";
 import glass from "../components/glass.module.css";
 import { SearchForm } from "../components/search-form.js";
 import { Face, type Look, STEP_FACES, StartShapes } from "../components/start-faces.js";
-import { ArrowIcon, Badge, Container, cx, ExternalIcon } from "../components/ui.js";
+import { ArrowIcon, Container, cx } from "../components/ui.js";
 import { useFeatures } from "../features.js";
 import { useI18n } from "../i18n/index.js";
 import type { StartStepWords } from "../i18n/messages/start-en.js";
@@ -252,9 +252,8 @@ export function StartPage(props: { readonly origin: string }) {
                 <div className={styles.shared}>
                   <p className={styles.sharedTitle}>{copy.shared.title}</p>
                   <p>{copy.shared.body}</p>
-                  <BuildersLink from="start_board_join">
+                  <BuildersLink from="start_board_join" look="plain">
                     {t.landing.builders.join}
-                    <ExternalIcon />
                   </BuildersLink>
                 </div>
               )
@@ -322,7 +321,7 @@ export function StartPage(props: { readonly origin: string }) {
               <div className={styles.wayWords}>
                 <p className={styles.wayName}>
                   <span>{t.landing.builders.eyebrow}</span>
-                  <Badge tone="point">{t.landing.builders.beta}</Badge>
+                  <small>{t.landing.builders.beta}</small>
                 </p>
                 <h2>{copy.choose.join.title}</h2>
                 <p>{copy.choose.join.body}</p>
@@ -333,9 +332,8 @@ export function StartPage(props: { readonly origin: string }) {
                   </span>
                 </p>
               </div>
-              <BuildersLink from="start_join" className={cx(call.primary, styles.wayCall)}>
+              <BuildersLink from="start_join" look="primary" className={styles.wayCall}>
                 {t.landing.builders.join}
-                <ExternalIcon />
               </BuildersLink>
             </div>
             {withConsole && (

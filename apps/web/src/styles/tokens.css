@@ -49,6 +49,11 @@
   --color-accent-hover: #8fb6ff;
   --color-accent-solid: #3b6fd4;
   --color-accent-solid-hover: #4171d8;
+  /* A call that leaves for Discord wears Discord's own colour, so that where it leads is seen
+     before it is pressed; the lighter one is for its mark on the dark ground. */
+  --color-discord: #5865f2;
+  --color-discord-hover: #4752c4;
+  --color-discord-mark: #97a0ff;
   --color-accent-contrast: #ffffff;
   --color-accent-subtle: #111a2b;
   /* The point. Orange, and the only warm colour here: it belongs on the interface and never in
@@ -589,51 +594,23 @@
   --step-number: 2.75rem;
   /* The face of a step on the front page, the start page's own drawn smaller. */
   --step-face: 4rem;
-  /* The builders' ark under way (`ark.module.css`): how tall its scene is and how wide the ship,
-     the light of its sails and its hull, and the world it rides over: dark, with first light
-     coming up behind its rim. The light is the page's own blue going to white where it is
-     hottest, with a breath of the planets' violet and rose at its reach, and nothing warm: the
-     warm marks are the windows of the ship. */
-  --ark-voyage-height: clamp(20rem, 40vw, 31rem);
-  --ark-ship: clamp(16rem, 34vw, 27rem);
-  --ark-sail-tip: #f3f1ff;
-  --ark-sail-body: #a9b8ff;
-  --ark-sail-foot: #6f8cf500;
-  --ark-sail-seam: #ffffff40;
-  --ark-hull-top: #6f8cf5;
-  --ark-hull-body: #3f48c4;
-  --ark-hull-foot: #1d2170;
-  --ark-plank: #c9d4ff33;
-  --ark-keel-end: #6ea1ff00;
-  --ark-keel-lit: #dbe7ff;
-  --ark-ship-light: #8fa4ff66;
-  --ark-wake: radial-gradient(closest-side at 100% 50%, #a9b8ff73, #6ea1ff24 45%, transparent);
-  --ark-dawn: radial-gradient(
-    closest-side,
-    #b4ccff 0%,
-    #6e8cf5c7 20%,
-    #5b50d08a 44%,
-    #5a3fa63d 70%,
-    transparent 100%
-  );
-  --ark-dawn-core: radial-gradient(closest-side, #ffffff, #dbe7ffb3 40%, transparent);
-  --ark-world:
-    radial-gradient(ellipse 26rem 7rem at 50% 0, #7f9bff6b, transparent),
-    linear-gradient(#152450 0, #0e1835 9rem, #0b1222 24rem);
-  --ark-rim: #eef4ff;
-  --ark-title: linear-gradient(100deg, #8fb6ff 5%, #bcb4ff 55%, #f1dcff 100%);
-  --ark-thread: linear-gradient(90deg, #8fb6ffb3, #8fb6ff14);
-  --ark-stars:
-    radial-gradient(circle at 6% 30%, #ffffff 0 1px, transparent 1.7px),
-    radial-gradient(circle at 14% 62%, #ffffff 0 0.8px, transparent 1.4px),
-    radial-gradient(circle at 21% 14%, #8fb6ff 0 1.1px, transparent 1.8px),
-    radial-gradient(circle at 29% 44%, #ffffff 0 0.8px, transparent 1.4px),
-    radial-gradient(circle at 34% 8%, #ffffff 0 1.1px, transparent 1.8px),
-    radial-gradient(circle at 66% 10%, #ffffff 0 0.9px, transparent 1.5px),
-    radial-gradient(circle at 72% 38%, #c9bdff 0 1.1px, transparent 1.8px),
-    radial-gradient(circle at 80% 18%, #ffffff 0 1.1px, transparent 1.8px),
-    radial-gradient(circle at 87% 54%, #ffffff 0 0.8px, transparent 1.4px),
-    radial-gradient(circle at 94% 26%, #ffffff 0 1px, transparent 1.7px);
+  /* The rocket lifts away from first light at the edge of the planet. */
+  --ark-voyage-height: clamp(min(88vw, 21rem), min(42vw, 58svh), 33rem);
+  --ark-rocket: min(79vw, clamp(20rem, 43vw, 33rem), var(--ark-voyage-height));
+  --ark-ice: #9edfff;
+  --ark-light: #f2f7ff;
+  --ark-sky: #c2d9ff;
+  --ark-shade: #648bdc;
+  --ark-steel: #284d98;
+  --ark-midnight: #0a1636;
+  --ark-night: #0e1933;
+  /* First light behind the rim, to the right of the fire, so that the two are told apart. */
+  --ark-dawn:
+    radial-gradient(ellipse 21% 9% at 66% 80%, #d9ecffb8 0%, #96c5ff5c 42%, transparent),
+    radial-gradient(ellipse 38% 30% at 64% 81%, #8da8ff9e, #8365da40 55%, transparent),
+    radial-gradient(ellipse 72% 62% at 54% 83%, #486df56e, #355cbb29 62%, transparent);
+  --ark-halo: radial-gradient(closest-side, #859fff46, transparent);
+  --ark-title: linear-gradient(100deg, #8fb6ff 5%, #b9d1ff 64%, #d3dfff 100%);
 
   /* The console on the front page: an illustration of the reference console, which keeps its own
      light ground inside the dark site, as the illustrated client windows keep theirs. Its tokens

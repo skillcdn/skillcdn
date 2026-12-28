@@ -36,7 +36,7 @@
   white-space: nowrap;
 }
 
-.join svg {
+.join > :is(svg, i) {
   translate: 0 var(--label-optical);
 }
 

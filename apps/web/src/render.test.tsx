@@ -334,23 +334,22 @@ describe("prerendered pages", () => {
       expect(body).toContain(`href="${CONSOLE_PACK_ADDRESS}"`);
       expect(body.indexOf(t.landing.packs.title)).toBeLessThan(body.indexOf(t.landing.steps.title));
       expect(body).toContain(t.landing.steps.more);
-      // The builders: the promise with the mark of the beta, the one call with what it asks for
-      // under it, the ark said in words, and what a builder gets. The strip of organizations, the
-      // builders' own call and the last one lead to the same place, under the same words, and no
-      // title or button of theirs is about waiting.
+      // The invitation has a single supporting sentence and call. The FAQ and the text for
+      // agents carry the details. Every call leads to the same place under the same words.
       const builders = body.slice(body.indexOf('id="builders"'), body.indexOf('id="faq"'));
       expect(builders).toContain(t.landing.builders.title);
-      expect(builders).toContain(`>${t.landing.builders.beta}</span>`);
+      expect(builders).toContain(`${t.landing.builders.beta}</p>`);
       expect(builders).toContain(`role="img" aria-label="${t.landing.builders.picture}"`);
       expect(builders).toContain(t.landing.builders.join);
       expect(count(builders, `href="${LINKS.builders}"`)).toBe(1);
       expect(builders).toContain(t.landing.builders.titleAccent);
-      expect(builders.indexOf(t.landing.builders.needs)).toBeGreaterThan(
-        builders.indexOf(t.landing.builders.join),
-      );
+      expect(builders).toContain(t.landing.builders.eyebrow);
+      expect(builders).toContain(t.landing.builders.lead);
+      expect(t.landing.builders.lead).toMatch(/^[^.]+\.$/);
+      expect(builders).not.toContain(t.landing.builders.needs);
       for (const gain of t.landing.builders.gains) {
-        expect(builders, gain.title).toContain(gain.title);
-        expect(builders, gain.title).toContain(gain.body);
+        expect(builders).not.toContain(gain.title);
+        expect(builders).not.toContain(gain.body);
       }
       expect(t.landing.organizations.join).toBe(t.landing.builders.join);
       expect(t.landing.cta.join).toBe(t.landing.builders.join);
@@ -585,11 +584,11 @@ describe("prerendered pages", () => {
       expect(chosen).toBeLessThan(start.body.indexOf('href="#skills"'));
       expect(start.body).toContain(t.start.choose.own.title);
       expect(start.body).toContain(t.start.choose.own.go(START_STEPS.indexOf("board") + 1));
-      expect(start.body).toContain(`>${t.landing.builders.beta}</span>`);
+      expect(start.body).toContain(`>${t.landing.builders.beta}</small>`);
       expect(start.body).toContain(t.start.choose.join.needs);
       expect(start.body).toContain(t.start.shared.title);
       // Its two calls and no other: the pane's, and the one beside the second step.
-      expect(count(start.body, `>${t.landing.builders.join}<svg`)).toBe(2);
+      expect(count(start.body, `</i>${t.landing.builders.join}<span`)).toBe(2);
       expect(count(start.body, `href="${LINKS.builders}"`)).toBe(3);
       // An agent account is an employee here as on the front page, and nothing is styled inline.
       expect(start.body).not.toMatch(/에이전트 계정|agent account/i);

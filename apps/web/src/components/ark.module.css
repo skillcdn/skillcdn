@@ -1,342 +1,212 @@
-/* The ark of the builders (`ark.tsx`). A length inside the drawing is in the drawing's own units,
-   of which it is 640 across and 440 high. */
-
-.shapes {
+.shapes,
+.horizon,
+.rocket,
+.meteor,
+.far,
+.near,
+.destination {
   position: absolute;
 }
 
 .ark {
   display: block;
   width: 100%;
-  aspect-ratio: 640 / 440;
-  overflow: visible;
+  aspect-ratio: 880 / 620;
 }
 
-/* A sail is a sheet of light: near white at its tip, the page's blue down its body, and let
-   through at its foot, where whoever is on deck stands before it. */
-.sailTip {
-  stop-color: var(--ark-sail-tip);
-}
-
-.sailBody {
-  stop-color: var(--ark-sail-body);
-}
-
-.sailFoot {
-  stop-color: var(--ark-sail-foot);
-}
-
-.seam {
-  fill: none;
-  stroke: var(--ark-sail-seam);
-  stroke-width: 1.5;
-}
-
-.hullTop {
-  stop-color: var(--ark-hull-top);
-}
-
-.hullBody {
-  stop-color: var(--ark-hull-body);
-}
-
-.hullFoot {
-  stop-color: var(--ark-hull-foot);
-}
-
-.plank {
-  fill: none;
-  stroke: var(--ark-plank);
-  stroke-width: 1.5;
-}
-
-.edge {
-  fill: none;
-  stroke-width: 4;
-  stroke-linecap: round;
-}
-
-.deckStern {
-  stop-color: var(--agents-indigo-1);
-}
-
-.deckLit {
-  stop-color: var(--ark-sail-tip);
-}
-
-.deckBow {
-  stop-color: var(--agents-indigo-0);
-}
-
-.keelEnd {
-  stop-color: var(--ark-keel-end);
-}
-
-.keelLit {
-  stop-color: var(--ark-keel-lit);
-}
-
-.window,
-.spark {
-  fill: var(--agents-butter-0);
-}
-
-/* The voyage: as wide as the page, the world's rim across its foot. */
 .voyage {
-  /* Where the rim's crown is, from the top; the ship rides over it. */
-  --rim: 74%;
-  --world: max(96rem, 190vw);
-  /* The measure of the courses to the ship: they begin near the page's edge, however wide it is. */
-  --course: min(1rem, 1.25vw);
   position: relative;
   height: var(--ark-voyage-height);
   isolation: isolate;
   pointer-events: none;
+  background: var(--ark-dawn);
+  mask-image: linear-gradient(transparent, currentColor 12% 80%, transparent);
 }
 
-.voyage i {
-  display: block;
-}
-
-.stars {
+.sky {
   position: absolute;
   inset: 0;
-  z-index: -4;
-  background-image: var(--ark-stars);
-  opacity: 0.7;
 }
 
-/* The light behind the world: wide and blue, and hot where the ship is. The world covers its
-   lower half, which is what makes it a horizon. */
-.dawn,
-.dawn::after {
-  position: absolute;
-  border-radius: 50%;
+.horizon {
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 26%;
 }
 
-.dawn {
-  top: var(--rim);
-  left: 50%;
-  z-index: -3;
-  width: min(78rem, 110%);
-  height: 26rem;
-  translate: -50% -50%;
-  background: var(--ark-dawn);
-  filter: blur(2.5rem);
+.fleet {
+  position: relative;
+  max-width: 95rem;
+  margin-inline: auto;
+  height: 100%;
 }
 
-.dawn::after {
-  content: "";
-  top: 50%;
-  left: 50%;
-  width: 46%;
-  height: 34%;
-  translate: -50% -50%;
-  background: var(--ark-dawn-core);
-}
-
-/* The world itself, a circle far wider than the page: lit along its rim, and gone into the
-   page's own ground before the section ends. */
-.world,
-.rim {
-  position: absolute;
-  top: var(--rim);
-  left: 50%;
-  width: var(--world);
-  aspect-ratio: 1;
-  translate: -50% 0;
-  border-radius: 50%;
-}
-
-.world {
-  z-index: -2;
-  background: var(--ark-world);
-  mask-image: linear-gradient(#000 0, #000 7rem, transparent 20rem);
-}
-
-/* The rim: a thread of light, brightest under the ship and gone toward either side. */
-.rim {
-  z-index: -1;
-  border-top: 2px solid var(--ark-rim);
-  mask-image: linear-gradient(90deg, transparent 22%, #000 50%, transparent 78%);
-}
-
-/* The ship and the light it leaves. */
-.ship {
-  position: absolute;
-  bottom: calc(100% - var(--rim) - 0.5rem);
-  left: 50%;
-  width: var(--ark-ship);
+.rocket {
+  left: 52%;
+  bottom: 23.5%;
+  width: var(--ark-rocket);
   translate: -50% 0;
 }
 
-.ride {
-  filter: drop-shadow(0 0 2.5rem var(--ark-ship-light));
-}
-
-.wake {
+.exhaust {
   position: absolute;
-  right: 72%;
-  bottom: 14%;
-  width: 150%;
-  height: 22%;
-  background: var(--ark-wake);
-  rotate: 5deg;
-  transform-origin: right center;
-}
-
-/* Who is on the way: each on a course of its own toward the ship, which is said once, as where it
-   comes from (`--from-x`, `--from-y`, from the ship) and how far along it is (`--at`, 1 where it
-   comes from and 0 aboard). Its trail lies along the course, a thread that ends in nothing. */
-.boarder {
-  --size: 2.5rem;
-  --from-x: calc(-36 * var(--course));
-  --from-y: calc(3 * var(--course));
-  --at: 0.7;
-  --turn: 0deg;
-  --pace: 16s;
-  --wait: 0s;
-  --halo: var(--agents-indigo-1);
-  position: absolute;
-  top: calc(var(--rim) - 6.5rem);
-  left: 50%;
-  width: var(--size);
-  height: var(--size);
-  margin: calc(var(--size) / -2) 0 0 calc(var(--size) / -2);
-  translate: calc(var(--from-x) * var(--at)) calc(var(--from-y) * var(--at));
-}
-
-.boarder::before,
-.boarder::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  right: 50%;
+  inset: 0;
   z-index: -1;
+  /* The mouth of the engine, at (173, 470) of the rocket's view box. */
+  transform-origin: 20% 75.8%;
 }
 
-.boarder::before {
-  width: calc(var(--size) * 5);
-  height: calc(var(--size) * 0.42);
-  translate: 0 -50%;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in srgb, var(--halo) 22%, transparent) 45%,
-    color-mix(in srgb, var(--halo) 80%, transparent)
-  );
-  clip-path: polygon(0 50%, 100% 0, 100% 100%);
-  rotate: var(--turn);
-  transform-origin: right center;
+.climb {
+  position: relative;
+  isolation: isolate;
 }
 
-.boarder::after {
-  right: -60%;
-  width: 220%;
+.exhaust svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+.meteor {
+  left: 80%;
+  top: 55%;
+  width: clamp(2rem, 6vw, 6rem);
+  rotate: -35deg;
+}
+
+.meteor i {
+  display: block;
+  height: 1px;
+  background: linear-gradient(to right, var(--ark-light), transparent);
+  opacity: 0;
+}
+
+.far,
+.near,
+.destination {
   aspect-ratio: 1;
-  translate: 0 -50%;
+  background: var(--ark-halo);
+  translate: -50% -50%;
+}
+
+.far {
+  left: 30%;
+  top: 23%;
+  width: clamp(2rem, 4.1vw, 3.75rem);
+}
+
+.near {
+  left: 18%;
+  top: 54%;
+  width: clamp(5.75rem, 12vw, 10rem);
+  rotate: -6deg;
   background: radial-gradient(
     closest-side,
-    color-mix(in srgb, var(--halo) 42%, transparent),
+    color-mix(in srgb, var(--agents-violet-2) 28%, transparent),
     transparent
   );
 }
 
-.boarder-a {
-  --turn: -5deg;
+.destination {
+  left: 81.4%;
+  top: 30%;
+  width: clamp(3.25rem, 7vw, 6rem);
 }
 
-.boarder-b {
-  --size: 1.75rem;
-  --at: 0.8;
-  --from-x: calc(34 * var(--course));
-  --from-y: calc(-9 * var(--course));
-  --turn: 165deg;
-  --pace: 13s;
-  --wait: -4s;
-  --halo: var(--agents-rose-2);
-}
-
-.boarder-c {
-  --size: 1.5rem;
-  --at: 0.55;
-  --from-x: calc(-40 * var(--course));
-  --from-y: calc(-14 * var(--course));
-  --turn: 19deg;
-  --pace: 14s;
-  --wait: -8s;
-  --halo: var(--agents-aqua-2);
-}
-
-.boarder-d {
-  --size: 3rem;
-  --at: 0.72;
-  --from-x: calc(42 * var(--course));
-  --from-y: calc(2 * var(--course));
-  --turn: 183deg;
-  --pace: 18s;
-  --wait: -11s;
-  --halo: var(--agents-violet-2);
-}
-
-.boarder-e {
-  --size: 1.125rem;
-  --at: 0.93;
-  --from-x: calc(-42 * var(--course));
-  --from-y: calc(-5 * var(--course));
-  --turn: 7deg;
-  --pace: 12s;
-  --wait: -2s;
-  --halo: var(--agents-peach-2);
-}
-
-/* On a phone they are smaller, and one that stands still stands further out: the ship fills most
-   of the width. */
 @media (max-width: 40rem) {
-  .boarder {
-    scale: 0.7;
-    --at: 0.85;
+  .near {
+    width: 19vw;
+    left: 10.8%;
+    top: 56%;
+  }
+
+  .destination {
+    width: 13.5vw;
+    left: 85%;
+    top: 45%;
+  }
+
+  .far {
+    left: 23%;
+    top: 27%;
+  }
+
+  .outerGlint {
+    display: none;
   }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .ride {
-    animation: ark-ride 9s ease-in-out infinite alternate;
+  .climb {
+    animation: climb 4.6s ease-in-out infinite alternate;
   }
 
-  .boarder {
-    animation: ark-board var(--pace) cubic-bezier(0.3, 0.1, 0.55, 1) var(--wait) infinite;
-  }
-}
-
-/* In from its side, slower as it comes near, and gone where the ship is. */
-@keyframes ark-board {
-  from {
-    opacity: 0;
-    translate: calc(var(--from-x) * 1.15) calc(var(--from-y) * 1.15);
+  .exhaust {
+    animation: burn 0.9s ease-in-out infinite alternate;
   }
 
-  14%,
-  74% {
-    opacity: 1;
+  .near > div {
+    animation: pass 8.5s ease-in-out infinite alternate;
   }
 
-  92%,
-  to {
-    opacity: 0;
-    translate: calc(var(--from-x) * 0.12) calc(var(--from-y) * 0.12);
-    scale: 0.35;
+  .meteor i {
+    animation: fall 4.8s linear infinite;
+  }
+
+  .climb,
+  .exhaust,
+  .near > div,
+  .meteor i {
+    animation-play-state: var(--moves, running);
   }
 }
 
-@keyframes ark-ride {
+@keyframes climb {
   from {
-    translate: 0 -1.5%;
-    rotate: -1.6deg;
+    transform: translate(-1.8%, 1.8%) rotate(0.6deg);
   }
 
   to {
-    translate: 0 1.5%;
-    rotate: 0.8deg;
+    transform: translate(1.8%, -1.8%) rotate(-0.6deg);
+  }
+}
+
+@keyframes burn {
+  from {
+    transform: scale(0.96);
+  }
+
+  to {
+    transform: scale(1.03);
+  }
+}
+
+/* The nearest planet goes by against the climb, as what is near does. */
+@keyframes pass {
+  from {
+    transform: translate(3%, -3%);
+  }
+
+  to {
+    transform: translate(-3%, 3%);
+  }
+}
+
+@keyframes fall {
+  0% {
+    transform: translateX(0);
+    opacity: 0;
+  }
+
+  9% {
+    transform: translateX(-55%);
+    opacity: 0.76;
+  }
+
+  29%,
+  100% {
+    transform: translateX(-180%);
+    opacity: 0;
   }
 }

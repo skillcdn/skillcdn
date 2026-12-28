@@ -29,6 +29,16 @@ The GitHub mark in `apps/web/public/hosts/` stands on the button that signs peop
 - Product names and marks belong to their respective owners.
   Their use identifies interoperability and does not imply endorsement.
 
+## Simple Icons
+
+The Discord mark in `apps/web/public/hosts/` stands on the links that lead into a Discord server, to say so.
+
+- Source: [Simple Icons](https://github.com/simple-icons/simple-icons/tree/16.42.0/icons), version 16.42.0.
+  The file is byte for byte as the source ships it, and the pages show it as a mask, in the colour of the link's label.
+- License: CC0 1.0 Universal (`CC0-1.0`), which asks for no notice.
+- The mark belongs to Discord Inc.
+  Its use says where a link leads and does not imply endorsement.
+
 ## Devicon
 
 The VS Code mark in `apps/web/public/clients/vscode.svg`.

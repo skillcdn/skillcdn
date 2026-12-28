@@ -135,9 +135,6 @@ Replacing a bundled result means replacing its poster and its result file, and t
 
 [`agents-stage.tsx`](src/components/agents-stage.tsx) and its CSS place the parts of the scene, in units of the stage's own width (`--u`) and in two layouts: a wide screen's, the conversation and the board side by side, and a phone's, where they share one place and the one behind shows its head over the one in front, so that the whole scene is seen at once (`deck`);
 [`agents-score.ts`](src/components/agents-score.ts) is what each part does and when, in seconds of one pass, a pure function of where things stand on the stage ([ADR-0128](../../docs/adr/web.md)); [`agents-planet.tsx`](src/components/agents-planet.tsx) draws the planets, as the console draws an agent account's avatar.
-[`ark.tsx`](src/components/ark.tsx) draws the builders' ark in the same hand, flat and of two tones, with three of those planets aboard.
-It is drawn once as a symbol (`ArkShapes`, after `PlanetShapes`), shown small over the start page's steps (`Ark`) and large in the builders' section, where it rides over the rim of a world with more planets coming in to it (`ArkVoyage`): the way to the builders is one picture wherever it stands.
-The light, the world and its rim are gradients and masks of [`ark.module.css`](src/components/ark.module.css), and what moves there is an HTML element by `translate`, `rotate`, `scale` and `opacity` alone, so that it stays on the compositor; under reduced motion everything stands where it rests.
 A part carries its name (`data-part`) and is hidden until the score is on it.
 Its stretch has a rest at either end (`REST`): a part that begins or ends with a jump is otherwise painted as it was before the jump by Firefox's compositor, which a screenshot of the page does not show and `windowUtils.startCompositionRecording` does.
 The hand is the pointer of the connection guides ([`pointer-shape.tsx`](src/components/pointer-shape.tsx)).
@@ -148,6 +145,18 @@ where they were the promise comes out of nothing a line at a time, and the promi
 Its words are `landing.agents` of the language packs, one for every moment the score names, which a test checks.
 To look at one moment, pause the animations of the stage and set their `currentTime`.
 A few of the same planets float in the room beside the sections (`Floater` and `FLOATERS` in [`landing.tsx`](src/pages/landing.tsx), their places at the foot of its CSS): each motion is an HTML element of its own, the scroll's lift, the sway, the planet's bob and a moon's turn across and up, since the same motion on the drawing itself is the main thread's ([gotchas](gotchas.md)).
+
+### The way to the builders
+
+[`builders-link.tsx`](src/components/builders-link.tsx) is every link to join them, and shows where it leads before it is pressed.
+A link into a chat the pages know (`chatAt` in [`site.ts`](src/site.ts), by the host of the address) has that chat's mark, its colour where the link is a call, and its name for whoever hears the page; any other address has the site's own call and the arrow out of it.
+So the place the builders meet can move by its address alone (`BUILDERS_URL`).
+The mark is a file of `public/hosts/` drawn through a mask in the colour of the label, and is listed in the root notices.
+
+[`ark.tsx`](src/components/ark.tsx) draws the ark as a rocket with one of the team's planets in each window.
+The landing and the start page share the rocket (`ArkShapes` after `PlanetShapes`, shown by `Ark`); only the landing draws what it leaves (`ArkVoyage`): the planet under it with first light behind its rim, and three planets in the sky.
+The fire stands before the rim and ends over the ground, and the light comes up beside it and not behind it, so that nobody takes the rocket for one that comes from under the horizon.
+Four things move, by the stylesheet and on HTML elements: the rocket and its fire, the nearest planet against them, and a meteor.
 
 ### The console on the front page
 

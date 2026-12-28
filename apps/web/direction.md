@@ -17,10 +17,11 @@ The rules of [`AGENTS.md`](AGENTS.md) for one part of the work: read them before
   The landing and the start page say "AI employee", and its like in every language pack, never "agent account", which is the word of the console and the documents; a test holds it.
   The scene and the words around it name no messenger and no other outside service, and show nobody's mark; it is a chat, whatever its window looks like.
 - **The way to the builders is one thing wherever it stands.**
-  The builders' section is as wide as the page and stands in no pane: the promise in two lines, one call with what it asks for under it, the ark setting sail over a lit horizon with more planets on their way to it, and on the ground under the horizon what a builder gets, in four short columns.
+  The builders' section is as wide as the page and stands in no pane: their name and that the beta takes members in one line of words, with no badge round it, the promise in two lines, one sentence, one call, and under it the ark, a rocket on its way up from a lit horizon with its crew at the windows.
   Every link to join them is `BuildersLink` under the same words, shown only where the deployment shows the builders, and the start page sets it beside bringing a console up oneself, over its steps, as a choice and never as a step.
-  The call says what the visitor does, which is to join: that there is a waitlist, and that it can take a while, is said in the lines under a call and in an answer of the questions, never in a title or on a button.
-  What joining asks for is said beside every one of its own calls: a ChatGPT Pro or Claude Max subscription, or a higher one.
+  The call says what the visitor does, which is to join: that there is a waitlist is said in the line on the start page, never in a title or on a button.
+  A call that leaves for another service's chat says so before it is pressed, by that chat's mark and its colour: the one exception to the one accent, and only while the link leads there (`chatAt`).
+  What joining asks for, a ChatGPT Pro or Claude Max subscription or a higher one, is said on the start page and in the questions; the section leaves it to them, and what a builder gets to the text for agents.
   That is asked of a builder alone; skill packs ask for an AI app that connects to an address and nothing more, and no page lets the one read as the other.
   The questions about the builders are asked only where the builders are shown (`landingFaq`).
   The pages take nothing down themselves, and draw nothing that is not there: no screen of a builder's place, no count of builders or of places left, no date, no company's case.

@@ -138,16 +138,20 @@
   text-wrap: pretty;
 }
 
-/* Whose way it is: the builders by their name and the mark of the beta, the other by its step. */
+/* Whose way it is: the builders by their name and that they are open, the other by its step. */
 .wayWords > .wayName {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  /* As high with the mark of the beta as without it, so that the two titles stand level. */
-  min-height: var(--space-5);
   color: var(--color-accent);
   font-weight: var(--weight-bold);
+}
+
+.wayName small {
+  color: var(--color-text-muted);
+  font-size: inherit;
+  font-weight: var(--weight-normal);
 }
 
 .wayWords > .wayNeeds {
@@ -354,7 +358,7 @@
   text-decoration: none;
 }
 
-.shared svg,
+.shared a > :is(svg, i),
 .more svg,
 .stuckLinks svg {
   translate: 0 var(--mark-optical);

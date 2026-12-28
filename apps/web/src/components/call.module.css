@@ -46,10 +46,34 @@
   color: var(--color-text);
 }
 
+/* A call into another place wears that place's colour: the filled one all of it, the outlined one
+   its mark and its line. */
+.primary.discord {
+  border-color: var(--color-discord);
+  background: var(--color-discord);
+}
+
+.primary.discord:hover {
+  border-color: var(--color-discord-hover);
+  background: var(--color-discord-hover);
+}
+
+.ghost.discord:hover {
+  border-color: var(--color-discord-mark);
+}
+
+.discord > i {
+  color: var(--color-discord-mark);
+}
+
+.primary.discord > i {
+  color: inherit;
+}
+
 /* The box already lifts the label off its line; a mark at its end comes back down by the same
    amount to ride on the letters rather than on the line they sit in. */
-.primary svg,
-.ghost svg {
+.primary > :is(svg, i),
+.ghost > :is(svg, i) {
   translate: 0 var(--label-optical);
 }
 

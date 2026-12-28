@@ -823,12 +823,13 @@
   font-size: var(--text-xs);
 }
 
-/* The builders: no pane and no box. The words centred over the ark under way (`ark.module.css`),
-   the ship as near them as its sails allow, and what a builder gets on the world it leaves. */
+/* The invitation and the launch share the full width of the page. */
 .builders {
   isolation: isolate;
   overflow: clip;
   text-align: center;
+  padding-bottom: 0;
+  scroll-margin-top: calc(-1 * var(--space-8));
 }
 
 .buildersWords {
@@ -836,23 +837,20 @@
   justify-items: center;
 }
 
-/* Whose section it is, with the mark of the beta beside the name. */
+/* Whose section it is and that it is open, as one line of words. */
 .buildersName {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
   margin-bottom: var(--space-4);
+  color: var(--ark-sky);
 }
 
-.buildersName .kicker {
-  margin-bottom: 0;
+.buildersName strong {
+  color: var(--color-text);
+  font-weight: var(--weight-bold);
 }
 
 /* Two lines, the second lit, as the first screen says its own promise. */
 .builders h2 {
-  font-size: var(--text-hero);
+  font-size: min(var(--text-hero), max(2rem, 6svh));
   line-height: 1.16;
   letter-spacing: var(--tracking-display);
   font-weight: var(--weight-display);
@@ -871,46 +869,7 @@
 }
 
 .buildersWords .sectionLead {
-  max-width: 40rem;
-  margin-bottom: var(--space-6);
-  text-wrap: balance;
-}
-
-.buildersNeeds {
-  margin-top: var(--space-4);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  text-wrap: balance;
-}
-
-/* What a builder gets: four short columns on the ground under the horizon, with nothing drawn
-   round them but the thread of light each hangs from. */
-.ground {
-  position: relative;
-}
-
-.gains {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-6);
-  text-align: left;
-}
-
-.gains li {
-  padding-top: var(--space-4);
-  border-top: 1px solid;
-  border-image: var(--ark-thread) 1;
-}
-
-.gains h3 {
-  font-size: var(--text-md);
-}
-
-.gains p {
-  margin-top: var(--space-2);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  text-wrap: pretty;
+  margin-bottom: var(--space-5);
 }
 
 /* The questions. */
@@ -1020,10 +979,6 @@
 
   .faqGrid {
     gap: var(--space-6);
-  }
-
-  .gains {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1141,6 +1096,20 @@
     font-size: var(--text-md);
   }
 
+  .builders {
+    padding-bottom: 0;
+    scroll-margin-top: calc(-1 * var(--space-7));
+  }
+
+  .builders h2 {
+    font-size: min(var(--text-hero), 8.2vw);
+  }
+
+  .buildersName {
+    font-size: var(--text-sm);
+    margin-bottom: var(--space-3);
+  }
+
   .points {
     gap: var(--space-5);
     margin-top: var(--space-7);
@@ -1187,11 +1156,6 @@
 
   .pill {
     padding-inline: var(--space-3);
-  }
-
-  .gains {
-    grid-template-columns: 1fr;
-    gap: var(--space-5);
   }
 
   .cta {

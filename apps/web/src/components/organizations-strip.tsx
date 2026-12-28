@@ -2,7 +2,6 @@ import type { RestShowcaseOrganization } from "@skillcdn/core";
 import { useI18n } from "../i18n/index.js";
 import { BuildersLink } from "./builders-link.js";
 import styles from "./organizations-strip.module.css";
-import { ExternalIcon } from "./ui.js";
 
 /**
  * The organizations working with the deployment (ADR-0028), their marks in a strip under the
@@ -47,9 +46,8 @@ export function OrganizationsStrip(props: {
       <div className={styles.head}>
         <span className={styles.label}>{copy.title}</span>
         {props.join && (
-          <BuildersLink from="organizations_join" className={styles.join}>
+          <BuildersLink from="organizations_join" look="plain" className={styles.join}>
             {copy.join}
-            <ExternalIcon />
           </BuildersLink>
         )}
       </div>

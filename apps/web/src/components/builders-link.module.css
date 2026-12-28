@@ -1,0 +1,11 @@
+/* The mark of the place the link leads to, drawn in the colour of its label. */
+.mark {
+  flex: none;
+  width: 1.25em;
+  height: 1.25em;
+  background: currentColor;
+}
+
+.discord {
+  mask: url("/hosts/discord.svg") center / contain no-repeat;
+}

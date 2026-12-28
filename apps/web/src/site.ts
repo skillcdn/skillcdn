@@ -30,6 +30,17 @@ export const DOCS_PACK_ADDRESS = "/gh/skillcdn/skillcdn";
  */
 export const BUILDERS_URL = "https://discord.gg/uJ5BQ89pqD";
 
+/** The chats whose mark and colour a link into them carries, by the hosts their links have. */
+const CHATS = { "discord.gg": "discord", "discord.com": "discord" } as const;
+
+/** The chat an address leads into, where it is one the pages have the mark of. */
+export function chatAt(address: string): (typeof CHATS)[keyof typeof CHATS] | undefined {
+  const { protocol, hostname } = new URL(address);
+  return protocol === "https:" && Object.hasOwn(CHATS, hostname)
+    ? CHATS[hostname as keyof typeof CHATS]
+    : undefined;
+}
+
 /** The project's organization on the git host, and the one where builders work in the open. */
 export const ORGANIZATION_URL = "https://github.com/skillcdn";
 export const BUILDERS_ORGANIZATION_URL = "https://github.com/skillcdn-builders";

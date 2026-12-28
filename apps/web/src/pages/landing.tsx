@@ -22,7 +22,7 @@ import { OrganizationsStrip } from "../components/organizations-strip.js";
 import { SearchForm } from "../components/search-form.js";
 import { ShowcaseGrid } from "../components/showcase-card.js";
 import { Face, STEP_FACES, StartShapes } from "../components/start-faces.js";
-import { ArrowIcon, Badge, Container, cx, ExternalIcon, VerifiedMark } from "../components/ui.js";
+import { ArrowIcon, Container, cx, ExternalIcon, VerifiedMark } from "../components/ui.js";
 import { useCloudDrag } from "../components/use-cloud-drag.js";
 import { AUTHORS_GUIDE_SLUG } from "../docs/catalog.js";
 import { useFeatures } from "../features.js";
@@ -369,6 +369,17 @@ export function LandingPage(props: { readonly origin: string }) {
     );
   }, [language, props.origin, loaded, builders]);
 
+  // A link to the invitation can arrive before a client-rendered page has its anchor.
+  useEffect(() => {
+    if (!builders || showcase.state === "loading" || window.location.hash !== "#builders") return;
+    const invitation = document.getElementById("builders");
+    void document.fonts.ready.then(() => {
+      if (invitation?.isConnected && window.scrollY === 0 && window.location.hash === "#builders") {
+        invitation.scrollIntoView({ block: "start", behavior: "instant" });
+      }
+    });
+  }, [builders, showcase.state]);
+
   return (
     <div className={styles.page}>
       <PlanetShapes />
@@ -581,35 +592,20 @@ export function LandingPage(props: { readonly origin: string }) {
 
       {shows("builders") && (
         <section id="builders" className={styles.builders}>
-          {/* A scene of its own, as wide as the page: the promise and the one call, the ark under
-              way below them, and what a builder gets on the ground it leaves. */}
           <Container className={cx(styles.buildersWords, glass.reveal)}>
             <p className={styles.buildersName}>
-              <span className={styles.kicker}>{copy.builders.eyebrow}</span>
-              <Badge tone="point">{copy.builders.beta}</Badge>
+              <strong>{copy.builders.eyebrow}</strong> {copy.builders.beta}
             </p>
             <h2>
               {copy.builders.title}
               <span>{copy.builders.titleAccent}</span>
             </h2>
             <p className={styles.sectionLead}>{copy.builders.lead}</p>
-            <BuildersLink from="builders_join" className={cx(call.primary, call.large)}>
+            <BuildersLink from="builders_join" look="primary" className={call.large}>
               {copy.builders.join}
-              <ExternalIcon />
             </BuildersLink>
-            <p className={styles.buildersNeeds}>{copy.builders.needs}</p>
           </Container>
           <ArkVoyage label={copy.builders.picture} />
-          <Container className={styles.ground}>
-            <ul className={styles.gains}>
-              {copy.builders.gains.map((gain) => (
-                <li key={gain.title}>
-                  <h3>{gain.title}</h3>
-                  <p>{gain.body}</p>
-                </li>
-              ))}
-            </ul>
-          </Container>
         </section>
       )}
 
@@ -650,9 +646,8 @@ export function LandingPage(props: { readonly origin: string }) {
                 <ArrowIcon />
               </Link>
               {shows("builders") && (
-                <BuildersLink from="cta_join" className={cx(call.ghost, call.large)}>
+                <BuildersLink from="cta_join" look="ghost" className={call.large}>
                   {copy.cta.join}
-                  <ExternalIcon />
                 </BuildersLink>
               )}
             </div>
