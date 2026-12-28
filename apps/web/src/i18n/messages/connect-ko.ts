@@ -210,7 +210,7 @@ export const connectKo: typeof connectEn = {
       label: "Gemini CLI",
       titles: ["서버를 추가하세요", "연결을 확인하세요", "스킬을 요청해 보세요"],
       steps: [
-        "터미널을 열고 아래 명령을 실행하세요.",
+        "터미널에서 프로젝트 폴더로 가서 gemini를 한 번 여세요. 폴더를 신뢰하는지 물으면 Trust folder를 고르고, 닫은 뒤 아래 명령을 실행하세요.",
         "gemini로 Gemini CLI를 시작하고, /mcp list로 서버를 확인하세요.",
         "Gemini CLI에 아래 첫 질문을 보내세요. 평소 말하듯 물어도 괜찮아요.",
       ],

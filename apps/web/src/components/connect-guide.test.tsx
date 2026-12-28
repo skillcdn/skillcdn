@@ -184,6 +184,14 @@ describe("connection onboarding", () => {
     },
   );
 
+  it.each(LANGUAGES)(
+    "has the folder trusted before Gemini CLI is given the server, in %s",
+    (language) => {
+      // It writes no server into the settings of a folder it was not told to trust.
+      expect(messagesFor(language).connect.clients.gemini.steps[0]).toContain("Trust folder");
+    },
+  );
+
   it.each(["claudeCode", "codex", "gemini"] as const)(
     "keeps %s shell and in-app commands in separate copy targets",
     (client) => {

@@ -239,7 +239,7 @@ export const connectEn = {
       label: "Gemini CLI",
       titles: three("Add the server", "Check the connection", "Ask for a skill"),
       steps: three(
-        "Open a terminal and run the command below.",
+        "In a terminal, open gemini once in your project folder. If it asks whether you trust the folder, choose Trust folder. Then close it and run the command below.",
         "Start Gemini CLI with gemini, then enter /mcp list to check the server.",
         "Send the first message below in Gemini CLI. Everyday language is fine.",
       ),

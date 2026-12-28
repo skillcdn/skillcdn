@@ -123,6 +123,9 @@ ChatGPT reads it as a server whose handshake and tool list answer without a cred
 Claude asks for no such choice.
 It signs in only when the server answers `401`, which a public address never does, whatever the deployment offers; a private address answers `401` to the first request, so Claude asks the person to sign in as it adds the connector.
 Its add dialog shows the authentication it detected before the person confirms, and the guide's steps leave that as detected.
+Gemini CLI keeps a server in the settings of the folder it is added in, and refuses to in a folder it was not told to trust ("Cannot modify settings in an untrusted workspace"), so its first step has the folder trusted first.
+It asks as it opens in a new folder, and [the dialog](https://github.com/google-gemini/gemini-cli/blob/main/packages/cli/src/ui/components/FolderTrustDialog.tsx) names the choice "Trust folder"; seen with version 0.74.1 on December 28, 2026, though its documentation says the question is off by default.
+
 VS Code, Claude Code and Gemini CLI, too, start signing in only after a `401`, by themselves or when the person tells them to.
 Codex CLI does not wait for one: when a server is added it looks for the OAuth documents at the well-known paths of the server's URL and of the root of its origin, and signs in at once when it finds any ([its source](https://github.com/openai/codex/blob/main/codex-rs/rmcp-client/src/auth_status.rs), read October 4, 2026).
 Cursor is reported to start its sign-in from discovery as well, before its first request.
