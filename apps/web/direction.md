@@ -4,7 +4,7 @@ The rules of [`AGENTS.md`](AGENTS.md) for one part of the work: read them before
 
 - **Keep the agreed direction.**
   The landing page leads with one promise and nothing to press ([ADR-0130](../../docs/adr/web.md)): hiring an AI employee, said in a title and one line, with the header's first link the way to the start page ([ADR-0129](../../docs/adr/web.md));
-  then the agent accounts at work, real results of the reference pack, the console's board alive on the page, the packs with the search box, the ways to start, the builders; the brand's symbol and wordmark (the files of `@skillcdn/brand`:
+  then the agent accounts at work, real results of the reference pack, the console's board alive on the page, the packs with the search box, the ways to start, the builders, who are taken in from a waitlist; the brand's symbol and wordmark (the files of `@skillcdn/brand`:
   the symbol in its own blue, the wordmark white on the dark ground and black on a light one, never another colour), one blue accent for controls, links and states with one warm point colour reserved for badges,
   the hero mark and a builder's own case (`--color-point`, never a control), and panes of glass over the lit room of `tokens.css` (`glass.module.css` is the one pane; compose it, do not redraw it).
   Motion is scroll-driven where the browser can (`animation-timeline: view()`), off under reduced motion, and never on the main thread per frame:
@@ -16,6 +16,11 @@ The rules of [`AGENTS.md`](AGENTS.md) for one part of the work: read them before
 - **An agent account is an employee in promotion.**
   The landing and the start page say "AI employee", and its like in every language pack, never "agent account", which is the word of the console and the documents; a test holds it.
   The scene and the words around it name no messenger and no other outside service, and show nobody's mark; it is a chat, whatever its window looks like.
+- **The way to the builders is one thing wherever it stands.**
+  The builders' section leads with the ark, drawn in the site's own space with planets aboard and still being built, and one call to the waitlist; under it what a builder gets, then what follows the call in the order it happens.
+  Every link to the waitlist is `WaitlistLink`, shown only where the deployment shows the builders, and the start page sets it beside bringing a console up oneself, over its steps, as a choice and never as a step.
+  The pages take nothing down themselves, and draw nothing that is not there: no screen of a builder's place, no count of builders or of places left, no date, no company's case.
+  The ark is a figure of the copy, never a product's name, and neither the words nor the drawing reach for salvation, the chosen, judgement or an ending.
 - **Copy promises, it does not explain.**
   Landing copy is short, direct and in marketing register: a hook, then the fact.
   It leaves the how to the sections that show it; the promise is that someone who is not an expert runs a company with the AI they already use, said without saying so.

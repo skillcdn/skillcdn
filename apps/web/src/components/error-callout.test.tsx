@@ -49,4 +49,23 @@ describe("what a person is told of a failed request", () => {
     expect(away).toContain(t.errors.network);
     expect(away).not.toContain("Failed to fetch");
   });
+
+  it.each(LANGUAGES)(
+    "says in %s to refresh the page when what answered was not the API, whatever its status",
+    (language) => {
+      const t = messagesFor(language);
+      // A page in front of the server answers in its place, with a status nothing is tried
+      // again for, or with one that is: asking again gets the same answer either way.
+      for (const status of [403, 503, 200]) {
+        const html = render(
+          language,
+          new ApiError(status, "invalid_response", "The server answered unexpectedly."),
+        );
+        expect(html).toContain(t.errors.unexpected);
+        expect(html).not.toContain(t.errors.generic);
+        expect(html).toContain(`>${t.common.refresh}</button>`);
+        expect(html).not.toContain(`>${t.common.retry}</button>`);
+      }
+    },
+  );
 });

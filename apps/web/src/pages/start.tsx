@@ -2,19 +2,22 @@ import { REFERENCE_REPOSITORY_ADDRESS } from "@skillcdn/core";
 import { type ReactNode, useEffect, useRef } from "react";
 import { track } from "../analytics.js";
 import { PlanetShapes } from "../components/agents-planet.js";
+import { Ark, ArkShapes } from "../components/ark.js";
 import { BrandSymbol } from "../components/brand.js";
+import call from "../components/call.module.css";
 import { CodeBlock, CopyButton } from "../components/code-block.js";
 import { clientConfiguration } from "../components/connect-clients.js";
 import glass from "../components/glass.module.css";
 import { SearchForm } from "../components/search-form.js";
 import { Face, type Look, STEP_FACES, StartShapes } from "../components/start-faces.js";
-import { ArrowIcon, Container, cx, ExternalIcon } from "../components/ui.js";
+import { ArrowIcon, Badge, Container, cx, ExternalIcon } from "../components/ui.js";
+import { WaitlistLink } from "../components/waitlist-link.js";
 import { useFeatures } from "../features.js";
 import { useI18n } from "../i18n/index.js";
 import type { StartStepWords } from "../i18n/messages/start-en.js";
 import { Link } from "../navigation.js";
 import { PATHS, START_STEPS, type StartStep } from "../router.js";
-import { CONSOLE_PACK_ADDRESS, LINKS } from "../site.js";
+import { CONSOLE_PACK_ADDRESS } from "../site.js";
 import styles from "./start.module.css";
 
 /** The name the connection guide gives the console pack in a client's configuration. */
@@ -170,7 +173,10 @@ function Step(props: {
  * a glance at the top and one after another under it, each with what to have ready, what to
  * connect, the one sentence to tell an AI and what the AI does then. How a thing is done is the
  * pack's to say, to the agent that does it. A deployment whose front page shows neither the
- * console nor the agents has the first way alone, and no row at the top.
+ * console nor the agents has the first way alone, and no row at the top. Where the deployment
+ * has builders, the two ways to a console stand over the steps, side by side: the waitlist of
+ * the builders' beta, under the call and the ark the front page gives it, and the step that
+ * brings a console up. They are a choice between ways, not a step of their own.
  */
 export function StartPage(props: { readonly origin: string }) {
   const { t } = useI18n();
@@ -246,10 +252,10 @@ export function StartPage(props: { readonly origin: string }) {
                 <div className={styles.shared}>
                   <p className={styles.sharedTitle}>{copy.shared.title}</p>
                   <p>{copy.shared.body}</p>
-                  <a href={LINKS.builders} target="_blank" rel="noopener noreferrer">
+                  <WaitlistLink from="start_board_join">
                     {copy.shared.join}
                     <ExternalIcon />
-                  </a>
+                  </WaitlistLink>
                 </div>
               )
             }
@@ -294,6 +300,7 @@ export function StartPage(props: { readonly origin: string }) {
     <>
       <PlanetShapes />
       <StartShapes />
+      {shows("builders") && <ArkShapes />}
       <Container className={styles.page}>
         <header className={styles.head}>
           {/* Two of the scene's planets adrift beside the question, as on the front page's first
@@ -306,6 +313,53 @@ export function StartPage(props: { readonly origin: string }) {
           </h1>
           <p className={styles.lead}>{copy.lead}</p>
         </header>
+        {shows("builders") && (
+          <section className={styles.choose} aria-label={copy.choose.label}>
+            <div className={cx(glass.pane, styles.way)}>
+              <Ark className={styles.wayArk} />
+              <div className={styles.wayWords}>
+                <p className={styles.wayName}>
+                  <span>{t.landing.builders.eyebrow}</span>
+                  <Badge tone="point">{t.landing.builders.beta}</Badge>
+                </p>
+                <h2>{copy.choose.wait.title}</h2>
+                <p>{copy.choose.wait.body}</p>
+                <p className={styles.wayNeeds}>
+                  <CheckIcon />
+                  <span>
+                    <b>{copy.needs}</b> {copy.choose.wait.needs}
+                  </span>
+                </p>
+              </div>
+              <WaitlistLink from="start_join" className={cx(call.primary, styles.wayCall)}>
+                {t.landing.builders.join}
+                <ExternalIcon />
+              </WaitlistLink>
+            </div>
+            {withConsole && (
+              <div className={cx(glass.pane, styles.way)}>
+                <Face look={STEP_FACES.board} className={styles.wayFace} />
+                <div className={styles.wayWords}>
+                  <p className={styles.wayName}>
+                    <span>{copy.step(steps.indexOf("board") + 1)}</span>
+                  </p>
+                  <h2>{copy.choose.own.title}</h2>
+                  <p>{copy.choose.own.body}</p>
+                  <p className={styles.wayNeeds}>
+                    <CheckIcon />
+                    <span>
+                      <b>{copy.needs}</b> {copy.choose.own.needs}
+                    </span>
+                  </p>
+                </div>
+                <a className={cx(call.ghost, styles.wayCall)} href="#board">
+                  {copy.choose.own.go(steps.indexOf("board") + 1)}
+                  <ArrowIcon />
+                </a>
+              </div>
+            )}
+          </section>
+        )}
         {steps.length > 1 && (
           <nav className={styles.map} aria-label={copy.map}>
             <ol>

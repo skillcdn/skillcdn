@@ -43,7 +43,7 @@ import { LegalPage } from "./pages/legal.js";
 import { MountPage } from "./pages/mount.js";
 import { OwnerPage } from "./pages/owner.js";
 import { SearchPage } from "./pages/search.js";
-import { docsHref, docsMarkdownHref, matchRoute, PATHS, searchHref } from "./router.js";
+import { docsHref, docsMarkdownHref, matchRoute, PATHS, searchHref, startHref } from "./router.js";
 import { buildHead, type PageData, renderHead } from "./seo/head.js";
 import { showcaseEntries, showcaseTexts } from "./showcase.js";
 import { CONSOLE_PACK_ADDRESS, DOCS_PACK_ADDRESS, LINKS, ORIGIN_PLACEHOLDER } from "./site.js";
@@ -374,7 +374,9 @@ export function renderLandingPage(template: string, input: LandingPageInput): Ad
   }
   const language = isLanguage(input.language) ? input.language : DEFAULT_LANGUAGE;
   const initialData: Record<string, InitialResource> = {};
-  const pageData: { showcase?: RestShowcase } = {};
+  const pageData: { showcase?: RestShowcase; builders: boolean } = {
+    builders: featuresOf(input.features).landingSections.includes("builders"),
+  };
   if (input.data.showcase !== undefined) {
     initialData[resourceKeys.showcase()] = input.data.showcase;
     if (input.data.showcase.ready !== undefined) {
@@ -794,14 +796,26 @@ export function renderLlmsTxt(
     "",
     `[${t.landing.steps.more}](${origin}${withLanguage(PATHS.start, language)})`,
     "",
-    `## ${t.landing.builders.title}`,
-    "",
-    t.landing.builders.lead,
-    "",
-    ...t.landing.builders.features.map((feature) => `- **${feature.title}** ${feature.body}`),
-    "",
-    `[${t.landing.builders.join}](${LINKS.builders})`,
-    "",
+    ...(has.landingSections.includes("builders")
+      ? [
+          `## ${t.landing.builders.title}`,
+          "",
+          t.landing.builders.lead,
+          "",
+          ...t.landing.builders.features.map((feature) => `- **${feature.title}** ${feature.body}`),
+          "",
+          `[${t.landing.builders.join}](${LINKS.builders}): ${t.landing.builders.joinNote}`,
+          "",
+          `${t.landing.builders.path.title}:`,
+          "",
+          ...t.landing.builders.path.steps.map(
+            (step, index) => `${index + 1}. **${step.title}** ${step.body}`,
+          ),
+          "",
+          `${t.landing.builders.own.before}[${t.landing.builders.own.link}](${origin}${withLanguage(startHref("board"), language)})${t.landing.builders.own.after}`,
+          "",
+        ]
+      : []),
     `## ${t.search.bare.title}`,
     "",
     `- [${t.nav.search}](${origin}${withLanguage(searchHref(), language)}): ${t.search.bare.lead}`,

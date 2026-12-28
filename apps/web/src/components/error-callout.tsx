@@ -22,8 +22,23 @@ export function describeError(
   }
   return {
     title: t.errors.title,
-    body: error.code === "network" ? t.errors.network : t.errors.generic,
+    body:
+      error.code === "network"
+        ? t.errors.network
+        : isForeignAnswer(error)
+          ? t.errors.unexpected
+          : t.errors.generic,
   };
+}
+
+/**
+ * Whether what answered was not the API: something in front of the server answered in its
+ * place, a page that asks a browser to prove itself say, or the page is older than the server
+ * and reads its answers no more. Asking again is answered the same way; loading the page anew
+ * is what gets past either.
+ */
+export function isForeignAnswer(error: ApiError): boolean {
+  return error.code === "invalid_response";
 }
 
 export function ErrorCallout(props: {
@@ -45,7 +60,11 @@ export function ErrorCallout(props: {
       tone={tone}
       title={title}
       action={
-        retryable && props.onRetry !== undefined ? (
+        isForeignAnswer(props.error) ? (
+          <Button size="sm" onClick={() => window.location.reload()}>
+            {t.common.refresh}
+          </Button>
+        ) : retryable && props.onRetry !== undefined ? (
           <Button size="sm" onClick={props.onRetry}>
             {t.common.retry}
           </Button>

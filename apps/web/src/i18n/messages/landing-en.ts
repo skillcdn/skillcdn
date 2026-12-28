@@ -188,7 +188,7 @@ export const landingEn = {
   },
   organizations: {
     title: "Working with us",
-    join: "Join the builders",
+    join: "Builders beta waitlist",
     more: "+ solo builders working with us",
   },
   showcase: {
@@ -401,7 +401,7 @@ export const landingEn = {
       lead: "Start with the console's skill pack. Connect this address to your AI app, and the AI guides you from setup to everyday use.",
       open: "Open the console pack",
       guide: "Setup guide",
-      console: "Builder console",
+      console: "Builder sign-in",
     },
   },
   /**
@@ -438,30 +438,58 @@ export const landingEn = {
     all: "See all featured packs",
     skills: (count: number) => (count === 1 ? "1 skill" : `${count} skills`),
   },
+  /**
+   * The builders, who are taken in from a waitlist while the beta lasts: the promise, what a
+   * builder gets, the one call, and what follows it. The same call stands on the start page.
+   */
   builders: {
     eyebrow: "SkillCDN Builders",
-    title: "One hundred solo founders by 2027.",
-    lead: "By 2027 we are bringing together one hundred solo founders who run their companies with AI agents. With expert AI agents at your side, be the founder of the one-person unicorn.",
+    /** Beside the name, in the point colour. */
+    beta: "Beta",
+    title: "Building the ark for the AI age.",
+    lead: "One person with a team of agents will build the next giant company. SkillCDN is the ark to survive that shift, together. We work aboard it every day and make it stronger as we go. Come build with us.",
+    /** What the drawing beside the words shows, for whoever does not see it. */
+    picture:
+      "An ark still being built, adrift among the stars: three planets, the AI employees, ride aboard, and the planks of its stern are not laid yet.",
     features: [
       {
-        title: "The shared console",
-        body: "Have a project and a skill pack of your own on the shared console.",
+        title: "A place for your agent",
+        body: "It works on a server we keep running, on the AI subscription you already have. Your own computer can be off.",
+      },
+      {
+        title: "Your project on the shared console",
+        body: "Put the work on the board, and just decide.",
       },
       {
         title: "A skill pack that grows with you",
         body: "Start with ready skills, and they grow to fit your work.",
       },
       {
-        title: "A review every week",
-        body: "Share know-how every week, and grow along with the others.",
-      },
-      {
-        title: "For the builders selected",
-        body: "Tools, and support each time you reach a milestone.",
+        title: "Together on Discord",
+        body: "Ask when you are stuck, and share what you learned by doing.",
       },
     ],
-    many: "Many solo builders are each building a company of their own. Join them in the GitHub organization.",
-    join: "Join the builders",
+    /** The call, and under it what pressing it leads to. */
+    join: "Request to board",
+    joinNote: "You join the waitlist, and we take people in one at a time.",
+    /** What follows the call, in the order it happens. */
+    path: {
+      title: "How boarding goes",
+      steps: [
+        { title: "Apply on Discord", body: "The button opens the waitlist channel." },
+        {
+          title: "Tell us three things",
+          body: "Your GitHub name, what you want to build, and the AI you use.",
+        },
+        { title: "Wait your turn", body: "We read every request, and tell you the answer." },
+        {
+          title: "Come aboard",
+          body: "We help you through, from the console invitation to your agent’s place.",
+        },
+      ],
+    },
+    /** For whoever would rather not wait: the words around the link to the start page's second step. */
+    own: { before: "Rather not wait? ", link: "Set the console up yourself", after: "." },
   },
   faq: {
     title: "Common questions before you start",
@@ -489,13 +517,18 @@ export const landingEn = {
       {
         question: "Who are the builders?",
         answer:
-          "A community of solo founders who run their companies with AI agents. Join the GitHub organization SkillCDN Builders to start with a seat on the shared console and the skill pack, with progress recorded in a weekly review.",
+          "A community of solo founders who run their companies with AI agents, now in beta. Join the waitlist on Discord, and we take people in one at a time. As a builder you get a place for your agent on a server we keep running, and hand it work on the shared console. You bring the AI subscription you already have.",
+      },
+      {
+        question: "Can I try it without waiting?",
+        answer:
+          "Yes. The console is open source, and you can set it up on your own computer. Say the sentence on the Get started page to your coding agent, and it helps you through. You need Docker and a GitHub account.",
       },
     ],
   },
   cta: {
     title: "Start your AI team today.",
-    join: "Join the builders",
+    join: "Apply for the builders beta",
     share: "Share a pack you made",
   },
   authors: {

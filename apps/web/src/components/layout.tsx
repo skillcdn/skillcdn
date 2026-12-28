@@ -37,6 +37,14 @@ export function Layout(props: {
   useEffect(() => {
     setAnalytics(window.skillcdnAnalytics);
   }, []);
+  // Where the deployment shows the builders, the footer has their chat and their organization,
+  // which leave the site.
+  const community = features.landingSections.includes("builders")
+    ? [
+        { href: LINKS.builders, label: t.footer.community },
+        { href: LINKS.buildersOrganization, label: t.footer.builders },
+      ]
+    : [];
   const links = [
     ...(legal.termsUrl === undefined ? [] : [{ href: legal.termsUrl, label: t.footer.terms }]),
     ...(legal.privacyUrl === undefined
@@ -85,14 +93,22 @@ export function Layout(props: {
       <footer className={styles.footer}>
         <div className={styles.footerInner}>
           {/* The name and the deployment's own pages share one line, at the two ends of the
-              page: its terms, its privacy policy and whom to write to, each only where the
-              deployment has it. What the site promises sits under them, quietly. */}
+              page: where its builders are, its terms, its privacy policy and whom to write to,
+              each only where the deployment has it. What the site promises sits under them,
+              quietly. */}
           <div className={styles.footerTop}>
             <p className={styles.footerBrand}>
               <BrandLogo className={styles.logo} label={t.meta.siteName} />
             </p>
-            {(links.length > 0 || offersChoice) && (
+            {(community.length > 0 || links.length > 0 || offersChoice) && (
               <ul className={styles.footerLinks}>
+                {community.map((link) => (
+                  <li key={link.href}>
+                    <a href={link.href} target="_blank" rel="noopener noreferrer">
+                      {link.label}
+                    </a>
+                  </li>
+                ))}
                 {links.map((link) => (
                   <li key={link.href}>
                     <a href={link.href}>{link.label}</a>

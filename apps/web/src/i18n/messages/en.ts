@@ -93,6 +93,8 @@ export const en = {
     showMore: (left: number) => `Show more (${left.toLocaleString("en")} left)`,
     loading: "Loading…",
     retry: "Try again",
+    /** Loads the page anew, where asking again would be answered the same way. */
+    refresh: "Refresh the page",
     reload: "Reload from the beginning",
     back: "Back",
   },
@@ -536,6 +538,12 @@ export const en = {
     title: "Something went wrong",
     generic: "The request could not be served. Try again in a moment.",
     network: "The server could not be reached. Check your connection and try again.",
+    /**
+     * The answer was not the API's: something in front of the server answered in its place, or
+     * the page is older than the server. Asking again gets the same; loading the page anew
+     * does not.
+     */
+    unexpected: "The answer was not one this page can read. Refresh the page.",
     /** `mount.repo_not_found` at the address of a pack of the deployment's own directory. */
     packNotFound: {
       title: "Pack not found",
@@ -726,6 +734,9 @@ export const en = {
     /** In llms.txt: where the source and its license are. */
     source: "Source on GitHub",
     license: "License",
+    /** Where the deployment shows the builders: their chat, and their organization on the git host. */
+    community: "Discord",
+    builders: "Builders on GitHub",
     terms: "Terms",
     privacy: "Privacy",
     report: "Report content",

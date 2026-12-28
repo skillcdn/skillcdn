@@ -23,13 +23,23 @@ export const CONSOLE_PACK_ADDRESS = "/gh/skillcdn/console";
  */
 export const DOCS_PACK_ADDRESS = "/gh/skillcdn/skillcdn";
 
-/** The organization on the git host where builders work in the open, and where the front page sends them. */
-export const BUILDERS_URL = "https://github.com/skillcdn-builders";
+/**
+ * Where the front page and the start page send whoever asks to be a builder: the community's
+ * chat, which opens on the channel of the beta's waitlist. The pages take nothing down
+ * themselves; what an applicant writes is written there.
+ */
+export const BUILDERS_URL = "https://discord.gg/uJ5BQ89pqD";
+
+/** The project's organization on the git host, and the one where builders work in the open. */
+export const ORGANIZATION_URL = "https://github.com/skillcdn";
+export const BUILDERS_ORGANIZATION_URL = "https://github.com/skillcdn-builders";
 
 export const LINKS = {
   repository: REPOSITORY_URL,
   license: `${REPOSITORY_URL}/blob/main/LICENSE`,
   builders: BUILDERS_URL,
+  organization: ORGANIZATION_URL,
+  buildersOrganization: BUILDERS_ORGANIZATION_URL,
 } as const;
 
 /** A file of the build's own showcase: one for every language, or one cut per language. */

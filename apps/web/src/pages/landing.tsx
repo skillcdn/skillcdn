@@ -12,15 +12,18 @@ import {
   type PlanetTone,
 } from "../components/agents-planet.js";
 import { AgentsStage } from "../components/agents-stage.js";
+import { Ark, ArkShapes } from "../components/ark.js";
 import { BrandSymbol } from "../components/brand.js";
+import call from "../components/call.module.css";
 import { ConsoleDemo } from "../components/console-demo.js";
 import glass from "../components/glass.module.css";
 import { OrganizationsStrip } from "../components/organizations-strip.js";
 import { SearchForm } from "../components/search-form.js";
 import { ShowcaseGrid } from "../components/showcase-card.js";
 import { Face, STEP_FACES, StartShapes } from "../components/start-faces.js";
-import { ArrowIcon, Container, cx, ExternalIcon, VerifiedMark } from "../components/ui.js";
+import { ArrowIcon, Badge, Container, cx, ExternalIcon, VerifiedMark } from "../components/ui.js";
 import { useCloudDrag } from "../components/use-cloud-drag.js";
+import { WaitlistLink } from "../components/waitlist-link.js";
 import { AUTHORS_GUIDE_SLUG } from "../docs/catalog.js";
 import { useFeatures } from "../features.js";
 import { useI18n } from "../i18n/index.js";
@@ -28,7 +31,7 @@ import { Link } from "../navigation.js";
 import { docsHref, PATHS, START_STEPS, startHref } from "../router.js";
 import { applyHead, buildHead } from "../seo/head.js";
 import { showcaseEntries, showcaseOrganizations } from "../showcase.js";
-import { CONSOLE_PACK_ADDRESS, hostOf, LINKS } from "../site.js";
+import { CONSOLE_PACK_ADDRESS, hostOf } from "../site.js";
 import styles from "./landing.module.css";
 
 /** The clients named on the first screen, each with its mark from `public/clients/`. */
@@ -358,13 +361,17 @@ export function LandingPage(props: { readonly origin: string }) {
   const arrives = useArrival() && shows("agents");
 
   // The head describes the showcase the page shows: the same head the server writes.
+  const builders = features.landingSections.includes("builders");
   useEffect(() => {
-    applyHead(buildHead({ name: "landing" }, language, props.origin, { showcase: loaded }));
-  }, [language, props.origin, loaded]);
+    applyHead(
+      buildHead({ name: "landing" }, language, props.origin, { showcase: loaded, builders }),
+    );
+  }, [language, props.origin, loaded, builders]);
 
   return (
     <div className={styles.page}>
       <PlanetShapes />
+      {shows("builders") && <ArkShapes />}
       <section className={styles.hero}>
         {/* The planets and stars of the first screen, which come in with the promise. */}
         <div className={cx(styles.sky, arrives && styles.skyArrive)}>
@@ -400,7 +407,9 @@ export function LandingPage(props: { readonly origin: string }) {
         </section>
       )}
 
-      {shows("organizations") && <OrganizationsStrip organizations={organizations} />}
+      {shows("organizations") && (
+        <OrganizationsStrip organizations={organizations} join={shows("builders")} />
+      )}
 
       {shows("showcase") && (
         <section id="showcase" className={styles.showcase}>
@@ -457,7 +466,7 @@ export function LandingPage(props: { readonly origin: string }) {
               </p>
               <div className={styles.packBarActions}>
                 <Link
-                  className={styles.primary}
+                  className={call.primary}
                   href={startHref("board")}
                   onClick={() => track("cta_click", { id: "console_start" })}
                 >
@@ -465,7 +474,7 @@ export function LandingPage(props: { readonly origin: string }) {
                   <ArrowIcon />
                 </Link>
                 <Link
-                  className={styles.ghost}
+                  className={call.ghost}
                   href={CONSOLE_PACK_ADDRESS}
                   onClick={() => track("cta_click", { id: "console_pack" })}
                 >
@@ -475,7 +484,7 @@ export function LandingPage(props: { readonly origin: string }) {
                   // The console itself, for whoever has a seat there; a deployment without one
                   // says nothing of it.
                   <a
-                    className={styles.ghost}
+                    className={call.ghost}
                     href={features.consoleUrl}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -557,7 +566,7 @@ export function LandingPage(props: { readonly origin: string }) {
             {/* What each takes, and what to tell an AI, is the start page's (ADR-0129). */}
             <div className={cx(styles.actions, styles.stepsMore, glass.reveal)}>
               <Link
-                className={styles.primary}
+                className={call.primary}
                 href={startHref()}
                 onClick={() => track("cta_click", { id: "steps_start" })}
               >
@@ -573,12 +582,25 @@ export function LandingPage(props: { readonly origin: string }) {
         <section id="builders" className={styles.builders}>
           <Container>
             <div className={cx(glass.pane, styles.buildersPanel, glass.reveal)}>
+              {/* The promise and the one call beside the ark itself; under them what a builder
+                  gets, and what follows the call. */}
               <div className={styles.buildersHead}>
-                <div>
-                  <p className={styles.kicker}>{copy.builders.eyebrow}</p>
+                <div className={styles.buildersWords}>
+                  <p className={styles.buildersName}>
+                    <span className={styles.kicker}>{copy.builders.eyebrow}</span>
+                    <Badge tone="point">{copy.builders.beta}</Badge>
+                  </p>
                   <h2>{copy.builders.title}</h2>
+                  <p className={styles.sectionLead}>{copy.builders.lead}</p>
+                  <div className={styles.buildersCall}>
+                    <WaitlistLink from="builders_join" className={cx(call.primary, call.large)}>
+                      {copy.builders.join}
+                      <ExternalIcon />
+                    </WaitlistLink>
+                    <p className={styles.buildersNote}>{copy.builders.joinNote}</p>
+                  </div>
                 </div>
-                <p className={styles.sectionLead}>{copy.builders.lead}</p>
+                <Ark className={styles.buildersArk} label={copy.builders.picture} />
               </div>
               <ul className={styles.features}>
                 {copy.builders.features.map((feature) => (
@@ -588,18 +610,28 @@ export function LandingPage(props: { readonly origin: string }) {
                   </li>
                 ))}
               </ul>
-              <div className={styles.buildersFoot}>
-                <p className={styles.many}>{copy.builders.many}</p>
-                <a
-                  className={cx(styles.primary, styles.large)}
-                  href={LINKS.builders}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => track("cta_click", { id: "builders_join" })}
-                >
-                  {copy.builders.join}
-                  <ExternalIcon />
-                </a>
+              <div className={styles.boarding}>
+                <h3>{copy.builders.path.title}</h3>
+                <ol>
+                  {copy.builders.path.steps.map((step) => (
+                    <li key={step.title}>
+                      <strong>{step.title}</strong>
+                      <span>{step.body}</span>
+                    </li>
+                  ))}
+                </ol>
+                {/* Whoever would rather not wait brings a console up alone: the start page's
+                    second step, where the console's own bar leads too. */}
+                <p className={styles.buildersOwn}>
+                  {copy.builders.own.before}
+                  <Link
+                    href={startHref("board")}
+                    onClick={() => track("cta_click", { id: "builders_own" })}
+                  >
+                    {copy.builders.own.link}
+                  </Link>
+                  {copy.builders.own.after}
+                </p>
               </div>
             </div>
           </Container>
@@ -635,7 +667,7 @@ export function LandingPage(props: { readonly origin: string }) {
             <h2>{copy.cta.title}</h2>
             <div className={cx(styles.actions, styles.centered)}>
               <Link
-                className={cx(styles.primary, styles.large)}
+                className={cx(call.primary, call.large)}
                 href={startHref()}
                 onClick={() => track("cta_click", { id: "start" })}
               >
@@ -643,15 +675,10 @@ export function LandingPage(props: { readonly origin: string }) {
                 <ArrowIcon />
               </Link>
               {shows("builders") && (
-                <a
-                  className={cx(styles.ghost, styles.large)}
-                  href={LINKS.builders}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
+                <WaitlistLink from="cta_join" className={cx(call.ghost, call.large)}>
                   {copy.cta.join}
                   <ExternalIcon />
-                </a>
+                </WaitlistLink>
               )}
             </div>
             <p className={styles.share}>

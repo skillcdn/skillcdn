@@ -91,11 +91,31 @@ export const startEn = {
       next: "Your agent asks a few plain questions, such as how many people and how they sign in, then builds the console.",
     },
   } satisfies Record<string, StartStepWords>,
+  /**
+   * Over the steps, where the deployment has builders: the two ways to a console side by side,
+   * to weigh at a glance. The first is the waitlist of the builders' beta, under the call the
+   * front page gives it; the second is the step below that brings a console up.
+   */
+  choose: {
+    /** The name of the pair, for assistive technology. */
+    label: "Two ways to a console",
+    wait: {
+      title: "Apply and wait",
+      body: "Nothing to install. You join the waitlist of the builders beta, and we take people in one at a time, with a place on the shared console.",
+      needs: "A Discord account",
+    },
+    own: {
+      title: "Install it yourself now",
+      body: "No waiting. Bring a console up on your own computer, and work with your AI right away.",
+      needs: "Docker, a GitHub account and a coding agent",
+      go: (number: number) => `Go to step ${number}`,
+    },
+  },
   /** Beside the second step, where the deployment has builders: the way in without an install. */
   shared: {
     title: "Rather not install anything?",
-    body: "Join the builders, and a seat on the shared console is yours.",
-    join: "Join the builders",
+    body: "Join the waitlist of the builders beta. We take people in one at a time, with a place on the shared console.",
+    join: "Join the waitlist",
   },
   /** At the end of the page: where to turn when a step stops. */
   stuck: {

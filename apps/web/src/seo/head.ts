@@ -86,6 +86,12 @@ export interface PageData {
    * (ADR-0168): only then is it a page to find.
    */
   readonly localOwner?: boolean | undefined;
+  /**
+   * Whether the front page shows the builders, which a deployment chooses: only then does the
+   * site name their chat and their organization as its own. A page that says nothing has them,
+   * as a deployment that says nothing shows every section.
+   */
+  readonly builders?: boolean | undefined;
 }
 
 /**
@@ -355,13 +361,18 @@ export function buildHead(
   // The front page shows the operator's showcase, else the build's own (ADR-0028).
   const showcase = route.name === "landing" ? showcaseEntries(data?.showcase, language) : [];
   if (route.name === "landing" && canonical !== undefined) {
-    // The site as one entity, named the same everywhere, with its logo and its source.
+    // The site as one entity, named the same everywhere, with its logo, its source and where
+    // else it is: the project's organization, and the builders' where the page shows them.
     const publisher = {
       "@type": "Organization",
       name: t.meta.siteName,
       url: `${origin}${PATHS.landing}`,
       logo: `${origin}/brand/logo-black.png`,
-      sameAs: [LINKS.repository],
+      sameAs: [
+        LINKS.repository,
+        LINKS.organization,
+        ...(data?.builders === false ? [] : [LINKS.buildersOrganization, LINKS.builders]),
+      ],
     };
     jsonLd.push(
       {

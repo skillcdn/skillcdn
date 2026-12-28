@@ -1,18 +1,19 @@
 import type { RestShowcaseOrganization } from "@skillcdn/core";
-import { track } from "../analytics.js";
 import { useI18n } from "../i18n/index.js";
-import { LINKS } from "../site.js";
 import styles from "./organizations-strip.module.css";
-import { ArrowIcon } from "./ui.js";
+import { ExternalIcon } from "./ui.js";
+import { WaitlistLink } from "./waitlist-link.js";
 
 /**
  * The organizations working with the deployment (ADR-0028), their marks in a strip under the
- * first screen, with the way to join beside the label; both leave the site, in a tab of their
- * own. On a phone the strip rolls, the marks
+ * first screen, with the way to the builders' waitlist beside the label; both leave the site,
+ * in a tab of their own. On a phone the strip rolls, the marks
  * twice over so that the roll never shows its end; the second set is for the eye alone.
  */
 export function OrganizationsStrip(props: {
   readonly organizations: readonly RestShowcaseOrganization[];
+  /** Whether the deployment shows the builders: only then is there a waitlist to lead to. */
+  readonly join: boolean;
 }) {
   const { t } = useI18n();
   const copy = t.landing.organizations;
@@ -45,16 +46,12 @@ export function OrganizationsStrip(props: {
     <section className={styles.strip} aria-label={copy.title}>
       <div className={styles.head}>
         <span className={styles.label}>{copy.title}</span>
-        <a
-          className={styles.join}
-          href={LINKS.builders}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={() => track("cta_click", { id: "organizations_join" })}
-        >
-          {copy.join}
-          <ArrowIcon />
-        </a>
+        {props.join && (
+          <WaitlistLink from="organizations_join" className={styles.join}>
+            {copy.join}
+            <ExternalIcon />
+          </WaitlistLink>
+        )}
       </div>
       <div className={styles.rail}>
         <div className={styles.track}>

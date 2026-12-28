@@ -71,6 +71,87 @@
   text-wrap: balance;
 }
 
+/* The two ways to a console, side by side over the steps: a pane each, its picture beside its
+   words and its call under them, so that the two are weighed line against line. The first is
+   the builders' waitlist, with the ark and the call the front page gives it. */
+.choose {
+  --way-art: 5.5rem;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  margin-top: var(--space-7);
+}
+
+.way {
+  display: grid;
+  grid-template-columns: var(--way-art) minmax(0, 1fr);
+  grid-template-rows: 1fr auto;
+  align-items: start;
+  gap: var(--space-4) var(--space-5);
+  padding: var(--space-5);
+}
+
+.wayArk {
+  width: var(--way-art);
+  margin-top: var(--space-1);
+}
+
+.wayFace {
+  width: var(--way-art);
+  height: var(--way-art);
+}
+
+.wayWords {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.wayWords h2 {
+  font-size: var(--text-xl);
+  letter-spacing: var(--tracking-display);
+  text-wrap: balance;
+}
+
+.wayWords > p {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  text-wrap: pretty;
+}
+
+/* Whose way it is: the builders by their name and the mark of the beta, the other by its step. */
+.wayWords > .wayName {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-accent);
+  font-weight: var(--weight-bold);
+}
+
+.wayWords > .wayNeeds {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.wayNeeds svg {
+  margin-top: var(--label-optical);
+  color: var(--color-success);
+}
+
+.wayNeeds b {
+  margin-inline-end: var(--space-1);
+  color: var(--color-text);
+  font-weight: var(--weight-medium);
+}
+
+.wayCall {
+  grid-column: 2;
+  justify-self: start;
+}
+
 /* The steps at a glance: their faces on one dotted path, each a link to its step below. */
 .map {
   margin-top: var(--space-8);
@@ -524,6 +605,11 @@
     font-size: var(--text-2xl);
   }
 
+  /* One way under the other. */
+  .choose {
+    grid-auto-flow: row;
+  }
+
   .map ol {
     grid-auto-flow: row;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -546,6 +632,26 @@
   .lead,
   .gain {
     font-size: var(--text-md);
+  }
+
+  /* The picture smaller, and the call as wide as its pane. */
+  .choose {
+    --way-art: 3.5rem;
+    margin-top: var(--space-6);
+  }
+
+  .way {
+    gap: var(--space-4);
+    padding: var(--space-4);
+  }
+
+  .wayWords h2 {
+    font-size: var(--text-lg);
+  }
+
+  .wayCall {
+    grid-column: 1 / -1;
+    justify-self: stretch;
   }
 
   .map {
