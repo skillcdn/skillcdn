@@ -62,10 +62,11 @@
   right: 0;
   width: var(--section-glow-width);
   height: var(--section-glow-height);
+  margin-inline: var(--section-glow-reach);
   translate: 0 -50%;
   background: var(--glow-section);
   border-radius: 50%;
-  filter: blur(var(--section-glow-blur));
+  filter: var(--section-glow-filter);
   --glow-strength: var(--section-glow-strength);
   opacity: var(--glow-strength);
   pointer-events: none;
@@ -80,9 +81,10 @@
   left: 4%;
   width: var(--accent-glow-width);
   height: var(--accent-glow-height);
+  margin-inline: var(--accent-glow-reach);
   background: var(--glow-spark);
   border-radius: 50%;
-  filter: blur(var(--accent-glow-blur));
+  filter: var(--accent-glow-filter);
   --glow-strength: var(--accent-glow-strength);
   opacity: var(--glow-strength);
   pointer-events: none;

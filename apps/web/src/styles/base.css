@@ -117,6 +117,12 @@ table {
   color: var(--color-accent-contrast);
 }
 
+/* What loops in a part of a page that is away from the window rests (`useAway`): a loop says
+   `animation-play-state: var(--moves, running)`. */
+[data-away] {
+  --moves: paused;
+}
+
 /* Motion is decoration here. Modules opt in to it, so that nobody has to opt out. Scrolling is
    never animated: a page change, a return through history and a jump to an anchor all land at
    once, so that nothing moves that the reader did not move. */

@@ -12,6 +12,7 @@ import glass from "../components/glass.module.css";
 import { SearchForm } from "../components/search-form.js";
 import { Face, type Look, STEP_FACES, StartShapes } from "../components/start-faces.js";
 import { ArrowIcon, Container, cx } from "../components/ui.js";
+import { useAway } from "../components/use-away.js";
 import { useFeatures } from "../features.js";
 import { useI18n } from "../i18n/index.js";
 import type { StartStepWords } from "../i18n/messages/start-en.js";
@@ -185,6 +186,8 @@ export function StartPage(props: { readonly origin: string }) {
   const shows = (section: "agents" | "console" | "builders") =>
     features.landingSections.includes(section);
   const withConsole = shows("console") || shows("agents");
+  // The planets of the head and of the map rest while they are away.
+  const page = useAway<HTMLDivElement>(":scope > header, :scope > nav");
   const skillsUrl = `${props.origin}${REFERENCE_REPOSITORY_ADDRESS}`;
   const consoleUrl = `${props.origin}${CONSOLE_PACK_ADDRESS}`;
   const steps = START_STEPS.filter((step) => step === "skills" || withConsole);
@@ -300,7 +303,7 @@ export function StartPage(props: { readonly origin: string }) {
       <PlanetShapes />
       <StartShapes />
       {shows("builders") && <ArkShapes />}
-      <Container className={styles.page}>
+      <Container ref={page} className={styles.page}>
         <header className={styles.head}>
           {/* Two of the scene's planets adrift beside the question, as on the front page's first
               screen, so that the page is seen to be of the same site. */}

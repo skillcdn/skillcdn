@@ -51,26 +51,37 @@ function Stage(props: {
   return (
     <div ref={ref} className={cx(styles.stage, portrait && styles.portrait)}>
       {portrait && (
-        <img className={styles.backdrop} src={media.poster.url} alt="" aria-hidden="true" />
+        <img
+          className={styles.backdrop}
+          src={media.poster.url}
+          alt=""
+          aria-hidden="true"
+          loading="lazy"
+          decoding="async"
+        />
       )}
       {failed || media.clip === null ? (
         <ClipAnimation media={media} width={width} height={height} alt={props.description} />
       ) : (
-        <video
-          ref={video}
-          src={media.clip.url}
-          poster={media.poster.url}
-          width={width}
-          height={height}
-          muted
-          loop
-          playsInline
-          preload="none"
-          disablePictureInPicture
-          disableRemotePlayback
-          aria-label={props.description}
-          onError={() => setFailed(true)}
-        />
+        <>
+          {/* The clip's first frame, under it: a video's own poster is fetched with the page,
+              however far down the card is, and a picture waits until it is near. */}
+          <img src={media.poster.url} alt="" aria-hidden="true" loading="lazy" decoding="async" />
+          <video
+            ref={video}
+            src={media.clip.url}
+            width={width}
+            height={height}
+            muted
+            loop
+            playsInline
+            preload="none"
+            disablePictureInPicture
+            disableRemotePlayback
+            aria-label={props.description}
+            onError={() => setFailed(true)}
+          />
+        </>
       )}
     </div>
   );

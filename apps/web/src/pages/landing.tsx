@@ -23,6 +23,7 @@ import { SearchForm } from "../components/search-form.js";
 import { ShowcaseGrid } from "../components/showcase-card.js";
 import { Face, STEP_FACES, StartShapes } from "../components/start-faces.js";
 import { ArrowIcon, Container, cx, ExternalIcon, VerifiedMark } from "../components/ui.js";
+import { useAway } from "../components/use-away.js";
 import { useCloudDrag } from "../components/use-cloud-drag.js";
 import { AUTHORS_GUIDE_SLUG } from "../docs/catalog.js";
 import { useFeatures } from "../features.js";
@@ -357,6 +358,7 @@ export function LandingPage(props: { readonly origin: string }) {
   const entries = showcaseEntries(loaded, language);
   const organizations = showcaseOrganizations(loaded);
   const shows = (section: LandingSection) => features.landingSections.includes(section);
+  const page = useAway<HTMLDivElement>();
   const stepsRef = useStepsPlay();
   // Where the scene follows, the first screen comes in, once a page load.
   const arrives = useArrival() && shows("agents");
@@ -381,7 +383,7 @@ export function LandingPage(props: { readonly origin: string }) {
   }, [builders, showcase.state]);
 
   return (
-    <div className={styles.page}>
+    <div ref={page} className={styles.page}>
       <PlanetShapes />
       {shows("builders") && <ArkShapes />}
       <section className={styles.hero}>

@@ -124,6 +124,7 @@
   @media (prefers-reduced-motion: no-preference) {
     .track {
       animation: roll var(--orgs-roll) linear infinite;
+      animation-play-state: var(--moves, running);
     }
   }
 }

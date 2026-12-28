@@ -103,6 +103,7 @@
 @media (prefers-reduced-motion: no-preference) {
   .live i {
     animation: pulse 2.4s ease-in-out infinite;
+    animation-play-state: var(--moves, running);
   }
 }
 

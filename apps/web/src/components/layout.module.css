@@ -74,7 +74,7 @@
     var(--color-source-halo) 70%,
     transparent 100%
   );
-  filter: blur(var(--source-blur));
+  filter: var(--source-filter);
   opacity: var(--source-strength);
   pointer-events: none;
 }

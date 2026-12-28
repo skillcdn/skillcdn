@@ -9,8 +9,9 @@ The rules of [`AGENTS.md`](AGENTS.md) for one part of the work: read them before
   the hero mark and a builder's own case (`--color-point`, never a control), and panes of glass over the lit room of `tokens.css` (`glass.module.css` is the one pane; compose it, do not redraw it).
   Motion is scroll-driven where the browser can (`animation-timeline: view()`), off under reduced motion, and never on the main thread per frame:
   what plays by itself (the agent accounts' scene, the hand on the console's board, the steps the first time they are on screen) is `Element.animate`, except the first screen's arrival, which is CSS keyframes that run once as the page is shown and end where the page rests (`hero-arrive`,
-  `hero-appear`, `hero-sky`, `hero-part`, `hero-rise` in `landing.module.css`), and what follows the pointer (a card of the console's board) is a transform written on the element as the pointer moves.
+  `hero-appear`, `hero-sky`, `hero-part`, `hero-rise` in `landing.module.css`), and what loops without an end, which is CSS keyframes that rest off screen (`--moves`); and what follows the pointer (a card of the console's board) is a transform written on the element as the pointer moves.
   The one exception is the cloud of packs: once a visitor has taken hold of a pill it is a simulation that places the pills a frame at a time until every one is still, and never runs before that (`use-cloud-drag.ts`).
+  Nothing moves where nobody sees it, and on a phone the promise is there with the first paint: a visitor on a slow phone reads it at once, and the page's speed is judged by it.
   Keep setup details off the front page: what a step takes is the start page's, and how it is done is the packs'.
   Larger changes of direction need a maintainer request.
 - **An agent account is an employee in promotion.**

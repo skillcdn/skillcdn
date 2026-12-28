@@ -257,7 +257,7 @@
      edges: the field is the dark the lights are read against, and it is not flat, because a flat
      field has no distance in it. The near light is an ellipse that is blurred rather than a
      radial gradient, because a blur falls off the way light does and a gradient ramps evenly;
-     `--source-blur` is how soft it is and wants to be large against `--source-height`, or the
+     `--source-filter` is how soft it is and wants to be large against `--source-height`, or the
      ellipse shows.
 
      Its colours are the point, and there are three of them because two only change how dark the
@@ -286,7 +286,7 @@
   --source-top: 30rem;
   --source-height: 30rem;
   --source-inset: 8%;
-  --source-blur: 4rem;
+  --source-filter: blur(4rem);
 
   /* The lights along the page, one to a section, in front of the room rather than in it -- and
      pinned to the window like it, so what scrolling changes is which card is lit and never where
@@ -327,7 +327,9 @@
   --section-glow-height: 30rem;
   /* Enough to take the ring out of the gradient and no more. It was 9rem, which is most of the
      light's own height, and a blur that size has nothing left in the middle to be a middle. */
-  --section-glow-blur: 4rem;
+  --section-glow-filter: blur(4rem);
+  /* How far the box goes past where it is placed, which only a phone's does (at the foot). */
+  --section-glow-reach: 0;
   --section-glow-strength: 0.85;
   /* The smaller ones scattered between them. Short of the section lights in size and strength both,
      so those stay the ones a page is lit by and these are what the eye catches on the way past --
@@ -357,7 +359,8 @@
      and not a shape: a tight bright blob on a dark field reads as a stain on it, and several of
      them read as blotches. Size and blur went up together for that, because softness is read
      against size -- a heavy blur on a small shape only leaves a dimmer blob of the same size. */
-  --accent-glow-blur: 3rem;
+  --accent-glow-filter: blur(3rem);
+  --accent-glow-reach: 0;
   /* Where the near light starts going out towards the foot of the window, so that it ends
      somewhere instead of running off the bottom of the screen. */
   --source-fade: 58%;
@@ -763,4 +766,49 @@
   --agents-chat-mention-bg: #e8f5fa;
   --agents-chat-send: #007a5a;
   --agents-chat-idle: #c9c8c9;
+}
+
+/* A phone draws the same room without blurring any of it. A blur is worked out again for every
+   frame in which something behind it moved, and with a page of panes over a page of lights that is
+   most of what a phone's graphics chip does while the page is scrolled. What was behind a pane is
+   already soft here, so its blur had nothing to do: the lights are smooth to begin with, drawn as
+   wide as their blur made them, with the fall-off it gave them, and the panes keep what actually
+   carries the material, the colour behind them pushed. The bars that stay as the page goes under
+   them have words behind them, so those let less of it through instead. */
+@media (max-width: 40rem) {
+  :root {
+    --source-filter: none;
+    --source-top: 26rem;
+    --source-height: 38rem;
+    --source-inset: -8%;
+    --source-strength: 0.27;
+    --glow-section: radial-gradient(
+      ellipse closest-side,
+      #8fb8ea6b 0%,
+      #6f97dd57 22%,
+      #4a6fbf38 48%,
+      #35569c14 74%,
+      transparent 100%
+    );
+    --section-glow-filter: none;
+    --section-glow-width: 112%;
+    --section-glow-height: 36rem;
+    --section-glow-reach: -27%;
+    --glow-spark: radial-gradient(
+      ellipse closest-side,
+      #a493f266 0%,
+      #7d63e44d 26%,
+      #4f3bb42e 54%,
+      #3f2f9a12 78%,
+      transparent 100%
+    );
+    --accent-glow-filter: none;
+    --accent-glow-width: 90%;
+    --accent-glow-height: 28rem;
+    --accent-glow-reach: -28%;
+    --color-chrome: color-mix(in srgb, var(--color-bg) 96%, transparent);
+    --chrome-backdrop: none;
+    --glass-backdrop: saturate(2);
+    --glass-lens: brightness(1.4) saturate(1.5) hue-rotate(-6deg);
+  }
 }

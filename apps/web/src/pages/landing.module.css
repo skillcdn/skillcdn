@@ -152,10 +152,11 @@
   z-index: -1;
   width: var(--section-glow-width);
   height: var(--section-glow-height);
+  margin-inline: var(--section-glow-reach);
   translate: 0 -50%;
   background: var(--glow-section);
   border-radius: 50%;
-  filter: blur(var(--section-glow-blur));
+  filter: var(--section-glow-filter);
   --glow-strength: var(--section-glow-strength);
   opacity: calc(var(--glow-strength) * var(--glow-fade, 1));
   pointer-events: none;
@@ -184,9 +185,10 @@
   z-index: -1;
   width: var(--accent-glow-width);
   height: var(--accent-glow-height);
+  margin-inline: var(--accent-glow-reach);
   background: var(--glow-spark);
   border-radius: 50%;
-  filter: blur(var(--accent-glow-blur));
+  filter: var(--accent-glow-filter);
   --glow-strength: var(--accent-glow-strength);
   opacity: calc(var(--glow-strength) * var(--glow-fade, 1));
   pointer-events: none;
@@ -258,8 +260,26 @@
    and `.floater-heroB`; on a narrow screen the page's own margin). All of it waits, unseen,
    while the page waits for the visitor's language (base.css). It plays once a page load: a front
    page come back to inside the app is given none of these classes (`useArrival` in landing.tsx)
-   and stands where it rests. */
-@media (prefers-reduced-motion: no-preference) {
+   and stands where it rests.
+   On a phone nobody waits for the promise: its words are there with the first paint, which is
+   also what the page's speed is judged by, and only the sky and the scene come in around it. */
+@media (prefers-reduced-motion: no-preference) and (max-width: 40rem) {
+  .skyArrive {
+    animation: hero-light 0.9s ease-out both;
+  }
+
+  .rise {
+    --from: 3rem;
+    animation: hero-rise 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.15s both;
+  }
+
+  html[data-language-pending] .skyArrive,
+  html[data-language-pending] .rise {
+    animation-play-state: paused;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (min-width: 40.01rem) {
   .arrive {
     --drop: max(0px, calc((100svh - var(--header-height)) / 2 - var(--hero-top) - 50%));
     animation: hero-arrive 3s both;
@@ -413,10 +433,16 @@
   }
 }
 
+@keyframes hero-light {
+  from {
+    opacity: 0;
+  }
+}
+
 @keyframes hero-rise {
   from {
     opacity: 0;
-    translate: 0 25svh;
+    translate: 0 var(--from, 25svh);
   }
 
   to {
@@ -758,11 +784,13 @@
 @media (prefers-reduced-motion: no-preference) {
   .cloud li {
     animation: bob calc(var(--cloud-drift-time) * 1.7) ease-in-out infinite;
+    animation-play-state: var(--moves, running);
   }
 
   .sway {
     --sway: var(--cloud-drift);
     animation: drift var(--cloud-drift-time) ease-in-out infinite;
+    animation-play-state: var(--moves, running);
   }
 
   .cloud li:nth-child(2n) {
@@ -1633,23 +1661,28 @@
 @media (prefers-reduced-motion: no-preference) {
   .floaterSway {
     animation: floater-sway var(--sway) ease-in-out var(--delay) infinite alternate;
+    animation-play-state: var(--moves, running);
   }
 
   .floaterBob {
     animation: floater-bob var(--bob) ease-in-out var(--delay) infinite alternate;
+    animation-play-state: var(--moves, running);
   }
 
   /* A sine each way, the second a quarter of the turn behind the first: together, round. */
   .floaterOrbit > b {
     animation: floater-moon-across 9s cubic-bezier(0.37, 0, 0.63, 1) -4.5s infinite alternate;
+    animation-play-state: var(--moves, running);
   }
 
   .floaterOrbit > b > b {
     animation: floater-moon-up 9s cubic-bezier(0.37, 0, 0.63, 1) infinite alternate;
+    animation-play-state: var(--moves, running);
   }
 
   .twinkle {
     animation: twinkle var(--pace) ease-in-out var(--wait) infinite;
+    animation-play-state: var(--moves, running);
   }
 
   @supports (animation-timeline: view()) {

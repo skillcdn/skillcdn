@@ -287,7 +287,7 @@ describe("prerendered pages", () => {
         expect(body, id).toContain('href="/gh/skillcdn/skills"');
         expect(body, id).not.toContain(`href="${entry.address}"`);
         expect(body, id).not.toContain(`href="${localizedPath(entry.link, language)}"`);
-        // A clip stands in a video with its poster, in the cut of the page's language; a result
+        // A clip stands in a video over its first frame, in the cut of the page's language; a result
         // without one is its poster. (Widened, since the build's entries all carry a clip today
         // and the other branch would narrow away.)
         const media: { readonly clip: LocalizedPath | null; readonly poster: LocalizedPath } =
@@ -296,7 +296,9 @@ describe("prerendered pages", () => {
         if (media.clip === null) expect(body, id).toContain(`src="${poster}"`);
         else {
           expect(body, id).toContain(`src="${localizedPath(media.clip, language)}"`);
-          expect(body, id).toContain(`poster="${poster}"`);
+          expect(body, id).toContain(`src="${poster}" alt="" aria-hidden="true" loading="lazy"`);
+          // A video's own poster is fetched with the page, wherever the card is.
+          expect(body, id).not.toContain(`poster="${poster}"`);
         }
       }
       expect(body).toContain(t.landing.showcase.origins.pack);
@@ -306,7 +308,7 @@ describe("prerendered pages", () => {
       const ad = DEFAULT_SHOWCASE_MEDIA.entries.ad;
       expect(body).toContain(t.landing.showcase.entries.ad.title);
       expect(body).toContain(`src="${localizedPath(ad.clip, language)}"`);
-      expect(body).toContain(`poster="${localizedPath(ad.poster, language)}"`);
+      expect(body).toContain(`src="${localizedPath(ad.poster, language)}"`);
       expect(body).toContain('preload="none"');
       expect(body.indexOf(t.landing.showcase.entries.ad.title)).toBeLessThan(
         body.indexOf(t.landing.showcase.entries.deck.title),
@@ -394,7 +396,7 @@ describe("prerendered pages", () => {
     // the build's.
     expect(html).toContain("사진 한 장으로 만드는 봄 광고");
     expect(html).toContain(`src="${MEDIA_URL("f")}"`);
-    expect(html).toContain(`poster="${MEDIA_URL("g")}"`);
+    expect(html).toContain(`src="${MEDIA_URL("g")}"`);
     expect(html).not.toContain(`src="${MEDIA_URL("a")}"`);
     expect(html).not.toContain('href="https://acme.example/spring"');
     expect(html).not.toContain('href="https://acme.example/spring-ko"');
@@ -417,7 +419,7 @@ describe("prerendered pages", () => {
       request({ data: { showcase: { ready: SHOWCASE } } }),
     ).html;
     expect(english).toContain(`src="${MEDIA_URL("a")}"`);
-    expect(english).toContain(`poster="${MEDIA_URL("b")}"`);
+    expect(english).toContain(`src="${MEDIA_URL("b")}"`);
     expect(english).not.toContain(`src="${MEDIA_URL("f")}"`);
 
     // An empty showcase is the build's own, as the prerendered page has it.
@@ -426,7 +428,7 @@ describe("prerendered pages", () => {
       request({ data: { showcase: { ready: { items: [], organizations: [] } } } }),
     ).html;
     expect(empty).toContain(
-      `poster="${localizedPath(DEFAULT_SHOWCASE_MEDIA.entries.ad.poster, "en")}"`,
+      `src="${localizedPath(DEFAULT_SHOWCASE_MEDIA.entries.ad.poster, "en")}"`,
     );
     expect(empty).toContain(defaultShowcase()[0]?.texts.en?.title ?? "missing");
     expect(empty).toContain('src="/organizations/kdxlabs.png"');

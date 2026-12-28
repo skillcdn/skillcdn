@@ -1,6 +1,7 @@
 import { type RefObject, useEffect, useRef } from "react";
 import { useI18n } from "../i18n/index.js";
 import { Planet, type PlanetKind, PlanetTile, type PlanetTone } from "./agents-planet.js";
+import { type Cast, castOf } from "./agents-play.js";
 import {
   AGAIN,
   AGENTS,
@@ -15,7 +16,6 @@ import {
   MARKS,
   MESSAGES,
   ORDER,
-  PASS_MS,
   type Point,
   REPLY,
   REPORT,
@@ -681,52 +681,36 @@ function coming(stage: HTMLElement): Promise<unknown> {
 }
 
 /**
- * Plays the score on the stage while it is on screen, once it has begun to come in. The stage is measured
- * and the animations are made once it comes near, and again whenever its size changes, from the
- * moment the scene had reached; what the stylesheet animates by itself stops and goes with them.
- * A part's animation ends with the part's last move, so that the compositor has it alone while it
- * runs and nobody has it after; a clock of the length of a pass begins them all again.
+ * Plays the score on the stage while it is on screen, once it has begun to come in. The stage is
+ * measured once it comes near, and again whenever its size changes, and goes on from the moment
+ * the scene had reached; what the stylesheet animates by itself stops and goes with it. Away from
+ * the window the parts are put down, and hold nothing of the compositor's until it is near again.
  */
 function useScore(ref: RefObject<HTMLDivElement | null>): void {
   useEffect(() => {
     const stage = ref.current;
     if (stage === null) return;
     const still = window.matchMedia("(prefers-reduced-motion: reduce)");
-    let animations: Animation[] = [];
-    let clock: Animation | undefined;
+    let cast: Cast | undefined;
+    let near = false;
     let seen = false;
     let arrived = false;
     let gone = false;
     /** How wide the stage was when it was last measured; nothing before it was near. */
     let width: number | undefined;
-    let reached = 0;
 
     const run = () => {
-      const playing = seen && arrived;
-      stage.dataset.play = playing && !still.matches ? "on" : "off";
-      // All of them from one moment, the clock's, so that they are together to the millisecond.
-      // Not `play`, which would begin one again that is over for this pass.
-      const began = Number(document.timeline.currentTime) - Number(clock?.currentTime ?? 0);
-      for (const animation of animations) {
-        if (still.matches) {
-          animation.pause();
-          animation.currentTime = STILL_MS;
-        } else if (playing) {
-          animation.startTime = began;
-        } else {
-          animation.pause();
-        }
-      }
-    };
-    const again = () => {
-      if (clock !== undefined) clock.currentTime = 0;
-      run();
+      const playing = seen && arrived && !still.matches;
+      stage.dataset.play = playing ? "on" : "off";
+      if (!near) cast?.rest();
+      else if (still.matches) cast?.hold(STILL_MS);
+      else if (playing) cast?.play();
+      else cast?.hold();
     };
     const make = () => {
-      reached = Number(clock?.currentTime ?? reached) % PASS_MS;
-      for (const animation of animations) animation.cancel();
-      clock = undefined;
-      animations = [];
+      const reached = cast?.moment ?? 0;
+      cast?.rest();
+      cast = undefined;
       width = stage.clientWidth;
       const geometry = measure(stage);
       // Not laid out yet: its size will say when it is.
@@ -735,34 +719,28 @@ function useScore(ref: RefObject<HTMLDivElement | null>): void {
         return;
       }
       const score = agentsScore(geometry);
-      for (const node of stage.querySelectorAll<HTMLElement>("[data-part]")) {
+      const parts = [...stage.querySelectorAll<HTMLElement>("[data-part]")].flatMap((node) => {
         const play = score.get(node.dataset.part ?? "");
-        if (play === undefined) continue;
-        // At rest before its stretch and after it.
-        animations.push(
-          node.animate([...play.keyframes], {
-            delay: play.from * 1000,
-            duration: (play.until - play.from) * 1000,
-            fill: "both",
-          }),
-        );
-      }
-      clock = stage.animate([], PASS_MS);
-      clock.onfinish = again;
-      animations.push(clock);
-      for (const animation of animations) {
-        animation.pause();
-        animation.currentTime = reached;
-      }
-      stage.dataset.ready = "";
+        return play === undefined ? [] : [[node, play] as const];
+      });
+      cast = castOf(parts, reached);
       run();
+      stage.dataset.ready = "";
     };
 
+    const nearby = new IntersectionObserver(
+      ([entry]) => {
+        near = entry?.isIntersecting ?? false;
+        if (near && width === undefined) make();
+        else run();
+      },
+      { rootMargin: "50% 0px" },
+    );
+    nearby.observe(stage);
     const watcher = new IntersectionObserver(
       ([entry]) => {
         seen = entry?.isIntersecting ?? false;
-        if (seen && width === undefined) make();
-        else run();
+        run();
       },
       { threshold: 0.15 },
     );
@@ -783,10 +761,11 @@ function useScore(ref: RefObject<HTMLDivElement | null>): void {
     still.addEventListener("change", run);
     return () => {
       gone = true;
+      nearby.disconnect();
       watcher.disconnect();
       sizes.disconnect();
       still.removeEventListener("change", run);
-      for (const animation of animations) animation.cancel();
+      cast?.rest();
       delete stage.dataset.ready;
       delete stage.dataset.play;
     };

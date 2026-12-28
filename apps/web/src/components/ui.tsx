@@ -1,4 +1,4 @@
-import { type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode, useState } from "react";
+import { type ButtonHTMLAttributes, type ComponentProps, type ReactNode, useState } from "react";
 import styles from "./ui.module.css";
 
 // Small building blocks. Each one is a class in ui.module.css and nothing more.
@@ -293,7 +293,7 @@ export function Section(props: {
 }
 
 export function Container(
-  props: HTMLAttributes<HTMLDivElement> & {
+  props: ComponentProps<"div"> & {
     readonly children: ReactNode;
     readonly className?: string;
   },

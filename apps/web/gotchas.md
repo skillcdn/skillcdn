@@ -30,6 +30,16 @@ Add to it what you learn the same way.
   with six planets adrift, a page at rest recalculated style 660 times in four seconds on a 165 Hz screen, against 38 without them, and 55 once each motion stood on an HTML element around the drawing.
   To measure a page at rest, take the difference of `RecalcStyleCount` and `TaskDuration` of the DevTools protocol's `Performance.getMetrics` over a few seconds without scrolling, and without a `requestAnimationFrame` loop counting frames meanwhile: the loop forces a main frame every tick, and every running animation then recalculates style, composited or not.
   To find which animation it is, cancel them one at a time by `animationName` (`document.getAnimations()`).
+- An animation that starts or ends costs the whole page, and one that only waits costs a layer.
+  Each start and each end is a style pass over the page on the main thread, so two hundred parts that begin and end in their own moments are some sixty passes a second, though the browser runs every one of them on its own; and an animation has a layer of the compositor's from the moment it is made, through its delay and for as long as it fills.
+  Gather the starts and the ends at a few moments, and take an animation off once it is over (`agents-play.ts`): the scene of the first screen came from 246 animations at once to some fifty, and to a half of the main thread's time.
+- The speed a page is judged by (the largest paint) waits for text that comes in from `opacity: 0`, whatever the server sent: with the promise of the front page held back for its arrival it was at 6.5 seconds on a phone's profile, and at 1.2 with the words there from the first paint.
+- A video's `poster` is fetched with the page however far down the video is, whatever its `preload` says.
+  An `<img loading="lazy">` under the video is not.
+- A `backdrop-filter` or a `filter` with a blur is worked out again for each frame in which something under it moved, which is every frame of a scroll.
+  On a phone the lights, the panes and the header have none (the foot of `tokens.css`): a light that is a wide gradient needs no blur to be soft, and behind a pane there is nothing but light.
+- Measure the pages with a browser that asks for English (`--accept-lang=en-US`).
+  An address without a language answers in the browser's own, and the Korean one names `/?lang=ko` as its canonical address, which an audit of `/` run on a Korean machine reports as a fault of the page.
 - When a token suddenly does nothing, check that the comment above it closed.
   A stray `*/` in a declaration block makes the parser skip to the next `;`, which swallows the declaration under it; the token is then undefined, every `var()` on it is invalid at computed-value time, and the property falls back to its initial value with nothing said anywhere.
   It looks exactly like a value that has no effect.

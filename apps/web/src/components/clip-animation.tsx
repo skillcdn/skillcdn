@@ -19,7 +19,7 @@ export function ClipAnimation(props: {
       {media.animation !== null && (
         <source srcSet={media.animation.url} type={media.animation.type} />
       )}
-      <img src={media.poster.url} alt={props.alt} width={width} height={height} />
+      <img src={media.poster.url} alt={props.alt} width={width} height={height} loading="lazy" />
     </picture>
   );
 }
