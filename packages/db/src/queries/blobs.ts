@@ -1,7 +1,9 @@
 import { type BlobStore, decodeText } from "@skillcdn/core";
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
-import { type Database, drizzleOf } from "../client.js";
-import { blobs } from "../schema.js";
+import { and, eq, inArray, isNotNull, notExists, sql } from "drizzle-orm";
+import { type Database, type Drizzle, drizzleOf } from "../client.js";
+import { lockInstallation } from "../locks.js";
+import { blobs, indexEntries } from "../schema.js";
+import { deleteUnreferencedSectionVectors } from "./vectors.js";
 
 const HASH_BATCH_SIZE = 1000;
 
@@ -67,4 +69,42 @@ export function createBlobStore(database: Database): BlobStore {
       return missing;
     },
   };
+}
+
+/**
+ * Removes those of these bodies that no index entry of any repository names any more, with what
+ * was computed from them (ADR-0139), and says how many bodies went. For a transaction that took
+ * their entries away, as the last thing it does: it waits for every other one that looks at the
+ * names of bodies, so that of two that removed the last two entries of a body the second finds
+ * none, and the lock is let go with the transaction.
+ */
+export async function deleteUnreferencedBodies(
+  tx: Drizzle,
+  shas: readonly string[],
+): Promise<number> {
+  if (shas.length === 0) {
+    return 0;
+  }
+  await lockInstallation(tx, "bodies");
+  let removed = 0;
+  for (let start = 0; start < shas.length; start += HASH_BATCH_SIZE) {
+    const batch = shas.slice(start, start + HASH_BATCH_SIZE);
+    const rows = await tx
+      .delete(blobs)
+      .where(
+        and(
+          sql`${blobs.sha} = any(${sql.param(batch)}::text[])`,
+          notExists(
+            tx
+              .select({ sha: indexEntries.blobSha })
+              .from(indexEntries)
+              .where(eq(indexEntries.blobSha, blobs.sha)),
+          ),
+        ),
+      )
+      .returning({ sha: blobs.sha });
+    removed += rows.length;
+  }
+  await deleteUnreferencedSectionVectors(tx, shas);
+  return removed;
 }

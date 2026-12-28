@@ -97,7 +97,8 @@ Spec: [deploy/README.md](../../deploy/README.md), "The worker", "Environment con
 
 ## ADR-0139: An index nothing keeps is removed in a transaction of its own, a batch of entries at a time
 
-Each index nothing keeps goes in a transaction of its own, its entries a batch at a time, with the bodies and vectors that no entry of any repository names any more; whether a body is still named is a lookup in an index of the entries by their body.
+Each index nothing keeps goes in a transaction of its own, its entries a batch at a time, and last the bodies and vectors that no entry of any repository names any more; whether a body is still named is a lookup in an index of the entries by their body.
+The bodies are looked at under one lock of the installation, so that of two removals that took the last two names of a body the second removes it; the lock is held for the bodies alone, after the entries went, and whoever holds it waits for no row.
 A pass is bounded by its time and by a number of indexes, neither configured, and what it removed stays removed; an index whose removal fails is kept whole and counted as read at that moment, so the next pass does not start with it.
 Why: in one transaction for a whole pass every statement grows with the number and the size of its indexes, and where one runs out of its time the pass is rolled back and the next takes the same indexes first, so retention stops for good.
 Rejected: a large index removed over several transactions, since a reader would see part of an index; a setting for the size of a pass or a batch, which asks an operator to guess; counting the references to each body, a write on a shared row for every entry of every index.

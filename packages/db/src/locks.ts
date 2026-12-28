@@ -15,16 +15,23 @@ export const LOCK_KEYS = {
   localAccounts: 5_434_002,
   packTokens: 5_434_003,
   oauthClients: 5_434_004,
+  /**
+   * Which bodies an index names. Whoever removes the bodies nothing names any more takes it once
+   * its entries are gone, so that of two that removed the last two entries of a body the second
+   * finds it named by nothing.
+   */
+  bodies: 5_434_005,
 } as const;
 
 /**
- * Makes the transactions that insert under one bound of the installation wait for each other. For
- * what somebody who is let in does, one at a time: what a request from nobody inserts takes
- * {@link tryLockInstallation}, or a burst of it would take the pool from everyone else.
+ * Makes the transactions that count or look at one thing of the whole installation, and then
+ * write by what they saw, wait for each other: each sees what the one before it committed. For
+ * what one at a time does; what a request from nobody inserts takes {@link tryLockInstallation},
+ * or a burst of it would take the pool from everyone else.
  */
 export async function lockInstallation(
   tx: Pick<Drizzle, "execute">,
-  bound: "localAccounts" | "packTokens",
+  bound: "localAccounts" | "packTokens" | "bodies",
 ): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(${LOCK_KEYS[bound]})`);
 }

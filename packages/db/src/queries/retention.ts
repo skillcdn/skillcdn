@@ -1,11 +1,11 @@
-import { and, eq, ne, notExists, type SQL, sql } from "drizzle-orm";
+import { and, eq, ne, type SQL, sql } from "drizzle-orm";
 import { type Database, type Drizzle, drizzleOf } from "../client.js";
-import { accounts, blobs, indexEntries, repoRefs, repos, snapshots } from "../schema.js";
+import { accounts, indexEntries, repoRefs, repos, snapshots } from "../schema.js";
 import { rankOfRepository, tierAt } from "./ahead.js";
+import { deleteUnreferencedBodies } from "./blobs.js";
 import { EMBED_TIERS, type EmbedTier } from "./embeddings.js";
 import { PINNED_REF_PREFIX, type RepoVisibility } from "./repos.js";
 import type { SnapshotScope } from "./snapshots.js";
-import { deleteUnreferencedSectionVectors } from "./vectors.js";
 
 // Which indexes are kept (ADR-0086, ADR-0145): the index of a commit a ref of its repository
 // points at, or pointed at last, for as long as the ref is remembered, where the repository is a
@@ -110,9 +110,9 @@ function unkept(now: Date, before: Date, listed: readonly string[]) {
 
 /**
  * Removes the indexes nothing keeps (ADR-0086), the longest unread first, at most `limit` of
- * them, each in a transaction of its own (ADR-0139): its entries a batch at a time, the bodies
- * and the vectors that no entry of any repository names any more after each batch, its embedding
- * progress, and the note that its commit was confirmed as a pinned one. What a pass removed stays
+ * them, each in a transaction of its own (ADR-0139): its entries a batch at a time, its embedding
+ * progress, the note that its commit was confirmed as a pinned one, and at the end the bodies and
+ * the vectors that no entry of any repository names any more. What a pass removed stays
  * removed whatever happens after it. A snapshot whose removal fails is kept whole and counted as
  * read now, so that the next pass does not start with it again, and the pass goes on with the
  * next; the result says which failed and why.
@@ -197,8 +197,10 @@ async function removeSnapshot(
     if (row === undefined) {
       return undefined;
     }
+    // Only the bodies of these entries can have become unreferenced, and the table is shared with
+    // every other repository.
+    const shas = new Set<string>();
     let entries = 0;
-    let removed = 0;
     let after: string | undefined;
     for (;;) {
       // A batch is the next entries by path, read from the index of the snapshot's paths past
@@ -226,26 +228,9 @@ async function removeSnapshot(
       }
       after = first.last;
       entries += gone.rows.length;
-      // Only the bodies of these entries can have become unreferenced, and the table is shared
-      // with every other repository. A body this index names again in a later batch is still
-      // named now, and is looked at again after that batch.
-      const shas = [...new Set(gone.rows.map((entry) => entry.sha))];
-      const unreferenced = await tx
-        .delete(blobs)
-        .where(
-          and(
-            sql`${blobs.sha} = any(${sql.param(shas)}::text[])`,
-            notExists(
-              tx
-                .select({ sha: indexEntries.blobSha })
-                .from(indexEntries)
-                .where(eq(indexEntries.blobSha, blobs.sha)),
-            ),
-          ),
-        )
-        .returning({ sha: blobs.sha });
-      removed += unreferenced.length;
-      await deleteUnreferencedSectionVectors(tx, shas);
+      for (const entry of gone.rows) {
+        shas.add(entry.sha);
+      }
       if (gone.rows.length < batch) {
         break;
       }
@@ -259,7 +244,10 @@ async function removeSnapshot(
           eq(repoRefs.ref, `${PINNED_REF_PREFIX}${row.commitSha}`),
         ),
       );
-    return { entries, blobs: removed };
+    // Last, so that the lock it takes is held for the bodies alone, and whoever holds it waits
+    // for no row.
+    const bodies = await deleteUnreferencedBodies(tx, [...shas]);
+    return { entries, blobs: bodies };
   });
 }
 

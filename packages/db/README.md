@@ -134,6 +134,7 @@ Each table, with what a row of it is and its keys and indexes:
   Content-addressed, so the hash is the primary key and one row serves every commit, ref and fork.
   Text is derived from the bytes on read.
   Only text is written, and the files of the skills the skills extension lists: the bytes of a picture or an original a read fetched are not kept ([ADR-0077](../../docs/adr/serving.md)).
+  A body goes with the last index that names it: whoever takes entries away looks at their bodies last in its transaction, one transaction at a time (`deleteUnreferencedBodies`, [ADR-0139](../../docs/adr/indexing.md)).
   `content` holds the text of rows written before bytes were stored; such a row is read as it is, counts as missing so that the next index fetches its bytes, and is dropped in a later release.
   Not tenant-scoped: a body is only ever read through an index entry the caller may see, never by a hash from user input.
   Keys and indexes: primary key `sha`.

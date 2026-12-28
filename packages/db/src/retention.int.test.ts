@@ -16,6 +16,7 @@ import {
   markRepositoryNotPublic,
   measureIndexes,
   pruneSnapshots,
+  purgeRepositoryIndex,
   type RepoScope,
   type SnapshotScope,
   saveCachedRef,
@@ -177,6 +178,38 @@ describe("removing the indexes nothing keeps", () => {
         new Set(["ret1-own-0"]),
       );
     }
+  });
+
+  it("removes a body with the last index that names it, whichever of two removals at once that is", async () => {
+    const unread = new Date("2019-01-10T00:00:00Z");
+    const shas = Array.from({ length: 200 }, (_, n) => `ret-at-once-${n}`);
+    const files = Object.fromEntries(shas.map((sha) => [`${sha}.md`, sha]));
+    // Two repositories that hold the same files, each at two commits over what is kept of it:
+    // of one, two evictions that begin together take a commit each; the other is purged.
+    const evicted = await repository();
+    const purged = await repository();
+    for (const repo of [evicted, purged]) {
+      await snapshotOf(repo, commitOf(3), files, unread);
+      await snapshotOf(repo, commitOf(4), files, unread);
+      await snapshotOf(repo, commitOf(5), { "a.md": `ret-kept-${repo.repoId}` }, new Date());
+    }
+    const evict = () =>
+      evictSnapshots(database, evicted.accountId, {
+        now: new Date(),
+        keep: { perRepository: 1, perAccount: 0 },
+        limit: 10,
+      });
+
+    const [one, other, purge] = await Promise.all([
+      evict(),
+      evict(),
+      purgeRepositoryIndex(database, purged.repoId),
+    ]);
+
+    expect(one.snapshots + other.snapshots).toBe(2);
+    expect(purge.snapshots).toBe(3);
+    expect(await storedOf(shas)).toEqual([]);
+    expect(await storedOf([`ret-kept-${evicted.repoId}`])).toHaveLength(1);
   });
 
   it("goes on at the next pass where a pass ended, the longest unread first", async () => {

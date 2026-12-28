@@ -1,15 +1,8 @@
-import { and, eq, inArray, notExists, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { type Database, drizzleOf } from "../client.js";
-import {
-  blobs,
-  indexEntries,
-  operatorRepositories,
-  repoRefs,
-  repos,
-  snapshots,
-} from "../schema.js";
+import { indexEntries, operatorRepositories, repoRefs, repos, snapshots } from "../schema.js";
+import { deleteUnreferencedBodies } from "./blobs.js";
 import type { RepoAlias } from "./repos.js";
-import { deleteUnreferencedSectionVectors } from "./vectors.js";
 
 // The operator's lists and the takedown (ADR-0026). Neither is tenant data.
 
@@ -103,6 +96,13 @@ export async function purgeRepositoryIndex(
   repoId: string,
 ): Promise<PurgeResult> {
   return drizzleOf(database).transaction(async (tx) => {
+    // Whoever writes an index of it finishes first, so that its entries are among those below.
+    await tx
+      .select({ id: snapshots.id })
+      .from(snapshots)
+      .where(eq(snapshots.repoId, repoId))
+      .orderBy(snapshots.id)
+      .for("update");
     // The bodies this repository referred to, noted before its entries go: only those can have
     // become unreferenced, and the table is content-addressed and shared with every other repo.
     const referred = await tx
@@ -115,31 +115,11 @@ export async function purgeRepositoryIndex(
       .where(eq(snapshots.repoId, repoId))
       .returning({ id: snapshots.id });
     await tx.delete(repoRefs).where(eq(repoRefs.repoId, repoId));
-    const unreferenced =
-      referred.length === 0
-        ? []
-        : await tx
-            .delete(blobs)
-            .where(
-              and(
-                inArray(
-                  blobs.sha,
-                  referred.map((row) => row.sha),
-                ),
-                notExists(
-                  tx
-                    .select({ sha: indexEntries.blobSha })
-                    .from(indexEntries)
-                    .where(eq(indexEntries.blobSha, blobs.sha)),
-                ),
-              ),
-            )
-            .returning({ sha: blobs.sha });
-    // What was computed from the bodies nothing names any more goes with them (ADR-0064).
-    await deleteUnreferencedSectionVectors(
+    // Last, as in the removal of one index: under a lock that is held for the bodies alone.
+    const bodies = await deleteUnreferencedBodies(
       tx,
       referred.map((row) => row.sha),
     );
-    return { snapshots: removed.length, blobs: unreferenced.length };
+    return { snapshots: removed.length, blobs: bodies };
   });
 }
