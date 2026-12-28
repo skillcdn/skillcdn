@@ -35,9 +35,10 @@ Rolling an image out happens outside this repository; [`deploy/README.md`](../..
 Nine packages are published to npm under the `@skillcdn` scope, `core`, `indexer`, `inference`, `reader`, `client`, `serve`, `cli`, `brand` and `web`, at one shared version ([ADR-0058](../adr/packages.md)), each with its own changelog from changesets, which it publishes, a README that names the documentation of its own version ([ADR-0190](../adr/docs-site.md)) and, in `docs/`,
 the pages of the documentation it implements ([ADR-0192](../adr/docs-site.md)), published by the release workflow through the registry's trusted publishing, with provenance and no stored secret ([ADR-0046](../adr/packages.md));
 `brand` carries the pictures of the brand under the trademark policy rather than the code's license ([ADR-0048](../adr/packages.md)), and `web` the sources of the pages with the command that builds them, so that an installation builds its UI with pages of its own from a version rather than a checkout ([ADR-0101](../adr/packages.md)).
-The server has no version of its own: the image of a release is named by the version the packages share, and a deployment that builds its own image pins a commit.
+The server is versioned with the packages and never published, so that what an operator sees of a release has a changelog ([ADR-0208](../adr/packages.md)): the image of a release is named by the shared version, and a deployment that builds its own image pins a commit.
 
 Because old and new versions overlap during a rollout:
 
 - migrations follow expand, then contract, across separate releases;
-- public contracts (address scheme, tool names and schemas, skill URIs, REST) change additively unless an ADR defines a breaking transition; [ADR-0022](../adr/serving.md) records the pre-alpha path and tool replacement, [ADR-0024](../adr/skills.md) that of the surface, and [ADR-0034](../adr/serving.md) the last one, the structured copy of a tool result.
+- public contracts (address scheme, tool names and inputs, skill URIs, REST) change by addition, and what is taken away goes as [what a release keeps](../specs/stability.md) says ([ADR-0205](../adr/packages.md));
+  [ADR-0022](../adr/serving.md), [ADR-0024](../adr/skills.md) and [ADR-0034](../adr/serving.md) record the replacements made before the beta: the paths and the tools, the surface, and the structured copy of a tool result.

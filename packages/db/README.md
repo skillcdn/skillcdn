@@ -82,7 +82,7 @@ Each table, with what a row of it is and its keys and indexes:
 - `repo_refs`: Cache of a moving ref: `ref` (empty for the default branch) to `commit_sha`, with `checked_at`, and `previous_commit_sha`, the commit the ref was at before when that commit has an index:
   what answers while the index of `commit_sha` is not ready ([ADR-0068](../../docs/adr/indexing.md)), and `announced_at`, when the git host announced a push that nobody has asked it about since: where the worker looks first ([ADR-0085](../../docs/adr/indexing.md)).
   A ref the host says is gone is deleted.
-  A pinned commit that the host confirmed as the repository's own is a row too, under `commit:<hash>`, a key no ref name can have, and is not asked about again ([ADR-0039](../../docs/adr/format.md)).
+  A pinned commit that the host confirmed as the repository's own is a row too, under `commit:<hash>`, a key no ref name can have, and is not asked about again ([ADR-0039](../../docs/adr/addresses.md)).
   Keys and indexes: unique `(repo_id, ref)`.
 - `missing_refs`: A ref name, or a pinned commit under the key `repo_refs` gives it, that the git host said is nothing of the repository's own, with `checked_at`, when it was asked ([ADR-0155](../../docs/adr/indexing.md)).
   Kept so that every process stops asking the host about it for a while; how long is the caller's rule.

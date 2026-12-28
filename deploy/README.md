@@ -16,13 +16,16 @@ This repository stops at an image that builds and at the image of each release, 
 | [`bundle.sh`](bundle.sh) | Makes the directory an installation without internet is made from: the images, these files, the model files asked for, and the digest of every file ([An installation without internet](#an-installation-without-internet)). With `--verify` it makes the bundle only of a server image the release workflow built. |
 | [`get-models.sh`](get-models.sh) | Fetches the model files of a profile into [`models/`](models/) and checks their digests, pinned in the script: `base` unless named, `quality`, `quality-4bit`, `cpu-reranker` or `kure`, several at once ([the profiles](#the-inference-server-and-the-model-profiles)); the directory stays out of git and of the image. |
 | [`../.github/workflows/ci.yml`](../.github/workflows/ci.yml) | Lint, build, typecheck, tests (integration tests run against a PostgreSQL service container, browser tests in the Chrome of the runner), secret scan, and an image build that is then exercised: exit codes, `migrate`, the `worker` taking the queue up and handing it back, readiness, non-root user, clean shutdown. It needs no secrets. Every commit on `main` keeps its own run, since any of them may be deployed and a deployment pinned to a commit waits for its verdict; on other refs a newer push cancels the run before it. |
-| [`../.github/workflows/release.yml`](../.github/workflows/release.yml) | Versions and publishes the npm packages from the pending changesets. The image of the release follows, from the same commit, to this repository's own container registry ([ADR-0087](../docs/adr/deploy.md)). |
+| [`../.github/workflows/release.yml`](../.github/workflows/release.yml) | Versions and publishes the npm packages from the pending changesets, once the checks of the commit have passed. The image of the release follows, from the same commit, to this repository's own container registry ([ADR-0087](../docs/adr/deploy.md)). |
+| [`upgrading.md`](upgrading.md) | For whoever runs an installation: the backup, moving to a newer release and back, restoring. |
 
 One file needs more than its row:
 
 - [`../.github/workflows/release.yml`](../.github/workflows/release.yml): Versions and publishes the npm packages from the pending changesets:
   a pull request that bumps versions and changelogs and writes the new version into the address of its documentation in each package's README ([ADR-0190](../docs/adr/docs-site.md)), and, once it is merged, a publish,
   each package packed with the pages of the documentation it implements ([ADR-0192](../docs/adr/docs-site.md)), through the registry's trusted publishing, with provenance and no stored secret ([ADR-0046](../docs/adr/packages.md)).
+  Before it packs, it waits for the run of `ci.yml` on the same commit and stops unless that run passed (`scripts/await-checks.mjs`, [ADR-0207](../docs/adr/deploy.md)); a run of the checks that failed and was started again is waited for by starting the job `checks` again.
+  A version gets one release on the git host, `v<version>`, with the section the root `CHANGELOG.md` has of it ([ADR-0208](../docs/adr/packages.md)).
   The image of the release follows, from the same commit, to this repository's own container registry ([ADR-0087](../docs/adr/deploy.md)): each platform built on a runner of its own, and both named together.
   The workflow then attests the image, under its digest, as built by it ([ADR-0162](../docs/adr/deploy.md)), which [anyone can check](#verifying-a-release).
   Every run asks whether the registry has the image of the release the pushed commit is of, and builds a missing one from the commit of that release ([ADR-0116](../docs/adr/deploy.md)).
@@ -1312,7 +1315,9 @@ Whatever rolls the image out must do this, in this order:
    Old and new versions overlap, which is why migrations are backward compatible (see the rules in [`packages/db/README.md`](../packages/db/README.md)).
 3. Gate traffic on `GET /readyz`, restart on `GET /healthz` failures, and send `SIGTERM` with a grace period before killing.
 4. Roll back by redeploying the previous digest.
-   Because migrations only expand, the previous version keeps working.
+   Because migrations only expand, the previous version keeps working: a release runs on the database a later release of its minor, or of the next, has migrated ([what a release keeps](../docs/specs/stability.md#an-installation)).
+
+[Upgrading an installation](upgrading.md) is the same for the compose bundle, with the backup that comes first.
 
 `api` is stateless and scales horizontally behind any load balancer without session affinity; indexing in flight is handed back to the database on shutdown, so a replica may be stopped at any moment.
 So may a `worker`: its running jobs go back to the queue, and the next worker takes them.

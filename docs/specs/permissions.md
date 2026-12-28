@@ -1,6 +1,6 @@
 # Spec: people, private repositories and access
 
-- Status: **Draft.**
+- Status: **Beta.**
   Signing in, private repositories on the pages, over REST and over MCP, the authorization server, the git host's events that end an answer early, tokens for agents with nobody to sign in, a command connecting with a code a person approves, and the tokens an account of the installation makes for its agents are implemented.
 - Implemented by: `apps/server/src/auth/`, `apps/server/src/mounts/` and `apps/server/src/events/`, the GitHub App, login and webhook adapters in `packages/github`, the queries in `packages/db`, and the page contracts in `packages/core/src/rest/account.ts`.
   Decisions: [ADR-0035](../adr/access.md), [ADR-0036](../adr/access.md), [ADR-0038](../adr/access.md), [ADR-0040](../adr/access.md), [ADR-0052](../adr/serving.md), [ADR-0171](../adr/installation.md), [ADR-0172](../adr/installation.md), [ADR-0175](../adr/installation.md), [ADR-0178](../adr/installation.md), [ADR-0179](../adr/installation.md).

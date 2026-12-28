@@ -10,7 +10,9 @@ name: Release
 # is built on a runner of its own, and a release the registry has no image of is given it by the
 # next run (ADR-0116). The image is attested as built by this workflow, signed with the
 # short-lived identity of its job, so that whoever installs it can check where it came from
-# (ADR-0162).
+# (ADR-0162). Nothing is published from a commit whose checks did not pass: this workflow starts
+# on the same push as they do, and waits for their verdict before it packs (ADR-0207). A version
+# gets one release on the git host, with what the root changelog says of it (ADR-0208).
 
 on:
   push:
@@ -72,9 +74,33 @@ jobs:
           commit-message: "chore(repo): version packages"
           pr-title: "chore(repo): version packages"
 
+  # The checks of this commit run in a workflow of their own, started by the same push. A release
+  # is published only when they passed (ADR-0207), so the publishing waits here for their run to
+  # end; the version pull request above waits for nothing. A run of the checks that failed and
+  # was started again is waited for by starting this job again.
+  checks:
+    name: The checks of this commit
+    needs: mode
+    if: needs.mode.outputs.mode == 'publish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      actions: read # the run of the checks on this commit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - run: node scripts/await-checks.mjs --workflow ci.yml --minutes 45
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
   pack:
     name: Build and pack
-    needs: mode
+    needs: [mode, checks]
     if: needs.mode.outputs.mode == 'publish'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -105,8 +131,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: write # tags and GitHub releases
+      contents: write # the tags of the packages
       id-token: write # trusted publishing: the identity the registry checks
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -119,12 +147,52 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Runs `changeset publish --from-pack-dir`, which publishes each tarball with `pnpm publish`;
       # pnpm exchanges the job's identity for a short-lived registry token and attaches provenance.
-      - uses: changesets/action/publish@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+      # It tags each package, which is what says that a version is published (the image below
+      # goes by the tag), and makes no release: a version has one, made by the job after this.
+      - id: publish
+        uses: changesets/action/publish@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
           pack-dir-artifact-id: ${{ needs.pack.outputs.pack-dir-artifact-id }}
-          create-github-releases: true
+          create-github-releases: false
+          push-git-tags: true
         env:
           npm_config_provenance: "true"
+
+  # One release for the version (ADR-0208): the packages and the image share it, and so do they
+  # share what is said of it, the section of the root changelog that the version commit wrote.
+  # A job of its own, so that a release that could not be made keeps nothing else from going on.
+  release:
+    name: The release of the version
+    needs: publish
+    if: needs.publish.outputs.published == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # the release and its tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Make the release, unless the version has one
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' packages/cli/package.json | head -n 1)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "The release v$version is there."
+            exit 0
+          fi
+          # The commit the packages were published from, which their tag names, and not the one
+          # of this run where a later run finished the publishing.
+          tag="refs/tags/@skillcdn/cli@$version"
+          commit=$(git ls-remote origin "$tag" "$tag^{}" | tail -n 1 | cut -f 1)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          node scripts/release-notes.mjs --print "$version" > "$RUNNER_TEMP/notes.md"
+          gh release create "v$version" --title "$version" --notes-file "$RUNNER_TEMP/notes.md" --target "$commit"
 
   # The image of the release (ADR-0087, ADR-0116), in three jobs. They run after the publish where
   # there was one, and on every other push as well: the first asks which release this commit is

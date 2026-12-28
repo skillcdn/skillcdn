@@ -8,7 +8,7 @@ It holds what every session needs, and `pnpm check` keeps it under 200 lines and
 
 SkillCDN turns any git repository into an MCP server: a repository that holds skills and documents is a pack, and an agent that connects to `skillcdn.ai/gh/<owner>/<repo>[@ref][/path]` gets that pack through a small set of meta tools. Git is the source of truth; we index and serve, never host content.
 
-Pre-alpha: `docs/roadmap.md` says what exists and what is next.
+Beta: `docs/specs/stability.md` says what a release keeps, `docs/roadmap.md` what exists and what is next.
 
 ## Non-negotiables
 
@@ -70,7 +70,7 @@ The other commands are in `CONTRIBUTING.md`.
 
 - `pnpm check` passes.
 - New behavior has tests; a bug fix starts with a failing regression test.
-- A change to a published package (`core`, `indexer`, `inference`, `reader`, `client`, `serve`, `cli`, `brand`, `web`) carries a changeset (`pnpm changeset`, or `.changeset/<name>.md` by hand), written for whoever installs it: `patch`, or `minor` for a change of a public surface, whose entry starts with `Breaking:`; never `major` while the major is 0 (ADR-0046, ADR-0058).
+- A change to a published package (`core`, `indexer`, `inference`, `reader`, `client`, `serve`, `cli`, `brand`, `web`), or to what an installation's operator sees (`server`), carries a changeset written for whoever installs it; `.changeset/README.md` says which bump, and what no release may change (ADR-0058, ADR-0205).
 - Docs are updated in the same change; `docs/agreement/docs.md` says which.
 - No secrets, no operations details, no business logic (rules 1, 6, 7).
 - The change is safe to deploy on its own: `main` is always releasable and every push may ship.

@@ -17,9 +17,9 @@
   </p>
 </div>
 
-> **Status: pre-alpha.**
+> **Status: beta.**
 > The service is live at [skillcdn.ai](https://skillcdn.ai), and what this page describes is built unless it says otherwise.
-> The format, the tools, the REST API and the packages still change between `0.x` releases.
+> From 0.9.0 a release keeps the addresses, the tools, the REST API, the format, the command and an installation as they are, and says a release ahead what it is going to change: [what a release keeps](docs/specs/stability.md).
 > [docs/roadmap.md](docs/roadmap.md) says what exists and what is next.
 
 Your team's skills, playbooks and documents already live in git.
@@ -68,7 +68,7 @@ SkillCDN is the base of three repositories built toward one thing: a team of AI 
 |---|---|---|
 | **SkillCDN**<br>this repository | The standard and the server: the format a pack is written in, the address that serves it, the command that reads it. | `skillcdn.ai/gh/<owner>/<repo>` |
 | [**SkillCDN Pack**](https://github.com/skillcdn/skills)<br>`skillcdn/skills` | Skills for real company work, by area: marketing, design, engineering, product, media, operations, writing. A short ad from a product link, a card news post, a deck, a web app live with payments, the minutes of a meeting. Each is written from work done once with the real tool and run again by a fresh agent before it ships. MIT, and meant to be forked into a pack of your own. | [`skillcdn.ai/gh/skillcdn/skills`](https://skillcdn.ai/gh/skillcdn/skills) |
-| [**SkillCDN Console**](https://github.com/skillcdn/console)<br>`skillcdn/console` | The board where people decide and agents work: the tasks, the runs on them, what was handed in, and the decisions that wait for a person. An agent works as the person whose command it runs, or as an **agent account**: a member of its own with a manager above it, a machine and a desk of its own, assigned work and asked as a colleague is. MIT, one image beside PostgreSQL. | [`skillcdn.ai/gh/skillcdn/console`](https://skillcdn.ai/gh/skillcdn/console) |
+| [**SkillCDN Console**](https://github.com/skillcdn/console)<br>`skillcdn/console` | The board where people decide and agents work: the tasks, the runs on them, what was handed in, and the decisions that wait for a person. An agent works as the person whose command it runs, or as an **agent account**: a member of its own with a manager above it, a machine and a desk of its own, assigned work and asked as a colleague is. Apache 2.0, one image beside PostgreSQL. | [`skillcdn.ai/gh/skillcdn/console`](https://skillcdn.ai/gh/skillcdn/console) |
 
 Put together: an organization keeps its skills in git, SkillCDN hands them to every agent, the pack is what a team starts with, and the console is where that team, people and agent accounts alike, takes its work, reports and gets its decisions.
 Both are the reference of their kind and meant for real use.
@@ -227,8 +227,9 @@ docs/         architecture, specs, guides, ADRs, roadmap
 
 ## Packages
 
-On npm, under the `@skillcdn` scope, released together at one version, each with its own changelog ([ADR-0046](docs/adr/packages.md), [ADR-0058](docs/adr/packages.md)).
-Install them at one version and move them together: a patch changes nothing that exists, a minor may, and says so first in its changelog.
+On npm, under the `@skillcdn` scope, released together at one version, each with its own changelog and all of them, with the image, in [one](CHANGELOG.md) ([ADR-0046](docs/adr/packages.md), [ADR-0058](docs/adr/packages.md)).
+Install them at one version and move them together.
+A patch changes nothing that exists; a minor may change what a package exports, and says so first in its changelog, while the addresses, the tools, the REST API, the format and the command are kept as [what a release keeps](docs/specs/stability.md) says.
 Version 1.0.0 comes when the specifications (addresses, the SkillCDN Format, the tools and the REST API) are declared stable; from then on major, minor and patch mean what semantic versioning says.
 
 | Package | Version | What it is |

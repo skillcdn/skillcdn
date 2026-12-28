@@ -1,6 +1,5 @@
 {
   "name": "skillcdn",
-  "version": "0.0.0",
   "private": true,
   "description": "SkillCDN turns any git repository into an MCP server.",
   "license": "Apache-2.0",
@@ -23,7 +22,7 @@
     "test": "turbo run test",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
-    "check": "biome ci . && node scripts/check-text-safety.mjs && node scripts/check-agent-files.mjs && node scripts/check-decisions.mjs && node scripts/check-doc-lines.mjs && node scripts/check-licenses.mjs && node scripts/stamp-documentation-version.mjs --check && turbo run build typecheck test && node scripts/check-readme-examples.mjs",
+    "check": "biome ci . && node scripts/check-text-safety.mjs && node scripts/check-agent-files.mjs && node scripts/check-decisions.mjs && node scripts/check-doc-lines.mjs && node scripts/check-licenses.mjs && node scripts/stamp-documentation-version.mjs --check && node scripts/release-notes.mjs --check && node --test \"scripts/*.test.mjs\" && turbo run build typecheck test && node scripts/check-readme-examples.mjs",
     "dev": "turbo run dev dev:tsc --filter=!@skillcdn/web",
     "dev:web": "turbo run dev --filter=@skillcdn/web",
     "dev:web:api": "turbo run dev:api --filter=@skillcdn/web",
@@ -37,7 +36,9 @@
     "check:licenses": "node scripts/check-licenses.mjs",
     "check:documentation": "node scripts/stamp-documentation-version.mjs --check",
     "check:examples": "node scripts/check-readme-examples.mjs",
-    "version-packages": "changeset version && node scripts/stamp-documentation-version.mjs"
+    "check:changelog": "node scripts/release-notes.mjs --check",
+    "check:scripts": "node --test \"scripts/*.test.mjs\"",
+    "version-packages": "changeset version && node scripts/release-notes.mjs && node scripts/stamp-documentation-version.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",

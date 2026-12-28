@@ -1,7 +1,8 @@
 # Contributing to SkillCDN
 
 Thanks for your interest.
-SkillCDN is pre-alpha and moving quickly, so please open an issue before starting anything larger than a small fix: the design may already be changing under you.
+SkillCDN is in beta: what a release keeps is written down ([stability](docs/specs/stability.md)), so a change to an address, a tool, the REST API, the format or the command begins with an issue, and so does anything larger than a small fix.
+A question about using SkillCDN is asked where [SUPPORT.md](SUPPORT.md) says.
 
 The rules for working in this codebase are in [`AGENTS.md`](AGENTS.md), which names the pages that say the rest ([conventions, testing and dependencies](docs/agreement/code.md), [documentation](docs/agreement/docs.md)), and those of a workspace in the `AGENTS.md` of its folder.
 They apply to people and AI agents alike.
@@ -54,7 +55,7 @@ The everyday ones, `pnpm check` and the tests of one package or one file, are in
 1. Make one logical change.
    Add tests.
    Update the docs the table in [`docs/agreement/docs.md`](docs/agreement/docs.md) lists.
-   A change to a published package (`core`, `indexer`, `inference`, `reader`, `client`, `serve`, `cli` and `brand` under `packages/`, and `apps/web`) also adds a changeset: `pnpm changeset`.
+   A change to a published package (`core`, `indexer`, `inference`, `reader`, `client`, `serve`, `cli` and `brand` under `packages/`, and `apps/web`), or to what the operator of an installation sees (`apps/server`), also adds a changeset: `pnpm changeset`, by the rules of [`.changeset/README.md`](.changeset/README.md).
 2. Commit with [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): summary`.
 3. Run `pnpm check`.
 4. **Maintainers** currently push directly to `main` (`git pull --rebase` first); a pull-request flow will replace this later.

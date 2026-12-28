@@ -1,8 +1,8 @@
 # Spec: address scheme
 
-- Status: **Draft.**
-  The grammar gained `local` addresses since it was first written ([ADR-0053](../adr/format.md)) and otherwise stands; it becomes normative when the specifications are declared stable ([ADR-0058](../adr/packages.md)).
-  What a ref may resolve to is decided in [ADR-0039](../adr/format.md).
+- Status: **Beta.**
+  An address that names a pack keeps naming it from one release to the next ([what a release keeps](stability.md)); a further git host is added beside the ones here and changes none of their addresses ([hosts whose namespaces nest](#hosts-whose-namespaces-nest)).
+  What a ref may resolve to is decided in [ADR-0039](../adr/addresses.md).
 - Implemented by: `packages/core` (`parseAddress`, `formatAddress`).
   Nothing else parses addresses.
 
@@ -25,7 +25,7 @@ https://<service-host>/<git-host>/<owner>/<repo>[@<ref>][/<path>]
 
 | Part | Meaning | Rules |
 |---|---|---|
-| `<host>` | Which host adapter serves the repo. | `gh` is GitHub, the only git host in v0; other values are reserved for further adapters. `local` is no git host: a pack served from a machine by the `skillcdn` command, or from a directory of a deployment ([served from a machine](#served-from-a-machine)). Lowercase only. |
+| `<host>` | Which host adapter serves the repo. | `gh` is GitHub, the only git host served; other values are reserved for further adapters ([hosts whose namespaces nest](#hosts-whose-namespaces-nest)). `local` is no git host: a pack served from a machine by the `skillcdn` command, or from a directory of a deployment ([served from a machine](#served-from-a-machine)). Lowercase only. |
 | `<owner>`, `<repo>` | Repository coordinates on the host. | Validated against the host's naming rules before any network call. GitHub matches names case-insensitively, so the canonical form is lowercase. A trailing `.git` is rejected. On `local`, letters, digits, `.`, `_` and `-`, with no leading dot, kept as written. |
 | `@<ref>` | Branch, tag or commit. Optional. | Omitted means the default branch. Must be a valid git ref name. A full 40-digit commit hash is *pinned*; everything else is *moving*. |
 | `/<path>` | Directory inside the repo to mount. Optional. | Relative, never escapes the repo root. `.` and `..` segments, backslashes, empty segments (including a trailing slash) and control or invisible characters are rejected, not repaired. |
@@ -79,7 +79,7 @@ A fully qualified ref (`refs/tags/v1`, `heads/main`) is a valid ref name, read a
 - **Only what is the repository's own.**
   A ref name is a branch of the repository or, when it has no branch of that name, a tag of it.
   A commit hash is served only for a commit in the history of the default branch.
-  A git host answers for more under a repository's name, such as the commits of its forks and the heads of pull requests made to it, and an address serves none of that: it is not found, like a ref that does not exist ([ADR-0039](../adr/format.md)).
+  A git host answers for more under a repository's name, such as the commits of its forks and the heads of pull requests made to it, and an address serves none of that: it is not found, like a ref that does not exist ([ADR-0039](../adr/addresses.md)).
   A commit elsewhere in the repository is addressed by the name of its branch or tag.
   A pinned commit is confirmed as the repository's own once and is not asked about again: after the history of the default branch is rewritten, an address pinned to a dropped commit is still served by a deployment that confirmed it before, and is not found at a deployment that never did.
 - **Pinned** addresses (full commit hash) always serve the same content and may be cached indefinitely.
@@ -96,7 +96,7 @@ A fully qualified ref (`refs/tags/v1`, `heads/main`) is a valid ref name, read a
 
 ## Served from a machine
 
-`/local/<owner>/<name>` names a directory the `skillcdn` command serves from the machine it runs on, read as a working tree by the reading rules and served as a deployment would serve the repository, with no git host, no database and no network behind it ([ADR-0053](../adr/format.md)).
+`/local/<owner>/<name>` names a directory the `skillcdn` command serves from the machine it runs on, read as a working tree by the reading rules and served as a deployment would serve the repository, with no git host, no database and no network behind it ([ADR-0053](../adr/addresses.md)).
 The `<owner>/<name>` are what the command was told to call the directory, else the name of the directory's parent and its own; a directory whose names the grammar does not allow is served under a name given to the command.
 A ref is not served: a working tree is what it is, and `@<ref>` parses and is not found.
 A local mount is verified: the person chose the directory, and its content is served in full under its license, with no provenance notice.
@@ -137,6 +137,24 @@ Only a git host has accounts.
 The page is rendered on the server with what the host lists for everyone.
 Search engines may index it once the account has something public to show, at its lowercased path, and the sitemap lists the pages of the accounts whose repositories it lists.
 
+## Hosts whose namespaces nest
+
+No such host is served yet.
+The rule is written before one is, so that the addresses of `gh` and `local` can be kept as they are ([what a release keeps](stability.md)) whatever host comes next ([ADR-0206](../adr/addresses.md)).
+
+`gh` and `local` name a pack by two segments, and nothing of that changes.
+A host on which a repository lies under any number of groups, `group/subgroup/project`, gets a first segment of its own, and under it:
+
+1. The repository is every segment from the one behind the host to the first `@`, or to the end where there is none: `/<host>/group/subgroup/project`.
+2. A path stands behind a ref, so an address with a path always has the `@`: `/<host>/group/subgroup/project@main/docs`.
+   The ref may be empty there, which is the default branch: `/<host>/group/subgroup/project@/docs`.
+   It ends as it does everywhere ([where the ref ends](#where-the-ref-ends)).
+3. A skill URI on such a host keeps the `@` with the empty ref, `skill://<host>/group/subgroup/project@/<path>`, since nothing else says where the repository ends.
+
+Parsing still never consults the host: without the `@` no segment is a path, and the canonical form is computable offline.
+
 ## Open questions
+
+- On a host whose namespaces nest, the page of a group and the address of a repository can be written with the same segments; which of the two a browser is shown is decided with the first adapter for such a host.
 
 - Commit hashes longer than 40 digits (SHA-256 repositories) are treated as ref names until a host adapter supports them.

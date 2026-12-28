@@ -31,6 +31,8 @@
         "../../docs/specs/*.md",
         "../../docs/adr/*.md",
         "../../deploy/README.md",
+        "../../deploy/upgrading.md",
+        "../../CHANGELOG.md",
         "../../packages/cli/README.md"
       ],
       "outputs": ["dist/**"]
@@ -44,6 +46,8 @@
         "../../docs/specs/*.md",
         "../../docs/adr/*.md",
         "../../deploy/README.md",
+        "../../deploy/upgrading.md",
+        "../../CHANGELOG.md",
         "../../packages/*/README.md",
         "../../packages/*/package.json"
       ],

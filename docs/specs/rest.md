@@ -1,14 +1,14 @@
 # Spec: REST API
 
-- Status: **Draft.**
-  Version 1 serves the web UI, the `skillcdn` command and any program that reads a pack.
+- Status: **Beta.**
+  Version 1 serves the web UI, the `skillcdn` command and any program that reads a pack; its routes, parameters, fields and error codes are kept from one release to the next ([what a release keeps](stability.md#the-rest-api)).
 - Response schemas live in `packages/core`, the routes of an address in `packages/serve` and the client in `packages/client` ([ADR-0056](../adr/packages.md), [ADR-0057](../adr/packages.md)); `apps/server` composes them with the deployment's own routes.
 
 The API shows a person what an agent gets from an address, and gives a program the same ([serving an agent from a program](#serving-an-agent-from-a-program)).
 Without a credential it is anonymous, read-only and limited to public repositories; the one thing written through it is a pack of the deployment's own directory, where the deployment takes them ([publishing](#publishing-to-the-directory));
 on a deployment where people sign in, a request that carries the session cookie of the deployment's own pages, or a token of this deployment ([authorization](#authorization)), is answered for that person, private repositories they can see included ([permissions](permissions.md)), and a few routes under [People](#people) belong to whoever is signed in.
 It shares the index, canonical paths and reading rules of the [tools](tools.md).
-[ADR-0022](../adr/serving.md) explicitly changed the pre-alpha v1 path and skill contracts, and [ADR-0024](../adr/skills.md) records the last such replacement; from its surface on, changes are additive unless an ADR defines a breaking transition.
+[ADR-0022](../adr/serving.md) changed the path and skill contracts of v1 before the beta, and [ADR-0024](../adr/skills.md) records the last such replacement; from its surface on, changes are additions, and what is taken away goes as [what a release keeps](stability.md#changing-something-covered) says.
 
 ## Conventions
 

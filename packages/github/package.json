@@ -1,6 +1,5 @@
 {
   "name": "@skillcdn/github",
-  "version": "0.0.0",
   "private": true,
   "description": "GitHub implementation of the git-host port: App auth, user tokens, contents API.",
   "license": "Apache-2.0",

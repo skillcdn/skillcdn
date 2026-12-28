@@ -1,6 +1,6 @@
 # Decisions: format
 
-The SkillCDN Format: a pack's manifest and what is added to `SKILL.md`, licenses and the operator's lists, documents with their originals and links, the addresses of a pack, and the check before a push.
+The SkillCDN Format: a pack's manifest and what is added to `SKILL.md`, licenses and the operator's lists, documents with their originals and links, and the check before a push.
 How these pages are kept is in [README.md](README.md).
 
 ## ADR-0014, ADR-0016: `SKILLCDN.md` is a folder's manifest, and documents are read from `docs` unless it says otherwise
@@ -98,25 +98,6 @@ A read says what it links to in other packs and how each is read there, and `che
 Why: a base skill named in prose breaks silently when its pack renames it, and an index that depended on another repository would change without a push to its own.
 Rejected: a ref in the reference, since a pointer pinned to a commit of another pack is a copy by another name; fetching the other pack's file when the commit is indexed, since one pack would serve another's content under its own license and rules.
 Spec: [skill-repo.md](../specs/skill-repo.md), "Markdown references".
-
-## ADR-0039: An address serves only what is the repository's own
-
-A ref name is a branch of the repository or, where it has no branch of that name, a tag of it, and nothing else the host keeps refs for; a commit hash is served only from the history of the default branch.
-A commit that is nowhere and one that is somebody else's get one answer, not found.
-A full hash is confirmed once and remembered; the first digits of one are resolved every time, as a moving ref is.
-The rule is the port's (`GitHost.resolveRef`), so every host adapter owes the same.
-Why: an address says whose words an agent is about to follow, and a git host answers under a repository's name for the commits of its forks and the heads of pull requests, which anyone can make.
-Rejected: serving such a commit with a notice, since an agent follows what it reads; accepting a commit that heads some branch, true today and false after the next push; comparing with every branch and tag, a number of requests the repository's owner decides.
-Spec: [address.md](../specs/address.md), "Semantics".
-
-## ADR-0053: `local` is a host of the address grammar: a pack read from a directory, with no git host
-
-`/local/<owner>/<name>[/<path>]` names a pack read from a directory as a working tree: by the `skillcdn` command on a machine, or from a deployment's own directory (ADR-0071).
-It keeps the three segments of every address, so that every parser, path and skill URI treats it as one; the key is reserved, what needs a git host narrows with `isGitHostAddress`, and a ref is not served.
-A local mount is verified, served in full with no provenance notice, and answered as a deployment would answer the same files in a repository, by the same reading rules and in the same words.
-Why: a pack is a directory on a disk and the reading rules run anywhere, yet every result, cursor and skill URI names an address.
-Rejected: a one-segment `local/<name>`, a second shape for every parser, path and URI; an unverified local mount, since the notice is for what someone else wrote and the person chose the directory.
-Spec: [address.md](../specs/address.md), "Served from a machine".
 
 ## ADR-0020: `check` reads a working tree with the indexer itself, and the indexer never drops in silence
 

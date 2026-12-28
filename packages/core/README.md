@@ -37,7 +37,7 @@ The table does not name every export: the rest are in the declarations the packa
 | The REST bodies: the JSON of each route that reads an address, made from a reader's answers (`mountBody`, `browseBody`, `findBody`, `fileBody`, `directoryBody`, `rowsBody`, `codeBody`, `listingBody`, `listedBody`, `notReadyBody`, and the results they are made from in `rest/results.ts`), and of the search across packs (`hubBody`) | [rest.md](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/rest.md) |
 | What a browser says of itself, for the list of a person's sessions: what a request's headers state, kept as it was sent and cut (`browserSaidOf`), and the kind of device, the browser and the system read from it, each `null` where the browser did not state it (`deviceFactsOf`), so that a deployment and a program that keeps sessions of its own read it alike | [ADR-0166](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/access.md), [ADR-0187](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/packages.md) |
 | The renderers of the tools: the text a model is given for a browse, a search, a skill, a file and the diagnostics (`renderBrowseResult`, `renderFindResult`, `renderSkillResult`, `renderFileResult`, `renderDirectoryResult`, `renderDiagnostics`) and the connection instructions (`renderInstructions`), with those of the search across packs (`renderHubResult`, `renderHubInstructions`), shared by a deployment and the `skillcdn` command | [tools.md](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/tools.md), [ADR-0055](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/cli.md) |
-| The search word rules | [ADR-0053](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/format.md), [ADR-0063](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/search.md) |
+| The search word rules | [ADR-0053](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/addresses.md), [ADR-0063](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/search.md) |
 | The structure of a document | [tools.md](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/tools.md#sections-in-a-search-result) |
 | The types of an index: what the reading rules produce for a commit and what the store keeps (`IndexEntry`, `SnapshotIndex`, `SkillFrontMatter`, `SnapshotDiagnostic`, `StoredTranslation`) | [ADR-0045](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/packages.md) |
 | Ports | [architecture.md](https://github.com/skillcdn/skillcdn/blob/main/docs/architecture.md#extension-points) |
@@ -134,7 +134,8 @@ import { restMountSchema } from "@skillcdn/core/rest";
 
 ## Status
 
-Pre-1.0: the surface may change between minor versions, and the changelog says what changed.
+Beta: what this package exports may change in a minor, and the changelog entry that says so begins with `Breaking:`.
+What SkillCDN keeps from one release to the next is the contracts, not the exports ([what a release keeps](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/stability.md)).
 The specifications linked above describe the contracts; the code follows them.
 
 ## Rules

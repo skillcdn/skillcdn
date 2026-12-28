@@ -23,7 +23,8 @@ The rules for *when* to update them are in [`agreement/docs.md`](agreement/docs.
 | [`../CONTRIBUTING.md`](../CONTRIBUTING.md), [`../SECURITY.md`](../SECURITY.md) | How to contribute, and how to report a vulnerability. | Living. |
 | [`../CLAUDE.md`](../CLAUDE.md) | Imports `AGENTS.md` for Claude Code, and holds nothing else; `.claude/rules/` points it at a workspace's `AGENTS.md` when it opens a file there. | Fixed. |
 | [`../TRADEMARKS.md`](../TRADEMARKS.md), [`../THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md) | What the name and the marks may be used for, and the fonts, icons and other assets of others that ship in the image, each with its license. | Living. A bundled asset is listed in the notices in the change that adds it. |
-| `packages/<name>/CHANGELOG.md`, `apps/web/CHANGELOG.md` | What each release of a published package changed, from the changesets, for whoever installs it. | Written by the release workflow, never by hand. |
+| [`../CHANGELOG.md`](../CHANGELOG.md) | What each release changed, for the packages and the image together, each entry once ([ADR-0208](adr/packages.md)). | Written when the packages are versioned (`scripts/release-notes.mjs`), never by hand. |
+| `packages/<name>/CHANGELOG.md`, `apps/web/CHANGELOG.md`, `apps/server/CHANGELOG.md` | What each release of a published package, and of the image, changed, from the changesets, for whoever installs it. | Written by the release workflow, never by hand. |
 
 **`SKILLCDN.md`.**
 The manifest names the directory of a published package as a document root for its README and its changelog, and leaves out everything else there by name: a new file of another kind in such a directory is served until `exclude` names it ([ADR-0190](adr/docs-site.md)).

@@ -13,7 +13,8 @@
       "@skillcdn/serve",
       "@skillcdn/cli",
       "@skillcdn/brand",
-      "@skillcdn/web"
+      "@skillcdn/web",
+      "@skillcdn/server"
     ]
   ],
   "linked": [],
@@ -22,7 +23,7 @@
   "updateInternalDependencies": "patch",
   "ignore": [],
   "privatePackages": {
-    "version": false,
+    "version": true,
     "tag": false
   }
 }

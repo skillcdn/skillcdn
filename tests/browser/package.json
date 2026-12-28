@@ -1,6 +1,5 @@
 {
   "name": "@skillcdn/browser-tests",
-  "version": "0.0.0",
   "private": true,
   "description": "The few flows that only a real browser can hold, against the server and the pages as they are built.",
   "license": "Apache-2.0",

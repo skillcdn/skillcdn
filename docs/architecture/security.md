@@ -17,7 +17,7 @@
   A directory the file names is read where it is in the directory the file is in, or below it, and outside it only where it is a pack, with its manifest at its root as a regular file; links are resolved before the two are compared ([ADR-0163](../adr/cli.md)).
 - **Whose content.**
   An address serves only what is its repository's own: its branches, its tags, and the commits in the history of its default branch.
-  A git host answers for more under the same name, such as the commits of forks and the heads of pull requests, which anyone can make ([ADR-0039](../adr/format.md)).
+  A git host answers for more under the same name, such as the commits of forks and the heads of pull requests, which anyone can make ([ADR-0039](../adr/addresses.md)).
 - **Fail closed.**
   No permission answer means no access.
   A repo that does not exist and a repo the caller may not see produce the same response after the same work: the git host is asked as the person before anything private is read, and no cache that a repository's own people fill is read for anyone else ([specs/permissions.md](../specs/permissions.md)).

@@ -14,7 +14,7 @@ This page says that a thing is there or is not yet; the document each line links
   What is finished moves into the line of its area under [What exists](#what-exists); what is dropped is deleted.
 - **No history.**
   No dates, no order of events, no figures.
-  Git history is the record, the `CHANGELOG.md` of each published package says what a release changed, and the decisions in `docs/adr/` say why.
+  Git history is the record, [`CHANGELOG.md`](../CHANGELOG.md) says what a release changed, and the decisions in `docs/adr/` say why.
 - **Updated with the change** that starts, finishes or drops an item.
   Tasks are tracked where the maintainers keep theirs; this page stays coarse.
 
@@ -30,7 +30,7 @@ This page says that a thing is there or is not yet; the document each line links
 
 | Item | What it is |
 |---|---|
-| **More git hosts** | GitLab and Gitea behind the git-host port, each a package of its own, with signing in through them. The address grammar for nested namespaces is decided first, before the [address spec](specs/address.md) becomes normative. |
+| **More git hosts** | GitLab and Gitea behind the git-host port, each a package of its own, with signing in through them. How a host whose namespaces nest writes its addresses is decided already ([addresses](specs/address.md#hosts-whose-namespaces-nest)). |
 | **A blob store on S3-compatible storage** | Behind the blob-store port that PostgreSQL implements today, for bodies that do not belong in rows ([ADR-0004](adr/deploy.md)). |
 | **Revalidation of a moving ref** | A read of a branch or a tag revalidated by its commit hash as the `ETag`. A read pinned to a commit is kept by a cache for a day already ([caching](architecture/requests.md#caching-and-cost-posture)). |
 | **Metrics and tracing** | Through OpenTelemetry, with nothing of one vendor in the code ([observability](architecture/runtime.md#observability)). |

@@ -1,6 +1,7 @@
 # Spec: what an agent gets over MCP
 
-- Status: **Draft.**
+- Status: **Beta.**
+  The names of the tools and of their inputs are kept from one release to the next, and the words written for a model are not ([what a release keeps](stability.md#what-an-agent-gets-over-mcp)).
 - Contracts (names, descriptions, input schemas, result shapes and text rendering) live in `packages/core`; the reads in `packages/reader` and the MCP surface in `packages/serve` ([ADR-0054](../adr/packages.md), [ADR-0057](../adr/packages.md)).
   `apps/server` composes them for a deployment; the `skillcdn` command composes them for a directory.
 
@@ -175,7 +176,7 @@ Independently discoverable documents appear with their title and summary; linked
 
 Identical copies of a skill are listed and searched once, and a skill under a hidden directory is listed and searched only when the repository has no visible skill ([what the extension lists](skill-repo.md#what-the-skills-extension-serves)).
 Every declared skill stays loadable by its exact path.
-The `skillcdn` command answers the same reads from a directory, over an index kept in memory ([ADR-0053](../adr/format.md), [ADR-0055](../adr/cli.md)): the same words match, with the same stems and stop words and the same weights, and which of two matches comes first may differ from a deployment's answer where their ranks are close.
+The `skillcdn` command answers the same reads from a directory, over an index kept in memory ([ADR-0053](../adr/addresses.md), [ADR-0055](../adr/cli.md)): the same words match, with the same stems and stop words and the same weights, and which of two matches comes first may differ from a deployment's answer where their ranks are close.
 A skill this mount describes without serving is marked `described only (license: ...)` in browse entries and search results, so that a model does not load it for its content ([licenses](skill-repo.md#licenses)).
 
 A search says of each result what choosing needs ([ADR-0136](../adr/results.md)): what it is, its name, the path that loads or reads it, and the start of its description or summary, at most 160 characters, every result alike.
@@ -543,7 +544,7 @@ The root answers everyone alike, so its `server/discover` and its `tools/list` s
 
 ## Served from a machine
 
-The same surface is served from a machine by the `skillcdn` command, for a directory in the format ([ADR-0053](../adr/format.md), [ADR-0057](../adr/packages.md)): `skillcdn mcp <directory>` over standard input and output to one client, `skillcdn serve <directory>...` over HTTP at each directory's `local/<owner>/<name>` address, with the REST routes of the address beside it.
+The same surface is served from a machine by the `skillcdn` command, for a directory in the format ([ADR-0053](../adr/addresses.md), [ADR-0057](../adr/packages.md)): `skillcdn mcp <directory>` over standard input and output to one client, `skillcdn serve <directory>...` over HTTP at each directory's `local/<owner>/<name>` address, with the REST routes of the address beside it.
 The tools, the prompt, the extension and their results are the ones above, from the same code; a directory is verified, so no provenance notice follows and its content is served in full under its license;
 its cache fields say to keep nothing (`ttlMs` zero, `cacheScope` private), those of `server/discover` and the lists included, since a working tree changes without a commit, and the commit every result names is the working tree's stand-in.
 Over standard input and output the server names no page and no icon, since it has no origin.
@@ -579,4 +580,4 @@ The source a result names for a file is the page of the address at the file, and
 - Browser clients may call the endpoint from the origins the deployment lets read, as for [REST](rest.md#conventions): any, without credentials, on a deployment with a git host unless its operator says otherwise, and none but the ones its operator lists on a deployment without one ([ADR-0177](../adr/installation.md)).
   An access token travels in the `authorization` header, which is allowed, and the `www-authenticate` challenge is exposed.
   A deployment that keeps to its names answers a request addressed to another host name with `421`, before the address is looked at.
-- Public-contract changes are additive from this surface on, unless an ADR explicitly defines a breaking transition; [ADR-0034](../adr/serving.md) records the last pre-alpha replacement, the structured copy that tool results carried until then.
+- Changes of the public contract are additions from this surface on, and what is taken away goes as [what a release keeps](stability.md#changing-something-covered) says; [ADR-0034](../adr/serving.md) records the last replacement before the beta, the structured copy that tool results carried until then.

@@ -8,6 +8,7 @@ A page says what holds today: an entry is edited when its decision changes, and 
 | [repository.md](repository.md) | license and trademarks, what lives here, the toolchain, the working agreement, these pages |
 | [packages.md](packages.md) | which package holds what, entry points, versions and releases |
 | [format.md](format.md) | the SkillCDN Format: manifest, skills and documents, licenses, checking a repository |
+| [addresses.md](addresses.md) | the address of a pack: its segments, the hosts it names, what a ref resolves to |
 | [indexing.md](indexing.md) | how a commit becomes an index, what starts an indexing, which indexes are kept |
 | [embedding.md](embedding.md) | how the texts of an index get their vectors |
 | [search.md](search.md) | the search inside a mount: sections, words and meaning, how a match is judged |

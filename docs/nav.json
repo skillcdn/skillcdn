@@ -24,6 +24,12 @@
           "title": "The SkillCDN Format",
           "split": true
         },
+        {
+          "file": "docs/specs/stability.md",
+          "slug": "stability",
+          "title": "What a release keeps",
+          "description": "What beta means: which parts of SkillCDN a release keeps as they are, how one of them is changed, and how an installation moves to a release and back."
+        },
         { "file": "docs/specs/address.md", "slug": "addresses", "title": "Addresses" },
         {
           "file": "docs/specs/tools.md",
@@ -45,6 +51,12 @@
           "title": "The skillcdn command",
           "description": "Read a pack from a directory or a deployment as an agent gets it, serve one over MCP and HTTP, and check a pack before pushing.",
           "split": true
+        },
+        {
+          "file": "CHANGELOG.md",
+          "slug": "changelog",
+          "title": "Changelog",
+          "description": "What each release changed, for the packages and the image alike, with what takes something away first."
         }
       ]
     },
@@ -57,6 +69,12 @@
           "title": "Self-hosting",
           "split": true,
           "description": "Build the image, configure it through the environment and run a deployment of your own: the admin API, signing in, what a public deployment must show, a reverse proxy, and how a release is built."
+        },
+        {
+          "file": "deploy/upgrading.md",
+          "slug": "upgrading",
+          "title": "Upgrading an installation",
+          "description": "What to back up, how an installation moves to a newer release and back, and how it is restored."
         }
       ]
     }

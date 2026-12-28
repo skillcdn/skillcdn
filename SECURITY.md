@@ -29,8 +29,9 @@ Out of scope: findings that require a compromised git-host account with legitima
 
 ## Supported versions
 
-SkillCDN is pre-alpha.
-Only the default branch receives security fixes.
+SkillCDN is in beta.
+A security fix goes into the newest release, and an installation gets it by moving to that release; no older release is mended.
+Such a fix is released at once, in a patch where that is the next release, and moving to it breaks nothing an installation uses ([what a release keeps](docs/specs/stability.md)).
 
 ## Please do not
 

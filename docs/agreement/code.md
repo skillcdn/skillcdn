@@ -26,6 +26,7 @@ Part of the working agreement ([`AGENTS.md`](../../AGENTS.md)): read it before y
 
 - Vitest.
   Unit tests use no network and no database, and must be fast.
+  A script of the root `scripts/` that decides something has its test beside it, `<name>.test.mjs`, run by Node's own test runner: no workspace owns those scripts.
 - Integration tests run against real PostgreSQL (`deploy/compose.dev.yaml`, or wherever `TEST_DATABASE_URL` points).
   Each test file gets its own migrated database from `@skillcdn/db/testing`.
   Never mock the database and never swap in another engine.

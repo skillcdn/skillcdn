@@ -1,6 +1,7 @@
 # Spec: the SkillCDN Format
 
-- Status: **Draft.**
+- Status: **Beta.**
+  What an author writes keeps its meaning from one release to the next ([what a release keeps](stability.md#the-skillcdn-format)).
 - Implemented by: `packages/core` (`parseSkillManifest`, `parseRepoManifest`, `classifyRepoFile`, `isServedPath`, `summarizeMarkdown`).
   Fixtures live in [`apps/server/fixtures/.repositories/`](../../apps/server/fixtures/.repositories/); the reference pack, written in the format and served live, is `skillcdn/skills`.
 

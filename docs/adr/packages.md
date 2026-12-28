@@ -81,12 +81,30 @@ Spec: [stack.md](../architecture/stack.md), "Delivery"; [sharing-main.md](../agr
 ## ADR-0058: The published packages share one version, read as semantic versioning for a major of 0
 
 Every published package carries the same version: they are a fixed group, so a release bumps and publishes all of them, changed or not, and a new package joins at the shared version.
-While the major is 0, a patch changes nothing that exists and a minor may change or remove a public surface, which its changelog entry says first, as `Breaking:`; the first major comes when the specifications are declared stable.
+While the major is 0, a patch changes nothing that exists and a minor may change or remove what a package exports, saying so first as `Breaking:` (what every release keeps: ADR-0205); the first major comes when the specifications are declared stable.
 The packages are taken together: each depends on the others by a caret on the shared version, so a mix across minors is refused.
-Changelogs, tags and releases stay per package, and the private workspaces keep no version.
+Changelogs and tags stay per package, beside the one changelog and release of a version (ADR-0208), and no private workspace but the server keeps a version.
 Why: the packages are layers of one thing and are installed several at once; with a version each, which versions go together is written nowhere, and everyone who installs more than one pays for that every time.
 Rejected: independent versions, which save only a tarball per unchanged package; a linked group, since unchanged packages keep their number and the numbers scatter again; one package holding everything, since a browser-safe client would carry Node.js code.
 Spec: [README.md](../../README.md), "Packages"; [.changeset/README.md](../../.changeset/README.md), "Changesets"; [sharing-main.md](../agreement/sharing-main.md), "Releases".
+
+## ADR-0205: From 0.9.0 a release keeps what it covers: a patch changes none of it, a minor only what was announced
+
+SkillCDN is in beta from 0.9.0, with no suffix on the number.
+The addresses, the names and inputs of the tools, the REST API, the format, the command's options and exit codes, and an installation's variables, roles and way up and back are covered: a patch changes none of them, and a minor takes away only what a release of the minor before announced as `Deprecated:` while both ways worked.
+A mend of a fault through which someone could read or do what was not theirs comes at once, and the exports of the packages stay under ADR-0058.
+Why: people who were recruited in public now run agents and installations on it, and what they need first is that taking a release is safe and can be undone.
+Rejected: `1.0.0` now, since the specifications still gain parts and a major would follow a major; a `-beta` suffix, since every instruction says `@latest` and the release workflow takes no such number; covering the words given to a model, which are changed by measurement; covering the exports, which would freeze what the packages share among themselves.
+Spec: [stability.md](../specs/stability.md).
+
+## ADR-0208: The image is versioned with the packages, and a version has one changelog and one release
+
+`apps/server` carries the shared version and a changelog as a member of the version group that is never published: a change an operator of an installation sees carries a changeset that names it.
+When the packages are versioned, the entries of every member are gathered into `CHANGELOG.md` at the root, each once with what it is of and what takes something away first; the documentation publishes that file, and the release workflow makes one release on the git host from the section of the version.
+The other private workspaces carry no version, which is what keeps them out of the versioning.
+Why: whoever runs the image had no changelog at all, and whoever uses three packages read the same entries three times; a promise to say what is going to change needs one place where it is said.
+Rejected: a changelog of the image written by hand, a second way beside changesets that is forgotten; a version for every private workspace, changelogs nobody reads; a release on the git host for each package, nine pages for one version.
+Spec: [.changeset/README.md](../../.changeset/README.md); [sharing-main.md](../agreement/sharing-main.md), "Releases".
 
 ## ADR-0048: The brand files are a package of their own, under the trademark policy and not the code's license
 

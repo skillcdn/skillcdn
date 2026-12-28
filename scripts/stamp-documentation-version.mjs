@@ -27,8 +27,11 @@ const PACK = "gh/skillcdn/skillcdn";
 const DOCS = "https://skillcdn.ai/docs";
 const VERSION = /^\d+\.\d+\.\d+$/;
 
-/** The packages that are versioned together: the ones the registry has. */
-const published = new Set(
+/**
+ * The members of the version group: the packages the registry has, and the server, which is
+ * versioned with them and never published (ADR-0208).
+ */
+const versioned = new Set(
   JSON.parse(readFileSync(join(ROOT, ".changeset", "config.json"), "utf8")).fixed.flat(),
 );
 
@@ -66,8 +69,10 @@ let written = 0;
 const seen = new Set();
 for (const { directory, manifest } of workspaces()) {
   const { name, version } = manifest;
-  if (!published.has(name)) continue;
+  if (!versioned.has(name)) continue;
   seen.add(name);
+  // The server has the version and no page on a registry: nothing below is asked of it.
+  if (manifest.private === true && name === "@skillcdn/server") continue;
   if (manifest.private === true || typeof version !== "string" || !VERSION.test(version)) {
     problems.push(`${directory}/package.json: a published package has a version of three numbers`);
     continue;
@@ -144,7 +149,7 @@ for (const { directory, manifest } of workspaces()) {
   writeFileSync(file, text.replace(pinned, `$1${version}$3`));
   written += 1;
 }
-for (const name of published) {
+for (const name of versioned) {
   if (!seen.has(name))
     problems.push(`${name} is versioned and is no workspace of packages/ or apps/`);
 }

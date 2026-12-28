@@ -18,6 +18,7 @@ Two that touch the lockfile conflict; see [Dependencies](code.md#dependencies).
 
 ## Releases
 
-The published packages share one version ([ADR-0058](../adr/packages.md)).
-The release workflow opens one pull request that bumps every published package to the next version, with the changelogs of the ones that changed; merging it publishes them all to npm, with provenance.
+The published packages and the server share one version ([ADR-0058](../adr/packages.md), [ADR-0208](../adr/packages.md)).
+The release workflow opens one pull request that bumps every one of them to the next version, with the changelogs of the ones that changed and the section of the version in the root `CHANGELOG.md`; merging it publishes the packages to npm, with provenance, once the checks of the merged commit have passed ([ADR-0207](../adr/deploy.md)), and makes the one release of the version on the git host.
+What a release may change is [what a release keeps](../specs/stability.md): read it before a changeset says `minor`.
 Nobody publishes by hand, except a maintainer who holds a new package's name with a placeholder `0.0.0` before its first release ([ADR-0102](../adr/packages.md)).

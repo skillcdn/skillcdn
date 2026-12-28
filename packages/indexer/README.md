@@ -88,7 +88,8 @@ The types of an index (`IndexEntry`, `SnapshotIndex`, `SkillFrontMatter`, `Snaps
 
 ## Status
 
-Pre-1.0: the surface may change between minor versions, and the changelog says what changed.
+Beta: what this package exports may change in a minor, and the changelog entry that says so begins with `Breaking:`.
+What SkillCDN keeps from one release to the next is the contracts, not the exports ([what a release keeps](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/stability.md)).
 The SkillCDN Format, which it implements, is specified in [skill-repo.md](https://github.com/skillcdn/skillcdn/blob/main/docs/specs/skill-repo.md).
 
 ## Rules
