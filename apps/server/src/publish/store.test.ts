@@ -30,6 +30,8 @@ import {
 
 /** Where the file system lets nothing be moved to, for as long as a test says. */
 const refusing = vi.hoisted(() => new Set<string>());
+/** The name the file system keeps a place under instead of the one it is given, for as long as a test says. */
+const keptAs = vi.hoisted(() => new Map<string, string>());
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
   return {
@@ -38,7 +40,7 @@ vi.mock("node:fs/promises", async (original) => {
       if (refusing.has(to)) {
         throw Object.assign(new Error("the disk failed"), { code: "EIO" });
       }
-      await real.rename(from, to);
+      await real.rename(keptAs.get(from) ?? from, keptAs.get(to) ?? to);
     },
   };
 });
@@ -210,6 +212,92 @@ describe("the server's corner of the directory of packs", () => {
     symlinkSync(elsewhere, join(root, "linked"), "junction");
     expect(await store.inPlace(PACK)).toBeUndefined();
     expect(await store.inPlace({ owner: "linked", name: "handbook" })).toBeUndefined();
+    // Nor is a tree put where one is, or behind one: the name is taken by what is no pack.
+    const upload = await staged(store, { "SKILLCDN.md": "one" });
+    for (const pack of [PACK, { owner: "linked", name: "guide" }]) {
+      await expect(store.swap(pack, upload.tree, upload.manifest, undefined)).rejects.toMatchObject(
+        { name: "PackStoreError", code: "name_taken" },
+      );
+      expect(await swapUnderWay(root, pack)).toBe(false);
+    }
+    expect(readFileSync(join(elsewhere, "handbook", "SKILLCDN.md"), "utf8")).toBe(
+      "not of this directory",
+    );
+    expect(existsSync(join(elsewhere, "guide"))).toBe(false);
+    expect(readFileSync(join(upload.tree, "SKILLCDN.md"), "utf8")).toBe("one");
+  });
+
+  it.each([
+    ["the owner in other letters", { owner: "ACME", name: "handbook" }],
+    ["the name in other letters", { owner: "acme", name: "Handbook" }],
+    ["a dot after the name", { owner: "acme", name: "handbook." }],
+  ])(
+    "holds a pack, and what it kept of one, under the names its folders have alone: not with %s",
+    async (_what, other) => {
+      const { store } = await storeOf();
+      const first = await staged(store, { "SKILLCDN.md": "one" });
+      await store.swap(PACK, first.tree, first.manifest, undefined);
+      const second = await staged(store, { "SKILLCDN.md": "two" });
+      await store.swap(PACK, second.tree, second.manifest, first.manifest);
+      expect(await store.inPlace(other)).toBeUndefined();
+      expect(await store.versions(other)).toEqual([]);
+      // Withdrawn, what was kept of the pack is still its own.
+      await store.withdraw(PACK, second.manifest);
+      expect(await store.versions(other)).toEqual([]);
+      expect(await store.versions(PACK)).toEqual([first.manifest]);
+    },
+  );
+
+  it.each([
+    ["the owner in other letters", { owner: "ACME", name: "handbook" }],
+    ["the name in other letters", { owner: "acme", name: "Handbook" }],
+    ["a dot after the name", { owner: "acme", name: "handbook." }],
+  ])(
+    "leaves a pack as it is when a tree is put under a name like its own: %s",
+    async (_what, other) => {
+      const { store, root } = await storeOf();
+      const first = await staged(store, { "SKILLCDN.md": "one" });
+      await store.swap(PACK, first.tree, first.manifest, undefined);
+      const second = await staged(store, { "SKILLCDN.md": "two" });
+      // A file system that tells the two names apart holds two packs from here on; one that does
+      // not holds the first alone, and says that the name is taken.
+      const apart = !existsSync(join(root, other.owner, other.name));
+      const swapped = await store
+        .swap(other, second.tree, second.manifest, undefined)
+        .catch((error: unknown) => error);
+      if (apart) {
+        expect(swapped).toBeUndefined();
+        expect((await store.inPlace(other))?.manifest).toEqual(second.manifest);
+      } else {
+        expect(swapped).toMatchObject({ name: "PackStoreError", code: "name_taken" });
+        expect(await store.inPlace(other)).toBeUndefined();
+        expect(readFileSync(join(second.tree, "SKILLCDN.md"), "utf8")).toBe("two");
+      }
+      expect((await store.inPlace(PACK))?.manifest).toEqual(first.manifest);
+      expect(readFileSync(join(root, "acme", "handbook", "SKILLCDN.md"), "utf8")).toBe("one");
+      expect(await store.versions(PACK)).toEqual([]);
+      expect(await swapUnderWay(root, PACK)).toBe(false);
+    },
+  );
+
+  it("takes back a tree the file system kept under another name than the pack's", async () => {
+    const { store, root } = await storeOf();
+    const capitals = { owner: "acme", name: "Handbook" };
+    const upload = await staged(store, { "SKILLCDN.md": "one" });
+    const place = join(root, "acme", "Handbook");
+    keptAs.set(place, join(root, "acme", "handbook"));
+    try {
+      await expect(
+        store.swap(capitals, upload.tree, upload.manifest, undefined),
+      ).rejects.toMatchObject({ name: "PackStoreError", code: "name_taken" });
+    } finally {
+      keptAs.delete(place);
+    }
+    expect(existsSync(join(root, "acme", "handbook"))).toBe(false);
+    expect(readFileSync(join(upload.tree, "SKILLCDN.md"), "utf8")).toBe("one");
+    expect(await store.inPlace(capitals)).toBeUndefined();
+    expect(await store.manifestOf(capitals)).toBeUndefined();
+    expect(await swapUnderWay(root, capitals)).toBe(false);
   });
 
   it("believes a manifest in whole seconds where the file system keeps no milliseconds", async () => {

@@ -170,6 +170,14 @@ export function packAnswer(
         errorBody("publish.busy", "The deployment is busy with other uploads. Ask again shortly."),
         503,
       );
+    case "name_taken":
+      return c.json(
+        errorBody(
+          "publish.name_taken",
+          "The directory holds something else under this name: a pack whose name differs only by what its file system does not tell apart, such as the case of a letter, or something that is no pack. Nothing was changed. Publish under the name that pack has, or under another.",
+        ),
+        409,
+      );
     case "not_found":
       return c.json(
         errorBody("publish.not_found", "There is no such pack, or no such version of it."),

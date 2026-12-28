@@ -88,6 +88,11 @@ export type PublishOutcome =
   | { readonly status: "in_progress" }
   /** The process unpacks as many uploads as it may, or the file system holds the tree fast. */
   | { readonly status: "busy"; readonly retryAfterSeconds: number }
+  /**
+   * The directory holds something else under the pack's names: a pack its file system does not
+   * tell from this one, or what is no pack (ADR-0198). Nothing was changed.
+   */
+  | { readonly status: "name_taken" }
   /** No such pack, or no such kept version of it. */
   | { readonly status: "not_found" };
 
@@ -557,6 +562,15 @@ export class Publishing {
     } catch (error) {
       if (error instanceof PackStoreError && error.code === "busy") {
         return { status: "busy", retryAfterSeconds: BUSY_RETRY_SECONDS };
+      }
+      if (error instanceof PackStoreError && error.code === "name_taken") {
+        // Answered and logged, as a publish that found the pack busy is, and not written to the
+        // record, which is of what was done to a pack and of what an upload was refused for.
+        logger.info(
+          { address: packAddress(pack), action: input.action },
+          "a publication was refused: the directory holds something else under the pack's names",
+        );
+        return { status: "name_taken" };
       }
       throw error;
     }

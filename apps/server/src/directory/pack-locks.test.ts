@@ -50,7 +50,8 @@ describe("the lock of a pack", () => {
     expect(await after).toBe("after");
   });
 
-  it("is one for a pack whatever the case of its names", () => {
-    expect(packLockKey("Acme", "Handbook")).toBe("acme/handbook");
+  it("is the lock of the pack whose folders have these names, and of no name in other letters", () => {
+    expect(packLockKey("Acme", "Handbook")).toBe("Acme/Handbook");
+    expect(packLockKey("acme", "handbook")).not.toBe(packLockKey("Acme", "Handbook"));
   });
 });

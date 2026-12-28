@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstat, readdir } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import {
   type AddressHost,
   type AddressRef,
@@ -23,6 +22,7 @@ import {
   type WorkingTreeFile,
 } from "@skillcdn/indexer";
 import { generationOf, swapSettled, swapUnderWay } from "../publish/store.js";
+import { foldersIn, PACK_NAME, packFolder } from "./pack-folder.js";
 import { type PackLocks, packLockKey } from "./pack-locks.js";
 
 // The git-host port over a directory of the deployment's own filesystem (ADR-0071): the packs
@@ -31,9 +31,10 @@ import { type PackLocks, packLockKey } from "./pack-locks.js";
 // tree has no commits, so the hash of its tree stands in for one: the same files are the same
 // commit, and a changed file is a new one, indexed when it is next asked for while the one
 // before answers (ADR-0068). Nothing in a directory is executed, and nothing outside the root is
-// ever read: the names of an address are the grammar's, and the root is resolved once. The
-// files the reading rules do not read as text are read from disk when something asks for their
-// bytes, and sent as they are by the route of ADR-0077.
+// ever read: the names of an address are the grammar's, the folders are the ones the directory
+// lists under exactly those names (ADR-0198, `pack-folder.ts`), and the root is resolved once.
+// The files the reading rules do not read as text are read from disk when something asks for
+// their bytes, and sent as they are by the route of ADR-0077.
 //
 // A deployment that takes published packs exchanges the tree of a pack by two moves (ADR-0173).
 // A read never sees the instant between them, nor one half of each tree: within the process the
@@ -70,9 +71,6 @@ interface Read {
   readonly byHash: ReadonlyMap<string, LocalFile>;
 }
 
-/** What a name of a `local` address may be (specs/address.md): the parser's rule, kept here too. */
-const NAME = /^[a-z0-9_][a-z0-9._-]{0,99}$/i;
-
 /** The commit a working tree stands in for: the hash of its paths and the hashes of their bytes. */
 function commitOf(files: readonly LocalFile[]): string {
   const tree = createHash("sha1");
@@ -86,39 +84,27 @@ const notFound = (what: string) => new GitHostError("not_found", what);
 
 /**
  * The directory of a pack under `root`, or nothing, in the words of any name that is nothing:
- * the names are the grammar's, and the directory is under the root or it is not a pack.
+ * the names are the grammar's, and the folders are the ones the directory lists under exactly
+ * those names (ADR-0198), which are directories of their own and no links, so that nothing leads
+ * an address out of the root.
  */
 async function packDirectoryOf(root: string, coordinates: RepoCoordinates): Promise<string> {
   const { host, owner, repo } = coordinates;
-  if (host !== LOCAL_HOST_KEY || !NAME.test(owner) || !NAME.test(repo)) {
+  if (host !== LOCAL_HOST_KEY || !PACK_NAME.test(owner) || !PACK_NAME.test(repo)) {
     throw notFound("no such pack");
   }
-  const directory = join(root, owner, repo);
-  if (!directory.startsWith(`${root}${sep}`)) {
-    throw notFound("no such pack");
-  }
-  // The owner and the pack are directories of their own, not links: a link would lead the
-  // address out of the root, which `listDirectoryPacks` and the reads of a tree never follow.
-  // `lstat` takes a junction of Windows for a link too.
-  const there = async (): Promise<boolean> => {
-    for (const level of [join(root, owner), directory]) {
-      const info = await lstat(level).catch(() => undefined);
-      if (info === undefined || info.isSymbolicLink() || !info.isDirectory()) {
-        return false;
-      }
-    }
-    return true;
-  };
-  if (await there()) {
-    return directory;
+  const pack = { owner, name: repo };
+  const listed = await packFolder(root, pack);
+  if (listed !== undefined) {
+    return listed;
   }
   // A pack whose tree another process is exchanging right now is there in a moment (ADR-0173):
   // the answer of this instant would be remembered as a name that is nothing.
-  const pack = { owner, name: repo };
   if (await swapUnderWay(root, pack)) {
     await swapSettled(root, pack);
-    if (await there()) {
-      return directory;
+    const settled = await packFolder(root, pack);
+    if (settled !== undefined) {
+      return settled;
     }
   }
   throw notFound("no such pack");
@@ -143,28 +129,18 @@ export async function openPackFile(
 
 /**
  * The packs on disk under the root, by the names an address gives them, at most `limit`: the
- * directories `<owner>/<name>` whose names are the grammar's. A symbolic link is no pack, as
- * none is followed anywhere else, and a root that cannot be listed holds none.
+ * directories `<owner>/<name>` whose names are the grammar's, as the directory spells them. A
+ * symbolic link is no pack, as none is followed anywhere else, and a root that cannot be listed
+ * holds none.
  */
 export async function listDirectoryPacks(
   root: string,
   limit: number,
 ): Promise<{ readonly owner: string; readonly name: string }[]> {
-  const directoriesOf = async (directory: string): Promise<string[]> => {
-    try {
-      const children = await readdir(directory, { withFileTypes: true });
-      return children
-        .filter((child) => child.isDirectory() && NAME.test(child.name))
-        .map((child) => child.name)
-        .sort();
-    } catch {
-      return [];
-    }
-  };
   const base = resolve(root);
   const packs: { owner: string; name: string }[] = [];
-  for (const owner of await directoriesOf(base)) {
-    for (const name of await directoriesOf(join(base, owner))) {
+  for (const owner of (await foldersIn(base)) ?? []) {
+    for (const name of (await foldersIn(join(base, owner))) ?? []) {
       if (packs.length >= limit) {
         return packs;
       }

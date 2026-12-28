@@ -538,6 +538,8 @@ Whether a pack is public comes from its own setting, else its owner's, else the 
 
 A setting is made or taken away by the operator at the admin API and by an administrator under `/api/v1/manage` (`PUT <prefix>/packs/local/<owner>[/<name>]/visibility`, [deploy](../../deploy/README.md#packs-that-not-everyone-may-read)), and holds from the next request on: the settings are read on every request, all at once, and where they cannot be read every pack is private.
 A pack named under an owner made private is private from its first request, published or not.
+A setting, a token and a grant name an owner and a pack by the letters of an address, and the directory holds a pack under the names of its folders alone, letter for letter ([ADR-0198](../adr/installation.md), [address](address.md#served-from-a-machine)): what is set for a pack is set for everything that opens it.
+An address in other letters is a name that is nothing, to whoever asks and with whatever credential.
 
 A public pack is read by everyone the deployment serves, whatever a request presents.
 A private pack is read by an administrator, by a member a grant covers it for, by a pack token that reaches it, and by the operator at the admin API, and to anyone else it is a name that is nothing:

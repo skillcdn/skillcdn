@@ -16,6 +16,7 @@ import { join, resolve } from "node:path";
 import type { Clock, PackName } from "@skillcdn/core";
 import { listPackedFiles } from "@skillcdn/indexer";
 import * as z from "zod";
+import { foldersIn, packFolder } from "../directory/pack-folder.js";
 import type { StoredPublisher } from "./publishers.js";
 
 // The server's own corner of the directory of packs (ADR-0173): `PACKS_DIR/.skillcdn/`, a name
@@ -93,7 +94,11 @@ const manifestSchema = z.object({
 
 const swapNoteSchema = z.object({ version: z.string().regex(VERSION_ID).nullable() });
 
-export type PackStoreErrorCode = "not_writable" | "busy";
+/**
+ * `name_taken`: the directory holds something under the pack's names that is not the pack, a
+ * folder its file system does not tell from them or something that is no folder (ADR-0198).
+ */
+export type PackStoreErrorCode = "not_writable" | "busy" | "name_taken";
 
 export class PackStoreError extends Error {
   readonly code: PackStoreErrorCode;
@@ -400,18 +405,16 @@ export class PackStore {
   }
 
   /**
-   * The tree in place, or nothing where the directory holds no such pack. Its manifest is
-   * believed only while the paths, sizes and times it names are what is on disk: a tree that
-   * came by other means, or was changed by them since, has none. A time read back without
-   * milliseconds is compared in whole seconds ({@link sameFileTime}).
+   * The tree in place, or nothing where the directory holds no such pack: none whose folders it
+   * lists under exactly these names (ADR-0198). Its manifest is believed only while the paths,
+   * sizes and times it names are what is on disk: a tree that came by other means, or was
+   * changed by them since, has none. A time read back without milliseconds is compared in whole
+   * seconds ({@link sameFileTime}).
    */
   async inPlace(pack: PackName): Promise<InPlace | undefined> {
-    const directory = this.directoryOf(pack);
-    for (const level of [join(this.#root, pack.owner), directory]) {
-      const info = await lstat(level).catch(() => undefined);
-      if (info === undefined || info.isSymbolicLink() || !info.isDirectory()) {
-        return undefined;
-      }
+    const directory = await packFolder(this.#root, pack);
+    if (directory === undefined) {
+      return undefined;
     }
     const manifest = await readManifest(currentPath(this.#root, pack));
     if (manifest === undefined) {
@@ -521,11 +524,33 @@ export class PackStore {
   }
 
   /**
+   * Whether the names of a pack are taken by something that is not the pack: the file system
+   * finds something under the owner's name or under the pack's that the listing of its
+   * directory does not spell so. That is a folder under other letters, where the file system
+   * does not tell the two apart, or a file or a link, which is no pack. A tree moved there would
+   * go into what another name stands for.
+   */
+  async #taken(pack: PackName): Promise<boolean> {
+    const owner = join(this.#root, pack.owner);
+    if (!(await present(owner))) {
+      return false;
+    }
+    if (!(await foldersIn(this.#root))?.includes(pack.owner)) {
+      return true;
+    }
+    return (
+      (await present(this.directoryOf(pack))) && (await packFolder(this.#root, pack)) === undefined
+    );
+  }
+
+  /**
    * Puts a tree in place of the one that is there, at once: the tree in place moves to the
    * versions, beside `replaced`, its manifest, and `tree` moves into place; when the second move
    * fails the first is undone, and when that fails too the note stays. `tree` is on the
    * directory's file system: a staged upload, or a kept version. Rejects with `busy` when the file
-   * system holds a tree fast for longer than the moves are tried.
+   * system holds a tree fast for longer than the moves are tried, and with `name_taken`, nothing
+   * moved, when the pack's names are something else's or the file system kept the tree under
+   * other names than the pack's: a pack is in place only under its own (ADR-0198).
    */
   async swap(
     pack: PackName,
@@ -534,6 +559,14 @@ export class PackStore {
     replaced: PackManifest | undefined,
   ): Promise<void> {
     const place = this.directoryOf(pack);
+    const taken = (): PackStoreError =>
+      new PackStoreError(
+        "name_taken",
+        "the directory holds something else under the names of the pack",
+      );
+    if (await this.#taken(pack)) {
+      throw taken();
+    }
     await mkdir(join(this.#root, pack.owner), { recursive: true });
     const note = await this.#note(pack, replaced?.id ?? null);
     try {
@@ -552,6 +585,11 @@ export class PackStore {
       }
       try {
         await move(tree, place);
+        if ((await packFolder(this.#root, pack)) === undefined) {
+          // Moved in, and not listed under the pack's names: taken back before anything reads it.
+          await move(place, tree);
+          throw taken();
+        }
       } catch (error) {
         if (kept !== undefined) {
           await move(join(kept, "tree"), place);
@@ -574,9 +612,16 @@ export class PackStore {
     }
   }
 
-  /** The trees kept of a pack, newest first. */
+  /**
+   * The trees kept of a pack, newest first: those the corner lists under exactly the pack's
+   * names, as the directory lists the pack itself (ADR-0198), so that what is kept of a pack
+   * that is in place no more is still that pack's alone.
+   */
   async versions(pack: PackName): Promise<PackManifest[]> {
-    const directory = this.#corner("versions", pack.owner, pack.name);
+    const directory = await packFolder(this.#corner("versions"), pack);
+    if (directory === undefined) {
+      return [];
+    }
     const ids = (await readdir(directory).catch(() => [])).filter((id) => VERSION_ID.test(id));
     const kept: PackManifest[] = [];
     for (const id of ids.sort().reverse()) {

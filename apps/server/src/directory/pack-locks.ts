@@ -29,9 +29,10 @@ export class PackLocks {
 }
 
 /**
- * The key of a pack's lock: its names in lower case, since a file system that tells no case
- * apart holds `Acme/Handbook` and `acme/handbook` in one directory.
+ * The key of a pack's lock: its names as they are, which are the names of its folders and of
+ * nothing else (ADR-0198). A name in other letters is another pack or none, and waits for
+ * nothing of this one.
  */
 export function packLockKey(owner: string, name: string): string {
-  return `${owner}/${name}`.toLowerCase();
+  return `${owner}/${name}`;
 }

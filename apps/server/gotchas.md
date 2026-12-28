@@ -48,6 +48,9 @@ Add to it what you learn the same way.
 - Some file systems keep a file's time in whole seconds: the bind mount of a container runtime on a desktop, SMB, some NFS.
   A time set to the millisecond reads back as its second (`1797166509412` as `1797166509000`), so where times written down are compared with times read, a time read without milliseconds is compared in whole seconds (`sameFileTime` in `publish/store.ts`).
   Compared to the millisecond, no manifest was believed on such a mount, and every published pack read as one that came by other means.
+- A file system may open one folder by several spellings: the ones of Windows and macOS tell no case apart, CI's does, and through Node a dot after a name is its own name on all three.
+  A pack is the folder the directory lists under exactly its names ([ADR-0198](../../docs/adr/installation.md)), so nothing asks a path whether a pack is there: `packFolder` in `directory/pack-folder.ts` does.
+  A test of names asserts what holds on both kinds, and where they differ asks the directory which it is on (`existsSync` of the other spelling, as `pack-names.int.test.ts` does).
 
 - `pnpm dev` runs the compiled output.
   If types look stale across packages, the root `dev:tsc` watcher is not running.

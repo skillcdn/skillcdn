@@ -59,6 +59,7 @@
 - **Packs of the directory that not everyone may read.**
   A pack of the deployment's own directory is public or private, by its own setting, else its owner's, else the installation's default ([ADR-0180](../adr/installation.md)).
   The settings are read once on every request, before anything of the directory is looked at, and where they cannot be read every pack is private.
+  A pack has the names its folders have in the directory's own listing, letter for letter, and none that the file system would also open them by ([ADR-0198](../adr/installation.md)): the letters a setting, a token and a grant are made for are the only ones a pack is read, published and written down under.
   A private pack is read by an administrator, a member a grant covers it for and a token that reaches it; to anyone else it is a name that is nothing, on MCP, the REST API, the raw route, the pages and in every list and search, and a search or listing kept for everyone is kept under the settings it was made with, so that a change is seen at the next request.
 - **What an account may read and do.**
   An account is an administrator or a member ([ADR-0172](../adr/installation.md)).

@@ -26,7 +26,7 @@ https://<service-host>/<git-host>/<owner>/<repo>[@<ref>][/<path>]
 | Part | Meaning | Rules |
 |---|---|---|
 | `<host>` | Which host adapter serves the repo. | `gh` is GitHub, the only git host served; other values are reserved for further adapters ([hosts whose namespaces nest](#hosts-whose-namespaces-nest)). `local` is no git host: a pack served from a machine by the `skillcdn` command, or from a directory of a deployment ([served from a machine](#served-from-a-machine)). Lowercase only. |
-| `<owner>`, `<repo>` | Repository coordinates on the host. | Validated against the host's naming rules before any network call. GitHub matches names case-insensitively, so the canonical form is lowercase. A trailing `.git` is rejected. On `local`, letters, digits, `.`, `_` and `-`, with no leading dot, kept as written. |
+| `<owner>`, `<repo>` | Repository coordinates on the host. | Validated against the host's naming rules before any network call. GitHub matches names case-insensitively, so the canonical form is lowercase. A trailing `.git` is rejected. On `local`, letters, digits, `.`, `_` and `-`, with no leading dot, kept and compared as written: a capital is another name. |
 | `@<ref>` | Branch, tag or commit. Optional. | Omitted means the default branch. Must be a valid git ref name. A full 40-digit commit hash is *pinned*; everything else is *moving*. |
 | `/<path>` | Directory inside the repo to mount. Optional. | Relative, never escapes the repo root. `.` and `..` segments, backslashes, empty segments (including a trailing slash) and control or invisible characters are rejected, not repaired. |
 
@@ -103,6 +103,8 @@ A local mount is verified: the person chose the directory, and its content is se
 
 A deployment serves `local` addresses from one directory of its own, when it is configured with one ([ADR-0071](../adr/installation.md), [deploy](../../deploy/README.md#packs-from-a-directory-of-the-deployment)):
 `/local/<owner>/<name>` serves the directory `<owner>/<name>` under it, read as a working tree by the reading rules and served, indexed and searched as a repository is, with the hash of its tree as its commit, which changes when a file does.
+The names of the address are the names of those two folders as the directory lists them, letter for letter ([ADR-0198](../adr/installation.md)): the folder `Acme/Handbook` is the pack `/local/Acme/Handbook`, and no other spelling of it is, in another case or with a dot after a name, whatever the file system under the directory would open by it.
+Such a spelling is a name that is nothing, as is a name whose folder is a link or a file.
 The owner is the name of a directory: it has no page and no picture.
 Such a pack is verified, its source is its page at the deployment, and the operator's lists take its address.
 Without a configured directory, to MCP, the REST API and the pages a `local` address is a name that is nothing, in the same words as any other.

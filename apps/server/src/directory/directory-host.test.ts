@@ -137,6 +137,44 @@ describe("a directory of packs as a git host", () => {
     );
   });
 
+  it.each([
+    ["the owner in other letters", { owner: "ACME", repo: "handbook" }],
+    ["the name in other letters", { owner: "acme", repo: "Handbook" }],
+    ["a dot after the name", { owner: "acme", repo: "handbook." }],
+    ["a dot after the owner", { owner: "acme.", repo: "handbook" }],
+  ])(
+    "opens a pack under the names its folders have and no other: not with %s",
+    async (_what, names) => {
+      const host = createDirectoryHost({ root, limits });
+      const coordinates: RepoCoordinates = { host: "local", ...names };
+      expect(await kindOf(host.getRepository(coordinates))).toBe("not_found");
+      expect(await kindOf(host.resolveRef(coordinates, undefined))).toBe("not_found");
+      expect(await openPackFile(root, coordinates, repoPath("README.md"))).toBeUndefined();
+    },
+  );
+
+  it("names a pack with capitals as its folders spell it, in the list and at its address", async () => {
+    const capitals = await mkdtemp(join(tmpdir(), "skillcdn-directory-capitals-"));
+    try {
+      await mkdir(join(capitals, "Harbour", "Berths"), { recursive: true });
+      await writeFile(join(capitals, "Harbour", "Berths", "README.md"), "# Berths\n");
+      const host = createDirectoryHost({ root: capitals, limits });
+      const berths: RepoCoordinates = { host: "local", owner: "Harbour", repo: "Berths" };
+      expect(await listDirectoryPacks(capitals, 10)).toEqual([
+        { owner: "Harbour", name: "Berths" },
+      ]);
+      expect((await host.getRepository(berths)).hostRepoId).toBe("Harbour/Berths");
+      expect(await host.resolveRef(berths, undefined)).toMatch(/^[0-9a-f]{40}$/);
+      expect(await openPackFile(capitals, berths, repoPath("README.md"))).toBeDefined();
+      const lowered: RepoCoordinates = { host: "local", owner: "harbour", repo: "berths" };
+      expect(await kindOf(host.getRepository(lowered))).toBe("not_found");
+      expect(await kindOf(host.resolveRef(lowered, undefined))).toBe("not_found");
+      expect(await openPackFile(capitals, lowered, repoPath("README.md"))).toBeUndefined();
+    } finally {
+      await rm(capitals, { recursive: true, force: true });
+    }
+  });
+
   it("takes no symbolic link for an owner or a pack, as the list of packs takes none", async () => {
     const linked = await mkdtemp(join(tmpdir(), "skillcdn-directory-links-"));
     const outside = await mkdtemp(join(tmpdir(), "skillcdn-directory-outside-"));

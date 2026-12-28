@@ -75,6 +75,7 @@ It shares the index, canonical paths and reading rules of the [tools](tools.md).
 | 400 | `publish.invalid_address` | The path after `/packs` is not `/local/<owner>/<name>` ([publishing](#publishing-to-the-directory)). |
 | 422 | `publish.archive_refused`, `publish.check_failed`, `publish.no_pack` | What was sent is not published: the archive, the pack's diagnostics, or a tree that holds no pack. `failures` lists what failed and `total` counts it; nothing changed. |
 | 409 | `publish.in_progress` | Something else is being done to the pack right now. |
+| 409 | `publish.name_taken` | The directory holds something else under the pack's names: a folder its file system does not tell from them, or what is no folder ([publishing](#publishing-to-the-directory)). Nothing changed. |
 | 503 | `publish.busy` | The deployment unpacks as many uploads as it will, or the file system holds the pack's tree fast; `retry-after` is set. |
 | 404 | `publish.not_found` | No such pack in the directory, or no such kept version of it. |
 
@@ -441,6 +442,7 @@ A program that holds a token sends it with every request, keeps it where passwor
 Present only on a deployment that takes packs published to its own directory, `PACKS_PUBLISH=on` ([ADR-0173](../adr/installation.md), [the directory](../../deploy/README.md#packs-from-a-directory-of-the-deployment)); elsewhere these paths are `404`, as any path that is nothing.
 A pack of the directory is published to its own address: what a push is to a repository of a git host.
 The paths are `/api/v1/packs/local/<owner>/<name>`, the address without a ref or a path, and what follows the address is one fixed word.
+The names are the names of the pack's folders, letter for letter ([ADR-0198](../adr/installation.md), [address](address.md#served-from-a-machine)): a pack is read back, replaced, put back and withdrawn under those names, and under any other spelling there is no pack and nothing kept of one.
 Everything here is `no-store`.
 The schemas are `restPublishedSchema`, `restPackSchema` and `restPublishRefusedSchema` of `packages/core`; `restWithdrawnSchema` is what the operator's withdrawal answers.
 
@@ -514,6 +516,9 @@ Up to 50 are named and `total` counts them all.
 
 One publish, restore or withdrawal of a pack runs at a time: another gets `409 publish.in_progress`.
 A deployment unpacks a few uploads at once and answers more with `503 publish.busy` and `retry-after`.
+A publish to names the directory holds something else by is `409 publish.name_taken`, with nothing changed: a folder whose names differ from the address only by what the file system under the directory does not tell apart, the case of a letter on most that do not, or a file or a link where a folder would be.
+Such a file system holds one of two packs so named; the publish goes to the names that pack has, or to others.
+The refusal is answered and is no row of the record of publications.
 An upload may take the time the deployment gives one to arrive; a connection cut off before the answer was most likely over the size the deployment takes, since an upload is read no further than that.
 
 ### `GET /api/v1/packs/local/<owner>/<name>`
@@ -542,7 +547,7 @@ The paths keep the shape of the ones above, under the admin API's prefix, and an
 | `POST /admin/v1/packs/local/<owner>/<name>/versions/<id>/restore` | Puts a kept version back in place, as a publish of it: the tree it replaces is kept in its turn, and the reading rules check the tree again, since they may have changed since it was published. The answer is that of a publish, with `outcome: "restored"`; `422` where the tree no longer passes. `404 publish.not_found` for a version that is not kept. |
 | `DELETE /admin/v1/packs/local/<owner>/<name>` | Withdraws the pack: its tree leaves the directory for where the operator finds it, the address is nothing from the next request on, and what was indexed of it is removed, as the operator's purge removes it. The versions kept before stay, and one of them can be put back. The answer is `address`, `outcome: "withdrawn"`, the `commit` it was served as or `null`, the `version` its tree is kept under, `files` and `bytes`. `404 publish.not_found` where there is no such pack. |
 
-A name that is no pack's is `400 publish.invalid_address` there as here, and one operation on a pack at a time holds across both: `409 publish.in_progress`.
+A name that is no pack's is `400 publish.invalid_address` there as here, one operation on a pack at a time holds across both, `409 publish.in_progress`, and a version is put back under names something else holds no more than a pack is published there: `409 publish.name_taken`.
 A pack that is withdrawn leaves at once the answers of the search across packs that the process which withdrew it keeps; another process and a cache in front may still give an answer that names it until the time the deployment keeps an answer is up (`SEARCH_CACHE_SECONDS`, [ADR-0161](../adr/search-across.md)).
 
 ## People
