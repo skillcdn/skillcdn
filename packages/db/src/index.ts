@@ -299,6 +299,7 @@ export {
   type RepoRecord,
   type RepoScope,
   type RepoVisibility,
+  removeLocalRepository,
   saveCachedRef,
   saveMissingRef,
   saveMissingRepo,

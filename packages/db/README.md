@@ -58,8 +58,9 @@ Each table, with what a row of it is and its keys and indexes:
   An answer that the repository is public is not written over a word that it is not that was asked later (`saveRepository`); one that it is not public is written whenever it was asked.
   A public repository the host stops showing to everyone is written down as `withdrawn` when that is noticed (`markRepositoryNotPublic`), since gone and private look the same from outside: neither public nor a pack, whatever its index holds ([ADR-0154](../../docs/adr/indexing.md)); whoever may still see it writes what it really is.
   Read into a domain record, `withdrawn` is `private`: answered only to whoever the host lets see it.
+  The row of a `local` pack is removed, with everything that hangs off it, once the directory lists no folder under its names (`removeLocalRepository`, [ADR-0198](../../docs/adr/installation.md)).
   Keys and indexes: unique `(host, host_repo_id)`; `account_id`.
-- `repo_aliases`: An `owner/name` spelling from an address (lowercase) and the repository it currently names, with `checked_at` for the freshness of that fact.
+- `repo_aliases`: An `owner/name` spelling from an address (in lower case on a git host, as the pack's folders spell it on `local`) and the repository it currently names, with `checked_at` for the freshness of that fact.
   A lookup index read before the account is known, so it is not tenant-scoped.
   Keys and indexes: unique `(host, owner, name)`; `repo_id`.
 - `missing_repos`: An `owner/name` spelling the git host showed the public nothing under, the last time a request without a credential asked, with `checked_at`: nothing by that name, or nothing public, which such a request cannot tell apart.

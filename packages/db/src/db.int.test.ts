@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { drizzleOf } from "./client.js";
 import {
   addOperatorRepository,
+  addUsage,
   announceRepoRefs,
   claimSnapshot,
   countLexemes,
@@ -38,6 +39,8 @@ import {
   findRepoByHostId,
   findSnapshotOfCommit,
   getOperatorMedia,
+  getRepo,
+  getRepoUsage,
   getSchemaStatus,
   getSnapshot,
   getSnapshotDiagnostics,
@@ -64,6 +67,7 @@ import {
   putShowcaseOrganization,
   releaseSnapshot,
   removeLegalDocument,
+  removeLocalRepository,
   removeOperatorImage,
   removeOperatorMedia,
   removeOperatorRepository,
@@ -1434,5 +1438,71 @@ describe("purging a repository", () => {
     expect(await purgeRepositoryIndex(database, scope.repoId)).toEqual({ snapshots: 1, blobs: 1 });
     expect(await getSnapshot(database, scope)).toBeUndefined();
     expect(await purgeRepositoryIndex(database, scope.repoId)).toEqual({ snapshots: 0, blobs: 0 });
+  });
+});
+
+describe("removing a pack of the directory", () => {
+  it("removes its row and all that is kept of it, and nothing of another pack or of a git host", async () => {
+    const store = createBlobStore(database);
+    const pack = (name: string) =>
+      savedRepository(
+        database,
+        { host: "local", owner: "quay", repo: name },
+        {
+          hostRepoId: `quay/${name}`,
+          owner: { hostAccountId: "quay", login: "quay", kind: "organization" },
+          name,
+        },
+      );
+    const gone = await pack("ledger");
+    const kept = await pack("almanac");
+    const commit = "c".repeat(40);
+    const goneIndex = await indexCommit(
+      database,
+      gone,
+      commit,
+      [
+        entry({ path: "a.md", blobSha: "of-both-packs" }),
+        entry({ path: "b.md", blobSha: "of-the-ledger" }),
+      ],
+      { bodies: { "of-both-packs": "shared", "of-the-ledger": "own" } },
+    );
+    const keptIndex = await indexCommit(database, kept, commit, [
+      entry({ path: "a.md", blobSha: "of-both-packs" }),
+    ]);
+    const day = "2026-01-01";
+    for (const scope of [gone, kept]) {
+      await saveCachedRef(database, scope, "", commit, T0);
+      await addUsage(
+        database,
+        [{ scope, day, metric: "tool_call", subject: "find", count: 2 }],
+        T0,
+      );
+    }
+
+    expect(await removeLocalRepository(database, gone)).toBe(true);
+    expect(await removeLocalRepository(database, gone)).toBe(false);
+    expect(await getRepo(database, gone)).toBeUndefined();
+    expect(await findRepoByAlias(database, gone.alias)).toBeUndefined();
+    expect(await getSnapshot(database, goneIndex)).toBeUndefined();
+    expect(await getRepoUsage(database, gone, { from: day, to: day })).toEqual([]);
+    expect(await store.read("of-the-ledger")).toBeUndefined();
+    // The other pack of the owner is as it was, the body both held included.
+    expect(await findRepoByAlias(database, kept.alias)).toBeDefined();
+    expect(await servedPaths(keptIndex)).toEqual(["a.md"]);
+    expect(await findCachedRef(database, kept, "")).toBeDefined();
+    expect(await store.read("of-both-packs")).toBe("shared");
+    expect(await getRepoUsage(database, kept, { from: day, to: day })).toHaveLength(1);
+
+    // A repository of a git host is no pack of the directory, and a pack is removed for its own
+    // account alone.
+    const hosted = await readySnapshot([entry({ path: "README.md", blobSha: "of-a-git-host" })], {
+      "of-a-git-host": "hosted",
+    });
+    expect(await removeLocalRepository(database, hosted)).toBe(false);
+    expect(await servedPaths(hosted)).toEqual(["README.md"]);
+    const anothers = { accountId: hosted.accountId, repoId: kept.repoId };
+    expect(await removeLocalRepository(database, anothers)).toBe(false);
+    expect(await servedPaths(keptIndex)).toEqual(["a.md"]);
   });
 });

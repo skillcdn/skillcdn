@@ -108,7 +108,8 @@ export const repos = pgTable(
 );
 
 /**
- * `owner/name` as written in an address (lowercase) to the repository it currently names.
+ * `owner/name` as written in an address (in lower case on a git host; on `local` as the pack's
+ * folders spell it, ADR-0198) to the repository it currently names.
  * A lookup index, not tenant data: it is read before the account is known.
  */
 export const repoAliases = pgTable(

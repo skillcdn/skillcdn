@@ -10,6 +10,7 @@ import {
   repos,
   snapshots,
 } from "../schema.js";
+import { purgeRepositoryIndex } from "./operator.js";
 
 export interface RepoRecord {
   readonly id: string;
@@ -27,7 +28,7 @@ export interface RepoAliasRecord extends RepoRecord {
 export interface RepoAlias {
   /** A git host, or `local` for a pack served from a directory of the deployment (ADR-0071). */
   readonly host: AddressHost;
-  /** Lowercase, as the address parser produces them. */
+  /** As the address parser produces them: in lower case on a git host, as written on `local`. */
   readonly owner: string;
   readonly repo: string;
 }
@@ -370,6 +371,32 @@ export async function deleteRepoAlias(database: Database, alias: RepoAlias): Pro
         eq(repoAliases.name, alias.repo),
       ),
     );
+}
+
+/**
+ * Removes a pack of the deployment's directory from everything the deployment keeps of it: what
+ * was indexed, as {@link purgeRepositoryIndex} removes it, and then the row itself, with which go
+ * the names that led to it, where its ref pointed and what was counted of its use. For a row
+ * whose folder the directory lists no more (ADR-0198). A repository of a git host is never
+ * removed here. True when there was such a row.
+ */
+export async function removeLocalRepository(
+  database: Database,
+  scope: RepoScope,
+): Promise<boolean> {
+  const db = drizzleOf(database);
+  const row = and(
+    eq(repos.accountId, scope.accountId),
+    eq(repos.id, scope.repoId),
+    eq(repos.host, "local"),
+  );
+  const [found] = await db.select({ id: repos.id }).from(repos).where(row).limit(1);
+  if (found === undefined) {
+    return false;
+  }
+  await purgeRepositoryIndex(database, found.id);
+  const removed = await db.delete(repos).where(row).returning({ id: repos.id });
+  return removed.length > 0;
 }
 
 /**
