@@ -12,6 +12,7 @@ import {
   restMountSchema,
   restRowsSchema,
   restSkillSchema,
+  TOOL_NAMES,
 } from "@skillcdn/core";
 import { openWorkingTreeFile } from "@skillcdn/indexer";
 import type { Hono } from "hono";
@@ -587,7 +588,7 @@ describe("a directory served from a machine", () => {
     stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
     const tools = await ask(2, "tools/list", {});
     const names = (tools.result as { tools: { name: string }[] }).tools.map((tool) => tool.name);
-    expect(names.sort()).toEqual(["browse_repo", "load_skill", "read_repo_file", "search_repo"]);
+    expect(names.sort()).toEqual([...TOOL_NAMES].sort());
     const loaded = await ask(3, "tools/call", {
       name: "load_skill",
       arguments: { path: "marketing/ads/SKILL.md" },

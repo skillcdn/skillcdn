@@ -42,51 +42,57 @@ import { recordRead, type ServeLogger, type UsageHooks } from "./tools.js";
 // the app's to decide: `mountAt` resolves the address after the route's prefix, for whoever the
 // request is for, or answers with the refusal.
 
-const findQuery = z.object({
-  path: z.string().max(MAX_REPO_PATH_LENGTH).optional(),
-  cursor: z.string().max(4096).optional(),
-  query: z.string().max(MAX_QUERY_LENGTH).optional(),
-  limit: z.coerce.number().int().min(1).max(FIND_MAX_LIMIT).optional(),
-});
-const browseQuery = z.object({
-  path: z.string().max(MAX_REPO_PATH_LENGTH).optional(),
-  cursor: z.string().max(4096).optional(),
-  limit: z.coerce.number().int().min(1).max(BROWSE_MAX_LIMIT).optional(),
-});
-const skillQuery = z
-  .object({
-    path: z.string().min(1).max(MAX_REPO_PATH_LENGTH).optional(),
-    name: z.string().min(1).max(MAX_REPO_PATH_LENGTH).optional(),
+/**
+ * What each route reads of the query string, by the route's name in `REST_ROUTES`. One table, so
+ * that `surface/rest.txt` records the parameters of every route.
+ */
+export const ADDRESS_QUERIES = {
+  find: z.object({
+    path: z.string().max(MAX_REPO_PATH_LENGTH).optional(),
     cursor: z.string().max(4096).optional(),
-  })
-  .refine((value) => value.path !== undefined || value.name !== undefined);
-const fileQuery = z.object({
-  path: z.string().min(1).max(MAX_REPO_PATH_LENGTH),
-  offset: z.coerce.number().int().min(0).optional(),
-  limit: z.coerce.number().int().min(1).max(READ_FILE_MAX_LIMIT).optional(),
-});
-const rawQuery = z.object({ path: z.string().min(1).max(MAX_REPO_PATH_LENGTH) });
-/** The tables under a path as data (ADR-0080): a page of them, as JSON or as one CSV. */
-const rowsQuery = z.object({
-  path: z.string().max(MAX_REPO_PATH_LENGTH).optional(),
-  heading: z.string().max(MAX_QUERY_LENGTH).optional(),
-  cursor: z.string().max(4096).optional(),
-  limit: z.coerce.number().int().min(1).max(DATA_ROWS_MAX_LIMIT).optional(),
-  format: z.enum(["json", "csv"]).optional(),
-});
-const codeQuery = z.object({
-  path: z.string().max(MAX_REPO_PATH_LENGTH).optional(),
-  heading: z.string().max(MAX_QUERY_LENGTH).optional(),
-  cursor: z.string().max(4096).optional(),
-  limit: z.coerce.number().int().min(1).max(DATA_CODE_MAX_LIMIT).optional(),
-});
-/** A page of the listing, or one URI of it; never both. */
-const listingQuery = z
-  .object({
+    query: z.string().max(MAX_QUERY_LENGTH).optional(),
+    limit: z.coerce.number().int().min(1).max(FIND_MAX_LIMIT).optional(),
+  }),
+  browse: z.object({
+    path: z.string().max(MAX_REPO_PATH_LENGTH).optional(),
     cursor: z.string().max(4096).optional(),
-    uri: z.string().min(1).max(2048).optional(),
-  })
-  .refine((value) => value.cursor === undefined || value.uri === undefined);
+    limit: z.coerce.number().int().min(1).max(BROWSE_MAX_LIMIT).optional(),
+  }),
+  skills: z
+    .object({
+      path: z.string().min(1).max(MAX_REPO_PATH_LENGTH).optional(),
+      name: z.string().min(1).max(MAX_REPO_PATH_LENGTH).optional(),
+      cursor: z.string().max(4096).optional(),
+    })
+    .refine((value) => value.path !== undefined || value.name !== undefined),
+  files: z.object({
+    path: z.string().min(1).max(MAX_REPO_PATH_LENGTH),
+    offset: z.coerce.number().int().min(0).optional(),
+    limit: z.coerce.number().int().min(1).max(READ_FILE_MAX_LIMIT).optional(),
+  }),
+  raw: z.object({ path: z.string().min(1).max(MAX_REPO_PATH_LENGTH) }),
+  /** The tables under a path as data (ADR-0080): a page of them, as JSON or as one CSV. */
+  rows: z.object({
+    path: z.string().max(MAX_REPO_PATH_LENGTH).optional(),
+    heading: z.string().max(MAX_QUERY_LENGTH).optional(),
+    cursor: z.string().max(4096).optional(),
+    limit: z.coerce.number().int().min(1).max(DATA_ROWS_MAX_LIMIT).optional(),
+    format: z.enum(["json", "csv"]).optional(),
+  }),
+  code: z.object({
+    path: z.string().max(MAX_REPO_PATH_LENGTH).optional(),
+    heading: z.string().max(MAX_QUERY_LENGTH).optional(),
+    cursor: z.string().max(4096).optional(),
+    limit: z.coerce.number().int().min(1).max(DATA_CODE_MAX_LIMIT).optional(),
+  }),
+  /** A page of the listing, or one URI of it; never both. */
+  listing: z
+    .object({
+      cursor: z.string().max(4096).optional(),
+      uri: z.string().min(1).max(2048).optional(),
+    })
+    .refine((value) => value.cursor === undefined || value.uri === undefined),
+} as const;
 
 /** A file of a mount opened for its bytes to be sent as they are (ADR-0077). */
 export interface RawFile {
@@ -339,7 +345,7 @@ export function registerAddressRoutes<E extends Env, M extends ServedMount>(
   });
 
   app.get(`${REST_ROUTES.find}/*`, async (c) => {
-    const query = queryOf(c, findQuery);
+    const query = queryOf(c, ADDRESS_QUERIES.find);
     if (query instanceof Response) {
       return query;
     }
@@ -359,7 +365,7 @@ export function registerAddressRoutes<E extends Env, M extends ServedMount>(
   });
 
   app.get(`${REST_ROUTES.skills}/*`, async (c) => {
-    const query = queryOf(c, skillQuery);
+    const query = queryOf(c, ADDRESS_QUERIES.skills);
     if (query instanceof Response) {
       return query;
     }
@@ -400,7 +406,7 @@ export function registerAddressRoutes<E extends Env, M extends ServedMount>(
   });
 
   app.get(`${REST_ROUTES.files}/*`, async (c) => {
-    const query = queryOf(c, fileQuery);
+    const query = queryOf(c, ADDRESS_QUERIES.files);
     if (query instanceof Response) {
       return query;
     }
@@ -475,7 +481,7 @@ export function registerAddressRoutes<E extends Env, M extends ServedMount>(
   // or what one URI of the listing names, for a program that installs skills into an agent's own
   // folder. A described skill is not listed, so its URI names nothing, as over MCP.
   app.get(`${REST_ROUTES.listing}/*`, async (c) => {
-    const query = queryOf(c, listingQuery);
+    const query = queryOf(c, ADDRESS_QUERIES.listing);
     if (query instanceof Response) return query;
     const mount = await mountAt(c, REST_ROUTES.listing);
     if (mount instanceof Response) return mount;
@@ -538,7 +544,7 @@ export function registerAddressRoutes<E extends Env, M extends ServedMount>(
   });
 
   app.get(`${REST_ROUTES.browse}/*`, async (c) => {
-    const query = queryOf(c, browseQuery);
+    const query = queryOf(c, ADDRESS_QUERIES.browse);
     if (query instanceof Response) return query;
     const mount = await mountAt(c, REST_ROUTES.browse);
     if (mount instanceof Response) return mount;
@@ -582,7 +588,7 @@ export function registerAddressRoutes<E extends Env, M extends ServedMount>(
   // program takes whole instead of a model copying it out. JSON by default; `format=csv` answers
   // the page as one CSV, with the cursor of the next page in a header when there is one.
   app.get(`${REST_ROUTES.rows}/*`, async (c) => {
-    const query = queryOf(c, rowsQuery);
+    const query = queryOf(c, ADDRESS_QUERIES.rows);
     if (query instanceof Response) return query;
     const mount = await mountAt(c, REST_ROUTES.rows);
     if (mount instanceof Response) return mount;
@@ -606,7 +612,7 @@ export function registerAddressRoutes<E extends Env, M extends ServedMount>(
 
   // The fenced code blocks of a document, or of every document under a folder, as data.
   app.get(`${REST_ROUTES.code}/*`, async (c) => {
-    const query = queryOf(c, codeQuery);
+    const query = queryOf(c, ADDRESS_QUERIES.code);
     if (query instanceof Response) return query;
     const mount = await mountAt(c, REST_ROUTES.code);
     if (mount instanceof Response) return mount;
@@ -625,7 +631,7 @@ export function registerAddressRoutes<E extends Env, M extends ServedMount>(
   // them, which is where a result sends a reader for a file that is not text; for a repository
   // of a git host, the reader is sent on to the host, which has them.
   app.get(`${REST_ROUTES.raw}/*`, async (c) => {
-    const query = queryOf(c, rawQuery);
+    const query = queryOf(c, ADDRESS_QUERIES.raw);
     if (query instanceof Response) return query;
     const mount = await mountAt(c, REST_ROUTES.raw);
     if (mount instanceof Response) return mount;

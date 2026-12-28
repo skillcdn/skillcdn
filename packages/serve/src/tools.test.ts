@@ -128,12 +128,8 @@ describe("what the tools say of themselves", () => {
     const client = await clientOf(mountOf({}));
     const { tools } = await client.listTools();
     await client.close();
-    expect(tools.map((tool) => tool.name)).toEqual([
-      "browse_repo",
-      "search_repo",
-      "load_skill",
-      "read_repo_file",
-    ]);
+    // Which tools there are, by name, is recorded: `surface/mcp.txt`.
+    expect(tools.length).toBeGreaterThan(0);
     for (const tool of tools) {
       expect(tool.title, tool.name).toMatch(/\S/);
       expect(tool.annotations, tool.name).toEqual(readingTool(tool.title));

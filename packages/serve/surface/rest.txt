@@ -1,0 +1,14 @@
+# The routes of the REST API that read an address, as registerAddressRoutes registers
+# them: the method, the path, whose `*` is the address, and the parameters of the query
+# string, with `?` after one that may be left out. The bodies are in
+# packages/core/surface/rest.txt; which of them a route answers with, its handler says.
+
+GET /api/v1/browse/* query: cursor?, limit?, path?
+GET /api/v1/code/* query: cursor?, heading?, limit?, path?
+GET /api/v1/files/* query: limit?, offset?, path
+GET /api/v1/find/* query: cursor?, limit?, path?, query?
+GET /api/v1/listing/* query: cursor?, uri?
+GET /api/v1/mounts/*
+GET /api/v1/raw/* query: path
+GET /api/v1/rows/* query: cursor?, format?, heading?, limit?, path?
+GET /api/v1/skills/* query: cursor?, name?, path?

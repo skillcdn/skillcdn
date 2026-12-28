@@ -41,6 +41,7 @@
     "build": "tsc -b tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --passWithNoTests",
+    "surface:write": "vitest run src/surface -u",
     "clean": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\"",
     "prepack": "node ../../scripts/pack-license.mjs copy && node ../../apps/web/scripts/package-documentation.mjs copy && node ../../scripts/pack-links.mjs pin",
     "postpack": "node ../../scripts/pack-links.mjs restore && node ../../scripts/pack-license.mjs remove && node ../../apps/web/scripts/package-documentation.mjs remove"

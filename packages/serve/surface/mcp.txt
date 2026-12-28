@@ -1,0 +1,33 @@
+# The MCP surface as the servers of this package answer it: of a mount, at its address,
+# and of the root of a deployment. What each states it can do, the methods it answers,
+# and its tools, prompts and resource templates with the names of their inputs. What an
+# input holds is in packages/core/surface/tools.txt.
+
+mount capability.extensions.io.modelcontextprotocol/skills.directoryRead = true
+mount capability.prompts.listChanged = false
+mount capability.resources.listChanged = false
+mount capability.tools.listChanged = false
+mount method initialize
+mount method ping
+mount method prompts/get
+mount method prompts/list
+mount method resources/directory/read
+mount method resources/list
+mount method resources/read
+mount method resources/templates/list
+mount method skills/get
+mount method skills/list
+mount method tools/call
+mount method tools/list
+mount prompt use_skill: path
+mount tool browse_repo: cursor?, limit?, path?
+mount tool load_skill: cursor?, path
+mount tool read_repo_file: limit?, offset?, path
+mount tool search_repo: cursor?, limit?, path?, query
+
+root capability.tools.listChanged = false
+root method initialize
+root method ping
+root method tools/call
+root method tools/list
+root tool search_packs: limit?, query
