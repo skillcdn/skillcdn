@@ -11,6 +11,7 @@ import {
   type UsageSink,
 } from "@skillcdn/core";
 import {
+  BODY_GONE,
   claimSnapshot,
   type Database,
   ensureSnapshot,
@@ -544,7 +545,7 @@ export class SnapshotService {
     const bounded = AbortSignal.any([signal, overtime.signal]);
 
     try {
-      const work = (async () => {
+      const build = async () => {
         // The process may have been told to stop while the claim was on its way.
         bounded.throwIfAborted();
         const index = await buildSnapshotIndex({
@@ -565,7 +566,16 @@ export class SnapshotService {
           hub: this.#options.hub ?? true,
         });
         return { index, written };
-      })();
+      };
+      const work = build().catch((error: unknown) => {
+        // A file it read from the store went with another index before this one was written, as
+        // the index of the commit before does: what is gone is fetched now, and the rest is there.
+        if (error instanceof DomainError && error.code === BODY_GONE) {
+          log.info("a stored file went while the commit was indexed; it is indexed again");
+          return build();
+        }
+        throw error;
+      });
       // Work abandoned at the deadline ends on its own; its failure is the deadline's.
       work.catch(() => {});
       const { index, written } = await Promise.race([work, timedOut]);

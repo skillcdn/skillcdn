@@ -84,7 +84,8 @@ It shares the index, canonical paths and reading rules of the [tools](tools.md).
 Resolving an address starts indexing.
 REST never waits: endpoints needing the index answer `200` with `status: "indexing"`, or `status: "failed"` and `errorCode`, instead of their usual `status: "ready"` result.
 Failed indexing retries after backoff, except a failure no retry mends (`indexer.tree_truncated`), which stays failed for that commit until a new commit or a deployment with newer reading rules ([ADR-0158](../adr/indexing.md)).
-A failure that may pass with time, such as a host that could not be reached or a stored file that went with another index while the commit was being indexed (`indexer.body_gone`), is tried again when the commit is next asked for after its backoff: thirty seconds after the first failure, twice as long after each failure that follows, an hour at most, and never sooner than the git host named.
+A commit that is being indexed while a stored file of it goes with another index is indexed again at once, and fails as `indexer.body_gone` where that happens a second time.
+A failure that may pass with time, such as that one or a host that could not be reached, is tried again when the commit is next asked for after its backoff: thirty seconds after the first failure, twice as long after each failure that follows, an hour at most, and never sooner than the git host named.
 A commit that has no index is given none while the deployment holds as much index as it may ([ADR-0199](../adr/indexing.md)): the answer is `status: "failed"` with the `errorCode` `index.full`, nothing is kept of the commit, and every request for it asks again, so it is indexed by the first one after there is room.
 What is indexed already is answered as ever, and an index that went because its repository or its account keeps only so many of the commits no ref points at is built again by the request for its commit, which waits for it as for a first one.
 

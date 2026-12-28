@@ -1,4 +1,4 @@
-import { BODY_GONE, findSnapshotOfCommit, measureIndexes } from "@skillcdn/db";
+import { findSnapshotOfCommit, measureIndexes } from "@skillcdn/db";
 import {
   createTestDatabase,
   DEV_DATABASE_URL,
@@ -154,7 +154,7 @@ describe("how many commits no ref points at are kept", () => {
     expect((await d.held()).snapshots).toBe(1);
   });
 
-  it("finishes no index whose files went with another meanwhile, and builds it again", async () => {
+  it("finishes no index whose files went with another meanwhile, and builds it again at once", async () => {
     const variant = "bounds-meanwhile";
     const fixture = createFixtureHost(variant);
     let hold: { readonly reached: () => void; readonly until: Promise<void> } | undefined;
@@ -193,12 +193,11 @@ describe("how many commits no ref points at are kept", () => {
     hold = undefined;
     await d.h.snapshots.idle();
 
-    expect((await mountOf(d.h, `${MULTI}@${next}`)).index).toEqual({
-      status: "failed",
-      errorCode: BODY_GONE,
-    });
-    d.clock.advance(31_000);
-    await d.readPinned(MULTI, next);
+    // Indexed again at once, with what went fetched again: nobody is told of a failure.
+    expect((await mountOf(d.h, `${MULTI}@${next}`)).index.status).toBe("ready");
+    expect(
+      messagesOf(d.h, "a stored file went while the commit was indexed; it is indexed again"),
+    ).toHaveLength(1);
     expect(await skill(next)).toBe(before);
   });
 
