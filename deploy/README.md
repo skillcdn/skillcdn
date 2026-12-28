@@ -938,7 +938,8 @@ What then happens, and what to know when operating it:
 - The deployment is the OAuth authorization server of its own addresses: `/.well-known/oauth-authorization-server/oauth`, `/.well-known/oauth-protected-resource/...`, `/oauth/*` and `/auth/*` have to reach the server, like `/gh/*`.
   Serve nothing of your own at `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration` or `/.well-known/oauth-protected-resource`: the server leaves them empty on purpose, so that a public address looks to every client like one that needs no sign-in.
   AI apps register themselves; a registration grants nothing until a person agrees on the consent page.
-  `POST /oauth/register` lets anyone write a row: the server keeps the number of unused clients bounded, removes them after a week, and counts how fast one client asks (the bucket `register` of `RATE_LIMITS`).
+  `POST /oauth/register` lets anyone write a row: the server keeps the number of clients nobody uses bounded, removes them after a week, and counts how fast one client asks (the bucket `register` of `RATE_LIMITS`).
+  Where as many are stored as it keeps, a new one takes the place of the one stored longest ago, so a full table refuses nobody, and an app somebody signed in through is never removed so ([clients](../docs/specs/permissions.md#clients)).
 - A person can make a token for an agent that has nobody to sign in: a scheduled job, a server ([ADR-0040](../docs/adr/access.md)).
   It reads one repository, as that person, until it expires or they remove it, and it is checked against GitHub like every other request of theirs.
   Nothing is configured for it.
@@ -1204,6 +1205,7 @@ What the server needs to know about that front:
   Make sure the proxy overwrites that header instead of passing on what the client sent.
   The server's own limits count by this address, and it is the address a person sees beside their sessions and beside a request to connect:
   with a proxy in front that is not listed, every request has the proxy's address, so all visitors are one client who share one count, a person's sessions all show that address, and every request to connect looks as if it came from the browser's own address; with a proxy listed that passes on what the client sent, a client is whoever it says it is.
+  The commands that wait to connect are counted by it as well: behind a proxy that is not listed they all share the places one address may hold, and one more is refused `429 connect.limit` once that many wait ([connecting](../docs/specs/permissions.md#a-command-connects-with-a-code)).
 - **Request ids.**
   A trusted proxy's id (`REQUEST_ID_HEADER`) is adopted; otherwise the server makes one.
   Either way it is in every log line of the request and in the `x-request-id` response header, so a report from a user can be matched to the logs.

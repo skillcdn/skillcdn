@@ -70,7 +70,7 @@ import {
   OAUTH_ROUTES,
   OAuthProtocolError,
 } from "../auth/oauth/authorization-server.js";
-import { ClientLimitError, ClientMetadataError, type OAuthClients } from "../auth/oauth/clients.js";
+import { ClientMetadataError, type OAuthClients } from "../auth/oauth/clients.js";
 import { MAX_REPO_TOKENS_PER_USER, type RepoTokens } from "../auth/repo-tokens.js";
 import type { Sessions } from "../auth/sessions.js";
 import type { EmbeddingReads } from "../jobs/reads.js";
@@ -1061,7 +1061,7 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
     } catch (error) {
       if (error instanceof ConnectLimitError) {
         c.header("retry-after", String(error.retryAfterSeconds));
-        return c.json(errorBody(error.code, error.message), 503);
+        return c.json(errorBody(error.code, error.message), error.status);
       }
       throw error;
     }
@@ -1603,10 +1603,6 @@ export function registerAuth(app: Hono<AppEnv>, dependencies: AuthDependencies):
     } catch (error) {
       if (error instanceof ClientMetadataError) {
         return c.json({ error: error.code, error_description: error.message }, 400);
-      }
-      if (error instanceof ClientLimitError) {
-        c.header("retry-after", String(error.retryAfterSeconds));
-        return c.json({ error: "temporarily_unavailable", error_description: error.message }, 503);
       }
       return oauthFailure(c, error);
     }

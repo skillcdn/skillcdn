@@ -119,13 +119,18 @@ export async function holdIndexEntries(database: Database): Promise<() => Promis
 
 /**
  * For a test of how many commands may wait to be let in (ADR-0059): `count` of them that began
- * at `now`, stored by one statement. Begun one by one they would queue for the connections of
- * the pool, for longer than one is waited for where the machine is busy.
+ * at `now`, from `fromAddress` where one is given and from nowhere known otherwise, stored by
+ * one statement. Begun one by one they would queue for the connections of the pool, for longer
+ * than one is waited for where the machine is busy.
  */
 export async function fillConnectRequests(
   database: Database,
   count: number,
-  { now, expiresAt }: { readonly now: Date; readonly expiresAt: Date },
+  {
+    now,
+    expiresAt,
+    fromAddress,
+  }: { readonly now: Date; readonly expiresAt: Date; readonly fromAddress?: string },
 ): Promise<void> {
   await drizzleOf(database)
     .insert(connectRequests)
@@ -135,6 +140,7 @@ export async function fillConnectRequests(
         secretHash: `full-${at}`,
         address: "/gh/acme/skills",
         agent: "An agent",
+        fromAddress: fromAddress ?? null,
         expiresAt,
         createdAt: now,
       })),

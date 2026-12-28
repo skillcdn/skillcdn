@@ -1,6 +1,5 @@
 import { type Clock, hasForbiddenCodePoint } from "@skillcdn/core";
 import {
-  countUnusedOAuthClients,
   type Database,
   findOAuthClient,
   type OAuthClientAuthMethod,
@@ -28,12 +27,12 @@ const DOCUMENT_TTL_MS = 60 * 60_000;
 const MIN_DOCUMENT_TTL_MS = 5 * 60_000;
 const MAX_DOCUMENT_TTL_MS = 24 * 60 * 60_000;
 /**
- * How many clients may be stored that nobody ever allowed anything, and how long the count is
- * believed before the database is asked again. Anyone can make such a client, and one is kept
- * for a week: past this many, no new one is stored until some are gone.
+ * How many clients may be stored that nobody uses: no grant, no code waiting to be exchanged, no
+ * setup token. Anyone can make such a client, and one is kept for a week. Where this many are
+ * stored, a new one takes the place of the one stored longest ago (ADR-0202): a full table
+ * turns nobody away, and a client somebody uses is never the one to go.
  */
 const MAX_UNUSED_CLIENTS = 10_000;
-const UNUSED_COUNT_TTL_MS = 30_000;
 /** How long a document that could not be read is not asked for again. */
 const DOCUMENT_RETRY_MS = 60_000;
 const MAX_REMEMBERED_FAILURES = 1000;
@@ -55,17 +54,6 @@ const metadataSchema = z.looseObject({
   grant_types: z.array(z.string().max(64)).max(16).optional(),
   response_types: z.array(z.string().max(64)).max(16).optional(),
 });
-
-/** No new client can be stored right now: too many are waiting for somebody to allow them. */
-export class ClientLimitError extends Error {
-  /** When trying again may help. */
-  readonly retryAfterSeconds = 3600;
-
-  constructor() {
-    super("Too many clients are registered that nobody has used yet. Try again later.");
-    this.name = "ClientLimitError";
-  }
-}
 
 export class ClientMetadataError extends Error {
   readonly code: "invalid_redirect_uri" | "invalid_client_metadata";
@@ -162,7 +150,7 @@ export interface OAuthClientsOptions {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly fetchDocument: DocumentFetcher;
-  /** In place of the built-in bound on clients nobody has used. */
+  /** In place of the built-in bound on the clients nobody uses. */
   readonly maxUnusedClients?: number;
   /**
    * What counts a client named for the first time by the URL of its document (ADR-0165): it
@@ -177,38 +165,22 @@ export class OAuthClients {
   readonly #fetching = new Map<string, Promise<OAuthClientRecord | undefined>>();
   /** Documents that could not be read, and until when they are left alone. */
   readonly #failed = new Map<string, number>();
-  /** How many unused clients there were when last counted, plus the ones stored here since. */
-  #unused: { count: number; until: number } | undefined;
 
   constructor(options: OAuthClientsOptions) {
     this.#options = options;
   }
 
-  /**
-   * Makes room for one more client nobody has used yet, or rejects with a
-   * {@link ClientLimitError}. The count is the database's, asked for now and then; replicas
-   * each keep their own, so the bound holds to within what they store between two counts.
-   */
-  async #admit(): Promise<void> {
-    const { database, clock } = this.#options;
-    const now = clock.now().getTime();
-    if (this.#unused === undefined || this.#unused.until <= now) {
-      this.#unused = {
-        count: await countUnusedOAuthClients(database),
-        until: now + UNUSED_COUNT_TTL_MS,
-      };
-    }
-    if (this.#unused.count >= (this.#options.maxUnusedClients ?? MAX_UNUSED_CLIENTS)) {
-      throw new ClientLimitError();
-    }
-    this.#unused.count += 1;
+  /** How many clients nobody uses are stored at most: what a new one is stored within. */
+  get #room(): number {
+    return this.#options.maxUnusedClients ?? MAX_UNUSED_CLIENTS;
   }
 
   /**
    * Registers a client from what it says about itself (RFC 7591). Anyone may register: a
    * registration grants nothing until a person agrees to it on the consent page. Answers with
    * the secret when the client asked to prove itself with one; it is not stored and not shown
-   * again.
+   * again. A registration nobody came to use may be gone again when as many newer ones were
+   * stored as the deployment keeps: its client is then unknown, and registers once more.
    */
   async register(
     metadata: unknown,
@@ -223,7 +195,6 @@ export class OAuthClients {
         "token_endpoint_auth_method must be none, client_secret_post or client_secret_basic.",
       );
     }
-    await this.#admit();
     const secret = authMethod === "none" ? undefined : newToken("scdn_cs_");
     const client = await saveOAuthClient(
       this.#options.database,
@@ -238,6 +209,7 @@ export class OAuthClients {
         freshUntil: undefined,
       },
       this.#options.clock.now(),
+      this.#room,
     );
     return { client, secret };
   }
@@ -289,11 +261,6 @@ export class OAuthClients {
       return known;
     }
     try {
-      // A document never seen before is one more client nobody has used yet, and when there
-      // is no room for one, nothing is fetched for it either.
-      if (known === undefined) {
-        await this.#admit();
-      }
       const document = await fetchDocument(new URL(clientId));
       const body = document.body;
       // The document has to say that it is this client's: a URL that merely serves someone
@@ -336,13 +303,15 @@ export class OAuthClients {
           freshUntil: new Date(now.getTime() + keep),
         },
         now,
+        // A document never seen before is one more client nobody uses, stored as a
+        // registration is: where there is no room, the one stored longest ago gives up its
+        // place. One that was removed so is fetched again when it is next named.
+        this.#room,
       );
     } catch (error) {
       logger.info(
         { err: error, known: known !== undefined },
-        error instanceof ClientLimitError
-          ? "a client metadata document was not fetched: too many clients nobody has used"
-          : "a client metadata document could not be read",
+        "a client metadata document could not be read",
       );
       this.#failed.delete(clientId);
       this.#failed.set(clientId, clock.now().getTime() + DOCUMENT_RETRY_MS);

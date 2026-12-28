@@ -23,6 +23,7 @@ import {
   takeApprovedConnectRequest,
   type UserRecord,
 } from "@skillcdn/db";
+import { networkOf } from "../limits/limits.js";
 import type { Logger } from "../logger.js";
 import type { RepoTokens } from "./repo-tokens.js";
 import { hashToken, newToken } from "./secrets.js";
@@ -44,6 +45,15 @@ export const MAX_CONNECT_USER_AGENT_LENGTH = 200;
 export const CONNECT_CLAIM_INTERVAL_SECONDS = 5;
 /** How many requests a deployment holds at once: an unauthenticated route is bounded. */
 export const MAX_WAITING_CONNECT_REQUESTS = 500;
+/**
+ * How many of them may have come from one client address, an IPv6 address counted as its /64
+ * (ADR-0202): the square root of what the deployment holds, rounded down. One address then holds
+ * as many places as it takes addresses like it to hold them all, which favours neither the many
+ * commands behind one address nor the many addresses of whoever would fill the table.
+ */
+export const MAX_WAITING_CONNECT_REQUESTS_PER_ADDRESS = Math.floor(
+  Math.sqrt(MAX_WAITING_CONNECT_REQUESTS),
+);
 const GROUP = CONNECT_CODE_LENGTH / 2;
 
 /** A code as the alphabet spells one: two groups, from the system's randomness. */
@@ -59,13 +69,24 @@ function newCode(): string {
 const isUniqueViolation = (error: unknown): boolean =>
   typeof error === "object" && error !== null && "code" in error && error.code === "23505";
 
-/** The deployment holds as many requests as it will. */
+/**
+ * No place for one more request: the deployment holds as many as it will (`full`), or as many
+ * of them came from the address of this one as one address may hold (`share`). Whoever waits
+ * already keeps their place either way.
+ */
 export class ConnectLimitError extends Error {
-  readonly code = "connect.busy";
+  readonly code: "connect.busy" | "connect.limit";
+  readonly status: 503 | 429;
   readonly retryAfterSeconds = 60;
-  constructor() {
-    super("Too many commands are waiting to connect right now. Try again in a minute.");
+  constructor(held: "full" | "share") {
+    super(
+      held === "share"
+        ? "Too many commands from your address are waiting to connect. Approve or decline one, or try again in a minute."
+        : "Too many commands are waiting to connect right now. Try again in a minute.",
+    );
     this.name = "ConnectLimitError";
+    this.code = held === "share" ? "connect.limit" : "connect.busy";
+    this.status = held === "share" ? 429 : 503;
   }
 }
 
@@ -209,20 +230,27 @@ export class Connections {
             may: asked.may,
             agent,
             from: origin.from,
+            // What the share of one address is counted by: the rule the limits count a client
+            // address by, so that the two never disagree about who is one client.
+            network: networkOf(origin.from?.address),
             userAgent: userAgent === "" ? undefined : userAgent,
             expiresAt,
             now,
           },
-          MAX_WAITING_CONNECT_REQUESTS,
+          {
+            waiting: MAX_WAITING_CONNECT_REQUESTS,
+            perNetwork: MAX_WAITING_CONNECT_REQUESTS_PER_ADDRESS,
+          },
         );
-        if (made === undefined) {
-          throw new ConnectLimitError();
+        if (made.status !== "made") {
+          throw new ConnectLimitError(made.status);
         }
+        const { request } = made;
         return {
-          code: made.code,
-          url: `${site}${connectPagePath(made.code)}`,
+          code: request.code,
+          url: `${site}${connectPagePath(request.code)}`,
           secret,
-          expiresAt: made.expiresAt,
+          expiresAt: request.expiresAt,
           intervalSeconds: CONNECT_CLAIM_INTERVAL_SECONDS,
         };
       } catch (error) {

@@ -2,7 +2,8 @@ import type { HostRepository, IndexEntry } from "@skillcdn/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   approveConnectRequest,
-  countUnusedOAuthClients,
+  type ConnectRequestInput,
+  createAutoConnectSetup,
   createConnectRequest,
   createOAuthGrant,
   createRepoToken,
@@ -83,11 +84,20 @@ function signedIn(login = `person-${unique()}`) {
   });
 }
 
-function registered(redirectUris = ["https://client.example/callback"]) {
+/** A bound on the clients nobody uses that no test of this file reaches. */
+const ROOMY = 1_000_000;
+
+/** A client that registered itself at `now`, where at most `limit` that nobody uses are kept. */
+function registered(
+  redirectUris = ["https://client.example/callback"],
+  now = T0,
+  limit = ROOMY,
+  clientId = `scdn_client_${unique()}`,
+) {
   return saveOAuthClient(
     database,
     {
-      clientId: `scdn_client_${unique()}`,
+      clientId,
       source: "registration",
       name: "A client",
       uri: undefined,
@@ -96,7 +106,8 @@ function registered(redirectUris = ["https://client.example/callback"]) {
       secretHash: undefined,
       freshUntil: undefined,
     },
-    T0,
+    now,
+    limit,
   );
 }
 
@@ -452,8 +463,8 @@ describe("clients", () => {
       redirectUris: ["https://client.example/b"],
       freshUntil: minutes(120),
     };
-    const first = await saveOAuthClient(database, document, T0);
-    const second = await saveOAuthClient(database, replaced, minutes(61));
+    const first = await saveOAuthClient(database, document, T0, ROOMY);
+    const second = await saveOAuthClient(database, replaced, minutes(61), ROOMY);
     // The row keeps its id, so what was granted before the document changed still names it.
     expect(second.id).toBe(first.id);
     expect(await findOAuthClient(database, id)).toEqual({ id: first.id, ...replaced });
@@ -479,13 +490,72 @@ describe("clients", () => {
     expect(await findOAuthClient(database, pending.clientId)).toBeDefined();
   });
 
-  it("are counted while nobody has allowed them anything", async () => {
-    const before = await countUnusedOAuthClients(database);
-    await registered();
-    await registered();
-    await granted();
-    // Two that only registered; the one somebody allowed something is not one of them.
-    expect(await countUnusedOAuthClients(database)).toBe(before + 2);
+  /** Which of these clients are still stored, in their order. */
+  const stored = async (...clients: readonly { readonly clientId: string }[]) =>
+    Promise.all(
+      clients.map(
+        async ({ clientId }) => (await findOAuthClient(database, clientId)) !== undefined,
+      ),
+    );
+  /**
+   * A time later than any other client of this file was stored at, so that the clients of a
+   * test are the newest of the database, in the order of `count`.
+   */
+  const later = (count: number) => minutes(1_000_000 + count);
+
+  it("make room where as many are stored as nobody uses: the one stored longest ago goes", async () => {
+    const add = (at: number, clientId?: string) => registered(undefined, later(at), 3, clientId);
+    const [a, b, c] = [await add(1), await add(2), await add(3)];
+    expect(await stored(a, b, c)).toEqual([true, true, true]);
+    const d = await add(4);
+    expect(await stored(a, b, c, d)).toEqual([false, true, true, true]);
+    // A client stored again is the row it was: nothing is added, so nobody makes room for it,
+    // and it is the newest from then on.
+    expect((await add(5, b.clientId)).id).toBe(b.id);
+    expect(await stored(b, c, d)).toEqual([true, true, true]);
+    const e = await add(6);
+    expect(await stored(b, c, d, e)).toEqual([true, false, true, true]);
+    // A smaller bound is reached by the next one stored, which stays itself.
+    const f = await registered(undefined, later(7), 1);
+    expect(await stored(b, d, e, f)).toEqual([false, false, false, true]);
+  });
+
+  it("never make room by giving up a client somebody uses", async () => {
+    // Stored before the ones nobody uses, so that by age each of these would be the first to go.
+    const { client: allowedOnce } = await granted();
+    const user = await signedIn();
+    const withCode = await registered();
+    const codeHash = `code-${unique()}`;
+    await saveOAuthCode(database, {
+      ...allowed(user.id, withCode.id),
+      codeHash,
+      expiresAt: minutes(1),
+    });
+    const withSetup = await registered();
+    await createAutoConnectSetup(database, {
+      tokenHash: `setup-${unique()}`,
+      userId: user.id,
+      oauthClientId: withSetup.id,
+      address: "/gh/acme/skills",
+      expiresAt: minutes(5),
+    });
+    const first = await registered(undefined, later(11), 1);
+    const second = await registered(undefined, later(12), 1);
+    expect(await stored(first, second)).toEqual([false, true]);
+    expect(await stored(allowedOnce, withCode, withSetup)).toEqual([true, true, true]);
+    // What hangs off a client goes with its row, so the code is there to be taken still.
+    expect(await takeOAuthCode(database, codeHash, T0)).toBeDefined();
+  });
+
+  it("stay within their bound when many are stored at once", async () => {
+    const bound = 4;
+    const many = Array.from({ length: 12 }, (_, at) => at);
+    const added = await atOnce(database, many, (at) =>
+      registered(undefined, later(100 + at), bound),
+    );
+    // Every one of them was stored, and no more of them are left than the bound holds.
+    expect(new Set(added.map((client) => client.id)).size).toBe(many.length);
+    expect((await stored(...added)).filter((kept) => kept)).toHaveLength(bound);
   });
 });
 
@@ -1142,13 +1212,22 @@ describe("connect requests", () => {
     };
   };
 
+  /** Stores a request where `waiting` wait at most, and `perNetwork` of one network. */
+  const begin = async (input: ConnectRequestInput, waiting = 100, perNetwork = 100) =>
+    createConnectRequest(database, input, { waiting, perNetwork });
+  /** The request that was stored, or nothing where it was refused. */
+  const made = async (input: ConnectRequestInput, waiting?: number, perNetwork?: number) => {
+    const outcome = await begin(input, waiting, perNetwork);
+    return outcome.status === "made" ? outcome.request : undefined;
+  };
+
   it("are found by their code and by their secret while they last, and approved once", async () => {
     const user = await signedIn();
-    const made = request();
-    const record = await createConnectRequest(database, made, 100);
+    const asked = request();
+    const record = await made(asked);
     expect(record).toEqual({
       id: expect.any(String),
-      code: made.code,
+      code: asked.code,
       address: "/gh/acme/secret",
       agent: "Claude Code on a laptop",
       may: "read",
@@ -1160,35 +1239,36 @@ describe("connect requests", () => {
     });
     // Where a request came from is kept with it, for the person who approves.
     const from = { address: "203.0.113.7", country: "KR", region: undefined, city: "Seoul" };
-    const placed = await createConnectRequest(
-      database,
-      { ...request(), from, userAgent: "skillcdn-cli/0.7.0 (node 24.1.0; linux)" },
-      100,
-    );
+    const placed = await made({
+      ...request(),
+      from,
+      userAgent: "skillcdn-cli/0.7.0 (node 24.1.0; linux)",
+    });
     expect(placed).toMatchObject({ from, userAgent: "skillcdn-cli/0.7.0 (node 24.1.0; linux)" });
     // What a request asks to do is kept with it: reading unless it says publishing (ADR-0179).
-    expect(
-      await createConnectRequest(
-        database,
-        { ...request(), address: "/local/harbour", may: "publish" },
-        100,
-      ),
-    ).toMatchObject({ address: "/local/harbour", may: "publish" });
+    expect(await made({ ...request(), address: "/local/harbour", may: "publish" })).toMatchObject({
+      address: "/local/harbour",
+      may: "publish",
+    });
     expect(await findConnectRequestByCode(database, placed?.code ?? "", minutes(1))).toEqual(
       placed,
     );
-    expect(await findConnectRequestByCode(database, made.code, minutes(9))).toEqual(record);
-    expect(await findConnectRequestBySecret(database, made.secretHash, minutes(9))).toEqual(record);
-    expect(await findConnectRequestByCode(database, made.code, minutes(10))).toBeUndefined();
+    expect(await findConnectRequestByCode(database, asked.code, minutes(9))).toEqual(record);
+    expect(await findConnectRequestBySecret(database, asked.secretHash, minutes(9))).toEqual(
+      record,
+    );
+    expect(await findConnectRequestByCode(database, asked.code, minutes(10))).toBeUndefined();
     expect(await findConnectRequestBySecret(database, "another", T0)).toBeUndefined();
     // Nothing approved is taken, and nothing expired is approved.
-    expect(await takeApprovedConnectRequest(database, made.secretHash, minutes(1))).toBeUndefined();
-    const approval = { code: made.code, userId: user.id, label: "The laptop", expiresInDays: 30 };
+    expect(
+      await takeApprovedConnectRequest(database, asked.secretHash, minutes(1)),
+    ).toBeUndefined();
+    const approval = { code: asked.code, userId: user.id, label: "The laptop", expiresInDays: 30 };
     expect(await approveConnectRequest(database, { ...approval, now: minutes(10) })).toBe(false);
     expect(await approveConnectRequest(database, { ...approval, now: minutes(1) })).toBe(true);
     expect(await approveConnectRequest(database, { ...approval, now: minutes(2) })).toBe(false);
     expect(
-      (await findConnectRequestBySecret(database, made.secretHash, minutes(2)))?.approval,
+      (await findConnectRequestBySecret(database, asked.secretHash, minutes(2)))?.approval,
     ).toEqual({
       userId: user.id,
       label: "The laptop",
@@ -1197,35 +1277,74 @@ describe("connect requests", () => {
     });
     // Taken once, by its secret: the second taker finds nothing.
     expect(
-      (await takeApprovedConnectRequest(database, made.secretHash, minutes(3)))?.approval?.userId,
+      (await takeApprovedConnectRequest(database, asked.secretHash, minutes(3)))?.approval?.userId,
     ).toBe(user.id);
-    expect(await takeApprovedConnectRequest(database, made.secretHash, minutes(3))).toBeUndefined();
-    expect(await findConnectRequestByCode(database, made.code, minutes(3))).toBeUndefined();
+    expect(
+      await takeApprovedConnectRequest(database, asked.secretHash, minutes(3)),
+    ).toBeUndefined();
+    expect(await findConnectRequestByCode(database, asked.code, minutes(3))).toBeUndefined();
   });
 
   it("repeat no code and no secret, are bounded in number, and end with their time", async () => {
     const first = request();
-    expect(await createConnectRequest(database, first, 100)).toBeDefined();
-    await expect(
-      createConnectRequest(database, { ...request(), code: first.code }, 100),
-    ).rejects.toThrow();
-    await expect(
-      createConnectRequest(database, { ...request(), secretHash: first.secretHash }, 100),
-    ).rejects.toThrow();
+    expect(await made(first)).toBeDefined();
+    await expect(begin({ ...request(), code: first.code })).rejects.toThrow();
+    await expect(begin({ ...request(), secretHash: first.secretHash })).rejects.toThrow();
     // The bound counts what has not expired, across everyone: this file made one above already.
     const waiting = await waitingCount();
     expect(waiting).toBeGreaterThanOrEqual(1);
-    expect(await createConnectRequest(database, request(), waiting)).toBeUndefined();
+    expect(await begin(request(), waiting)).toEqual({ status: "full" });
     const short = request({ expiresAt: minutes(1) });
-    expect(await createConnectRequest(database, short, waiting + 1)).toBeDefined();
-    expect(
-      await createConnectRequest(database, request({ now: minutes(2) }), waiting + 1),
-    ).toBeDefined();
+    expect(await made(short, waiting + 1)).toBeDefined();
+    expect(await made(request({ now: minutes(2) }), waiting + 1)).toBeDefined();
     expect(await deleteExpiredConnectRequests(database, minutes(1))).toBeGreaterThanOrEqual(1);
     expect(await findConnectRequestByCode(database, short.code, T0)).toBeUndefined();
     const record = await findConnectRequestByCode(database, first.code, T0);
     expect(await deleteConnectRequest(database, record?.id ?? "")).toBe(true);
     expect(await deleteConnectRequest(database, record?.id ?? "")).toBe(false);
+  });
+
+  it("leave one network a share of the places, and put out nobody who waits", async () => {
+    // At a time of its own, by which every other request of this file is over.
+    const [at, until] = [minutes(5000), minutes(5010)];
+    const from = (address: string, network: string | undefined, now = at) => ({
+      ...request({ now, expiresAt: new Date(now.getTime() + 600_000) }),
+      from: { address, country: undefined, region: undefined, city: undefined },
+      network,
+    });
+    const statusOf = async (input: ConnectRequestInput, waiting = 100) =>
+      (await begin(input, waiting, 2)).status;
+
+    const first = await made(from("203.0.113.7", "203.0.113.7"), 100, 2);
+    expect(await statusOf(from("203.0.113.7", "203.0.113.7"))).toBe("made");
+    expect(await statusOf(from("203.0.113.7", "203.0.113.7"))).toBe("share");
+    // Another address has a share of its own.
+    expect(await statusOf(from("203.0.113.8", "203.0.113.8"))).toBe("made");
+    // A network is every address of it, however one is written.
+    const network = "2001:db8:1:2::/64";
+    expect(await statusOf(from("2001:db8:1:2::1", network))).toBe("made");
+    expect(await statusOf(from("2001:DB8:1:2:ffff:0:0:9%eth0", network))).toBe("made");
+    expect(await statusOf(from("2001:db8:1:2:aaaa::7", network))).toBe("share");
+    expect(await statusOf(from("2001:db8:1:3::1", "2001:db8:1:3::/64"))).toBe("made");
+    // A request counted for no network is held to the bound on all of them alone, and so is
+    // one from what the database does not read as an address: neither is anybody's share.
+    for (const address of ["unknown", "unknown", "unknown"]) {
+      expect(await statusOf(from(address, undefined))).toBe("made");
+      expect(await statusOf(from(address, "198.51.100.1"))).toBe("made");
+    }
+    // A network that holds its share is told so, also where every place is taken; any other
+    // is told that.
+    expect(await statusOf(from("203.0.113.7", "203.0.113.7"), 1)).toBe("share");
+    expect(await statusOf(from("203.0.113.9", "203.0.113.9"), 1)).toBe("full");
+
+    // Whoever waits keeps their place, whatever came after.
+    expect(await findConnectRequestByCode(database, first?.code ?? "", at)).toEqual(first);
+    // A place is free again when its request has ended, and when its time is up.
+    expect(await deleteConnectRequest(database, first?.id ?? "")).toBe(true);
+    expect(await statusOf(from("203.0.113.7", "203.0.113.7"))).toBe("made");
+    expect(await statusOf(from("203.0.113.7", "203.0.113.7"))).toBe("share");
+    expect(await statusOf(from("203.0.113.7", "203.0.113.7", until))).toBe("made");
+    await deleteExpiredConnectRequests(database, minutes(6000));
   });
 
   /**
@@ -1234,9 +1353,9 @@ describe("connect requests", () => {
    */
   async function waitingCount(): Promise<number> {
     for (let probe = 0; probe < 1000; probe += 1) {
-      const made = await createConnectRequest(database, request({ now: T0 }), probe + 1);
-      if (made !== undefined) {
-        await deleteConnectRequest(database, made.id);
+      const stored = await made(request({ now: T0 }), probe + 1);
+      if (stored !== undefined) {
+        await deleteConnectRequest(database, stored.id);
         return probe;
       }
     }

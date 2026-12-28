@@ -71,6 +71,8 @@ export {
   approveConnectRequest,
   type ConnectApproval,
   type ConnectRequestInput,
+  type ConnectRequestLimits,
+  type ConnectRequestOutcome,
   type ConnectRequestRecord,
   createConnectRequest,
   deleteConnectRequest,
@@ -169,7 +171,6 @@ export {
   setLocalPassword,
 } from "./queries/local-accounts.js";
 export {
-  countUnusedOAuthClients,
   createOAuthGrant,
   deleteExpiredOAuth,
   deleteOAuthGrant,

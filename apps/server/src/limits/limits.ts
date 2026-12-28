@@ -144,16 +144,31 @@ function network64(address: string): string {
 }
 
 /**
- * What a client address is counted as: itself, or for IPv6 its /64, since whoever holds one
- * address of such a network holds them all. `undefined` for a request without an address, which
- * is not limited: there is nobody to tell it apart from.
+ * The network a client address is counted with, written as an address or a network in CIDR
+ * notation: the address itself, or for IPv6 its /64, since whoever holds one address of such a
+ * network holds them all. `undefined` for a request without an address, and for what is not one.
+ */
+export function networkOf(address: string | undefined): string | undefined {
+  if (address === undefined) {
+    return undefined;
+  }
+  const normal = normalizeAddress(address);
+  const version = isIP(normal);
+  if (version === 6) {
+    return network64(normal);
+  }
+  return version === 4 ? normal : undefined;
+}
+
+/**
+ * What a client address is counted as: its network, as {@link networkOf} says. `undefined` for a
+ * request without an address, which is not limited: there is nobody to tell it apart from.
  */
 export function addressKey(address: string | undefined): string | undefined {
   if (address === undefined || address === "") {
     return undefined;
   }
-  const normal = normalizeAddress(address);
-  return `address ${isIP(normal) === 6 ? network64(normal) : normal}`;
+  return `address ${networkOf(address) ?? normalizeAddress(address)}`;
 }
 
 /** What a signed-in person, or one a credential names, is counted as. */

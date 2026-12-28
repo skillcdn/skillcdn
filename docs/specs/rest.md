@@ -69,6 +69,7 @@ It shares the index, canonical paths and reading rules of the [tools](tools.md).
 | 403 | `token.beyond_grants` | A token an account makes would reach or do more than a grant of the account allows ([tokens an account makes](permissions.md#tokens-an-account-makes)). |
 | 404 | `connect.not_found` | No command waits under the code or the secret: it was declined, claimed or is past its time. |
 | 503 | `connect.busy` | The deployment holds as many connection requests as it will; `retry-after` is set. |
+| 429 | `connect.limit` | As many connection requests wait from the client's address as one address may hold of them ([connecting](permissions.md#a-command-connects-with-a-code)); `retry-after` is set. |
 | 429 | `request.limited` | The client made more requests of a kind than the deployment takes from one client in a time; `retry-after` says when it takes the next ([limits per client](#limits-per-client)). |
 | 421 | `request.misdirected` | The request is addressed to a host name the deployment does not answer under ([conventions](#conventions)); the message says the name and what its operator sets. Any path answers so, before anything is read. |
 | 400 | `publish.invalid_address` | The path after `/packs` is not `/local/<owner>/<name>` ([publishing](#publishing-to-the-directory)). |
@@ -712,7 +713,7 @@ The person, signed in, reads the request under its code (`agent`, `address`, `ma
 `from`, a place as a session's, `command`, `{ "version", "platform" }` each a string or `null` when the `skillcdn` command sent it and `null` for anything else, and `sameAddress`, whether it came from the address the browser asks from,
 `null` when either is unknown) and answers it from the deployment's own pages with `{ "approve": true, "label": "...", "expiresInDays": n or null }` or `{ "approve": false }`, answered `{ "status": "approved" | "denied" }`.
 The command claims with `{ "secret": "..." }` and is answered `{ "status": "pending", "expiresAt": "..." }` until the person approved, then once `{ "status": "connected", "token": "scdn_repo_...", "item": ... }`, the item being what the person's token list shows.
-The refusals are the token form's (`token.not_a_repository`, `token.public_repository`, `mount.repo_not_found`, `token.limit`) and the connection's own (`connect.invalid`, `connect.not_found`, `connect.busy`).
+The refusals are the token form's (`token.not_a_repository`, `token.public_repository`, `mount.repo_not_found`, `token.limit`) and the connection's own (`connect.invalid`, `connect.not_found`, `connect.busy`, `connect.limit`).
 Everything here is `no-store`.
 
 ### `GET /social/<address>?lang=&skill=`

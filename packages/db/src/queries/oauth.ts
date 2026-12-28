@@ -1,10 +1,25 @@
-import { and, eq, gt, isNull, lt, lte, notExists, notInArray, or, sql } from "drizzle-orm";
-import { type Database, drizzleOf } from "../client.js";
-import { lockUser } from "../locks.js";
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  ne,
+  notExists,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
+import { type Database, type Drizzle, drizzleOf } from "../client.js";
+import { lockInstallation, lockUser } from "../locks.js";
 import {
   accounts,
   autoConnectGrants,
   autoConnectIssuers,
+  autoConnectSetups,
   oauthClients,
   oauthCodes,
   oauthGrants,
@@ -73,14 +88,48 @@ const toClient = (row: {
 });
 
 /**
+ * A client nobody uses: nothing a person allowed hangs off its row, neither a grant, nor a code
+ * on its way to the token endpoint, nor a setup token (ADR-0153). Only such a client is ever
+ * removed, for its age or to make room for another: what hangs off a row goes with the row.
+ */
+const nobodyUses = (db: Pick<Drizzle, "select">) =>
+  and(
+    notExists(
+      db
+        .select({ id: oauthGrants.id })
+        .from(oauthGrants)
+        .where(eq(oauthGrants.oauthClientId, oauthClients.id)),
+    ),
+    notExists(
+      db
+        .select({ id: oauthCodes.id })
+        .from(oauthCodes)
+        .where(eq(oauthCodes.oauthClientId, oauthClients.id)),
+    ),
+    notExists(
+      db
+        .select({ id: autoConnectSetups.id })
+        .from(autoConnectSetups)
+        .where(eq(autoConnectSetups.oauthClientId, oauthClients.id)),
+    ),
+  );
+
+/**
  * Stores a client under its identifier, replacing what was stored: a registration is written
  * once, a document again whenever it is fetched. The row keeps its id, so grants made before a
  * document changed still name the client.
+ *
+ * Anyone can have a client stored, so the clients nobody uses are bounded: at most `limit` of
+ * them are kept, this one among them, and where one more would pass that, the ones stored
+ * longest ago give up their places to it (ADR-0202). The removal and the insert are one
+ * transaction, and the transactions wait for each other, so that each counts what the one before
+ * it stored and the bound holds when many clients are stored at once.
  */
 export async function saveOAuthClient(
   database: Database,
   client: OAuthClientInput,
   now: Date,
+  limit: number,
 ): Promise<OAuthClientRecord> {
   const values = {
     source: client.source,
@@ -92,15 +141,27 @@ export async function saveOAuthClient(
     freshUntil: client.freshUntil ?? null,
     updatedAt: now,
   };
-  const [row] = await drizzleOf(database)
-    .insert(oauthClients)
-    .values({ clientId: client.clientId, ...values })
-    .onConflictDoUpdate({ target: [oauthClients.clientId], set: values })
-    .returning(clientColumns);
-  if (row === undefined) {
-    throw new Error("client upsert returned no row");
-  }
-  return toClient(row);
+  return drizzleOf(database).transaction(async (tx) => {
+    await lockInstallation(tx, "oauthClients");
+    // Of the other clients nobody uses, the newest stay, one fewer than the bound, so that this
+    // one fits. A client stored again is a row already: it adds nothing, and is not counted.
+    const past = tx
+      .select({ id: oauthClients.id })
+      .from(oauthClients)
+      .where(and(ne(oauthClients.clientId, client.clientId), nobodyUses(tx)))
+      .orderBy(desc(oauthClients.updatedAt), desc(oauthClients.id))
+      .offset(Math.max(0, limit - 1));
+    await tx.delete(oauthClients).where(inArray(oauthClients.id, past));
+    const [row] = await tx
+      .insert(oauthClients)
+      .values({ clientId: client.clientId, ...values })
+      .onConflictDoUpdate({ target: [oauthClients.clientId], set: values })
+      .returning(clientColumns);
+    if (row === undefined) {
+      throw new Error("client upsert returned no row");
+    }
+    return toClient(row);
+  });
 }
 
 export async function findOAuthClient(
@@ -116,52 +177,16 @@ export async function findOAuthClient(
 }
 
 /**
- * Removes the clients nobody ever allowed anything, written before `before`: registration is
- * open to anyone, and most registrations are never used again.
+ * Removes the clients nobody uses that were written before `before`: registration is open to
+ * anyone, and most registrations are never used again.
  */
 export async function deleteUnusedOAuthClients(database: Database, before: Date): Promise<number> {
   const db = drizzleOf(database);
   const rows = await db
     .delete(oauthClients)
-    .where(
-      and(
-        lt(oauthClients.updatedAt, before),
-        notExists(
-          db
-            .select({ id: oauthGrants.id })
-            .from(oauthGrants)
-            .where(eq(oauthGrants.oauthClientId, oauthClients.id)),
-        ),
-        notExists(
-          db
-            .select({ id: oauthCodes.id })
-            .from(oauthCodes)
-            .where(eq(oauthCodes.oauthClientId, oauthClients.id)),
-        ),
-      ),
-    )
+    .where(and(lt(oauthClients.updatedAt, before), nobodyUses(db)))
     .returning({ id: oauthClients.id });
   return rows.length;
-}
-
-/**
- * How many clients nobody ever allowed anything. Anyone can add one, so whoever adds them keeps
- * count and stops at a bound.
- */
-export async function countUnusedOAuthClients(database: Database): Promise<number> {
-  const db = drizzleOf(database);
-  const [row] = await db
-    .select({ count: sql<number>`count(*)::integer` })
-    .from(oauthClients)
-    .where(
-      notExists(
-        db
-          .select({ id: oauthGrants.id })
-          .from(oauthGrants)
-          .where(eq(oauthGrants.oauthClientId, oauthClients.id)),
-      ),
-    );
-  return row?.count ?? 0;
 }
 
 export interface OAuthCodeRecord {

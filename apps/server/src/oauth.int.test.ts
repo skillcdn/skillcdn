@@ -10,7 +10,6 @@ import {
   UnauthorizedError,
 } from "@modelcontextprotocol/client";
 import { PROVENANCE_NOTICE, restGrantsSchema } from "@skillcdn/core";
-import { countUnusedOAuthClients } from "@skillcdn/db";
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
 import { pino } from "pino";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -374,40 +373,63 @@ describe("a client asking a person for access", () => {
     expect(bare.headers.get("location")).toBe("/oauth/consent?error=unsupported_response_type");
   });
 
-  it("stores only so many clients that nobody has used, and says when to try again", async () => {
-    // The tests of this file share a database, so the bound is whatever is there plus two.
-    const counting = harness({ maxUnusedClients: Number.MAX_SAFE_INTEGER });
-    const before = (await register(counting)).response;
-    expect(before.status).toBe(201);
-    const unused = await countUnusedOAuthClients(testDatabase.database);
-
-    const h = harness({ maxUnusedClients: unused + 2 });
-    expect((await register(h)).response.status).toBe(201);
-    expect((await register(h)).response.status).toBe(201);
-    const refused = await register(h);
-    expect(refused.response.status).toBe(503);
-    expect(refused.response.headers.get("retry-after")).toMatch(/^\d+$/);
-    expect(refused.client).toMatchObject({ error: "temporarily_unavailable" });
-    // Neither is a metadata document that was never seen before, and it is not even fetched.
+  it("makes room for a new client where as many are stored as nobody uses, and never by one somebody uses", async () => {
+    // A bound of one: whatever the tests of this file stored, the client stored last is the one
+    // nobody uses that stays.
+    const elsewhere = "https://client.example/callback";
     let fetched = 0;
-    const withDocuments = harness({
-      maxUnusedClients: unused + 2,
+    const h = harness({
+      maxUnusedClients: 1,
       fetchClientDocument: async (url) => {
         fetched += 1;
-        return {
-          body: { client_id: url.href, redirect_uris: ["https://client.example/callback"] },
-          maxAgeMs: undefined,
-        };
+        return { body: { client_id: url.href, redirect_uris: [elsewhere] }, maxAgeMs: undefined };
       },
     });
-    const unseen = await withDocuments.request(
-      authorizeUrl({
-        client_id: "https://client.example/too-many/client.json",
-        redirect_uri: "https://client.example/callback",
+    /** Whether the client is known when a browser comes with its request. */
+    const known = async (clientId: string, redirect = REDIRECT) =>
+      !(await h.request(authorizeUrl({ client_id: clientId, redirect_uri: redirect }))).headers
+        .get("location")
+        ?.endsWith("?error=invalid_client");
+    // A client a person signed in through.
+    const used = await authorize(h, "alice");
+
+    const first = await register(h);
+    expect(first.response.status).toBe(201);
+    expect(await known(first.clientId)).toBe(true);
+    // No room is left, and the next one registers all the same: the first gives up its place.
+    const second = await register(h);
+    expect(second.response.status).toBe(201);
+    expect(second.response.headers.get("retry-after")).toBeNull();
+    expect(await known(second.clientId)).toBe(true);
+    expect(await known(first.clientId)).toBe(false);
+
+    // A document never seen before is fetched and stored as a registration is, and one that
+    // gave up its place is fetched again when it is next named.
+    const document = `https://client.example/oauth/${randomBytes(6).toString("hex")}.json`;
+    expect(await known(document, elsewhere)).toBe(true);
+    expect(fetched).toBe(1);
+    expect(await known(second.clientId)).toBe(false);
+    const third = await register(h);
+    expect(await known(document, elsewhere)).toBe(true);
+    expect(fetched).toBe(2);
+    expect(await known(third.clientId)).toBe(false);
+
+    // Requests that come together are each given a client, and the bound holds for them.
+    const together = await Promise.all(Array.from({ length: 8 }, () => register(h)));
+    expect(together.map(({ response }) => response.status)).toEqual(new Array(8).fill(201));
+    const stayed = await Promise.all(together.map(({ clientId }) => known(clientId)));
+    expect(stayed.filter((stays) => stays)).toHaveLength(1);
+
+    // The client somebody uses was never the one to go.
+    const renewed = await h.request(
+      "/oauth/token",
+      form({
+        grant_type: "refresh_token",
+        client_id: used.clientId,
+        refresh_token: used.tokens.refresh_token,
       }),
     );
-    expect(fetched).toBe(0);
-    expect(unseen.headers.get("location")).toBe("/oauth/consent?error=invalid_client");
+    expect(renewed.status).toBe(200);
   });
 
   it("shows the consent page who asks, for what, where the answer goes, and whether it will work", async () => {

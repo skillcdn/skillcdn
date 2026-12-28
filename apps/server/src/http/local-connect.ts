@@ -182,7 +182,7 @@ export function registerLocalConnect(
     } catch (error) {
       if (error instanceof ConnectLimitError) {
         c.header("retry-after", String(error.retryAfterSeconds));
-        return c.json(errorBody(error.code, error.message), 503);
+        return c.json(errorBody(error.code, error.message), error.status);
       }
       throw error;
     }

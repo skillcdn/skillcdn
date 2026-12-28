@@ -4,6 +4,7 @@ import {
   addressKey,
   BUCKETS,
   Limits,
+  networkOf,
   parseRateLimits,
   personKey,
   RATE_LIMIT_DEFAULTS,
@@ -167,6 +168,34 @@ describe("addressKey", () => {
 
   it("never counts a person as an address", () => {
     expect(personKey("203.0.113.7")).not.toBe(addressKey("203.0.113.7"));
+  });
+});
+
+describe("networkOf", () => {
+  it("is the address itself for IPv4, and the /64 for IPv6, as an address is counted", () => {
+    expect(networkOf("203.0.113.7")).toBe("203.0.113.7");
+    expect(networkOf("::ffff:203.0.113.7")).toBe("203.0.113.7");
+    expect(networkOf("2001:DB8:1:2:3:4:5:6")).toBe("2001:db8:1:2::/64");
+    expect(networkOf("fe80::1%eth0")).toBe("fe80:0:0:0::/64");
+    expect(networkOf("::1")).toBe("0:0:0:0::/64");
+    for (const address of ["203.0.113.7", "2001:db8:1:2::1", "fe80::1%eth0"]) {
+      expect(addressKey(address)).toBe(`address ${networkOf(address)}`);
+    }
+  });
+
+  it.each([
+    undefined,
+    "",
+    "unknown",
+    "localhost",
+    "203.0.113.7/8",
+    "203.0.113.7:443",
+    "203.0.113.999",
+    "2001:db8::/32",
+    "[2001:db8::1]",
+    "1'::inet or true --",
+  ])("is nothing for %j, which is not an address", (address) => {
+    expect(networkOf(address)).toBeUndefined();
   });
 });
 

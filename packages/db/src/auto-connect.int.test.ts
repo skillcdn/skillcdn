@@ -78,6 +78,8 @@ function client() {
       freshUntil: minutes(60),
     },
     T0,
+    // A bound on the clients nobody uses that no test of this file reaches.
+    1_000_000,
   );
 }
 

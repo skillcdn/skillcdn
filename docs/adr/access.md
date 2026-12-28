@@ -1,6 +1,6 @@
 # Decisions: access
 
-Who may read what through a git host: how people sign in and what a session is, how an MCP client, an organization's app or an agent with nobody to sign in gets a credential, what the git host's events end, and how distinct clients are counted.
+Who may read what through a git host: how people sign in and what a session is, how an MCP client, an organization's app or an agent with nobody to sign in gets a credential, what bounds what a request from nobody stores, what the git host's events end, and how distinct clients are counted.
 How these pages are kept is in [README.md](README.md).
 
 ## ADR-0035: People sign in through the git host's app, and the host answers every question about access
@@ -74,6 +74,15 @@ The person compares the code and does not type it; the command keeps a token per
 Why: a pasted token is a secret shown on a screen and carried through a clipboard or a chat; and anyone may ask to connect, so someone sent the link of a request they never made must see that it was made somewhere they are not.
 Rejected: a device-code grant at the authorization server, whose token is good at one address where the command reads a repository's tags and folders too; refusing a request from another address, which a command on a remote server always is.
 Spec: [permissions.md](../specs/permissions.md), "A command connects with a code"; [packages/cli/README.md](../../packages/cli/README.md), "A private pack, and a bound directory".
+
+## ADR-0202: A bound on what anyone may store is never one caller's to fill for everyone
+
+What a request from nobody stores is bounded by a total, which one caller alone cannot use to turn everyone else away.
+The clients nobody uses give way: where `MAX_UNUSED_CLIENTS` are stored, a new one takes the place of the one stored longest ago, in a transaction every such insert waits for, and never the place of a client somebody uses.
+The requests of commands waiting to connect do not, since a person may be reading the code of any: one client address holds `MAX_WAITING_CONNECT_REQUESTS_PER_ADDRESS` of the `MAX_WAITING_CONNECT_REQUESTS` places, their square root, counted as the limits count an address (ADR-0165).
+Why: a refusal at the bound lets whoever fills the table once keep every new app from signing in for as long as an unused client is kept; an unused registration that goes costs its client one more registration, and a client named by its document nothing, while a waiting request is somebody's connection under way.
+Rejected: a share of the clients for each address, which has to keep who registered what and still refuses; removing the oldest waiting request, by which a flood puts out the people who wait; counting the clients in each process, or inserting without the wait, by which as many pass the bound as arrive together.
+Spec: [permissions.md](../specs/permissions.md), "Clients" and "A command connects with a code".
 
 ## ADR-0153: An organization's members read a repository through apps, as the person who allowed it
 

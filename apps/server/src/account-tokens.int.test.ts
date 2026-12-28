@@ -15,8 +15,18 @@ import {
   restPublicationsSchema,
   restPublishedSchema,
 } from "@skillcdn/core";
-import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "@skillcdn/db/testing";
+import { deleteExpiredConnectRequests } from "@skillcdn/db";
+import {
+  createTestDatabase,
+  DEV_DATABASE_URL,
+  fillConnectRequests,
+  type TestDatabase,
+} from "@skillcdn/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  CONNECT_REQUEST_TTL_MS,
+  MAX_WAITING_CONNECT_REQUESTS_PER_ADDRESS,
+} from "./auth/connections.js";
 import {
   MAX_PACK_TOKENS_PER_ACCOUNT,
   PACK_TOKEN_PREFIX,
@@ -36,6 +46,7 @@ import {
   type SignedIn,
   ungrant,
 } from "./testing/accounts.js";
+import { movableClock } from "./testing/clock.js";
 import { createHarness, type Harness, type HarnessOptions } from "./testing/harness.js";
 import { packFiles, tarOf, writePack } from "./testing/local-packs.js";
 import { BROWSER, bearer, codeOf, fromPage, get, jsonPost, mcp } from "./testing/requests.js";
@@ -715,6 +726,31 @@ describe("connecting a command with a code an account approves", () => {
     expect(response.status).toBe(400);
     expect(await codeOf(response)).toBe("connect.not_published");
     await started(h, "/local/atlas");
+  });
+
+  it("leaves one address a share of the places, as where a repository is asked for", async () => {
+    // At a time of its own, long past for every other request of this file.
+    const clock = movableClock();
+    clock.advance(60 * DAY_MS);
+    const h = installation({ clock });
+    const now = clock.now();
+    await fillConnectRequests(testDatabase.database, MAX_WAITING_CONNECT_REQUESTS_PER_ADDRESS, {
+      now,
+      expiresAt: new Date(now.getTime() + CONNECT_REQUEST_TTL_MS),
+      fromAddress: "203.0.113.7",
+    });
+    try {
+      const from = (peer: string) =>
+        h.request(CONNECT, jsonPost({ address: RIVERS, agent: "a command" }), { peer });
+      const refused = await from("203.0.113.7");
+      expect(refused.status).toBe(429);
+      expect(refused.headers.get("retry-after")).toBe("60");
+      expect(await codeOf(refused)).toBe("connect.limit");
+      expect((await from("203.0.113.8")).status).toBe(201);
+    } finally {
+      clock.advance(2 * CONNECT_REQUEST_TTL_MS);
+      await deleteExpiredConnectRequests(testDatabase.database, clock.now());
+    }
   });
 
   it("serves the page where an account approves a code, where the server makes tokens", async () => {

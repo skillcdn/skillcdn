@@ -1,4 +1,4 @@
-import { and, count, eq, gt, isNotNull, isNull, lte } from "drizzle-orm";
+import { and, count, eq, gt, isNotNull, isNull, lte, type SQL, sql } from "drizzle-orm";
 import { type Database, drizzleOf } from "../client.js";
 import { connectRequests } from "../schema.js";
 import type { PackTokenMay } from "./pack-tokens.js";
@@ -49,10 +49,30 @@ export interface ConnectRequestInput {
   readonly may?: PackTokenMay | undefined;
   readonly agent: string;
   readonly from?: ClientPlace | undefined;
+  /**
+   * The network the request is counted for among those that wait: the address it came from, or
+   * the network that address is of, in CIDR notation, as the caller counts its clients and as
+   * the database reads one. Left out, it is counted for none.
+   */
+  readonly network?: string | undefined;
   readonly userAgent?: string | undefined;
   readonly expiresAt: Date;
   readonly now: Date;
 }
+
+/** How many requests that have not expired are held: in all, and from one network. */
+export interface ConnectRequestLimits {
+  readonly waiting: number;
+  readonly perNetwork: number;
+}
+
+/**
+ * What storing a request came to: the request, or the bound that left it out, `share` where its
+ * network holds as many as one may and `full` where as many wait as are held in all.
+ */
+export type ConnectRequestOutcome =
+  | { readonly status: "made"; readonly request: ConnectRequestRecord }
+  | { readonly status: "share" | "full" };
 
 const recordColumns = {
   id: connectRequests.id,
@@ -119,25 +139,46 @@ const toRecord = (row: RecordRow): ConnectRequestRecord => ({
 });
 
 /**
- * Stores a request. An unauthenticated route is bounded: with `limit` requests that have not
- * expired, nothing is stored and the answer is `undefined`. The bound only keeps the table from
- * growing without end, so requests that come at once may pass it by as many as run at once: a
- * lock would have a burst from anyone wait with a connection of the pool each, and the rest of
- * the server with it. A code or a secret hash a live row holds already fails the insert, as the
- * unique keys say.
+ * Whether a request came from a network, as the database reads addresses: one written with a
+ * zone is read without it, and what is no address to the database came from no network.
+ */
+function cameFrom(network: string): SQL<boolean> {
+  const address = sql`split_part(${connectRequests.fromAddress}, '%', 1)`;
+  return sql<boolean>`case when pg_input_is_valid(${address}, 'inet') then ${address}::inet <<= ${network}::inet else false end`;
+}
+
+/**
+ * Stores a request. An unauthenticated route is bounded: with `limits.waiting` requests that have
+ * not expired nothing is stored, and neither with `limits.perNetwork` of them from the network
+ * this one is counted for, so that no network takes every place (ADR-0202). Nothing that waits
+ * is removed for one that comes later. The bounds only keep the table from growing without end,
+ * so requests that come at once may pass them by as many as run at once: a lock would have a
+ * burst from anyone wait with a connection of the pool each, and the rest of the server with it.
+ * A code or a secret hash a live row holds already fails the insert, as the unique keys say.
  */
 export async function createConnectRequest(
   database: Database,
   input: ConnectRequestInput,
-  limit: number,
-): Promise<ConnectRequestRecord | undefined> {
+  limits: ConnectRequestLimits,
+): Promise<ConnectRequestOutcome> {
+  const { network } = input;
   return drizzleOf(database).transaction(async (tx) => {
     const [waiting] = await tx
-      .select({ count: count() })
+      .select({
+        count: count(),
+        ofNetwork:
+          network === undefined
+            ? sql<number>`0`
+            : sql<number>`(count(*) filter (where ${cameFrom(network)}))::integer`,
+      })
       .from(connectRequests)
       .where(gt(connectRequests.expiresAt, input.now));
-    if ((waiting?.count ?? 0) >= limit) {
-      return undefined;
+    // Its own share first: a network that holds it is told so, whatever else waits.
+    if (network !== undefined && (waiting?.ofNetwork ?? 0) >= limits.perNetwork) {
+      return { status: "share" };
+    }
+    if ((waiting?.count ?? 0) >= limits.waiting) {
+      return { status: "full" };
     }
     const [row] = await tx
       .insert(connectRequests)
@@ -159,7 +200,7 @@ export async function createConnectRequest(
     if (row === undefined) {
       throw new Error("connect request insert returned no row");
     }
-    return toRecord(row);
+    return { status: "made", request: toRecord(row) };
   });
 }
 

@@ -13,6 +13,7 @@ export const LOCK_KEYS = {
   /** What is inserted under a bound of the whole installation, which no row stands for. */
   localAccounts: 5_434_002,
   packTokens: 5_434_003,
+  oauthClients: 5_434_004,
 } as const;
 
 /** Makes the transactions that insert under one bound of the installation wait for each other. */

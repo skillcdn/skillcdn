@@ -16,7 +16,11 @@ import {
   type TestDatabase,
 } from "@skillcdn/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CONNECT_REQUEST_TTL_MS, MAX_WAITING_CONNECT_REQUESTS } from "./auth/connections.js";
+import {
+  CONNECT_REQUEST_TTL_MS,
+  MAX_WAITING_CONNECT_REQUESTS,
+  MAX_WAITING_CONNECT_REQUESTS_PER_ADDRESS,
+} from "./auth/connections.js";
 import { MAX_REPO_TOKENS_PER_USER } from "./auth/repo-tokens.js";
 import { movableClock } from "./testing/clock.js";
 import { createFixtureLogin } from "./testing/fixture-login.js";
@@ -153,6 +157,44 @@ describe("beginning a connection", () => {
       clock.advance(CONNECT_REQUEST_TTL_MS + 1000);
       await started(h);
     } finally {
+      await deleteExpiredConnectRequests(testDatabase.database, clock.now());
+    }
+  });
+
+  it("leaves one address a share of the places, and says so to whoever asks past it", async () => {
+    // At a time of its own, long past for every other request of this file.
+    const clock = movableClock();
+    clock.advance(60 * DAY_MS);
+    const h = harness({ clock });
+    const now = clock.now();
+    const expiresAt = new Date(now.getTime() + CONNECT_REQUEST_TTL_MS);
+    const from = (peer: string) =>
+      h.request(CONNECT, jsonPost({ address: SECRET, agent: "An agent" }), { peer });
+    // One short of the share wait already, from one address of an IPv6 network.
+    await fillConnectRequests(testDatabase.database, MAX_WAITING_CONNECT_REQUESTS_PER_ADDRESS - 1, {
+      now,
+      expiresAt,
+      fromAddress: "2001:db8::1",
+    });
+    try {
+      // The addresses of a /64 are one holder's, so they share.
+      const last = await from("2001:db8::2");
+      expect(last.status).toBe(201);
+      const { secret } = restConnectStartedSchema.parse(await last.json());
+      const refused = await from("2001:db8::3");
+      expect(refused.status).toBe(429);
+      expect(refused.headers.get("retry-after")).toBe("60");
+      expect(await codeOf(refused)).toBe("connect.limit");
+      // The places that are left are for everyone else, and whoever waits keeps theirs.
+      expect((await from("2001:db8:0:1::3")).status).toBe(201);
+      expect((await from("203.0.113.7")).status).toBe(201);
+      expect((await begin(h, { address: SECRET, agent: "An agent" })).status).toBe(201);
+      expect(await (await claim(h, secret)).json()).toMatchObject({ status: "pending" });
+      // A request whose time is up holds no place of its address either.
+      clock.advance(CONNECT_REQUEST_TTL_MS + 1000);
+      expect((await from("2001:db8::3")).status).toBe(201);
+    } finally {
+      clock.advance(CONNECT_REQUEST_TTL_MS + 1000);
       await deleteExpiredConnectRequests(testDatabase.database, clock.now());
     }
   });

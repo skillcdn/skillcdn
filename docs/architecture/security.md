@@ -33,7 +33,7 @@
   A client is the person a session or a token names, and otherwise the address resolved behind the trusted proxies, an IPv6 address as its `/64`; the worker's own work and what the deployment reads for everyone are counted for nobody.
   The refusal comes before the git host is asked and is the same for every name, so it says nothing of whether a private repository exists.
   It is a floor for a deployment with nothing in front and under the limits of one that has:
-  reads of what is indexed are not counted, several processes each take the count, and what a request from nobody can add to is bounded besides, by a total (clients nobody has used, connection requests waiting),
+  reads of what is indexed are not counted, several processes each take the count, and what a request from nobody can add to is bounded besides, by a total that no one caller fills for everyone (clients nobody uses, the oldest giving way to a new one; connection requests waiting, a share of them for one address; [ADR-0202](../adr/access.md)),
   by its time (sessions, codes, tokens, names remembered as nothing, removed by every process on a timer) or by what is remembered in a process (every such map forgets its oldest past a bound).
   `RATE_LIMITS` sets the counts or turns them off.
 - **A token in the command's hands** goes to the origin it was kept for and nowhere else, over `https://`, or over plain HTTP where that origin is this machine or on a private network:
