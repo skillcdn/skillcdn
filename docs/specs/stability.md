@@ -21,7 +21,7 @@ There is no pre-release suffix: `0.9.0` is a beta release, and `latest`, on npm 
 
 | Step | Example | What it may do to something covered |
 |---|---|---|
-| Patch | `0.9.1` to `0.9.2` | Nothing. It mends and it adds, and is taken without reading. |
+| Patch | `0.9.1` to `0.9.2` | Nothing. It mends and it adds, and can be installed without reading the changelog. |
 | Minor | `0.9.2` to `0.10.0` | It may take away what a release of the minor before announced ([changing something covered](#changing-something-covered)), and nothing else. |
 
 An addition is never a change in this sense, and each surface below says what counts as one.
@@ -123,5 +123,6 @@ Three things come sooner than that.
 - **What changed** in a release, for the packages and the image alike, is in [the changelog](../../CHANGELOG.md), newest first; every entry that takes something away begins with `Breaking:`, and every announcement of one with `Deprecated:`.
 - **Fixes** go into the newest release, and an installation gets them by moving to it.
   No older release is mended.
-- **A question** about using SkillCDN is asked in the help channels of [the community's chat](https://discord.gg/uJ5BQ89pqD), in English or in Korean.
+- **A question** about using SkillCDN is asked in the help channels of [the community's chat](https://discord.gg/uJ5BQ89pqD) or by mail to [hi@skillcdn.ai](mailto:hi@skillcdn.ai), in English or in Korean.
 - **A defect** is reported as [an issue](https://github.com/skillcdn/skillcdn/issues), and anything that touches security privately, as [SECURITY.md](../../SECURITY.md) says.
+  [Getting help](../../SUPPORT.md) says what to bring.

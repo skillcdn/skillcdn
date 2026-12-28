@@ -23,10 +23,10 @@ body:
     id: version
     attributes:
       label: Version
-      description: What `skillcdn --version` prints, the tag of an installation's image, or the version of the package.
+      description: What `skillcdn --version` prints, the tag of an installation's image, or the version of the package. The hosted service and the documentation need none.
       placeholder: 0.9.0
     validations:
-      required: true
+      required: false
   - type: textarea
     id: did
     attributes:

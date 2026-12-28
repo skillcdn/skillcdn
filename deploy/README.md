@@ -36,10 +36,17 @@ The compose bundle for self-hosting is [below](#running-with-compose), with the 
 ## Build and run locally
 
 ```sh
-docker build -f deploy/Dockerfile -t skillcdn .      # from the repository root
-docker run --rm skillcdn migrate                     # one-off role
-docker run --rm -p 127.0.0.1:11188:11188 --env-file .env skillcdn api
+# From the repository root. The image reads a directory without any settings:
+docker build -f deploy/Dockerfile -t skillcdn .
 docker run --rm -v "$PWD:/repo:ro" skillcdn check /repo    # what an agent would get from this directory
+
+# Serving needs the settings and a database: here the one of local development, asked by its
+# name on the network of its compose project.
+cp .env.example .env
+docker compose -f deploy/compose.dev.yaml up -d
+export DATABASE_URL=postgres://skillcdn:skillcdn-dev-only@postgres:5432/skillcdn
+docker run --rm --network skillcdn-dev_default --env-file .env -e DATABASE_URL skillcdn migrate
+docker run --rm --network skillcdn-dev_default --env-file .env -e DATABASE_URL -p 127.0.0.1:11188:11188 skillcdn api
 ```
 
 The image runs as a non-root user that reads the application files and can change none of them, contains production dependencies only, and has no secrets and no configuration baked in.
@@ -82,9 +89,11 @@ An installation made before the server was published this way was on the loopbac
 
 ### Installing with the script
 
-On a host with docker and its compose plugin, from this directory of a checkout at a release:
+On a host with docker and its compose plugin, from this directory of a checkout at a release, `<version>` being that of [the newest one](https://github.com/skillcdn/skillcdn/releases/latest) or of the one you mean to run:
 
 ```sh
+git clone --branch v<version> --depth 1 https://github.com/skillcdn/skillcdn
+cd skillcdn/deploy
 ./install.sh --url https://skills.example.com --packs /srv/packs
 ```
 
@@ -114,10 +123,21 @@ Run again, it keeps every setting that is there and brings the bundle up on what
 The overlays it turned on are written into the settings, so `docker compose ps`, `logs` and `down` in this directory mean the installation as it was installed, and what `--publish`, `--no-git-host` and the search by meaning turned on stays on: to turn one off, take its file out of `COMPOSE_FILE` in `deploy/.env` and run the script again.
 Every other setting of the [environment contract](#environment-contract) is a line you add to `deploy/.env` before you run the script again: `INDEX_AHEAD=packs`, for one, on an installation that serves its organization's repositories from a git host ([the worker](#the-worker)).
 
-When it is done the script says, in one block: where the server answers, on the host and, wherever the host's firewall lets them in, for other machines, at the origin of `--url`, unless that is the host's alone, and the host's name or, where the installation keeps to its names, at those it answers under, with how to add one;
-where it keeps accounts, that people sign in at the origin of `--url` alone and read without signing in at the other addresses, or, where that origin is `localhost`, `127.*` or `::1` while other machines reach the installation, a warning that they cannot sign in, with the two ways out, a `--url` they reach or `SKILLCDN_BIND=127.0.0.1`; how to keep it to the host;
-where its packs are, and with `--private` how an agent is given a token; where the admin API answers, which is on the host alone ([who reaches it](#who-reaches-it)), and which file holds the settings; with `--admin`, the password of the first administrator, this once, and where to sign in with it;
-with accounts, that administrators manage people, grants, tokens and packs at `/manage`; with `--publish`, the `skillcdn login ... --publish` a member granted publishing connects the command with, where there are accounts, and the line that makes a token to publish with, which reads the admin token from the settings and prints none; and with `--verify`, who built the image.
+When it is done the script says, in one block:
+
+- where the server answers: on the host, and for other machines, wherever the host's firewall lets them in, at the origin of `--url` unless that is the host's alone, and at the host's name or, where the installation keeps to its names, at those it answers under, with how to add one;
+- how to keep the server to the host;
+- where its packs are, and with `--private` how an agent is given a token;
+- where the admin API answers, which is on the host alone ([who reaches it](#who-reaches-it)), and which file holds the settings;
+- with `--publish`, the line that makes a token to publish with, which reads the admin token from the settings and prints none, and, where there are accounts, the `skillcdn login ... --publish` a member granted publishing connects the command with;
+- with `--verify`, who built the image.
+
+Where the installation keeps accounts it says besides:
+
+- that people sign in at the origin of `--url` alone and read without signing in at the other addresses;
+- a warning that people on other machines cannot sign in, where that origin is `localhost`, `127.*` or `::1` while other machines reach the installation, with the two ways out: a `--url` they reach, or `SKILLCDN_BIND=127.0.0.1`;
+- with `--admin`, the password of the first administrator, this once, and where to sign in with it;
+- that administrators manage people, grants, tokens and packs at `/manage`.
 
 The settings name the image as `SKILLCDN_IMAGE=ghcr.io/skillcdn/skillcdn:<version>@sha256:<digest>` ([ADR-0162](../docs/adr/deploy.md)): docker runs the image of that digest, and the tag is there for whoever reads the line.
 A restart, a `docker compose up -d` and a `docker compose pull` in this directory therefore all mean the same image, whatever the tag has come to mean, and an installation moves to another image only when the script is run again: with the files of a newer release it pulls that release's image and writes its digest.
@@ -255,7 +275,7 @@ Both are updated in the same change as the config module.
 | `GOOGLE_ANALYTICS_ID` | `api` | no | no | A Google Analytics measurement id (`G-...`). |
 | `ANALYTICS_CONSENT_REGIONS` | `api` | no | no | Where the pages ask before analytics run: a comma-separated list of regions (ISO 3166-1 alpha-2, or a subdivision as `US-CA`), `*` for everywhere, `none` for nowhere. Default: the European Economic Area, the United Kingdom and Switzerland. Matters only with `GOOGLE_ANALYTICS_ID`. |
 | `TERMS_URL`, `PRIVACY_URL` | `api` | no | no | Where the deployment's terms of service and privacy policy are, when they are hosted elsewhere. A page written into the deployment through the [admin API](#the-admin-api) is served at `/terms` or `/privacy` and comes first ([ADR-0029](../docs/adr/web.md)). Whichever exists is written into the head of every page as a standard link type and shown in the footer. See [Operating a public deployment](#operating-a-public-deployment). |
-| `CONTACT_EMAIL` | `api` | no | no | Whom to write to about content: takedown requests and reports. Shown in the footer as a link, only when set. |
+| `CONTACT_EMAIL` | `api` | no | no | The mail address people write to about the deployment: a question, a takedown request, a report. The footer of every page has a link to it, only when set. |
 | `CONSOLE_URL` | `api` | no | no | Where the console this deployment's builders work on is, when there is one ([ADR-0047](../docs/adr/repository.md)): the console section of the front page links it, for the people who have a seat there, beside the console pack every visitor's AI connects to. Unset: no link. Written into the head of every page, which the pages read; the pages that depend on it are rendered per request rather than served prerendered. |
 | `CLI_INSTALL` | `api` | no | no | The line that installs the `skillcdn` command where this deployment's people are ([ADR-0191](../docs/adr/installation.md)): one line of at most 200 characters, which the pages say wherever they tell an agent to install the command, in the connect guide of a pack and on the token pages of an account. For a network that does not reach the public registry: the line of a registry inside it, or of wherever [the command was carried to](#an-installation-without-internet). Unset: `npm install -g @skillcdn/cli`. Written into the head of every page, as `CONSOLE_URL` is. |
 | `OPENAI_APPS_CHALLENGE` | `api` | no | no | The token ChatGPT's app directory gives whoever lists an address of the deployment, to see that they control its hostname ([listing an address](#listing-an-address-in-an-app-directory)): one line without spaces, at most 512 characters. Set, `GET /.well-known/openai-apps-challenge` answers it as plain text and nothing else. Unset: nothing is there. It is no secret, since anyone can read it at that path. |
@@ -1086,7 +1106,7 @@ Before opening one up:
 
 - Set `PUBLIC_URL` to the origin visitors use, so that canonical links and the sitemap are yours.
 - Publish terms of service and a privacy policy: write them into the deployment through the [admin API](#the-admin-api), which serves them at `/terms` and `/privacy` in every language you write them in, or host them elsewhere and set `TERMS_URL` and `PRIVACY_URL`.
-  Set `CONTACT_EMAIL` to an address that reads takedown requests and content reports.
+  Set `CONTACT_EMAIL` to an address where someone reads questions, takedown requests and content reports.
   The pages show all three in the footer and carry them in the head.
   Where people sign in, the button they sign in with says under it that continuing agrees to the terms and the privacy policy, each where you have one, so have them in place before you let people in: the first sign-in is what makes an account.
 - Say where a security report goes: set `SECURITY_CONTACT` to an address or a page that someone reads, and `SECURITY_POLICY` where you have a policy on reports.

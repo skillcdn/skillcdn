@@ -1,10 +1,13 @@
-# Where an issue is not the place: a question goes to the community's chat, and anything
-# that touches security is reported privately (SUPPORT.md, SECURITY.md).
+# Where an issue is not the place: a question goes to the community's chat or to the mail
+# address, and anything that touches security is reported privately (SUPPORT.md, SECURITY.md).
 blank_issues_enabled: true
 contact_links:
   - name: A question about connecting an agent, writing a pack or running an installation
     url: https://discord.gg/uJ5BQ89pqD
     about: The help channels of the community's chat, in English or in Korean.
+  - name: Something about the hosted service, or a question that is not for everyone to read
+    url: https://github.com/skillcdn/skillcdn/blob/main/SUPPORT.md
+    about: The mail address, and which place is for what.
   - name: Something that touches security
     url: https://github.com/skillcdn/skillcdn/security/advisories/new
     about: Report it privately, never as an issue.

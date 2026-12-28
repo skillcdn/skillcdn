@@ -151,7 +151,7 @@ A refusal is `422` with `failures`, each a path, a code and a sentence, and noth
   ```
 
   Every token the account makes, or a command is handed for it, is never more than the account is now: take the grant away, or give it again with `"may":"read"`, and those tokens stop publishing at the next request.
-  An administrator does the same signed in, at `/api/v1/manage`.
+  An administrator does the same signed in, on the pages under `/manage`.
 - **Every `skillcdn admin` line takes the address of the admin API as `--url`**, as that one does, for everything it does.
   With the compose bundle that is `http://127.0.0.1:11187`, asked from a shell on the host: the bundle gives the admin API a port of its own (`ADMIN_PORT`) and publishes it to the host alone, where `SKILLCDN_ADMIN_PORT` moves it.
   An installation without `ADMIN_PORT` answers it at the server's own address.

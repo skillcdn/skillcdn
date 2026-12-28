@@ -127,3 +127,6 @@ An agent that cannot sign in, a scheduled job or a server, uses a token you make
 - **The repository is private and the app gets nothing.**
   Sign in on the deployment first, and check that its app is installed on the repository.
   A private repository looks exactly like one that does not exist to anyone who may not see it.
+
+Where none of these helps, [getting help](../../SUPPORT.md) says where to ask and what to bring.
+The deployment's own contact, where it gives one, is in the footer of its pages.

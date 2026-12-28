@@ -277,12 +277,18 @@ The operator's token goes there and nowhere else: it is `SKILLCDN_ADMIN_TOKEN`, 
 
 ## Exit codes and limits
 
-`0` done.
-`1`: for `check`, index diagnostics were found, or the directory holds no pack; for a read, the pack does not have what was asked for, or refuses it (no such skill, file or folder; a token the deployment does not take).
-`2` the pack cannot be read: the directory, a directory a binding names outside its checkout that is no pack, or the deployment, which could not be reached or has not indexed the commit in time.
-`64` a usage error, `78` a variable that cannot be read, `70` a failure.
+The command says with its exit code how it went, so a push or a job can be gated on it:
+
+| Code | What it says |
+|---|---|
+| `0` | Done. |
+| `1` | For `check`, index diagnostics were found, or the directory holds no pack; for a read, the pack does not have what was asked for, or refuses it (no such skill, file or folder; a token the deployment does not take). |
+| `2` | The pack cannot be read: the directory, a directory a binding names outside its checkout that is no pack, or the deployment, which could not be reached or has not indexed the commit in time. |
+| `64` | A usage error. |
+| `70` | A failure. |
+| `78` | A variable that cannot be read. |
+
 An option a command does not take, one that another command takes included, a word where a command takes none and an option without its value are usage errors: the command says what was wrong and how it is written, and reads nothing.
-A push or a job can be gated on them.
 `skillcdn --version` prints the version alone on standard output, and where the documentation of that version is on standard error; a build that is no release names the pack without a ref ([ADR-0190](https://github.com/skillcdn/skillcdn/blob/main/docs/adr/docs-site.md)).
 
 `.git`, `node_modules` and symbolic links are left out of a directory.

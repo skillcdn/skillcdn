@@ -14,6 +14,7 @@ documents:
   - packages/serve
   - packages/brand
   - apps/web
+  - apps/server
 exclude:
   - deploy/AGENTS.md
   - packages/cli/AGENTS.md
@@ -73,6 +74,14 @@ exclude:
   - apps/web/tsconfig.node.json
   - apps/web/tsconfig.types.json
   - apps/web/vite.config.ts
+  - apps/server/AGENTS.md
+  - apps/server/fixtures
+  - apps/server/gotchas.md
+  - apps/server/package.json
+  - apps/server/src
+  - apps/server/tsconfig.build.json
+  - apps/server/tsconfig.json
+  - apps/server/vitest.config.ts
 language: en
 translations:
   ko:
@@ -83,6 +92,7 @@ translations:
 
 The pack is SkillCDN's documentation: `docs/`, where `docs/README.md` says what each file is for, the self-hosting guide `deploy/README.md`, and of every published package its `README.md`, which says what the package is for and how it is used, and its `CHANGELOG.md`:
 `packages/cli`, whose README is the reference of the `skillcdn` command, `packages/core`, `indexer`, `inference`, `reader`, `client`, `serve` and `brand`, and `apps/web`.
+`apps/server` is the image: its `CHANGELOG.md` says what each release changed for whoever runs an installation.
 The guides say how a pack is written and used, the specifications say what SkillCDN reads and serves today, and the decisions in `docs/adr/`, a page for each area, say why.
 For how something behaves now, quote the specification: a decision says what was chosen and why, not the behavior in detail.
 A changelog says what changed and in which version, and the packages share one version; for how something behaves now, quote the specification, never a changelog.

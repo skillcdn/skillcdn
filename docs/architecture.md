@@ -26,7 +26,7 @@ inference servers       optional, beside the image: an embeddings server and a r
 Four properties shape everything else:
 
 - **Git is the source of truth.** We read, index and serve. We never host content, and a pinned ref serves exactly what was reviewed.
-- **The git host owns permissions.** We ask it whether a user can see a repo and cache only the yes/no answer ([specs/permissions.md](specs/permissions.md)). There is no user or team model of our own: a token a person makes for an agent reads as that person, and no further.
+- **The git host owns permissions.** We ask it whether a user can see a repo and cache only the yes/no answer ([specs/permissions.md](specs/permissions.md)). We keep no teams or roles for its repositories: a token a person makes for an agent reads as that person, and no further. Only an installation's own directory of packs, which no host answers for, has its members and grants kept here ([ADR-0172](adr/installation.md)).
 - **One image, one database.** Hosted and self-hosted run the same build against PostgreSQL. Nothing in the core path needs a particular cloud.
 - **Repositories declare, they never execute.** Skills are Markdown plus declarations. We run no third-party code, on the server or on the user's machine.
 

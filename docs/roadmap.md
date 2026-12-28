@@ -24,7 +24,7 @@ This page says that a thing is there or is not yet; the document each line links
 |---|---|
 | **User documentation** | The guides and the reference are published under `/docs` from the repository's own files ([ADR-0049](adr/docs-site.md), [`nav.json`](nav.json)). Left: more guides as questions arrive, and a decision on translations. |
 | **Search in more languages** | Words are stemmed in English and matched by pairs of characters in the scripts without word stems ([words](specs/tools.md#the-words-that-match)). Left: a stemmer per language, as packs written in it arrive. |
-| **The clients, by hand** | What a client shows when it connects or signs in can only be seen in the client, so nothing here tests it: after every change to what a client sees, and whenever the protocol changes, the clients of the [connection guide](../apps/web/connect-guide.md) are connected by hand, to a local server and to a deployment. Left from the last such change: the clients other than the one that read a document pack through a deployment. |
+| **The clients, by hand** | What a client shows when it connects or signs in can only be seen in the client, so nothing here tests it: after every change to what a client sees, and whenever the protocol changes, the clients of the [connection guide](../apps/web/connect-guide.md) are connected by hand, to a local server and to a deployment. Still to do after the last such change: read a document pack through a deployment in every client but the one already tried. |
 
 ## Next
 

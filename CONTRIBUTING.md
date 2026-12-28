@@ -46,6 +46,9 @@ The everyday ones, `pnpm check` and the tests of one package or one file, are in
 | No line of prose in the documentation is longer than it may be, and no row of a table (part of `pnpm check`) | `pnpm check:lines` · break the paragraphs after their sentences: `pnpm check:lines --write` |
 | Every published package names the documentation of its own version (part of `pnpm check`) | `pnpm check:documentation` |
 | The examples in the libraries' READMEs compile against the packages as built (part of `pnpm check`, after the build) | `pnpm check:examples` |
+| Every dependency has a license the image may carry (part of `pnpm check`) | `pnpm check:licenses` |
+| The root `CHANGELOG.md` has the current version's section as the packages' changelogs give it (part of `pnpm check`) | `pnpm check:changelog` |
+| The tests of the scripts in `scripts/` (part of `pnpm check`) | `pnpm check:scripts` |
 | Watch mode (server) | `pnpm dev` |
 | The web UI on its own, against fixtures (no database, no server) | `pnpm dev:web` · against a running server: `pnpm dev:web:api` · against the hosted service: `pnpm dev:web:live` |
 | New migration | `pnpm --filter @skillcdn/db run generate --name <what-changed>` |

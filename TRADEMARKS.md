@@ -39,4 +39,4 @@ Anything modified needs its own.
 - We may update this policy.
   The version in the default branch of this repository is the current one.
 
-Questions and permission requests: open an issue in this repository.
+Questions and permission requests: write to [hi@skillcdn.ai](mailto:hi@skillcdn.ai), or open an issue in this repository.

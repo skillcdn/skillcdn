@@ -5,15 +5,16 @@ What a release keeps on the way is [what a release keeps](../docs/specs/stabilit
 
 The commands are for the compose bundle of this directory, run in `deploy/` of the checkout the installation was made from.
 An installation rolled out by other means does the same things with its own tools, in the order of the [rollout contract](README.md#rollout-contract).
+Where a step does not go as it says here, [ask](../SUPPORT.md), with the two releases and the lines the script or the log printed.
 
 ## What an installation holds
 
-| What | Where | Lost, it is |
+| What | Where | If it is lost |
 |---|---|---|
-| The database | the volume `postgres-data` of the bundle | gone: the people and their passwords, tokens and connections, grants, **who may read each pack of the directory**, who published what, the audit record and what was counted of use. The indexes and the vectors in it are made again from the packs and the git host. |
-| The packs of the directory | the directory of `--packs`, or the volume `packs` | gone, with the versions kept of each under `.skillcdn/` |
-| The settings | `deploy/.env` | gone with the secrets in it: without `AUTH_SECRET` nobody's password or session holds, and without the database's password the database is not opened |
-| The model files of the search by meaning | `deploy/models/` | fetched again by `get-models.sh` |
+| The database | the volume `postgres-data` of the bundle | Gone: the people and their passwords, tokens and connections, grants, **who may read each pack of the directory**, who published what, the audit record and what was counted of use. The indexes and the vectors in it are made again from the packs and the git host. |
+| The packs of the directory | the directory of `--packs`, or the volume `packs` | Gone, with the versions kept of each under `.skillcdn/` |
+| The settings | `deploy/.env` | Gone with the secrets in it: without `AUTH_SECRET` nobody's password or session holds, and without the database's password the database is not opened |
+| The model files of the search by meaning | `deploy/models/` | Fetched again by `get-models.sh`. |
 
 The database and the packs belong together.
 Whether a pack is public or private is written in the database, not in its folder: packs restored without their database are read by the rule of `PACKS_ACCESS` alone, which is `public` unless the installation was made with `--private`.

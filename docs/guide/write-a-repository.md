@@ -50,7 +50,7 @@ Its front-matter names and describes the pack, and its body is delivered to the 
 ```markdown
 ---
 name: Acme pack
-description: Load a skill from here before you write, review or publish for Acme, in the house style: blog posts, release notes, launch mails, product pages.
+description: "Load a skill from here before you write, review or publish for Acme, in the house style: blog posts, release notes, launch mails, product pages."
 documents:
   - docs
 language: en
@@ -98,7 +98,7 @@ A directory served from a machine is served in full by whoever chose it, whateve
 ## Check it before you push
 
 `skillcdn check` reads the directory as a deployment would index it and prints what an agent would get, with a diagnostic for everything that will not be served as you meant it: a `SKILL.md` whose front-matter does not parse, a link that names no file, a picture without alternative text, an original that is not there.
-It needs no account and no server ([checking a repository](../specs/skill-repo.md#checking-a-repository-before-pushing)):
+It needs Node.js 24 or newer, no account and no server ([checking a repository](../specs/skill-repo.md#checking-a-repository-before-pushing)):
 
 ```sh
 npx @skillcdn/cli@latest check
@@ -108,12 +108,13 @@ Write `@latest`: without it `npx` runs the version it fetched before, which read
 The first line of the report names the command's version and the version of the rules, and a line on standard error says when a later version is published (`--offline` asks nothing).
 
 It says why each file it does not serve is not, and notes a document an agent will find badly, one without a heading, which a search answers with whole, or without a title.
-It exits with `1` when something could not be read as intended, or when the directory holds no pack, no `SKILLCDN.md` at its root, no skill and no document, so it can gate a push from a script or a CI job; a note fails nothing.
-`skillcdn help pack` says what a pack is made of, in one page of the command's own:
+It exits with `1` when something could not be read as intended, or when the directory holds no pack, no `SKILLCDN.md` at its root, no skill and no document, so it can gate a push from a script or be a step of a CI job; a note fails nothing:
 
 ```yaml
 - run: npx @skillcdn/cli@latest check
 ```
+
+`skillcdn help pack` says what a pack is made of, in one page of the command's own.
 
 The README people read at the git host can hold the list of skills without anyone keeping it by hand:
 `skillcdn catalog --write README.md` writes a table of the pack's skills between `<!-- skillcdn:catalog -->` and `<!-- /skillcdn:catalog -->`, and `skillcdn catalog --check README.md` fails a job when the table and the pack have parted ([the command](../../packages/cli/README.md#the-table-of-skills-in-a-readme)).

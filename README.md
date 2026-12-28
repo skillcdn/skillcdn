@@ -13,7 +13,7 @@
     <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-3a6dd4"></a>
   </p>
   <p>
-    <a href="https://skillcdn.ai">skillcdn.ai</a> · <a href="https://skillcdn.ai/docs">Documentation</a> · <a href="docs/specs/">Specifications</a> · <a href="docs/architecture.md">Architecture</a> · <a href="docs/roadmap.md">Roadmap</a> · <a href="CONTRIBUTING.md">Contributing</a>
+    <a href="https://skillcdn.ai">skillcdn.ai</a> · <a href="https://skillcdn.ai/docs">Documentation</a> · <a href="docs/specs/">Specifications</a> · <a href="docs/architecture.md">Architecture</a> · <a href="docs/roadmap.md">Roadmap</a> · <a href="CONTRIBUTING.md">Contributing</a> · <a href="SUPPORT.md">Getting help</a>
   </p>
 </div>
 
@@ -82,7 +82,7 @@ That is all of it: [using skills from your AI](docs/guide/use-skills.md).
 
 **Publish your own.**
 A public GitHub repository of `SKILL.md` folders or of documents already has an address.
-See what an agent will get before you push:
+See what an agent will get before you push, with Node.js 24 or newer:
 
 ```sh
 npx @skillcdn/cli@latest check
@@ -105,9 +105,11 @@ This repository's documentation is a pack: connect `https://skillcdn.ai/gh/skill
 From a shell, `npx @skillcdn/cli@latest find gh/skillcdn/skillcdn <words>` reads the same.
 
 **Run your own.**
-On a host with Docker, from `deploy/` of a checkout at a release:
+On a host with Docker, with the version of [the newest release](https://github.com/skillcdn/skillcdn/releases/latest) in the place of `<version>`:
 
 ```sh
+git clone --branch v<version> --depth 1 https://github.com/skillcdn/skillcdn
+cd skillcdn/deploy
 ./install.sh --url https://skills.example.com
 ```
 
@@ -251,12 +253,18 @@ The image of each release is published, and a compose bundle with an install scr
 
 ```sh
 pnpm install          # needs pnpm 12.4+; the Node.js runtime is pinned and fetched by pnpm
-pnpm check            # lint, build, typecheck, test
+pnpm check            # lint, build, typecheck, test: needs PostgreSQL and a browser
 ```
 
 Setup details and the contribution process are in [CONTRIBUTING.md](CONTRIBUTING.md).
 The rules of the codebase, for people and AI agents alike, are in [AGENTS.md](AGENTS.md).
 Secrets are never committed; `.env.example` holds example values only.
+
+## Getting help
+
+Ask a question in [the community's chat](https://discord.gg/uJ5BQ89pqD), in English or in Korean, or write to [hi@skillcdn.ai](mailto:hi@skillcdn.ai).
+Report a defect as [an issue](https://github.com/skillcdn/skillcdn/issues/new/choose), and anything that touches security privately, as [SECURITY.md](SECURITY.md) says.
+[SUPPORT.md](SUPPORT.md) says which place is for what, and what to bring.
 
 ## License
 
