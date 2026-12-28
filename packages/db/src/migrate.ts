@@ -34,10 +34,11 @@ const CREATE_INDEX = /^CREATE (UNIQUE )?INDEX IF NOT EXISTS "([a-z0-9_]+)" ON /u
 /** A table or a column that is not there (SQLSTATE): it comes with a migration still to run. */
 const NOT_THERE_YET = new Set(["42P01", "42703"]);
 /**
- * The notices of what `IF NOT EXISTS` found there already (a schema, a table, an extension):
- * raised on every run, and not news. SQLSTATE codes.
+ * Where PostgreSQL raises what a `RAISE` of PL/pgSQL says. Every other notice is the server's own
+ * word on a statement that is written to run again, that `IF NOT EXISTS` found something or `IF
+ * EXISTS` found nothing, and is not news.
  */
-const QUIET_NOTICE_CODES = new Set(["42P06", "42P07", "42710"]);
+const RAISED_BY_A_MIGRATION = "exec_stmt_raise";
 
 interface Journal {
   readonly entries: readonly { readonly tag: string; readonly when: number }[];
@@ -143,10 +144,9 @@ async function buildIndexesAhead(client: Client): Promise<void> {
  * statement timeout that ordinary queries run with, and then installs the schema of the job
  * queue, or brings it to the version this build ships (ADR-0064). Indexes of tables that are
  * large on a database in use are built before the migrations, without holding writes off
- * ({@link BUILT_CONCURRENTLY}). Safe to run concurrently and repeatedly. The notices the database
- * raised on the way come back with the result: a migration that leaves something out, such as
- * the table of the search by meaning where the `vector` extension is not available, says so in
- * one.
+ * ({@link BUILT_CONCURRENTLY}). Safe to run concurrently and repeatedly. The notices the
+ * migrations raised on the way come back with the result: one that leaves something out, such as
+ * the table of the search by meaning where the `vector` extension is not available, says so.
  */
 export async function migrateDatabase(
   connectionString: string,
@@ -158,7 +158,7 @@ export async function migrateDatabase(
   });
   const notices: string[] = [];
   client.on("notice", (notice) => {
-    if (notice.message !== undefined && !QUIET_NOTICE_CODES.has(notice.code ?? "")) {
+    if (notice.message !== undefined && notice.routine === RAISED_BY_A_MIGRATION) {
       notices.push(notice.message);
     }
   });

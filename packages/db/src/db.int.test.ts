@@ -128,6 +128,10 @@ describe("migrations", () => {
     expect(await database.ping()).toBe(true);
   });
 
+  it("says nothing about an empty database whose server has all they need", () => {
+    expect(testDatabase.notices).toEqual([]);
+  });
+
   it("builds the index of a migration marked for it ahead of the migration, over one a build left unfinished", async () => {
     const db = drizzleOf(database);
     const indexOf = async () => {

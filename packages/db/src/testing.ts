@@ -27,6 +27,8 @@ export const DEV_DATABASE_URL = "postgres://skillcdn:skillcdn-dev-only@127.0.0.1
 export interface TestDatabase {
   readonly database: Database;
   readonly connectionString: string;
+  /** What the database had to say while it was migrated from nothing. */
+  readonly notices: readonly string[];
   /** Closes the pool and drops the database. */
   drop(): Promise<void>;
 }
@@ -59,6 +61,7 @@ export async function createTestDatabase(adminUrl: string): Promise<TestDatabase
   const url = new URL(adminUrl);
   url.pathname = `/${name}`;
   const connectionString = url.href;
+  let notices: readonly string[];
   try {
     // Identifiers cannot be bound as parameters; escaping is the supported way to pass one.
     await admin.query(`create database ${admin.escapeIdentifier(name)}`);
@@ -66,7 +69,7 @@ export async function createTestDatabase(adminUrl: string): Promise<TestDatabase
       MIGRATING_TESTS,
       MIGRATED_AT_ONCE,
     ]);
-    await migrateDatabase(connectionString);
+    ({ notices } = await migrateDatabase(connectionString));
   } finally {
     // Closing the session releases the advisory lock.
     await admin.end();
@@ -77,6 +80,7 @@ export async function createTestDatabase(adminUrl: string): Promise<TestDatabase
   return {
     database,
     connectionString,
+    notices,
     drop: async () => {
       await database.close();
       const cleanup = new Client({ connectionString: adminUrl });
