@@ -37,6 +37,7 @@ It shares the index, canonical paths and reading rules of the [tools](tools.md).
   The `skillcdn` command's HTTP server sends no CORS headers: what it serves is one machine's own, and it answers only a request addressed to `localhost`, an IP address or a name of its own, the host it listens on, a name it was given or, beyond the loopback, the machine's, and none that a page of another origin sent ([serving a directory](../../packages/cli/README.md#serving-a-directory)).
 - Every response carries `x-content-type-options: nosniff`: a browser reads it as the type it says and as nothing else, so that a table sent as CSV, whose cells a repository wrote, is never taken for a script.
 - Errors have `{ "error": { "code": "...", "message": "..." } }`.
+  Every code a route answers is one of `REST_ERROR_CODES`, which `@skillcdn/core/rest` exports.
 
 | Status | `code` | When |
 |---|---|---|

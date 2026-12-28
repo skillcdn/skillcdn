@@ -461,6 +461,7 @@ export {
   restSkillTranslationSchema,
   restSkillTranslationsSchema,
 } from "./rest/contracts.js";
+export { REST_ERROR_CODES, type RestErrorCode } from "./rest/error-codes.js";
 export {
   isLegalDocumentKind,
   LEGAL_DOCUMENT_KINDS,

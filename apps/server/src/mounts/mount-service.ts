@@ -167,6 +167,7 @@ export type MountErrorCode =
   "repo_not_found" | "ref_not_found" | "not_allowed" | "rate_limited" | "unavailable";
 
 export class MountError extends DomainError {
+  declare readonly code: `mount.${MountErrorCode}`;
   readonly reason: MountErrorCode;
   /** Safe to show to the caller. */
   readonly detail: string;

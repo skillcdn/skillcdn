@@ -5,6 +5,7 @@ import * as everything from "../index.js";
 import * as repoPathModule from "../repo-path.js";
 import * as accountModule from "../rest/account.js";
 import * as contractsModule from "../rest/contracts.js";
+import * as errorCodesModule from "../rest/error-codes.js";
 import * as legalModule from "../rest/legal.js";
 import * as packsModule from "../rest/packs.js";
 import * as showcaseModule from "../rest/showcase.js";
@@ -35,7 +36,14 @@ const ENTRIES = [
   {
     name: "rest",
     entry: restEntry,
-    modules: [accountModule, contractsModule, legalModule, packsModule, showcaseModule],
+    modules: [
+      accountModule,
+      contractsModule,
+      errorCodesModule,
+      legalModule,
+      packsModule,
+      showcaseModule,
+    ],
   },
 ] as const;
 

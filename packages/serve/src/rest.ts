@@ -24,6 +24,7 @@ import {
   REST_ROUTES,
   type RepoPath,
   RequestLimitedError,
+  type RestErrorCode,
   type RestFailure,
   type RestMount,
   rowsBody,
@@ -121,7 +122,15 @@ export function rawFileHeaders(path: RepoPath, size: number): Record<string, str
   };
 }
 
-export function errorBody(code: string, message: string, extra: Record<string, unknown> = {}) {
+/**
+ * An error as the API answers it. The code is one the API lists (`REST_ERROR_CODES`), so that a
+ * new one is written there, and into the record of the surface, before a route answers it.
+ */
+export function errorBody(
+  code: RestErrorCode,
+  message: string,
+  extra: Record<string, unknown> = {},
+) {
   return { error: { code, message, ...extra } };
 }
 

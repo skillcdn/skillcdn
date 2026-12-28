@@ -3,6 +3,7 @@ import {
   ACCOUNT_PASSWORD_MIN_LENGTH,
   AUTH_ROUTES,
   browserSaidOf,
+  type RestErrorCode,
   type RestLocalPassword,
   type RestLocalSignIn,
 } from "@skillcdn/core";
@@ -54,7 +55,7 @@ const passwordSchema = z.object({
   password: z.string().max(MAX_FIELD_LENGTH),
 });
 
-const PASSWORD_PROBLEMS: Record<PasswordProblem, { code: string; message: string }> = {
+const PASSWORD_PROBLEMS: Record<PasswordProblem, { code: RestErrorCode; message: string }> = {
   length: {
     code: "password.length",
     message: `A password is ${ACCOUNT_PASSWORD_MIN_LENGTH} to ${ACCOUNT_PASSWORD_MAX_LENGTH} characters long.`,

@@ -10,6 +10,7 @@ import {
   FEATURE_META_NAMES,
   LEGAL_PAGE_PATHS,
   type LegalDocumentKind,
+  type RestErrorCode,
   type SocialCard,
 } from "@skillcdn/core";
 import * as z from "zod";
@@ -403,7 +404,7 @@ export type PageAnswer =
   | {
       readonly error: {
         readonly status: number;
-        readonly code: string;
+        readonly code: RestErrorCode;
         readonly message: string;
         readonly directories?: readonly string[];
       };

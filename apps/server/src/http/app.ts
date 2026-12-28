@@ -40,6 +40,7 @@ import {
   REST_PACKS_DEFAULT_LIMIT,
   type RepoCoordinates,
   RequestLimitedError,
+  type RestErrorCode,
   type RestMount,
   type RestPacks,
   type RestRepositoryCard,
@@ -374,7 +375,7 @@ const NOT_READ_MESSAGE =
  */
 const SITEMAP_CACHE_MS = 10 * 60_000;
 
-function errorBody(code: string, message: string) {
+function errorBody(code: RestErrorCode, message: string) {
   return { error: { code, message } };
 }
 
@@ -759,7 +760,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
     protocol: "mcp" | "rest",
   ): Promise<Mount | Response> => {
     const refuse = (
-      code: string,
+      code: RestErrorCode,
       message: string,
       error?: { readonly code: string; readonly description: string },
     ): Response => {
@@ -928,7 +929,7 @@ export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
         return mount;
       }
       const challenge = (
-        code: string,
+        code: RestErrorCode,
         message: string,
         error?: { readonly code: string; readonly description: string },
       ): Response => {

@@ -97,12 +97,22 @@ const MAX_STATE_LENGTH = 1024;
 const CHALLENGE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const VERIFIER_PATTERN = /^[A-Za-z0-9._~-]{43,128}$/;
 
+/** The words of the protocol this server refuses with (RFC 6749, section 5.2, and RFC 8707). */
+export type OAuthErrorName =
+  | "access_denied"
+  | "invalid_client"
+  | "invalid_grant"
+  | "invalid_request"
+  | "invalid_target"
+  | "temporarily_unavailable"
+  | "unsupported_grant_type";
+
 /** A failure a client is told about in the words of the protocol (RFC 6749, section 5.2). */
 export class OAuthProtocolError extends Error {
-  readonly error: string;
+  readonly error: OAuthErrorName;
   readonly status: number;
 
-  constructor(error: string, description: string, status = 400) {
+  constructor(error: OAuthErrorName, description: string, status = 400) {
     super(description);
     this.name = "OAuthProtocolError";
     this.error = error;

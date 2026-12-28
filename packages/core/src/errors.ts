@@ -18,6 +18,7 @@ export class DomainError extends Error {
  * `retryAfterSeconds`. The message says when and nothing else, so an edge may show it as it is.
  */
 export class RequestLimitedError extends DomainError {
+  declare readonly code: "request.limited";
   /** How long until the request is taken again, in whole seconds, one at least. */
   readonly retryAfterSeconds: number;
 

@@ -97,7 +97,7 @@ The table names what you start from, not every export: the constants, helpers an
 | `createLocalApp(options)`, `listenOn(app, { host, port })` | The HTTP app of a machine's own: MCP at each mount's address, the address routes, and a listing at `/`, answered only to a request addressed to `localhost`, an IP address or a name of its own, and to none a page of another origin sent, with no CORS; and a listener on a host and a port. |
 | `serveOverStdio(mount, options)` | One mount served to the client at the other end of standard input and output. |
 | `ServedMount` | A `MountContext` with what the edges need besides the reads: `trustedUntil` and `visibility`. |
-| `localMountBody`, `mountOf`, `errorBody`, `hostFailure`, the replies | What the pieces above are made of, for an app that composes them its own way. |
+| `localMountBody`, `mountOf`, `errorBody`, `hostFailure`, the replies | What the pieces above are made of, for an app that composes them its own way. `errorBody` takes a code the REST API lists (`REST_ERROR_CODES` of `@skillcdn/core`) and no other. |
 
 Two exports need more than their row:
 

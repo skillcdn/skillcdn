@@ -55,6 +55,7 @@ export type GitHostDeliveryProblem =
   | "malformed";
 
 export class GitHostDeliveryError extends DomainError {
+  declare readonly code: `webhook.${GitHostDeliveryProblem}`;
   readonly problem: GitHostDeliveryProblem;
 
   constructor(problem: GitHostDeliveryProblem, message: string, options?: { cause?: unknown }) {

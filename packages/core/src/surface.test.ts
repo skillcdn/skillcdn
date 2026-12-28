@@ -65,10 +65,17 @@ describe("the surface this package declares", () => {
       "rest",
       [
         "The REST API as @skillcdn/core/rest declares it: where its routes begin, then every",
-        "schema of a request or an answer, one field a line. The routes a server answers, with",
-        "their methods, are in packages/serve/surface and apps/server/surface.",
+        "schema of a request or an answer, one field a line, then the code of every error",
+        "(src/rest/error-codes.ts). The routes a server answers, with their methods, are in",
+        "packages/serve/surface and apps/server/surface.",
       ],
-      [...routes, "", ...schemaLines(schemasOf(restEntry))],
+      [
+        ...routes,
+        "",
+        ...schemaLines(schemasOf(restEntry)),
+        "",
+        ...[...restEntry.REST_ERROR_CODES].sort().map((code) => `error ${code}`),
+      ],
     );
   });
 

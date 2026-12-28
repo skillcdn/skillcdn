@@ -1,4 +1,4 @@
-import { answersAt, CORS_MAX_AGE_SECONDS, localNames } from "@skillcdn/serve";
+import { answersAt, CORS_MAX_AGE_SECONDS, errorBody, localNames } from "@skillcdn/serve";
 import type { MiddlewareHandler } from "hono";
 import { cors } from "hono/cors";
 import type { CorsOrigins } from "./browser-rules.js";
@@ -97,7 +97,7 @@ export function answeredUnder(hostNames: readonly string[]): MiddlewareHandler {
     c.header("cache-control", "no-store");
     c.header("x-content-type-options", "nosniff");
     return (c.req.header("accept") ?? "").toLowerCase().includes("application/json")
-      ? c.json({ error: { code: "request.misdirected", message: sentences.join(" ") } }, 421)
+      ? c.json(errorBody("request.misdirected", sentences.join(" ")), 421)
       : c.text(`${sentences.join("\n")}\n`, 421);
   };
 }

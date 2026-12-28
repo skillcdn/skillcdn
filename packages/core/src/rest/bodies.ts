@@ -44,6 +44,7 @@ import type {
   RestSkill,
   RestSkillTranslation,
 } from "./contracts.js";
+import type { RestErrorCode } from "./error-codes.js";
 
 // The results of the reader, written as the REST API answers them (docs/specs/rest.md): one
 // shape per route, built here so that every server that serves the API, a deployment or the
@@ -381,7 +382,7 @@ export function mountBody(
 /** Why a skill could not be answered, with the HTTP status the API says it with. */
 export interface RestFailure {
   readonly status: number;
-  readonly code: string;
+  readonly code: RestErrorCode;
   readonly message: string;
   readonly directories?: readonly string[];
   readonly retryAfterSeconds?: number;
