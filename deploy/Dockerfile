@@ -10,7 +10,7 @@
 # The base of both stages, named once, by its version and by its digest (ADR-0162): the digest is
 # what is built from, whatever the tag means later, and the version is there for whoever reads
 # this and for Dependabot, which moves both together when a new version of this major is out.
-FROM node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS base
+FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS base
 
 FROM base AS build
 ENV PNPM_HOME=/pnpm \
