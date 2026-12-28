@@ -140,6 +140,14 @@ describe("summarizeMarkdown", () => {
       "an item's fenced code and its next paragraph",
       ["- Run it:", "  ```", "  go", "  ```", "", "  Wait."],
     ],
+    // Code needs no fence: four columns in and under no paragraph, a renderer shows a line as code.
+    ["code indented by four spaces", ["    pnpm install", "", "    pnpm check"]],
+    ["code indented by a tab", ["\tpnpm install"]],
+    ["what would open an item, four spaces in", ["    - pnpm install"]],
+    // A block opened in a list item ends with the item, whether or not its own end was written.
+    ["an item's fenced code that only the item ends", ["- Run it:", "  ```", "  go"]],
+    ["fenced code opened on an item's first line", ["- ```sh", "  go", "  ```"]],
+    ["an item's comment that only the item ends", ["- Status: draft.", "  <!-- to be", "  said"]],
   ])("does not take %s for the first paragraph", (_what, above) => {
     const text = ["# Title", "", ...above, "", "The introduction.", ""].join("\n");
     expect(summarizeMarkdown(text).description).toBe("The introduction.");
@@ -170,9 +178,57 @@ describe("summarizeMarkdown", () => {
       ["- > Status: draft.", "", "The introduction."],
     ],
     ["on two lines, the second indented", ["- Status: draft.", "", "The", "    introduction."]],
+    [
+      "right under fenced code that its item ended",
+      ["- Run it:", "  ```", "  go", "The introduction."],
+    ],
+    [
+      "right under a comment that its item ended",
+      ["- Status: draft.", "  <!-- to be said", "The introduction."],
+    ],
+    [
+      "under a numbered line that carried a quote on and opened no list",
+      ["> Status: draft, made in", "2. parts by a few.", "", "   The introduction."],
+    ],
   ])("takes the paragraph %s", (_what, lines) => {
     const text = ["# Title", "", ...lines, "", "Not this one.", ""].join("\n");
     expect(summarizeMarkdown(text).description).toBe("The introduction.");
+  });
+
+  // Under a paragraph, a renderer opens a numbered list only at 1: a sentence that is broken in
+  // front of a year or of a count goes on.
+  it.each<[string, readonly string[], string]>([
+    [
+      "a year and a period",
+      ["The format was first published in", "2019. It has two parts."],
+      "The format was first published in 2019. It has two parts.",
+    ],
+    [
+      "a count and a parenthesis",
+      ["Read part 1 first and then part", "2) which is the longer one."],
+      "Read part 1 first and then part 2) which is the longer one.",
+    ],
+    [
+      "zero",
+      ["The count starts at", "0. That is the first."],
+      "The count starts at 0. That is the first.",
+    ],
+  ])(
+    "reads a line that begins with %s as the next line of its paragraph",
+    (_what, lines, whole) => {
+      const text = ["# Title", "", ...lines, "", "Not this one.", ""].join("\n");
+      expect(summarizeMarkdown(text).description).toBe(whole);
+    },
+  );
+
+  it.each<[string, string]>([
+    ["1 and a period", "1. Fetch the tree."],
+    ["1 and a parenthesis", "1) Fetch the tree."],
+    ["1 written with a zero", "01. Fetch the tree."],
+    ["a bullet", "- Fetch the tree."],
+  ])("ends the paragraph at a list that begins with %s", (_what, item) => {
+    const text = ["# Title", "", "To publish a pack:", item, "2. Read it.", ""].join("\n");
+    expect(summarizeMarkdown(text).description).toBe("To publish a pack:");
   });
 
   it("skips an HTML block to the blank line that ends it, however its lines are indented", () => {
@@ -290,6 +346,7 @@ describe("summarizeMarkdown with hostile input", () => {
       `${"> ".repeat(499)}\n`,
       `${"- ".repeat(499)}x\n`,
       `${"1. ".repeat(333)}\n`,
+      `${"2. ".repeat(333)}\n`,
       `-${" ".repeat(998)}x\n${" ".repeat(999)}y\n`,
       `${"- ".repeat(499)}-\n`,
     ];

@@ -77,7 +77,8 @@ These hold for every pack, whether or not it follows the rest of the format.
   Binary files are listed, never searched.
   Limits are configuration with safe defaults; the index is partial, and says so, only when the tree, file-count or total-size limits leave entries out, or when links that would have made a file readable were not followed ([references](#markdown-references)).
 - A plain Markdown document is listed under its front-matter `title` and `description` when it has them; otherwise its title is its first level-one heading, and its description is the first paragraph after that heading (or the first paragraph of the document when there is no heading), shortened to 200 characters.
-  Links become their text; badges, images, lists, quotes, tables, code and HTML blocks (to the blank line that ends them, however their lines are indented) are skipped on the way.
+  Links become their text; badges, images, lists, quotes, tables, code, fenced or indented, and HTML blocks (to the blank line that ends them, however their lines are indented) are skipped on the way.
+  The paragraph is the one a Markdown renderer shows first: a numbered line right under a paragraph opens a list only when its number is 1, and a block that a list item opened ends with the item.
 - **A document's headings are its outline.**
   Every heading outside a fenced code or HTML block, written with `#` marks or underlined, opens a section that runs to the next heading of any level; `browse_repo` lists them with the offset and length that read each, and a search result names the sections that matched ([tools](tools.md#the-outline-of-a-file)).
   `check` prints how many sections each document has.

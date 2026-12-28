@@ -126,6 +126,9 @@ import { gitBlobHash, sha256Hex } from "./git-hash.js";
  *     (ADR-0209). The destinations and the titles of a file's links are read within a
  *     multiple of its length, and a file is told when the links behind that bound were not
  *     inspected.
+ *     The first paragraph a document is described by is the one a renderer shows: code indented
+ *     under no paragraph is none, a block opened in a list item ends with the item, and a
+ *     numbered line right under a paragraph opens a list only at 1.
  */
 export const INDEX_VERSION = 26;
 

@@ -85,6 +85,15 @@ function leavesText(head: string): boolean {
   return !NO_TEXT.test(head.slice(MARKS.exec(head)?.[0].length ?? 0));
 }
 
+/**
+ * Whether a line begins as a numbered item does, at a number other than 1: right under text such
+ * a line opens no list.
+ */
+function numberedPastOne(head: string): boolean {
+  const marker = LIST_ITEM.exec(head)?.[2] ?? "";
+  return /^\d/.test(marker) && Number.parseInt(marker, 10) !== 1;
+}
+
 /** What the top of a document says about itself: its title and its first paragraph of prose. */
 function scanTop(body: string): { readonly title?: string; readonly paragraph?: string } {
   const blocks = openBlocks();
@@ -127,6 +136,13 @@ function scanTop(body: string): { readonly title?: string; readonly paragraph?: 
     // The item goes on under a blank line and with a line indented to its text; a block or a
     // heading that is neither ends it.
     const within = blank || (item !== undefined && indent >= item) ? item : undefined;
+    // A fence or an HTML block opened in a list item ends with the item, whether or not its own
+    // end was written: the line that leaves the item is read for what it is. While such a block
+    // is open, `item` is set only when the block was opened in it.
+    if (item !== undefined && within === undefined) {
+      blocks.fence = undefined;
+      blocks.htmlEnd = undefined;
+    }
 
     // A fence, an HTML block and what is inside them are markup: a paragraph ends there, and a
     // picture or a paragraph inside a centred `<div>` is not the introduction.
@@ -162,7 +178,10 @@ function scanTop(body: string): { readonly title?: string; readonly paragraph?: 
       carried = (carried || indent < within + 4) && leavesText(head);
       continue;
     }
-    if (NOT_PROSE.test(head)) {
+    // Right under text, a numbered line opens a list only at 1, as a renderer has it: at any
+    // other number it is the next line of the paragraph, or of what an item or a quote left open.
+    const goesOn = (lines.length > 0 || carried) && numberedPastOne(head);
+    if (!goesOn && NOT_PROSE.test(head)) {
       endParagraph();
       const opened = RULE.test(head) ? null : LIST_ITEM.exec(head);
       if (opened !== null) {
@@ -185,7 +204,11 @@ function scanTop(body: string): { readonly title?: string; readonly paragraph?: 
       continue;
     }
     item = undefined;
-    lines.push(head);
+    // Four columns in and under no paragraph, a line is code, which needs no fence; under a
+    // paragraph it is the paragraph's next line.
+    if (lines.length > 0 || indent < 4) {
+      lines.push(head);
+    }
   }
   endParagraph();
   return {
