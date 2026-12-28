@@ -127,6 +127,7 @@ export const REST_ERROR_CODES = [
   "publish.failed",
   "publish.in_progress",
   "publish.invalid_address",
+  "publish.name_taken",
   "publish.no_pack",
   "publish.not_found",
   "request.invalid",

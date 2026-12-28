@@ -1117,6 +1117,7 @@ error publish.check_failed
 error publish.failed
 error publish.in_progress
 error publish.invalid_address
+error publish.name_taken
 error publish.no_pack
 error publish.not_found
 error request.invalid
