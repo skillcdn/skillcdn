@@ -303,6 +303,8 @@ a folder, a skill, a file or a search of it shows the content alone, since the g
 
 [`src/components/connect-guide.tsx`](src/components/connect-guide.tsx) assembles the app picker, address, walkthrough and first message, and for a private repository the note that the app signs in, with what each app does for that.
 [`connect-clients.ts`](src/components/connect-clients.ts) holds client metadata, setup commands and the sign-in commands of the terminal clients.
+It also holds the directories the guide knows (`CLIENT_DIRECTORIES`), a host and the beginning of a path for each: where a pack names its page in one ([format](../../docs/specs/skill-repo.md#where-a-pack-is-listed), [ADR-0209](../../docs/adr/format.md)), the tab of that client leads with it (`clientListing`, and `listingOf` for which page has it).
+A directory is one line there, taken from the client's own documentation or from a listing seen there, and never a guess; an address under no line is shown nowhere.
 Words live in `src/i18n/messages/connect-en.ts` and `connect-ko.ts`, imported by the main packs.
 The behavior and official setup references are in [the connection guide](connect-guide.md).
 
@@ -517,7 +519,7 @@ Everything goes through `src/analytics.ts`, the one module that talks to the scr
   `organizations_join`, `builders_join`, `cta_join`, `start_join` and `start_board_join`, the ways to the waitlist of the builders' beta from the strip of organizations, the builders' section, the last call, the two ways over the start page's steps and the line beside its second step (`WaitlistPlace` of [`waitlist-link.tsx`](src/components/waitlist-link.tsx));
   `builders_own`, the way from the builders' section to the step that brings a console up);
   `start_copy` (`step`: `skills`, `board`, `employee`, `team`; `what`: `address`, `command`, `sentence`; `client` for a command), what was copied on the start page; `search_submit` (`from`: `landing`, `start`, `explore`, `results`, each also as `<from>_chip` for a term offered under the box; `empty`), never with the term; `search_result_click` (`kind`: `skill`, `document`, `section`, `pack`;
-  `pack`: what the pack is); `showcase_click` (`target`: `pack`); `connect_client` (`client`); `connect_start` (`client`, `method`: `install`, `open`, `copy_address`, `copy_config`, `copy_command`, `copy_shell`); `message_copy` (`client`); `sign_in_open` (`from`:
+  `pack`: what the pack is); `showcase_click` (`target`: `pack`); `connect_client` (`client`); `connect_start` (`client`, `method`: `install`, `open`, `listing`, `copy_address`, `copy_config`, `copy_command`, `copy_shell`); `message_copy` (`client`); `sign_in_open` (`from`:
   `header`, `private`, `account`, `browse`); `sign_in_start` (`from`: `dialog`, `consent`, `connect`); `login` (`method`: `gh`, sent by the page the tab comes back to signed in); `app_consent` (`approved`); `command_connect` (`approved`); `token_create`; `index_now` (`queued`).
   `client` is one of the connection guide's clients (`components/connect-clients.ts`).
 - The funnel's key events are `connect_start`, `login`, `token_create` and `app_consent`.

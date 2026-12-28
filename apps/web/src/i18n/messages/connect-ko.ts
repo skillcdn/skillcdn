@@ -17,6 +17,11 @@ export const connectKo: typeof connectEn = {
   installTitle: (client: string) => `${client}에 한 번에 추가하기`,
   installHint: "앱이 열리면 이름과 주소가 채워져 있어요. 확인하고 진행하면 돼요.",
   open: (client: string) => `${client} 열기`,
+  listing: {
+    open: (client: string) => `${client} 디렉터리에서 열기`,
+    note: "이 팩이 알린 디렉터리 페이지예요.",
+    yourself: "직접 연결하기",
+  },
   manual: "직접 설정하기",
   nameHint: (name: string) => `이름을 물으면 “${name}”을 쓰거나, 알아보기 쉬운 이름을 정하세요.`,
   help: "안내와 메뉴가 다른가요?",

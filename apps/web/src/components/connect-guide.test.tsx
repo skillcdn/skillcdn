@@ -1,6 +1,7 @@
-import { formatAddress, parseAddress } from "@skillcdn/core";
+import { formatAddress, parseAddress, type RestMount } from "@skillcdn/core";
 import type { ComponentProps } from "react";
 import { describe, expect, it } from "vitest";
+import { READY_INDEX, REPOSITORY_MOUNT } from "../../testing/packs.js";
 import { type Around, markupOf } from "../../testing/page.js";
 import { messagesFor } from "../i18n/index.js";
 import { LANGUAGES, type Language } from "../i18n/languages.js";
@@ -10,6 +11,7 @@ import {
   CONNECT_CLIENTS,
   type ConnectClient,
   clientConfiguration,
+  clientListing,
   clientSignInCommand,
   tokenSetup,
 } from "./connect-clients.js";
@@ -18,10 +20,14 @@ import {
   ConnectGuide,
   claudeInstallLink,
   cursorInstallLink,
+  listingOf,
   serverNameOf,
   vscodeInstallLink,
 } from "./connect-guide.js";
+import styles from "./connect-guide.module.css";
 import { ConnectPreview } from "./connect-preview.js";
+import { cx } from "./ui.js";
+import ui from "./ui.module.css";
 
 const ORIGIN = "https://skills.example";
 
@@ -50,11 +56,15 @@ const preview = (
     around,
   );
 
-/** The guide of one client for the pack at an address. */
+/** The guide of one client for the pack at an address, led by `listing` where there is one. */
 const guideOf = (
   client: ConnectClient,
   around: Around,
-  { address = "/gh/acme/skills", signIn = false } = {},
+  {
+    address = "/gh/acme/skills",
+    signIn = false,
+    listing,
+  }: { readonly address?: string; readonly signIn?: boolean; readonly listing?: string } = {},
 ): string =>
   markupOf(
     <ClientGuide
@@ -65,6 +75,7 @@ const guideOf = (
       url={`${ORIGIN}${formatAddress(addressOf(address))}`}
       description="Skills for tests"
       signIn={signIn}
+      listing={listing}
     />,
     around,
   );
@@ -381,4 +392,214 @@ describe("the lines the guide gives to run, for an address a shell reads more of
       url: `${ORIGIN}/gh/acme/skills@it's(x)`,
     });
   });
+});
+
+describe("the page of a client's directory that a pack names as its listing (ADR-0209)", () => {
+  /** A page of Claude's directory, in the shape its documentation gives. */
+  const LISTED = "https://claude.ai/directory/connectors/acme-skills";
+  /** An address of a directory no client of the guide keeps. */
+  const UNKNOWN = "https://directory.example/connectors/acme-skills";
+  const PLAIN = addressOf("/gh/acme/skills");
+
+  /** What `/gh/acme/skills` serves when its manifest names `listings`, or says nothing of them. */
+  const mountNaming = (listings?: readonly string[]): RestMount => ({
+    ...REPOSITORY_MOUNT,
+    index: {
+      ...READY_INDEX,
+      manifest: {
+        path: "SKILLCDN.md",
+        name: "Acme skills",
+        description: "Skills for tests",
+        language: null,
+        translations: {},
+        ...(listings === undefined ? {} : { listings: [...listings] }),
+      },
+    },
+  });
+
+  it.each<[string, string, string]>([
+    ["the address its documentation gives", LISTED, LISTED],
+    ["one with a query and a fragment", `${LISTED}?from=pack#about`, `${LISTED}?from=pack#about`],
+    ["the directory itself", "https://claude.ai/directory/", "https://claude.ai/directory/"],
+    ["the host in capitals", "https://CLAUDE.AI/directory/connectors/acme-skills", LISTED],
+    [
+      "the port of https written out",
+      "https://claude.ai:443/directory/connectors/acme-skills",
+      LISTED,
+    ],
+    [
+      "segments that stay in the directory",
+      "https://claude.ai/directory/./connectors/../connectors/acme-skills",
+      LISTED,
+    ],
+    [
+      "backslashes where the browser reads slashes",
+      "https://claude.ai\\directory\\connectors\\acme-skills",
+      LISTED,
+    ],
+  ])(
+    "takes %s as a page of Claude's directory, as the browser reads it",
+    (_what, listing, opened) => {
+      expect(clientListing("claude", [listing])).toBe(opened);
+    },
+  );
+
+  it.each<[string, string]>([
+    ["a longer host that begins as the client's", "https://claude.ai.example.com/directory/acme"],
+    ["the client's host as a folder of another", "https://example.com/claude.ai/directory/acme"],
+    ["the client's host as the user of another", "https://claude.ai@example.com/directory/acme"],
+    [
+      "the client's host and a password before another",
+      "https://claude.ai:aaaaaaaa@example.com/directory/acme",
+    ],
+    ["the client's host with a dot after it", "https://claude.ai./directory/acme"],
+    [
+      "a host with a letter of another script",
+      `https://cl${String.fromCodePoint(0x430)}ude.ai/directory/acme`,
+    ],
+    ["a host under the client's", "https://directory.claude.ai/directory/acme"],
+    ["a host that ends as the client's", "https://notclaude.ai/directory/acme"],
+    ["another scheme", "http://claude.ai/directory/acme"],
+    ["a scheme that runs a script", "javascript://claude.ai/directory/%0Aalert(1)"],
+    ["a port", "https://claude.ai:8443/directory/acme"],
+    ["a user", "https://someone@claude.ai/directory/acme"],
+    ["a user and a password", "https://someone:aaaaaaaa@claude.ai/directory/acme"],
+    [
+      "the prefix as a query of another host",
+      "https://example.com/?next=https://claude.ai/directory/acme",
+    ],
+    ["the prefix as a query", "https://claude.ai/?/directory/acme"],
+    ["the prefix as a fragment", "https://claude.ai/#/directory/acme"],
+    ["the prefix further down the path", "https://claude.ai/redirect/directory/acme"],
+    ["the prefix without its slash", "https://claude.ai/directory"],
+    ["the prefix in another case", "https://claude.ai/Directory/acme"],
+    ["a longer first folder", "https://claude.ai/directory-of-mine/acme"],
+    [
+      "a path that leaves the directory again",
+      "https://claude.ai/directory/../customize/connectors?modal=add-custom-connector",
+    ],
+    [
+      "a path that leaves it by an encoded segment",
+      "https://claude.ai/directory/%2e%2e/customize/connectors",
+    ],
+    ["a backslash before another host", "https://claude.ai\\@example.com/directory/acme"],
+    ["an address without a scheme", "claude.ai/directory/acme"],
+    ["an address that begins with its slashes", "//claude.ai/directory/acme"],
+    ["a path alone", "/directory/acme"],
+    ["nothing", ""],
+  ])("takes %s as nobody's", (_what, listing) => {
+    expect(clientListing("claude", [listing])).toBeUndefined();
+    // Nor does it keep the next address from being found.
+    expect(clientListing("claude", [listing, LISTED])).toBe(LISTED);
+  });
+
+  it("gives a client the first address that is its own, and a client without a directory none", () => {
+    const second = "https://claude.ai/directory/connectors/acme-second";
+    expect(clientListing("claude", [UNKNOWN, LISTED, second])).toBe(LISTED);
+    expect(clientListing("claude", [UNKNOWN])).toBeUndefined();
+    expect(clientListing("claude", [])).toBeUndefined();
+    for (const client of CONNECT_CLIENTS) {
+      if (client !== "claude") {
+        expect(clientListing(client, [UNKNOWN, LISTED, second]), client).toBeUndefined();
+      }
+    }
+  });
+
+  it("is of the repository's own address: the page of a folder or of a version has none", () => {
+    const mount = mountNaming([UNKNOWN, LISTED]);
+    expect(listingOf("claude", PLAIN, mount)).toBe(LISTED);
+    for (const address of [
+      "/gh/acme/skills/docs",
+      "/gh/acme/skills@main",
+      "/gh/acme/skills@v1",
+      `/gh/acme/skills@${"a".repeat(40)}`,
+      "/gh/acme/skills@main/docs",
+    ]) {
+      expect(listingOf("claude", addressOf(address), mount), address).toBeUndefined();
+    }
+    // Nothing to lead with: no answer yet, no index, no manifest, or a manifest that names none.
+    expect(listingOf("claude", PLAIN, undefined)).toBeUndefined();
+    expect(
+      listingOf("claude", PLAIN, { ...REPOSITORY_MOUNT, index: { status: "indexing" } }),
+    ).toBeUndefined();
+    expect(listingOf("claude", PLAIN, REPOSITORY_MOUNT)).toBeUndefined();
+    expect(listingOf("claude", PLAIN, mountNaming())).toBeUndefined();
+    expect(listingOf("claude", PLAIN, mountNaming([]))).toBeUndefined();
+  });
+
+  it.each(LANGUAGES)(
+    "leads the tab with one action and one line, over the steps as they were, in %s",
+    (language) => {
+      const t = messagesFor(language);
+      const without = guideOf("claude", { language });
+      const led = guideOf("claude", { language }, { listing: LISTED });
+      // What was there is there still after what the listing puts first: the guide opens (after
+      // the pictures React asks the browser for early), and then it leads. One thing differs, and
+      // nothing else to the letter: the link that fills the app's dialog is the second action
+      // of the tab now, and is drawn as one.
+      const open = /^(?:<link[^>]*>)*<div[^>]*>/.exec(without)?.[0] ?? "";
+      const alone = without.slice(open.length);
+      const first = cx(ui.button, ui.primary, styles.openLink);
+      const second = cx(ui.button, ui.secondary, styles.openLink);
+      expect(alone.split(first)).toHaveLength(2);
+      const steps = alone.replace(first, second);
+      expect(open).not.toBe("");
+      expect(led.startsWith(open)).toBe(true);
+      expect(led.endsWith(steps)).toBe(true);
+      const lead = led.slice(open.length, led.length - steps.length);
+      // One link, which opens beside the page and is marked as an address somebody else wrote.
+      const links = lead.match(/<a [^>]*>/g) ?? [];
+      expect(links).toHaveLength(1);
+      expect(links[0]).toContain(`href="${LISTED}"`);
+      expect(links[0]).toContain('target="_blank"');
+      expect(links[0]).toContain('rel="noopener nofollow ugc"');
+      // Its words, then one line, then the heading the steps stand under; and no other word.
+      const label = t.connect.clients.claude.label;
+      const arrow = String.fromCodePoint(0x2197);
+      expect(lead.replace(/<[^>]*>/g, "")).toBe(
+        `${t.connect.listing.open(label)}${arrow}${t.connect.listing.note}${t.connect.listing.yourself}`,
+      );
+      expect(lead).toMatch(/<h3[^>]*>[^<]+<\/h3>$/);
+      expect(lead).not.toContain('style="');
+    },
+  );
+
+  it("says what the page is in words made from the client's name, and vouches for nothing", () => {
+    const en = messagesFor("en").connect.listing;
+    expect(en.open("Claude")).toBe("Open in the Claude directory");
+    expect(en.note).toBe("The directory page this pack names as its listing.");
+    expect(en.yourself).toBe("Connect it yourself");
+    for (const language of LANGUAGES) {
+      const { open, note, yourself } = messagesFor(language).connect.listing;
+      // A second client with a directory needs no sentence of its own.
+      expect(open("Cursor"), language).toBe(open("Claude").replace("Claude", "Cursor"));
+      expect(open("Cursor"), language).toContain("Cursor");
+      expect(`${open("Claude")} ${note} ${yourself}`, language).not.toMatch(/verified|official/i);
+    }
+  });
+
+  it.each(LANGUAGES)(
+    "shows an address no client knows nowhere, and leaves every tab as it is without one, in %s",
+    (language) => {
+      const unclaimed = mountNaming([
+        UNKNOWN,
+        "https://claude.ai.example.com/directory/connectors/acme-skills",
+        "http://claude.ai/directory/connectors/acme-skills",
+      ]);
+      const guide = (mount: RestMount) =>
+        markupOf(<ConnectGuide origin={ORIGIN} address={PLAIN} mount={mount} />, { language });
+      // The guide as it opens, with the tab of the first client: the same to the letter.
+      expect(guide(unclaimed)).toBe(guide(mountNaming()));
+      // Nor does the tab of a client the listing is not of say anything of it.
+      expect(guide(mountNaming([LISTED]))).toBe(guide(mountNaming()));
+      for (const client of CONNECT_CLIENTS) {
+        const listing = listingOf(client, PLAIN, unclaimed);
+        expect(listing, client).toBeUndefined();
+        const html = guideOf(client, { language }, { listing });
+        expect(html, client).toBe(guideOf(client, { language }));
+        expect(html, client).not.toContain("directory.example");
+        expect(html, client).not.toContain(messagesFor(language).connect.listing.yourself);
+      }
+    },
+  );
 });

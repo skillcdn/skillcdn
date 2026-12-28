@@ -4,6 +4,7 @@ import {
   formatAddress,
   LOCAL_HOST_KEY,
   type RestMount,
+  ROOT_PATH,
   shellLine,
 } from "@skillcdn/core";
 import { useRef, useState } from "react";
@@ -19,6 +20,7 @@ import {
   CONNECT_CLIENTS,
   type ConnectClient,
   clientConfiguration,
+  clientListing,
   clientSignInCommand,
   isTerminalClient,
   vscodeAddCommand,
@@ -74,6 +76,24 @@ export function claudeInstallLink(name: string, url: string): string {
   return `https://claude.ai/customize/connectors?${query}`;
 }
 
+/**
+ * The page of a client's directory that the guide of an address leads with, where the pack names
+ * one (ADR-0209). A listing is of the repository's own address, so the page of that address
+ * alone has it: an address with a ref or a path is of one version or of one folder, which the
+ * listing does not speak for.
+ */
+export function listingOf(
+  client: ConnectClient,
+  address: Address,
+  mount: RestMount | undefined,
+): string | undefined {
+  if (address.ref !== undefined || address.path !== ROOT_PATH) {
+    return undefined;
+  }
+  const manifest = mount?.index.status === "ready" ? mount.index.manifest : undefined;
+  return clientListing(client, manifest?.listings ?? []);
+}
+
 /** The guide of one client: its three steps and what stands around them. Exported for its tests. */
 export function ClientGuide({
   client,
@@ -84,6 +104,7 @@ export function ClientGuide({
   description,
   signIn,
   privatePack = false,
+  listing,
 }: {
   readonly client: ConnectClient;
   /** The origin of the deployment, which the command is told where the repository is private. */
@@ -96,6 +117,8 @@ export function ClientGuide({
   readonly signIn: boolean;
   /** A private pack of this server's own: the app reads it with a token (ADR-0180). */
   readonly privatePack?: boolean;
+  /** The page of this client's directory that the pack names as its listing (`listingOf`). */
+  readonly listing?: string | undefined;
 }) {
   const { t, language } = useI18n();
   const { cliInstall } = useFeatures();
@@ -151,7 +174,8 @@ export function ClientGuide({
   );
   // A client that takes a link with the server filled in leads with that link, where the
   // address would otherwise be: the one step that does most of the work comes first, and the
-  // address waits under manual setup for whoever needs it.
+  // address waits under manual setup for whoever needs it. Where the pack's listing leads the
+  // tab, that is the one action that stands out, and this link is drawn as the second.
   const installCard = install !== undefined && (
     <div className={styles.installCard}>
       <div className={styles.copyLabel}>
@@ -165,7 +189,11 @@ export function ClientGuide({
       </div>
       {/* A page opens beside this one; a link into an app on the computer has no tab to open. */}
       <a
-        className={cx(ui.button, ui.primary, styles.openLink)}
+        className={cx(
+          ui.button,
+          listing === undefined ? ui.primary : ui.secondary,
+          styles.openLink,
+        )}
         href={install}
         target={install.startsWith("https://") ? "_blank" : undefined}
         rel={install.startsWith("https://") ? "noopener noreferrer" : undefined}
@@ -178,6 +206,29 @@ export function ClientGuide({
   );
   return (
     <div className={styles.clientGuide}>
+      {/* Where the pack names its page in this client's directory, that page comes first. The
+          address is the pack's own word: the link is marked as one somebody else wrote, and the
+          line under it says whose word it is and vouches for nothing. The steps follow as they
+          are without a listing, under a heading that says what they are, but for the link that
+          fills the app's dialog, which is then the second action and drawn so. */}
+      {listing !== undefined && (
+        <>
+          <div className={styles.listing}>
+            <a
+              className={cx(ui.button, ui.primary, styles.openLink, styles.listingLink)}
+              href={listing}
+              target="_blank"
+              rel="noopener nofollow ugc"
+              onClick={() => track("connect_start", { client, method: "listing" })}
+            >
+              {t.connect.listing.open(c.label)}
+              <span aria-hidden="true">↗</span>
+            </a>
+            <p className={styles.hint}>{t.connect.listing.note}</p>
+          </div>
+          <h3 className={styles.yourself}>{t.connect.listing.yourself}</h3>
+        </>
+      )}
       {install === undefined ? addressCard : installCard}
       <div className={styles.guideHeading}>
         <div>
@@ -359,6 +410,7 @@ export function ConnectGuide({
         description={description}
         signIn={signIn}
         privatePack={privatePack}
+        listing={listingOf(client, address, mount)}
       />
     ),
   }));

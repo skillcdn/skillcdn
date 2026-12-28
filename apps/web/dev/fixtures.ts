@@ -57,6 +57,8 @@ export interface FixtureRepository {
     readonly language?: string;
     /** The name and description in other languages, by language tag. */
     readonly translations?: Readonly<Record<string, RestRepoTranslation>>;
+    /** Where the manifest says the pack is listed (ADR-0209), as it writes the addresses. */
+    readonly listings?: readonly string[];
     /** The Markdown after the front-matter: the rules every skill comes with. */
     readonly rules: string;
   };
@@ -272,6 +274,12 @@ const ACME_SKILLS: FixtureRepository = {
       "The skills Acme's teams share. Use them for release notes, incident reviews and API design.",
     language: "en",
     translations: ACME_TRANSLATIONS,
+    // A made-up page of one directory the connect guide knows, which its tab then leads with,
+    // and one of a directory it does not know, which no page shows.
+    listings: [
+      "https://directory.example/packs/acme-skills",
+      "https://claude.ai/directory/connectors/acme-skills",
+    ],
     rules: ACME_RULES.trim(),
   },
   groups: {

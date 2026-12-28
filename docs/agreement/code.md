@@ -43,7 +43,7 @@ Part of the working agreement ([`AGENTS.md`](../../AGENTS.md)): read it before y
 - A change that replaces a behavior takes the old behavior's tests out with it.
 - What several test files set up lives in the workspace's `src/testing/`, which its build leaves out (`apps/web/testing/` for the web UI, whose `src/` is published).
 - A new case is seen failing once, on the code without the change or on a deliberate break.
-- A browser test (`tests/browser`, [ADR-0197](../adr/repository.md)) is for what exists in a browser alone: what Back or another tab brings back, where the focus is, what a second press sends, what the console says.
+- A browser test (`tests/browser`, [ADR-0197](../adr/repository.md)) is for what exists in a browser alone: what Back or another tab brings back, where the focus is, what a second press sends, what the console says, whether what is laid out fits a narrow screen.
   That is rare: a rule, a sentence or the markup of a page is held by a faster test of its workspace.
   It does what a person does and waits for what the page then shows, never for time, and no failure is tried again.
   It opens the Chrome or Edge of the machine, or the executable `TEST_BROWSER` names.

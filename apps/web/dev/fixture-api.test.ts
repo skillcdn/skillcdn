@@ -136,6 +136,23 @@ describe("the fixture API", () => {
     expect(mount.index.documents).toEqual([]);
   });
 
+  it("says where a pack is listed at the mount of its repository, as the server does", () => {
+    const listingsOf = (path: string) => {
+      const mount = restMountSchema.parse(ask(path).body);
+      if (mount.index.status !== "ready") {
+        throw new Error("expected a ready index");
+      }
+      return mount.index.manifest?.listings;
+    };
+    expect(listingsOf("/api/v1/mounts/gh/acme/skills")).toEqual(
+      FIXTURE_REPOSITORIES["acme/skills"]?.manifest?.listings,
+    );
+    expect(listingsOf("/api/v1/mounts/gh/acme/skills")?.length).toBeGreaterThan(0);
+    // A folder's mount is told none, and a pack that names none has no field for it.
+    expect(listingsOf("/api/v1/mounts/gh/acme/skills/skills/release-notes")).toBeUndefined();
+    expect(listingsOf("/api/v1/mounts/gh/demo/context")).toBeUndefined();
+  });
+
   it("browses described groups and pages every skill inside a folder", () => {
     const root = restBrowseSchema.parse(ask("/api/v1/browse/gh/acme/skills").body);
     expect(root).toMatchObject({

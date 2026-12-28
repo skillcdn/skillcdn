@@ -42,6 +42,18 @@ It offers ChatGPT, Claude, Cursor, VS Code, Claude Code, Codex CLI, Gemini CLI a
   ChatGPT's app-open link opens its Plugins page; none of these implies an undocumented installation API.
   Terminal clients show a copyable command.
   A generic client has no assumed universal JSON schema.
+- A pack says where it is listed ([format](../../docs/specs/skill-repo.md#where-a-pack-is-listed), [ADR-0209](../../docs/adr/format.md)), and the tab of the app whose directory holds one of those addresses leads with it:
+  one button that opens the page beside this one, marked `rel="noopener nofollow ugc"` as an address somebody else wrote, and one line under it that says the pack names the page as its listing.
+  The line vouches for nothing: nothing has fetched the address or checked whose page it is, and no word calls it verified or official.
+  The steps follow as they are, under a small heading that says they connect the pack by hand, with one difference: the link that fills the app's own dialog is the second action of the tab then, and is drawn as one.
+  A tab without such an address is to the letter what it is without the key.
+  The guide knows a directory by a host and the beginning of a path (`CLIENT_DIRECTORIES`), each taken from the app's own documentation or from a listing seen there, and never guessed: Claude's alone today, `claude.ai` under `/directory/`.
+  An address is an app's only when the URL parser reads it as `https`, at exactly that host, with no other port and no user, and with a path that begins so; the first such address of the manifest is the one, and what opens is the parser's reading of it.
+  An address under no directory the guide knows is shown nowhere, as a link or as text.
+  Only the page of the repository's own address has the button, `/gh/<owner>/<repo>` without a ref or a path: the page of a ref is of one version and the page of a folder of one folder, which a listing does not speak for.
+  A private pack's page has it like any other, for whoever may open that page.
+  Its words are made from the app's name, so another app with a directory takes a line in the list and no new sentence.
+  Not built: ChatGPT's tab leads with nothing, since the guide has no documented address for a page of its directory; and the Claude Code tab does not read a repository's `.claude-plugin/marketplace.json` to offer the pack as a plugin.
 - A step says only what the app asks of the visitor.
   Claude and ChatGPT bring an added server into a chat on their own, so their last step is a message and nothing is switched on or mentioned per conversation.
   ChatGPT's steps are the same in its app and on the web: the Plugins page under Customize, Add, Create MCP app, a form with the name, a description the guide supplies (the repository's own, shortened, copyable from the illustration), the server URL, authentication chosen as none from a list whose default is OAuth, an acknowledgement to tick, and Create; Developer mode is not involved.
@@ -85,6 +97,10 @@ None of the sign-in steps has been tried by hand in every client.
 Recheck these sources when changing the steps, because client menus change independently of this project, and check the app itself where a help article lags behind it:
 Claude's connectors live on the Customize page (sidebar, or account menu → Settings → Connectors) with an Add menu whose entry is Add custom connector, and the dialog asks for a name and the MCP server URL and ends with Continue, while the help article still describes a + button and a per-chat toggle;
 and ChatGPT creates an MCP app from its Plugins page in the app and on the web alike, without Developer mode, which its developer documentation still describes.
+
+Where the pages of an app's directory are was read from the app's own documentation on December 28, 2026.
+Claude's says that a published connector keeps a listing address made from its slug, `https://claude.ai/directory/connectors/<slug>`, which does not change afterwards (the same page as its install links, under "Directory connector listing URL"); the guide takes every address under `https://claude.ai/directory/` for a page of that directory.
+No listing was opened from here to see it.
 
 | Client | Official reference |
 |---|---|

@@ -54,6 +54,63 @@ export const CLIENT_DETAILS: Record<
   other: { icon: undefined, docs: undefined, web: undefined },
 };
 
+/** Where the pages of a client's directory are: a host, and how the path of such a page begins. */
+export interface DirectoryPrefix {
+  readonly host: string;
+  readonly path: string;
+}
+
+/**
+ * The directories the guide knows, by client. A pack names the addresses where it is listed and
+ * says nothing of whose they are (ADR-0209): the guide leads with one only where it stands under
+ * a line of this list, so a line is taken from the client's own documentation or from a listing
+ * seen there, and is never a guess. A client without a line leads with nothing.
+ */
+export const CLIENT_DIRECTORIES: {
+  readonly [client in ConnectClient]?: readonly DirectoryPrefix[];
+} = {
+  // Claude's connector documentation, "Directory connector listing URL": a published connector
+  // keeps the address `https://claude.ai/directory/connectors/<slug>` (apps/web/connect-guide.md).
+  claude: [{ host: "claude.ai", path: "/directory/" }],
+};
+
+/**
+ * The first of `listings` that is a page of the client's directory, as the browser opens it, or
+ * `undefined`. An address is read by the URL parser, as a link is, and is such a page only over
+ * `https`, at exactly the host of the directory, with no other port and no user, and where its
+ * path begins as the directory's does. So a host that only looks like the client's, or the
+ * directory's address somewhere else in another, is nobody's; and what is opened is what was
+ * compared, the parser's reading, not the text a pack wrote.
+ */
+export function clientListing(
+  client: ConnectClient,
+  listings: readonly string[],
+): string | undefined {
+  const prefixes = CLIENT_DIRECTORIES[client] ?? [];
+  for (const listing of listings) {
+    const url = parsedUrl(listing);
+    if (
+      url !== undefined &&
+      url.protocol === "https:" &&
+      url.username === "" &&
+      url.password === "" &&
+      // `host` holds the port too, where the address names another than the scheme's own.
+      prefixes.some((prefix) => url.host === prefix.host && url.pathname.startsWith(prefix.path))
+    ) {
+      return url.href;
+    }
+  }
+  return undefined;
+}
+
+function parsedUrl(text: string): URL | undefined {
+  try {
+    return new URL(text);
+  } catch {
+    return undefined;
+  }
+}
+
 export function isTerminalClient(client: ConnectClient): boolean {
   return client === "claudeCode" || client === "codex" || client === "gemini";
 }

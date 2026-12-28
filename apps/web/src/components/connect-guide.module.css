@@ -61,6 +61,31 @@
   display: grid;
   gap: var(--space-5);
 }
+/* The page of the client's directory that the pack names, before the steps: the action and one
+   line under it. The action is as wide as its words and never wider than the guide: on a screen
+   too narrow for them in one line, the words break instead of running out of it. */
+.listing {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-inset);
+}
+.listing .listingLink {
+  max-width: 100%;
+  padding-block: var(--space-2);
+  line-height: var(--leading-tight);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* What the steps are, once a listing stands before them: a quiet heading, not a second title. */
+.yourself {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
 .copyAddress {
   display: grid;
   gap: var(--space-3);

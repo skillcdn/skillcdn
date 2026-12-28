@@ -259,6 +259,12 @@ function mountBody(
                       name: repository.manifest.name,
                       description: repository.manifest.description,
                       language: repository.manifest.language ?? null,
+                      // A listing is of the repository's own address: a folder's mount has none.
+                      ...(address.path === ROOT_PATH &&
+                      repository.manifest.listings !== undefined &&
+                      repository.manifest.listings.length > 0
+                        ? { listings: [...repository.manifest.listings] }
+                        : {}),
                       translations: repository.manifest.translations ?? {},
                     },
               groups: browseEntries(address, repository, address.path).filter(

@@ -33,7 +33,7 @@ const PAGES: readonly (readonly [string, string])[] = [
   ["/privacy", "A page of the deployment's own that has not been written"],
   [
     "/gh/acme/skills",
-    "A repository with a manifest (its own name, description and rules), skills, documents, a skipped skill and warnings",
+    "A repository with a manifest (its own name, description and rules, and its page in a directory, which the guide's Claude tab leads with), skills, documents, a skipped skill and warnings",
   ],
   ["/gh/acme/skills?q=review", "Search results"],
   ["/gh/acme/skills?q=nothing-matches-this", "Search without results"],

@@ -20,6 +20,16 @@ export const connectEn = {
   installTitle: (client: string) => `Add it to ${client} in one step`,
   installHint: "The app opens with the name and address filled in. Check them and confirm.",
   open: (client: string) => `Open ${client}`,
+  /**
+   * Where the pack names its page in the app's directory (ADR-0209): the action that opens it,
+   * one line that says whose word the address is, and the heading the steps then stand under.
+   * Made from the app's name, so that another app with a directory needs no sentence of its own.
+   */
+  listing: {
+    open: (client: string) => `Open in the ${client} directory`,
+    note: "The directory page this pack names as its listing.",
+    yourself: "Connect it yourself",
+  },
   manual: "Manual setup",
   nameHint: (name: string) => `If the app asks for a name, use “${name}” or any name you like.`,
   help: "Can’t find a menu?",
