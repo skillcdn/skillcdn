@@ -33,6 +33,7 @@
   },
   "files": [
     "bin",
+    "!bin/**/*.test.mjs",
     "dev",
     "!dev/**/*.test.ts",
     "!dev/package-docs.ts",

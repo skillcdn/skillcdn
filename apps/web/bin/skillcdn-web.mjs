@@ -5,11 +5,12 @@
 // against fixtures or against a running deployment. The pages of this workspace, and of the
 // image, are built by the same steps.
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { holdsNothingButABuild } from "./output.mjs";
 
 const WEB = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const VITE_CONFIG = join(WEB, "vite.config.ts");
@@ -21,9 +22,9 @@ Usage:
   skillcdn-web build [--config <file>] [--out <dir>] [--source-maps]
       Builds the pages into <dir> (default: dist), for the server's WEB_ROOT, with the pages of
       the installation's own that <file> names. The directory is emptied first, so it must be
-      new, empty, or a build from before. --source-maps writes the source maps of the pages
-      beside them, which anyone who loads the pages can then read, yours among them; without
-      it, or SKILLCDN_WEB_SOURCE_MAPS=true, there are none.
+      new, empty, or a build from before, one that was cut short included. --source-maps writes
+      the source maps of the pages beside them, which anyone who loads the pages can then read,
+      yours among them; without it, or SKILLCDN_WEB_SOURCE_MAPS=true, there are none.
   skillcdn-web dev [--config <file>] [--api <url>] [--port <port>]
       Serves the pages for development, against fixtures, or against the deployment at <url>.
 
@@ -106,10 +107,7 @@ function outputDirectory(config) {
     if (!statSync(out).isDirectory()) {
       fail(`--out is a file: ${out}`);
     }
-    const entries = readdirSync(out);
-    const aBuild =
-      entries.length === 0 || entries.includes("routes.json") || entries.includes("assets");
-    if (!aBuild) {
+    if (!holdsNothingButABuild(out, WEB)) {
       fail(`--out holds something other than a build, and would be emptied: ${out}`);
     }
   }
