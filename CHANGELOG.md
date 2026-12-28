@@ -3,7 +3,7 @@
 What each release of SkillCDN changed, newest first: the packages on npm and the image, which share one version.
 An entry that begins with `Breaking:` takes something away or changes what it means, and one that begins with `Deprecated:` says that a later release will ([what a release keeps](docs/specs/stability.md)).
 Each entry names what it is of: a package by its name, and `image` for what an installation runs.
-The releases before the first section here are in the changelog of each package.
+The releases before 0.8.0 are in the changelog of each package.
 
 ## 0.8.0
 

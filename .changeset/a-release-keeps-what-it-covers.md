@@ -11,6 +11,8 @@
 "@skillcdn/server": minor
 ---
 
-Beta. From this release on, a patch changes nothing of the addresses, the names and inputs of the tools, the REST API, the SkillCDN Format, the options and exit codes of `skillcdn`, or the variables, the roles and the way up and back of an installation; a minor takes away only what a release of the minor before announced, in an entry that begins with `Deprecated:`, while both ways worked. An installation moves up by running the new release and back by running the one before. What is covered, what is not and how something covered is changed is one page: https://skillcdn.ai/docs/stability.
+SkillCDN is in beta. From this release on, moving to a newer release breaks nothing that is covered: the addresses, the names and inputs of the tools, the REST API, the SkillCDN Format, the options and exit codes of `skillcdn`, and the variables, the roles and the way up and back of an installation. What is going to change is announced a release ahead, in an entry that begins with `Deprecated:`, and both ways work until a minor takes the old one away: [what a release keeps](https://skillcdn.ai/docs/stability). What a package exports to a program that imports it may still change in a minor.
 
-What a package exports may still change in a minor, in an entry that begins with `Breaking:`. What the operator of an installation sees of a release now has entries of its own, named `image`, and a version has one changelog for the packages and the image together: https://skillcdn.ai/docs/changelog.
+**To move an installation:** take a backup, get the files of this release and run `./install.sh` again, as [upgrading](https://skillcdn.ai/docs/upgrading) says. This release reads repositories by newer rules (`INDEX_VERSION` 26): an index is made again when its commit is next asked for, and the one from before answers until then. An installation that searches by meaning now bounds how much it embeds of repositories its operator does not list, and the entry about it under Breaking says how to set that.
+
+**What changed for whom** is below, once for all the packages and the image: `image` marks what an installation runs.

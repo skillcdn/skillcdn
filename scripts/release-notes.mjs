@@ -22,7 +22,7 @@ export const HEAD = `# Changelog
 What each release of SkillCDN changed, newest first: the packages on npm and the image, which share one version.
 An entry that begins with \`Breaking:\` takes something away or changes what it means, and one that begins with \`Deprecated:\` says that a later release will ([what a release keeps](docs/specs/stability.md)).
 Each entry names what it is of: a package by its name, and \`image\` for what an installation runs.
-The releases before the first section here are in the changelog of each package.
+The releases before 0.8.0 are in the changelog of each package.
 `;
 
 /** The kinds an entry is of, in the order a section shows them, by what its text begins with. */
@@ -88,7 +88,9 @@ export function entriesOf(changelog, version) {
 
 /**
  * The section of a version, without its heading: every entry once, under its kind, with the
- * members it is of in their order. `members` are `{ name, changelog }` in the order of the group.
+ * members it is of in their order. An entry of every member is about the release itself: it
+ * stands first, as the words the release opens with, and names nobody. `members` are
+ * `{ name, changelog }` in the order of the group.
  */
 export function sectionOf(members, version) {
   const gathered = new Map();
@@ -100,8 +102,12 @@ export function sectionOf(members, version) {
       gathered.set(text, entry);
     }
   }
-  const left = [...gathered.values()];
-  const parts = [];
+  const all = [...gathered.values()];
+  const ofTheRelease = all.filter(
+    (entry) => members.length > 1 && entry.of.length === members.length,
+  );
+  const left = all.filter((entry) => !ofTheRelease.includes(entry));
+  const parts = ofTheRelease.map((entry) => `${entry.text}\n`);
   for (const { title, begins } of KINDS) {
     const mine = left.filter((entry) => begins.test(entry.text));
     for (const entry of mine) left.splice(left.indexOf(entry), 1);

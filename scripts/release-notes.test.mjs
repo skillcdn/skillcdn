@@ -65,6 +65,24 @@ const server = changelog(
 `,
 );
 
+test("opens a section with what every member's changelog says", () => {
+  const said = "Beta. A release keeps its berths.\n\n  Moor again after the upgrade.";
+  const written = (name) => ({
+    name,
+    changelog: changelog(name, `## 0.9.0\n\n### Minor Changes\n\n- ${LINK} ${THANKS} - ${said}\n`),
+  });
+  const quay = "- Breaking: a berth is named by its quay.\n";
+  const members = [written("@skillcdn/core"), written("@skillcdn/server")];
+  members[1].changelog = members[1].changelog.replace("- [", `${quay}- [`);
+  assert.equal(
+    sectionOf(members, "0.9.0"),
+    [
+      "Beta. A release keeps its berths.\n\nMoor again after the upgrade.\n",
+      "### Breaking\n\n- **image** · Breaking: a berth is named by its quay.\n",
+    ].join("\n"),
+  );
+});
+
 test("reads the entries of one version, without the prefix and without the dependency lines", () => {
   assert.deepEqual(entriesOf(core, "0.9.0"), [
     {
