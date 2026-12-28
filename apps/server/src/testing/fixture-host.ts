@@ -136,7 +136,7 @@ export interface FixtureHost extends GitHost, GitHostDirectory {
   replace(repo: string): void;
   /**
    * Moves `main`, and so the default branch, of every repository to a commit nobody has seen,
-   * as a push does, and answers with that commit.
+   * as a push does, and answers with that commit. Those it was at stay commits of the repository.
    */
   push(): string;
   /** Takes the app off a private repository: its installation reads it no longer. */
@@ -185,6 +185,8 @@ export function createFixtureHost(
   const uninstalled = new Set<string>();
   const failing = new Set<string>();
   const commits: { main: string; release: string } = { ...fixtureCommits(variant) };
+  /** Where the branch was before it was pushed to. */
+  const past = new Set<string>();
   let pushes = 0;
   /** What the host shows everyone: the fixture repositories nobody made private. */
   const listed = (): string[] => [...known].filter((name) => !hidden.has(name)).sort();
@@ -270,6 +272,7 @@ export function createFixtureHost(
     },
     push() {
       pushes += 1;
+      past.add(commits.main);
       commits.main = sha1(`main ${variant} after push ${pushes}`);
       return commits.main;
     },
@@ -341,7 +344,7 @@ export function createFixtureHost(
       const byName: Record<string, string> = { main: commits.main, "release/1.2": commits.release };
       const commit =
         ref.kind === "commit"
-          ? Object.values(byName).find((candidate) => candidate === ref.hash)
+          ? [...Object.values(byName), ...past].find((candidate) => candidate === ref.hash)
           : byName[ref.name];
       if (commit === undefined) {
         throw new GitHostError("not_found", "not found on the git host");

@@ -3,7 +3,6 @@ import { holdRemoval } from "@skillcdn/db/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   CAPACITY_READING_MS,
-  INDEX_FULL,
   IndexCapacity,
   IndexStoreFullError,
   READ_NOTE_MS,
@@ -16,6 +15,7 @@ import {
   MULTI,
   messagesOf,
   REFUSED,
+  ROOM_MADE,
   SINGLE,
 } from "./testing/bounds.js";
 import { fixtureCommits } from "./testing/fixture-host.js";
@@ -25,14 +25,13 @@ import { recordingLogger } from "./testing/logs.js";
 import { browseIn, mountOf, servedFrom } from "./testing/mounts.js";
 
 // How an installation that holds as much index as it may makes room (ADR-0199), against the
-// fixture git host: what nobody read for the longest goes, what the operator lists never, and
-// what went is indexed again when it is asked for and by no worker before; commits are let in
-// while it is removed, a share past the bound and no further; two processes that find it full at
+// fixture git host: what nobody read for the longest goes, what was read within the hour last and
+// what the operator lists never, and what went is indexed again when it is asked for and by no
+// worker before; commits are let in while it is removed, a share past the bound and no further; two processes that find it full at
 // once remove for both; and one that stops ends with the index it is at. What a commit is
 // answered where nothing may go is in `index-bounds.int.test.ts`.
 
-const ROOM_MADE = "the indexes read longest ago were removed to make room for new ones";
-/** Longer than an index is safe after it was read. */
+/** Longer than an index counts as read lately. */
 const UNREAD_MS = READ_LATELY_MS + READ_NOTE_MS + 1000;
 
 const { deployment, aheadOf, end } = boundedDeployments(process.env.TEST_DATABASE_URL);
@@ -98,28 +97,53 @@ describe("making room for a commit that has no index", () => {
     expect(messagesOf(h, ROOM_MADE)).toMatchObject([{ snapshots: 2, size }]);
   });
 
+  it("gives every new commit an index while everything it holds is read again within the hour", async () => {
+    const d = await deployment("room-again", {});
+    await d.readPinned(SINGLE, d.host.push());
+    const { size } = await d.held();
+    // The deployment starts again, with room for four.
+    const h = createHarness(d.testDatabase, {
+      host: d.host,
+      clock: d.clock,
+      ttlMs: 0,
+      indexCapacityBytes: 4 * size,
+    });
+    const read = async (commit: string): Promise<void> => {
+      d.clock.advance(1000);
+      await servedFrom(h, `${SINGLE}@${commit}`, commit);
+      await h.snapshots.idle();
+    };
+    // One reader comes back before the hour is over, for all it has read and one commit more
+    // each time; another asks for a commit of its own, once.
+    const readAgain: string[] = [];
+    for (let round = 0; round < 6; round += 1) {
+      d.clock.advance(READ_LATELY_MS - 5 * 60_000);
+      readAgain.push(d.host.push());
+      for (const commit of readAgain) {
+        await read(commit);
+      }
+      await read(d.host.push());
+      expect((await d.held()).size).toBeLessThanOrEqual(4 * size);
+    }
+    expect(messagesOf(h, FULL_WARNING)).toEqual([]);
+    expect(messagesOf(h, ROOM_MADE).length).toBeGreaterThan(0);
+  });
+
   it("answers a branch from no commit whose index went", async () => {
     const d = await deployment("room-branch", { indexCapacityBytes: 1 });
     const { main: first, release } = d.commits;
     await servedFrom(d.h, MULTI, first);
     await d.h.snapshots.idle();
-    // The branch moves on while what it holds was read lately: it answers from the commit before.
     const newest = d.host.push();
-    expect(await mountOf(d.h, MULTI)).toMatchObject({
-      commit: first,
-      newest: { commit: newest, errorCode: INDEX_FULL },
-    });
-
-    // Nobody reads it for a while, and it goes for another repository.
-    d.clock.advance(UNREAD_MS);
+    // Its index goes for another repository, though it was read a moment ago: there is no other.
     await servedFrom(d.h, `${SINGLE}@${release}`, release);
     await d.h.snapshots.idle();
     expect(await d.stateOf("multi-skill", first)).toBeUndefined();
-    const moved = await mountOf(d.h, MULTI);
-    expect(moved).toMatchObject({ commit: newest, index: REFUSED, newest: null });
+    expect(await d.stateOf("single-skill", release)).toBe("ready");
 
-    d.clock.advance(UNREAD_MS);
+    expect(await mountOf(d.h, MULTI)).toMatchObject({ commit: newest, newest: null });
     await servedFrom(d.h, MULTI, newest);
+    expect(messagesOf(d.h, FULL_WARNING)).toEqual([]);
   });
 
   it("keeps what answers for a repository the operator lists, however long nobody read it", async () => {

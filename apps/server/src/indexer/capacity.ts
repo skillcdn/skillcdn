@@ -14,13 +14,14 @@ import type { OperatorLists } from "../operator/lists.js";
 // How much index an installation holds (ADR-0199). Every commit asked for leaves an index, and
 // what bounds how fast a client asks does not bound how much is left: so the installation holds
 // only so much, counted as the indexes count themselves. Past it, room is made for a commit that
-// has no index by removing the indexes nobody read for the longest, and only where what may go
-// leaves no room is that commit given none, while every index there is goes on being served and
-// rebuilt. The count is read from the rows of the snapshots, one for each index, and believed for
-// a while by the process that read it: a figure of the whole installation and no person's, so
-// each process may keep its own, and one that is a minute old only lets the last indexes in a
-// little late or early. What is removed goes behind the request that found the installation full,
-// one process at a time, so that no request waits for it.
+// has no index by removing the indexes nobody read for the longest, those read within the hour
+// last, and only where what may go leaves no room is that commit given none, while every index
+// there is goes on being served and rebuilt. The count is read from the rows of the snapshots,
+// one for each index, and believed for a while by the process that read it: a figure of the
+// whole installation and no person's, so each process may keep its own, and one that is a minute
+// old only lets the last indexes in a little late or early. What is removed goes behind the
+// request that found the installation full, one process at a time, so that no request waits for
+// it.
 
 /** The `errorCode` of a commit that is given no index while the installation holds as much as it may. */
 export const INDEX_FULL = "index.full";
@@ -36,8 +37,9 @@ export class IndexStoreFullError extends DomainError {
 export const CAPACITY_READING_MS = 60_000;
 
 /**
- * How often a read notes on the index it read that it was read (ADR-0086). The time an index is
- * safe after a read is counted from the note, so what this adds to it is what it is late by.
+ * How often a read notes on the index it read that it was read (ADR-0086). How long an index
+ * counts as read lately is counted from the note, so this is added to it for what the note is
+ * late by.
  */
 export const READ_NOTE_MS = 10 * 60_000;
 
@@ -188,13 +190,10 @@ export class IndexCapacity {
     if (this.#fullAt !== undefined && isRecent(this.#fullAt, now.getTime())) {
       return false;
     }
-    const options: RoomOptions = {
-      now,
-      noteMs: READ_NOTE_MS,
-      listed: await lists.listedRefs(),
-    };
+    const options: RoomOptions = { now, listed: await lists.listedRefs() };
     const found = await findRoom(database, {
       ...options,
+      noteMs: READ_NOTE_MS,
       target: Math.floor(maxBytes * (1 - ROOM_SHARE)),
       limit: ROOM_PASS_LIMIT,
     });

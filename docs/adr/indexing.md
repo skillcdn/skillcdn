@@ -109,11 +109,11 @@ Spec: [deploy/README.md](../../deploy/README.md), "The worker".
 
 Of the indexes no moving ref points at, or pointed at last, a repository keeps `INDEX_KEEP_PER_REPOSITORY` and an account's repositories together `INDEX_KEEP_PER_ACCOUNT`, the last read.
 The installation holds `INDEX_CAPACITY_BYTES`, counted as each index counts itself.
-Once it does, a commit that has no index has room made for it, behind the request, one process at a time: first go the indexes nobody read again after their first hour, then the rest, the longest unread first, whatever ref points at them.
-None goes that was read within the hour, answers for a ref on the operator's lists or is of the deployment's own directory; where that leaves no room the commit answers `index.full`.
+Once it does, a commit that has no index has room made for it, behind the request, one process at a time: first go the indexes nobody read again after their first hour, then the rest, and last what was read or written within the hour, the longest unread of each first, whatever ref points at them.
+None goes that is being built, answers for a ref on the operator's lists or is of the deployment's own directory, or that was read since it was found; where that leaves no room the commit answers `index.full`.
 The refs at a removed commit are forgotten with it, so that no worker indexes it again unasked.
 Why: neither the rate of a client (ADR-0165) nor the life of an unread index (ADR-0086) bounds what is kept at once; and a bound that only refuses keeps what nobody reads and turns away what somebody wants.
-Rejected: the last read alone as the order, which prefers an index read once and lately to one people come back to; keeping every ref of a listed repository; the size on disk, which never shrinks as indexes go; a worker's pass, which not every deployment runs.
+Rejected: the last read alone as the order, which prefers an index read once and lately to one people come back to; never removing what was read within the hour, since an installation whose indexes are all in use would give no new commit one; keeping every ref of a listed repository; the size on disk, which never shrinks as indexes go; a worker's pass, which not every deployment runs.
 Spec: [deploy/README.md](../../deploy/README.md), "How much index is kept"; [rest.md](../specs/rest.md), "Index state and paging".
 
 ## ADR-0154: A repository the host stopped showing to everyone is withdrawn, and no pack

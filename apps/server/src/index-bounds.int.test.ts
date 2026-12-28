@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CAPACITY_READING_MS, INDEX_FULL, READ_NOTE_MS } from "./indexer/capacity.js";
 import { KEEP_PASS_LIMIT } from "./indexer/snapshot-service.js";
 import { HOST_PAUSE_MS } from "./jobs/index-ahead.js";
+import { OperatorLists } from "./operator/lists.js";
 import { ADMIN, operator, operatorReads } from "./testing/accounts.js";
 import {
   boundedDeployments,
@@ -13,6 +14,7 @@ import {
   MULTI,
   messagesOf,
   REFUSED,
+  ROOM_MADE,
   SINGLE,
 } from "./testing/bounds.js";
 import { createFixtureHost, type FixtureHost } from "./testing/fixture-host.js";
@@ -24,10 +26,9 @@ import { call } from "./testing/tool-text.js";
 // ref points at, a repository and an account keep only so many, the last read: however many
 // commits are asked for in a row, the rest go as each new one is written, a ref's commit never,
 // and a commit that went is indexed again when it is asked for. And the installation holds only
-// so much: where everything it holds was read lately, a commit that has no index is given none
-// and says so, what is indexed is served and rebuilt as before, a moving ref answers from the
-// commit before, and there is room again once indexes have gone. How room is made where some of
-// it was not read lately is in `index-room.int.test.ts`.
+// so much: where nothing it holds may go, a commit that has no index is given none and says so, what is indexed is served and rebuilt as before, a moving ref answers from the
+// commit before, and there is room again once indexes have gone. How room is made of what may go
+// is in `index-room.int.test.ts`.
 
 const ROOM_AGAIN = "the installation has room for new indexes again";
 
@@ -202,7 +203,9 @@ describe("how many commits no ref points at are kept", () => {
 describe("how much index an installation holds", () => {
   it("gives a commit that has no index none once it is full, says so, and serves and rebuilds what it holds", async () => {
     // Room for anything while it holds nothing, and for nothing more once it holds an index.
+    // What it holds is of a repository the operator lists, and never goes for another.
     const d = await deployment("bounds-full", { indexCapacityBytes: 1, adminToken: ADMIN });
+    await d.h.lists.add("verified", MULTI);
     const { main: first, release } = d.commits;
     await servedFrom(d.h, MULTI, first);
     await d.h.snapshots.idle();
@@ -280,15 +283,18 @@ describe("how much index an installation holds", () => {
     await servedFrom(h, `${SINGLE}@${release}`, release);
     await h.snapshots.idle();
 
+    expect((await d.held()).snapshots).toBe(3);
+    expect(messagesOf(h, ROOM_MADE)).toEqual([]);
+
     // With the third it holds more than it may, which it knows without reading again.
-    expect((await mountOf(h, `${MANIFEST}@${release}`)).index).toEqual({
-      status: "failed",
-      errorCode: INDEX_FULL,
-    });
+    await servedFrom(h, `${MANIFEST}@${release}`, release);
+    await h.snapshots.idle();
+    expect(messagesOf(h, ROOM_MADE)).toHaveLength(1);
   });
 
   it("has room again once indexes have gone, a reading later", async () => {
     const d = await deployment("bounds-room", { indexCapacityBytes: 1, adminToken: ADMIN });
+    await d.h.lists.add("verified", MULTI);
     const { main, release } = d.commits;
     await servedFrom(d.h, MULTI, main);
     await d.h.snapshots.idle();
@@ -322,7 +328,11 @@ describe("how much index an installation holds", () => {
   it("starts nothing for a worker either: a look ahead leaves the repository alone for a while", async () => {
     const { made, clock, host, sent, lines, worker, ahead, read, looked } =
       await aheadOf("bounds-ahead");
-    // A pack is read while there is room: its index is all the installation holds.
+    // A pack the operator lists is read while there is room: its index is all there is, and stays.
+    await new OperatorLists({ database: made.database, clock, gitHosts: true }).add(
+      "verified",
+      MANIFEST,
+    );
     const repo = await read(MANIFEST);
     expect(await looked()).toEqual([]);
 

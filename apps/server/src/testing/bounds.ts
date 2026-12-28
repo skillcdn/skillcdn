@@ -23,6 +23,8 @@ export const MANIFEST = "/gh/acme/with-manifest";
 /** What the log says while the installation is full and nothing makes room. */
 export const FULL_WARNING =
   "the installation holds as much index as it may, so a commit that has no index is given none";
+/** What it says where indexes went for others. */
+export const ROOM_MADE = "the indexes read longest ago were removed to make room for new ones";
 /** What a commit is answered with that is given no index. */
 export const REFUSED = { status: "failed", errorCode: INDEX_FULL };
 

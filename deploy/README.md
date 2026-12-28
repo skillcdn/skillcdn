@@ -715,8 +715,9 @@ Once the installation holds that much, a commit that has no index has room made 
 One process of the installation removes at a time, and no request waits for it.
 
 - **First go the indexes nobody read again once their first hour was over**, and then the rest, the longest unread first, whether or not a ref points at them.
-- **Never removed** are an index read, written or being built within the hour; what a ref on your lists is served from ([the admin API](#the-admin-api)), which is the default branch of a repository listed without a ref and no other branch, tag or commit of it; and the packs of `PACKS_DIR`.
-  A read is noted every ten minutes at most, so an index is safe for up to ten minutes more.
+- **Last go those read or written within the hour**, the longest ago first, whether or not they were read before: so an index that was made or read a moment ago goes only where all the others that may go do not make enough room.
+  A read is noted every ten minutes at most, so an index counts as read within the hour for up to ten minutes more, and what was noted since it was found to be removed stays.
+- **Never removed** are an index that is being built, or waits to be built again for somebody who asked within the hour; what a ref on your lists is served from ([the admin API](#the-admin-api)), which is the default branch of a repository listed without a ref and no other branch, tag or commit of it; and the packs of `PACKS_DIR`.
 - **What goes with an index** is what goes with one unread for its time, and the refs remembered at its commit.
   The repository stays, with its settings, its tokens and who may read it, and whoever asks for it next waits for the index as the first visitor did.
   Until then the search across the packs does not find it, the worker does not index it ahead, and what was embedded of it alone is embedded again afterwards.
@@ -741,11 +742,12 @@ Those files go by themselves once one indexing can no longer be under way, `INDE
 - **The default fits a small server**, of two processors, four gigabytes of memory and some tens of gigabytes of disk: it holds about a hundred of the largest repositories the limits admit, or thousands of packs.
   The bound costs no memory: what is held is counted from one row an index, in milliseconds for thousands of them.
   A larger server raises it with its disk, and nothing else has to change with it.
-- **By what one client may have indexed in an hour**, the bucket `index` of `RATE_LIMITS`, since nothing read within the hour makes room.
+- **By what one client may have indexed in an hour**, the bucket `index` of `RATE_LIMITS`, so that what one client asks for does not put out what others read meanwhile.
   With the defaults that is sixty indexes, a megabyte or two each for a usual pack and about forty for the largest repository the limits admit: the bound should hold it many times over, so a server for the public with little disk lowers that rate or `INDEX_MAX_TOTAL_BYTES` before it lowers the bound.
 - **By the log.**
   Room made now and then is the bound at work.
-  Raise the bound where room is made many times a day and the same repositories are indexed again and again, or where `index.full` is given out while `removable` is small: then more is in use within the hour than the bound holds, or your lists hold most of it.
+  Raise the bound where room is made many times a day and the same repositories are indexed again and again: then more is in use than the bound holds.
+  Where `index.full` is given out, your lists and `PACKS_DIR` hold all of it but what `removable` says: raise the bound, or list less.
 - **A repository that is always to be there goes on your lists**, and what the lists hold has to fit within the bound with room to spare.
 - **A bound set lower frees no disk by itself.**
   PostgreSQL gives the space of removed rows to the next ones and not back to the disk, so the database stops growing rather than shrinks.

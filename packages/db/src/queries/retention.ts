@@ -135,7 +135,7 @@ export async function pruneSnapshots(
     .where(nothingKeeps)
     .orderBy(snapshots.readAt, snapshots.id)
     .limit(Math.max(0, options.limit));
-  return removeEach(db, going, nothingKeeps, options);
+  return removeEach(db, going, () => nothingKeeps, options);
 }
 
 /** A snapshot a pass found to remove. */
@@ -155,13 +155,13 @@ interface RemoveOptions extends Pick<PruneOptions, "now" | "batch" | "stop"> {
 
 /**
  * Removes the snapshots a pass found, in their order, each in a transaction of its own
- * (ADR-0139) and only where `going` still holds of it there. One whose removal fails is kept
- * whole and counted as read at `now`, and the pass goes on with the next.
+ * (ADR-0139) and only where what `going` says of it still holds there. One whose removal fails
+ * is kept whole and counted as read at `now`, and the pass goes on with the next.
  */
-async function removeEach(
+async function removeEach<Found extends Going>(
   db: Drizzle,
-  found: readonly Going[],
-  going: SQL | undefined,
+  found: readonly Found[],
+  going: (row: Found) => SQL | undefined,
   options: RemoveOptions,
 ): Promise<PruneResult> {
   let removed = 0;
@@ -174,7 +174,7 @@ async function removeEach(
       break;
     }
     try {
-      const done = await removeSnapshot(db, row.id, going, options);
+      const done = await removeSnapshot(db, row.id, going(row), options);
       if (done !== undefined) {
         removed += 1;
         entries += done.entries;
@@ -354,7 +354,7 @@ export async function evictSnapshots(
     repoId: row.repo_id,
     commitSha: row.commit_sha,
   }));
-  return removeEach(db, found, unheld, options);
+  return removeEach(db, found, () => unheld, options);
 }
 
 /**
@@ -408,9 +408,9 @@ export async function measureIndexes(database: Database): Promise<IndexTotals> {
 }
 
 /**
- * How long after it was read an index is never removed to make room (ADR-0199), and how long
- * after it was made a read has to come to say that the index is used, and not only that it was
- * asked for once.
+ * How long after it was read or written an index is among the last to be removed to make room
+ * (ADR-0199), and how long after it was made a read has to come to say that the index is used,
+ * and not only that it was asked for once.
  */
 export const READ_LATELY_MS = 3_600_000;
 
@@ -424,30 +424,36 @@ export interface ListedRef {
 
 export interface RoomOptions {
   readonly now: Date;
+  readonly listed: readonly ListedRef[];
+}
+
+export interface FindRoomOptions extends RoomOptions {
   /** How often a read of an index is noted: one read since may not say so yet. */
   readonly noteMs: number;
-  readonly listed: readonly ListedRef[];
+  /** What the installation is to hold at most once what is found was removed. */
+  readonly target: number;
+  /** How many indexes are found at most. */
+  readonly limit: number;
 }
 
 /** Over `snapshots`: {@link sizeOfIndexes} of the one. */
 const sizeOfSnapshot = sql<string>`(${snapshots.fileCount}::bigint * ${sql.raw(String(INDEX_ENTRY_BYTES))} + ${snapshots.indexedBytes})`;
 
 /**
- * Over `snapshots`: may be removed to make room for others (ADR-0199). Whatever a ref points at,
- * but no index read within {@link READ_LATELY_MS}, which one that is being served is, none that
- * was written or is being built within it, none of a pack of the deployment's own directory, and
- * none that answers for a ref the operator lists, unless the host stopped showing the repository
- * to everyone (ADR-0154). A row without an index is no room.
+ * Over `snapshots`: may be removed to make room for others (ADR-0199). Whatever a ref points at
+ * and however lately it was read, but no index that is being built, or was sent back within
+ * {@link READ_LATELY_MS} to be built again, which somebody waits for; none of a pack of the
+ * deployment's own directory; and none that answers for a ref the operator lists, unless the host
+ * stopped showing the repository to everyone (ADR-0154). A row without an index is no room.
  */
-function removable({ now, noteMs, listed }: RoomOptions): SQL | undefined {
-  const since = sql`${new Date(now.getTime() - READ_LATELY_MS - noteMs).toISOString()}::timestamptz`;
+function removable({ now, listed }: RoomOptions): SQL | undefined {
+  const lately = sql`${new Date(now.getTime() - READ_LATELY_MS).toISOString()}::timestamptz`;
   const repositories = sql.param(listed.map(({ repository }) => repository.toLowerCase()));
   const refs = sql.param(listed.map(({ ref }) => ref));
   return and(
-    sql`${snapshots.readAt} < ${since}`,
-    sql`${snapshots.updatedAt} < ${since}`,
     sql`${sizeOfSnapshot} > 0`,
     sql`not ${beingIndexed(now)}`,
+    sql`not (${snapshots.status} = 'pending' and ${snapshots.updatedAt} >= ${lately})`,
     sql`not exists (select 1 from ${repos} where ${repos.id} = ${snapshots.repoId} and ${repos.host} = ${LOCAL_HOST_KEY})`,
     sql`not exists (
       select 1 from ${repoRefs}
@@ -462,6 +468,13 @@ function removable({ now, noteMs, listed }: RoomOptions): SQL | undefined {
   );
 }
 
+/** An index found to be removed for others, as it was then. */
+export interface GoingForRoom extends Going {
+  /** When it was last read, and last written, in the database's own words. */
+  readonly readAt: string;
+  readonly updatedAt: string;
+}
+
 /** What there is to remove where the installation holds as much as it may. */
 export interface RoomFound {
   /** What the installation holds: the `size` of {@link measureIndexes}. */
@@ -469,39 +482,51 @@ export interface RoomFound {
   /** What of it may be removed. */
   readonly removable: number;
   /** What to remove, in that order, so that the installation holds no more than was asked for. */
-  readonly going: readonly Going[];
+  readonly going: readonly GoingForRoom[];
 }
 
 /**
  * Finds what is to be removed for the installation to hold no more than `target` (ADR-0199), at
  * most `limit` indexes. First go those nobody read again an hour or more after they were made,
- * which is what an index asked for once and one of a pack nobody reads look like, and then the
- * rest; of each, the longest unread first. Read from the rows of the snapshots, one for each
- * index, and never from their entries; not tenant data, and it names no account.
+ * which is what an index asked for once and one of a pack nobody reads look like, then the rest,
+ * and last what was read or written within {@link READ_LATELY_MS}; of each, the longest unread
+ * first. Of the last it is not asked whether they were read again, which is no sign yet of what
+ * is used, and one that was written counts as read then: what was made last goes last of all.
+ * Read from the rows of the snapshots, one for each index, and never from their entries; not
+ * tenant data, and it names no account.
  */
-export async function findRoom(
-  database: Database,
-  options: RoomOptions & { readonly target: number; readonly limit: number },
-): Promise<RoomFound> {
+export async function findRoom(database: Database, options: FindRoomOptions): Promise<RoomFound> {
+  const since = options.now.getTime() - READ_LATELY_MS - options.noteMs;
+  const used = sql`greatest(${snapshots.readAt}, ${snapshots.updatedAt})`;
   const again = sql`${snapshots.readAt} >= ${snapshots.createdAt} + ${`${READ_LATELY_MS} milliseconds`}::interval`;
+  // Which of the three it is among, in the order they go.
+  const among = sql`case when ${used} >= ${new Date(since).toISOString()}::timestamptz then 2 when ${again} then 1 else 0 end`;
   const { rows } = await drizzleOf(database).execute<{
     held: string;
     removable: string;
     id: string | null;
     repo_id: string;
     commit_sha: string;
+    read_at: string;
+    updated_at: string;
   }>(sql`
-    with removable as (
+    with found as (
       select ${snapshots.id} as id, ${snapshots.repoId} as repo_id,
-        ${snapshots.commitSha} as commit_sha, ${sizeOfSnapshot} as size,
-        sum(${sizeOfSnapshot}) over (order by ${again}, ${snapshots.readAt}, ${snapshots.id}) as through
+        ${snapshots.commitSha} as commit_sha, ${snapshots.readAt}::text as read_at,
+        ${snapshots.updatedAt}::text as updated_at, ${sizeOfSnapshot} as size,
+        ${among} as among, ${snapshots.readAt} as read, ${used} as used
       from ${snapshots}
       where ${removable(options)}
+    ), removable as (
+      select found.*, sum(size) over (
+        order by among, case when among = 2 then used else read end, id
+      ) as through
+      from found
     ), held as (
       select coalesce(sum(${sizeOfSnapshot}), 0) as size from ${snapshots}
     )
     select held.size as held, (select coalesce(sum(size), 0) from removable) as removable,
-      going.id, going.repo_id, going.commit_sha
+      going.id, going.repo_id, going.commit_sha, going.read_at, going.updated_at
     from held left join lateral (
       select * from removable where through - size < held.size - ${options.target}::bigint
       order by through limit ${Math.max(0, Math.trunc(options.limit))}
@@ -510,27 +535,44 @@ export async function findRoom(
   return {
     held: Number(rows[0]?.held ?? 0),
     removable: Number(rows[0]?.removable ?? 0),
-    going: rows.flatMap(({ id, repo_id, commit_sha }) =>
-      id === null ? [] : [{ id, repoId: repo_id, commitSha: commit_sha }],
+    going: rows.flatMap(({ id, ...row }) =>
+      id === null
+        ? []
+        : [
+            {
+              id,
+              repoId: row.repo_id,
+              commitSha: row.commit_sha,
+              readAt: row.read_at,
+              updatedAt: row.updated_at,
+            },
+          ],
     ),
   };
 }
 
 /**
  * Removes the indexes {@link findRoom} found (ADR-0199), as an index nothing keeps is (ADR-0139),
- * each only where it may still go, and forgets the refs that point at its commit: what follows
- * the remembered refs of a pack ahead of requests (ADR-0085) would index it again at once, and
- * the next request asks the host where they point as a first one does. The repository's row, its
- * names, settings, tokens and permissions stay. One process of the installation removes at a
- * time: where another does, the call ends and waits for nothing.
+ * each only where it may still go and nobody read or wrote it since, and forgets the refs that
+ * point at its commit: what follows the remembered refs of a pack ahead of requests (ADR-0085)
+ * would index it again at once, and the next request asks the host where they point as a first
+ * one does. The repository's row, its names, settings, tokens and permissions stay. One process
+ * of the installation removes at a time: where another does, the call ends and waits for nothing.
  */
 export async function makeRoom(
   database: Database,
-  going: readonly Going[],
+  going: readonly GoingForRoom[],
   options: RoomOptions & Pick<PruneOptions, "batch" | "stop">,
 ): Promise<PruneResult> {
   let ceded = false;
-  return removeEach(drizzleOf(database), going, removable(options), {
+  const mayGo = removable(options);
+  const asFound = ({ readAt, updatedAt }: GoingForRoom) =>
+    and(
+      mayGo,
+      sql`${snapshots.readAt} = ${readAt}::timestamptz`,
+      sql`${snapshots.updatedAt} = ${updatedAt}::timestamptz`,
+    );
+  return removeEach(drizzleOf(database), going, asFound, {
     now: options.now,
     batch: options.batch,
     stop: () => ceded || options.stop?.() === true,

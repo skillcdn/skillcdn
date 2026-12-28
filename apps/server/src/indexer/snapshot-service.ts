@@ -214,10 +214,10 @@ export class SnapshotService {
 
   /**
    * Notes on an index that it was read, at most once in {@link READ_NOTE_MS}: what keeps the
-   * index of a commit no ref points at (ADR-0086), and any index from being removed to make room
-   * (ADR-0199). The read waits for the note where one is due, so that what it reads next is
-   * there for as long as a request takes; requests for one index wait for one note. False where
-   * the index went meanwhile.
+   * index of a commit no ref points at (ADR-0086), and what puts any index among the last to be
+   * removed to make room (ADR-0199). The read waits for the note where one is due, so that an
+   * index found to be removed before is there for as long as the request takes; requests for one
+   * index wait for one note. False where the index went meanwhile.
    */
   #noteRead(snapshot: SnapshotRecord): Promise<boolean> {
     const { database, clock, logger } = this.#options;

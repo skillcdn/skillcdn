@@ -25,9 +25,9 @@ import { entry, indexCommit, savedRepository, unique } from "./testing/fixtures.
 import { createTestDatabase, DEV_DATABASE_URL, type TestDatabase } from "./testing.js";
 
 // Making room where an installation holds as much index as it may (ADR-0199): what goes and in
-// which order, first what nobody read again after it was made and then the longest unread; what
-// never goes, however much is asked for; and what goes with an index and what stays, the refs at
-// its commit forgotten and its repository as it was. What is found is found in the whole
+// which order, first what nobody read again after it was made, then the longest unread, and last
+// what was read or written within the hour; what never goes, however much is asked for; and what
+// goes with an index and what stays, the refs at its commit forgotten and its repository as it was. What is found is found in the whole
 // installation, so each test starts with an empty one.
 
 let testDatabase: TestDatabase;
@@ -48,7 +48,7 @@ beforeEach(async () => {
 
 const NOW = new Date("2026-03-01T12:00:00Z");
 const hoursAgo = (hours: number): Date => new Date(NOW.getTime() - hours * 3_600_000);
-/** Reads are noted this often: an index is safe for so long over the hour. */
+/** Reads are noted this often: an index counts as read lately for so long over the hour. */
 const NOTE_MS = 600_000;
 /** What each index of these tests is counted as. */
 const SIZE = 1000;
@@ -92,7 +92,7 @@ const find = (
   findRoom(database, { now: NOW, noteMs: NOTE_MS, listed, target: 0, limit: 100, ...ask });
 
 const make = (found: RoomFound, more: Partial<Parameters<typeof makeRoom>[2]> = {}) =>
-  makeRoom(database, found.going, { now: NOW, noteMs: NOTE_MS, listed: [], ...more });
+  makeRoom(database, found.going, { now: NOW, listed: [], ...more });
 
 const commitsOf = (found: RoomFound): string[] => found.going.map(({ commitSha }) => commitSha);
 
@@ -130,12 +130,29 @@ describe("what goes to make room", () => {
     expect(two.removable).toBe(5 * SIZE);
   });
 
-  it("is no index read, written or built within the hour, and none of the deployment's directory", async () => {
+  it("is last what was read, written or made within the hour, the longest ago of it first and read again or not", async () => {
     const repo = await savedRepository(database);
-    const local = await savedRepository(database, { host: "local", owner: "team" });
+    const madeNow = await held(repo, { made: 0, read: 0 });
+    // Read long ago, and read again by the server under newer rules a moment ago.
+    const rebuilt = await held(repo, {}, { updatedAt: hoursAgo(0.2) });
+    const again = await held(repo, { read: 0.5 });
+    const once = await held(repo, { made: 0.6, read: 0.6 });
     const readLately = await held(repo, { read: 69 / 60 });
     const read = await held(repo, { read: 71 / 60 });
-    const rebuilt = await held(repo, {}, { updatedAt: hoursAgo(0.5) });
+    const onceBefore = await held(repo, { made: 71 / 60, read: 71 / 60 });
+
+    const order = [onceBefore, read, readLately, once, again, rebuilt, madeNow];
+    const found = await find();
+    expect(found).toMatchObject({ held: 7 * SIZE, removable: 7 * SIZE });
+    expect(commitsOf(found)).toEqual(order.map(({ commit }) => commit));
+    // As much as is over and no more: what was made last is there once room was made.
+    expect(await make(await find({ target: SIZE }))).toMatchObject({ snapshots: 6 });
+    expect(await remaining()).toEqual([madeNow.commit]);
+  });
+
+  it("is no index that is being built or waits for it, and none of the deployment's directory", async () => {
+    const repo = await savedRepository(database);
+    const local = await savedRepository(database, { host: "local", owner: "team" });
     const building = await held(
       repo,
       {},
@@ -143,12 +160,15 @@ describe("what goes to make room", () => {
     );
     const abandoned = await held(repo, {}, { status: "indexing", leaseExpiresAt: hoursAgo(99) });
     const ofDirectory = await held(local);
+    // Sent back to be built again: a moment ago by somebody who waits for it, and long ago.
+    const waited = await held(repo, {}, { status: "pending", updatedAt: hoursAgo(0.1) });
+    const forgotten = await held(repo, { read: 90 }, { status: "pending" });
     // A commit that waits for its first index: there is nothing to remove of it.
     const waiting = await held(repo, {}, { status: "pending", fileCount: 0, indexedBytes: 0 });
 
     const found = await find();
-    expect(found).toMatchObject({ held: 6 * SIZE, removable: 2 * SIZE });
-    expect(commitsOf(found)).toEqual([abandoned.commit, read.commit]);
+    expect(found).toMatchObject({ held: 5 * SIZE, removable: 2 * SIZE });
+    expect(commitsOf(found)).toEqual([abandoned.commit, forgotten.commit]);
     expect(await make(found)).toEqual({
       snapshots: 2,
       entries: 2,
@@ -157,7 +177,7 @@ describe("what goes to make room", () => {
       failures: [],
     });
     expect(await remaining()).toEqual(
-      [readLately, rebuilt, building, ofDirectory, waiting].map(({ commit }) => commit),
+      [building, ofDirectory, waited, waiting].map(({ commit }) => commit),
     );
   });
 
@@ -218,7 +238,8 @@ describe("making room", () => {
     await createRepoToken(database, token, 10);
     const known = await findRepoByAlias(database, repo.alias);
 
-    expect(await make(await find())).toMatchObject({ snapshots: 1, blobs: 1, size: SIZE });
+    const over = await find({ target: SIZE });
+    expect(await make(over)).toMatchObject({ snapshots: 1, blobs: 1, size: SIZE });
 
     expect(await findSnapshotOfCommit(database, repo, going.commit)).toBeUndefined();
     expect(await drizzleOf(database).select().from(blobs).where(eq(blobs.sha, going.body))).toEqual(
@@ -234,19 +255,32 @@ describe("making room", () => {
     expect((await findRepoTokenAccess(database, token.tokenHash, NOW))?.repoId).toBe(repo.repoId);
   });
 
-  it("keeps an index that was read since it was found, and ends where it is told to", async () => {
+  it("keeps an index that was read or written since it was found, and ends where it is told to", async () => {
     const repo = await savedRepository(database);
     const read = await held(repo, { read: 100 });
+    const written = await held(repo, { read: 95 });
     const first = await held(repo, { read: 90 });
-    const second = await held(repo, { read: 80 });
+    const readLately = await held(repo, { read: 0.5 });
+    const second = await held(repo, { read: 0.4 });
+    const third = await held(repo, { read: 0.3 });
+    const all = [read, written, first, readLately, second, third].map(({ commit }) => commit);
     const found = await find();
-    expect(commitsOf(found)).toEqual([read.commit, first.commit, second.commit]);
+    expect(commitsOf(found)).toEqual(all);
 
-    const scope = { accountId: repo.accountId, snapshotId: read.snapshotId };
-    expect(await touchSnapshot(database, scope, NOW, NOTE_MS)).toBe(true);
+    for (const { snapshotId } of [read, readLately]) {
+      const scope = { accountId: repo.accountId, snapshotId };
+      expect(await touchSnapshot(database, scope, NOW, NOTE_MS)).toBe(true);
+    }
+    // As the start of its rebuild does, whoever's clock it is written by.
+    await drizzleOf(database)
+      .update(snapshots)
+      .set({ updatedAt: hoursAgo(10) })
+      .where(eq(snapshots.id, written.snapshotId));
     let asked = 0;
-    expect(await make(found, { stop: () => asked++ > 1 })).toMatchObject({ snapshots: 1 });
-    expect(await remaining()).toEqual([read.commit, second.commit]);
+    expect(await make(found, { stop: () => asked++ > 4 })).toMatchObject({ snapshots: 2 });
+    expect(await remaining()).toEqual(
+      [read, written, readLately, third].map(({ commit }) => commit),
+    );
   });
 
   it("is left to the process that is at it, and waits for nothing", async () => {
@@ -291,7 +325,8 @@ describe("making room", () => {
       ]);
       expect(await remaining()).toEqual([failing.commit]);
       // It counts as read now, so that what is found next does not begin with it.
-      expect(commitsOf(await find())).toEqual([]);
+      const later = await held(repo, { read: 0.1 });
+      expect(commitsOf(await find())).toEqual([later.commit, failing.commit]);
     } finally {
       await db.execute(sql`drop trigger refuse_room on snapshots`);
       await db.execute(sql`drop function refuse_room()`);

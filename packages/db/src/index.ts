@@ -308,8 +308,10 @@ export {
 export {
   type EvictOptions,
   evictSnapshots,
+  type FindRoomOptions,
   findRoom,
   type Going,
+  type GoingForRoom,
   INDEX_ENTRY_BYTES,
   type IndexTotals,
   type KeepBounds,
