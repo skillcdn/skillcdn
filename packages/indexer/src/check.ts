@@ -35,6 +35,7 @@ import {
   ROOT_PATH,
   SKILL_LISTING_MAX_LENGTH,
   SKILL_PAGE_BYTES,
+  type SkillListingFit,
   sectionsOf,
   skillUriPrefix,
   splitFrontMatter,
@@ -212,6 +213,44 @@ function pathOf(text: string): RepoPath {
   return parsed.ok ? parsed.value : ROOT_PATH;
 }
 
+/** The most folders the line of the folders that fit names: the rest are counted. */
+const FITTING_FOLDERS_SHOWN = 8;
+
+/**
+ * The folders of a pack whose skills `skills/list` names where the folder is connected by its
+ * own address (ADR-0196), for a pack that is over the bound at its root: the highest ones that
+ * fit, each holding more than one of the skills, in path order. A folder over the bound is gone
+ * into, so that none is named whose address would list nothing; a folder of one skill is that
+ * skill's own and says nothing an author can use.
+ */
+function foldersThatFit(
+  listed: readonly IndexEntry[],
+): readonly { readonly folder: string; readonly fit: SkillListingFit }[] {
+  const found: { folder: string; fit: SkillListingFit }[] = [];
+  const within = (folder: string, skills: readonly IndexEntry[]): void => {
+    const children = new Map<string, IndexEntry[]>();
+    for (const skill of skills) {
+      const directory = skill.skillDir ?? "";
+      const below = folder === "" ? directory : directory.slice(folder.length + 1);
+      const segment = below.split("/")[0] ?? "";
+      // The skill whose folder this is stands in it, not under it.
+      if (segment === "") continue;
+      const child = folder === "" ? segment : `${folder}/${segment}`;
+      const held = children.get(child);
+      if (held === undefined) children.set(child, [skill]);
+      else held.push(skill);
+    }
+    for (const [child, held] of children) {
+      if (held.length < 2) continue;
+      const fit = fitSkillListing(held);
+      if (fit.listed) found.push({ folder: child, fit });
+      else within(child, held);
+    }
+  };
+  within("", listed);
+  return found;
+}
+
 function warningsLine(entry: IndexEntry, indent: string): string {
   const warnings = entry.frontMatter?.warnings ?? [];
   return warnings.length === 0
@@ -375,6 +414,23 @@ async function report(
         ? `Skills extension: skills/list names ${them} (${fit.length} of ${SKILL_LISTING_MAX_LENGTH} characters of names and descriptions).\n`
         : `Skills extension: skills/list names none of ${them} where the pack is connected at its root: their names and descriptions come to ${fit.length} characters, over the ${SKILL_LISTING_MAX_LENGTH} a listing holds. Each is found and loaded through the tools all the same, and a folder connected by its own address is named when its skills fit.\n`,
     );
+    // Which folders those are, so that the author need not connect each to find out: the
+    // commands serve a directory at its root alone, and a folder given as a directory of its
+    // own is read without what it links to outside itself.
+    if (!fit.listed) {
+      const folders = foldersThatFit(listed);
+      const shown = folders
+        .slice(0, FITTING_FOLDERS_SHOWN)
+        .map(
+          ({ folder, fit: its }) => `${folder} (${its.skills} skills, ${its.length} characters)`,
+        );
+      const more = folders.length - shown.length;
+      write(
+        folders.length === 0
+          ? "  No folder of the pack holds more than one of them and fits.\n"
+          : `  Folders whose skills fit: ${shown.join(", ")}${more === 0 ? "" : `, and ${more} more`}.\n`,
+      );
+    }
   }
   // What an author may want to know and nothing is wrong with: a note never fails the check.
   const notes: CheckNote[] = [];

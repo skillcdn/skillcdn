@@ -566,6 +566,8 @@ That request is the only one it makes, never changes its exit code, and is left 
 
 Under the count of the skills, one line says whether `skills/list` names the listed skills of the pack connected at its root, with the two numbers the rule goes by ([what a listing names](tools.md#what-a-listing-names)):
 `Skills extension: skills/list names the 6 listed skills (2143 of 4000 characters of names and descriptions).`, or that it names none of them, with what their names and descriptions come to, that each is found and loaded through the tools all the same, and that a folder connected by its own address is named when its skills fit.
+Under that, a line names those folders, so that an author need not connect each to find out: `Folders whose skills fit: marketing (3 skills, 1203 characters), data/reports (2 skills, 800 characters).`
+They are the highest folders that fit and hold more than one of the skills, eight at most and the rest counted; a folder that is over the bound itself is gone into, and a pack whose skills stand beside one another in one folder is told that no folder of it fits.
 It is information: nothing is wrong with a pack of many skills, so the line is no diagnostic, no warning and no note, and it changes no exit code.
 A pack none of whose skills the extension serves has no such line.
 

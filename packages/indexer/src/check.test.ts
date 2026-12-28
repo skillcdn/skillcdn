@@ -429,6 +429,37 @@ describe("checking a working tree", () => {
     expect(review?.notes.map((note) => note.message).join("\n")).not.toContain("skills/list");
     // It names no host and no host's limit (ADR-0143).
     expect(unnamed.report).not.toMatch(/Claude|Codex|budget/);
+    // The skills stand beside one another in one folder, so no folder of more than one fits,
+    // and the line under it says so instead of leaving the author to try.
+    expect(unnamed.report).toContain(
+      "a folder connected by its own address is named when its skills fit.\n  No folder of the pack holds more than one of them and fits.\n",
+    );
+
+    // A pack laid out in folders: the line names the highest folders whose skills fit, each
+    // with the two numbers of its own, and goes into a folder that is over the bound itself.
+    const foldered = await directoryOf({
+      "marketing/brief/SKILL.md": skill("brief", "Writes a brief."),
+      "marketing/slogan/SKILL.md": skill("slogan", "Finds a slogan."),
+      ...Object.fromEntries(
+        Array.from({ length: 5 }, (_, index) => [
+          `product/look-${index}/SKILL.md`,
+          skill(`look-${index}`, long),
+        ]),
+      ),
+      "product/small/tag/SKILL.md": skill("tag", "Names a tag."),
+      "product/small/note/SKILL.md": skill("note", "Writes a note."),
+      "alone/one/SKILL.md": skill("one", "Stands alone."),
+    });
+    const told = await check(foldered);
+    expect(told.code).toBe(0);
+    const marketing = "brief".length + "Writes a brief.".length + "slogan".length + 15;
+    const small = "tag".length + "Names a tag.".length + "note".length + 14;
+    expect(told.report).toContain(
+      `a folder connected by its own address is named when its skills fit.\n  Folders whose skills fit: marketing (2 skills, ${marketing} characters), product/small (2 skills, ${small} characters).\n`,
+    );
+    // A pack under the bound is told of no folders.
+    expect(named.report).not.toContain("Folders whose skills fit");
+    expect(named.report).not.toContain("No folder of the pack");
 
     // Where the extension serves no skill there is nothing to say of its list.
     const none = await directoryOf({
