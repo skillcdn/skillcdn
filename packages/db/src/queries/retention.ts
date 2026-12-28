@@ -29,8 +29,9 @@ const beingIndexed = (now: Date) =>
   sql`(${snapshots.status} = 'indexing' and ${snapshots.leaseExpiresAt} > ${now.toISOString()}::timestamptz)`;
 
 /**
- * Notes that the index of a snapshot was read, at most once in `everyMs`: a write a read does
- * not wait for, and that most reads never make. True when the note was written.
+ * Notes that the index of a snapshot was read, at most once in `everyMs`: a write most reads
+ * never make. True when the note was written; false when one that recent was, or when the index
+ * is there no longer. It waits for whoever is removing the index, and then finds it gone.
  */
 export async function touchSnapshot(
   database: Database,

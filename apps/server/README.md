@@ -232,10 +232,10 @@ Do not add empty scaffolding.
   The corner of the directory and the exchange are covered in `src/publish/store.test.ts`, what a reader sees during one in `src/directory/directory-host.publish.test.ts`.
 - `src/retention.int.test.ts` covers which indexes are kept (ADR-0086, ADR-0145):
   the commit a ref of a pack points at and the one before it whatever their age, the commit a ref of any other repository points at only while it is read, the operator's list making a pack of one,
-  a commit a ref moved on from and a pinned commit while they are read, the bodies nothing names any more removed with them, an index being built left alone, a pass that ends when its time is up or the worker stops (ADR-0139), and a read noted at most once an hour.
+  a commit a ref moved on from and a pinned commit while they are read, the bodies nothing names any more removed with them, an index being built left alone, a pass that ends when its time is up or the worker stops (ADR-0139), and a read noted at most once in a time.
   How an index is removed, a batch of entries at a time, with what a pass that fails or is bounded leaves, is covered in `packages/db` (`src/retention.int.test.ts`).
 - `src/index-bounds.int.test.ts` covers how much index a deployment keeps (ADR-0199), each test on a database of its own, since every fixture repository is of one account:
-  the last read of a repository's commits no ref points at kept however many are asked for in a row, a ref's commit never removed, the same across the repositories of an account, a commit that went indexed again when asked for, a backlog removed a few at a time;
+  the last read of a repository's commits no ref points at kept however many are asked for in a row, a ref's commit never removed, the same across the repositories of an account, a commit that went indexed again when asked for, a commit whose files went while it was indexed, a read that meets the removal of its index, a backlog removed a few at a time;
   and an installation that is full giving a commit that has no index none over REST and MCP, serving and rebuilding what it holds, a moving ref answering from the commit before, what the log and the admin API say, room again once indexes have gone, and a look ahead leaving the repository alone.
   Which indexes the bounds count is covered in `packages/db` (`src/retention.int.test.ts`).
 - `src/memory-index.int.test.ts` holds the reader over an index in memory and over the index the database keeps to the same answers from the same fixture (ADR-0053, ADR-0054).

@@ -639,7 +639,7 @@ describe("keeping only so many of the indexes no ref holds (ADR-0199)", () => {
 });
 
 describe("what the indexes of an installation come to (ADR-0199)", () => {
-  it("counts each index by the files it lists and the text it made searchable, and an index as read when it is written", async () => {
+  it("counts each index by the files it lists and the text it made searchable, and an index as read when it is first written", async () => {
     const before = await measureIndexes(database);
     const repo = await repository();
     const made = await ensureSnapshot(database, repo, commitOf(401), 1, new Date());
@@ -665,6 +665,19 @@ describe("what the indexes of an installation come to (ADR-0199)", () => {
     expect(after.size).toBe(sizeOfIndexes(after));
     // The index just written is the last read of its account, whenever its row was made.
     expect((await getSnapshot(database, scope))?.readAt).toEqual(written);
+
+    // Written again under newer rules it is in its own place, and as unread as it was.
+    const later = new Date("2031-02-01T00:00:00Z");
+    const stale = await ensureSnapshot(database, repo, commitOf(401), 2, later);
+    expect(stale).toMatchObject({ id: made.id, status: "pending" });
+    expect(await claimSnapshot(database, scope, "builder", later, 60_000)).toBeDefined();
+    const again = { ...index, version: 2 };
+    expect(await writeSnapshotIndex(database, scope, "builder", again, later)).toBe(true);
+    expect(await getSnapshot(database, scope)).toMatchObject({
+      indexVersion: 2,
+      readAt: written,
+    });
+    expect(await measureIndexes(database)).toEqual(after);
   });
 });
 

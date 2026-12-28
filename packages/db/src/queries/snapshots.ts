@@ -99,13 +99,10 @@ export async function ensureSnapshot(
     const [row] = await db.select(snapshotColumns).from(snapshots).where(ofCommit).limit(1);
     return row;
   };
-  const current = async (): Promise<SnapshotRecord> => {
-    const row = await find();
-    if (row === undefined) {
-      throw new Error("snapshot is missing right after it was ensured");
-    }
-    return row;
-  };
+  // The row as it is now. Where it was removed since it was found, as an index over what the
+  // deployment keeps is (ADR-0199), the commit has none, and is asked for as for the first time.
+  const current = async (): Promise<SnapshotRecord> =>
+    (await find()) ?? ensureSnapshot(database, scope, commitSha, indexVersion, now, starts);
   const isStale = (row: SnapshotRecord): boolean =>
     (row.status === "ready" && row.indexVersion < indexVersion) ||
     (row.status === "failed" &&
@@ -146,7 +143,7 @@ export async function ensureSnapshot(
       ),
     )
     .returning(snapshotColumns);
-  // Somebody else sent it back first, or claimed it already: whatever it is now.
+  // Somebody else sent it back first, claimed it already or removed it: whatever it is now.
   return rebuilt ?? current();
 }
 
@@ -369,9 +366,11 @@ export async function writeSnapshotIndex(
         leaseExpiresAt: null,
         leaseOwner: null,
         indexedAt: now,
-        // Written for whoever asked for it: read now, so that it is the last read of its
-        // repository when what is over the number kept is removed (ADR-0199).
-        readAt: now,
+        // A first index is written for whoever asked for it: read now, so that it is the last
+        // read of its repository when what is over the number kept is removed (ADR-0199). One
+        // written again under newer rules was asked for by nobody, as a rule: it stays as unread
+        // as it was, or every index would look read after a release.
+        readAt: sql`case when ${snapshots.indexVersion} > 0 then ${snapshots.readAt} else ${now.toISOString()}::timestamptz end`,
         updatedAt: now,
       })
       .where(scoped(scope));

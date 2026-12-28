@@ -265,9 +265,10 @@ export const snapshots = pgTable(
     indexVersion: integer().notNull().default(0),
     indexedAt: instant(),
     /**
-     * When the index was last read, noted at most once an hour; before any read, when the row was
-     * made and when its index was written: what keeps the index of a commit no ref points at
-     * (ADR-0086), and what says which of them stay where only so many are kept (ADR-0199). The
+     * When the index was last read, noted every ten minutes at most; before any read, when the row
+     * was made and when its first index was written, which one written again under newer rules
+     * leaves as it is: what keeps the index of a commit no ref points at (ADR-0086), and what says
+     * which of them stay where only so many are kept (ADR-0199). The
      * column arrived with every row of the time at that instant, so that nothing read before the
      * note existed counts as unread.
      */

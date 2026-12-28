@@ -121,6 +121,46 @@ export async function holdIndexEntries(database: Database): Promise<() => Promis
   };
 }
 
+/** The removal of an index that is under way, in the hands of a test. */
+export interface HeldRemoval {
+  /** Whether another statement waits for its end. */
+  waitedFor(): Promise<boolean>;
+  /** Ends it: the index is gone. */
+  finish(): Promise<void>;
+}
+
+/**
+ * For a test of a read that meets the removal of what it reads (ADR-0199): removes the index of a
+ * commit in a transaction that is not over until the test ends it, so that whoever looks the
+ * index up finds it still and whoever writes to its row waits. The test ends it within the time a
+ * transaction may stay idle.
+ */
+export async function holdRemoval(database: Database, commitSha: string): Promise<HeldRemoval> {
+  const client = await poolOf(database).connect();
+  try {
+    await client.query("begin");
+    await client.query("delete from snapshots where commit_sha = $1", [commitSha]);
+  } catch (error) {
+    client.release(true);
+    throw error;
+  }
+  return {
+    async waitedFor() {
+      const { rows } = await poolOf(database).query(
+        "select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+      );
+      return rows.length > 0;
+    },
+    async finish() {
+      try {
+        await client.query("commit");
+      } finally {
+        client.release();
+      }
+    },
+  };
+}
+
 /**
  * For a test of how many commands may wait to be let in (ADR-0059): `count` of them that began
  * at `now`, from `fromAddress` where one is given and from nowhere known otherwise, stored by

@@ -779,6 +779,23 @@ describe("snapshot lifecycle", () => {
     // The index that is there is built again in its place: no index more than there was.
     expect(asked).toEqual(["new", "rebuild"]);
   });
+
+  it("gives a commit whose index went while it was asked for a row of its own again", async () => {
+    const scope = await savedRepository(database);
+    const commit = "f".repeat(40);
+    const { snapshotId } = await indexCommit(database, scope, commit, []);
+    // Newer rules send it back, and meanwhile it is removed, as one over what is kept is.
+    const asked: string[] = [];
+    const goes = async (what: string): Promise<void> => {
+      asked.push(what);
+      await drizzleOf(database).delete(snapshots).where(eq(snapshots.id, snapshotId));
+    };
+    const made = await ensureSnapshot(database, scope, commit, 2, minutes(1), goes);
+    expect(made).toMatchObject({ status: "pending", attempts: 0 });
+    expect(made.id).not.toBe(snapshotId);
+    // It has no index any more, which is what is asked about: there will be one more than there is.
+    expect(asked).toEqual(["rebuild", "new"]);
+  });
 });
 
 describe("search", () => {

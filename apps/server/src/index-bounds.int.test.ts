@@ -2,13 +2,14 @@ import { findSnapshotOfCommit, measureIndexes } from "@skillcdn/db";
 import {
   createTestDatabase,
   DEV_DATABASE_URL,
+  holdRemoval,
   markIndexVersion,
   type TestDatabase,
 } from "@skillcdn/db/testing";
 import { INDEX_VERSION } from "@skillcdn/indexer";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { CAPACITY_READING_MS, INDEX_FULL } from "./indexer/capacity.js";
-import { KEEP_PASS_LIMIT } from "./indexer/snapshot-service.js";
+import { KEEP_PASS_LIMIT, READ_NOTE_MS } from "./indexer/snapshot-service.js";
 import { createIndexAhead, HOST_PAUSE_MS } from "./jobs/index-ahead.js";
 import type { IndexJob } from "./jobs/queues.js";
 import { createWorker, type Worker } from "./jobs/worker.js";
@@ -199,6 +200,26 @@ describe("how many commits no ref points at are kept", () => {
       messagesOf(d.h, "a stored file went while the commit was indexed; it is indexed again"),
     ).toHaveLength(1);
     expect(await skill(next)).toBe(before);
+  });
+
+  it("answers a read that meets the removal of its index as one of a commit that has none", async () => {
+    const d = await deployment("bounds-read", {});
+    const { main } = d.commits;
+    await servedFrom(d.h, MULTI, main);
+    await d.h.snapshots.idle();
+    const page = await browseIn(d.h, MULTI);
+    d.clock.advance(READ_NOTE_MS);
+
+    // Looked up while its removal is not over: the read notes that it reads it, and waits.
+    const removal = await holdRemoval(d.database, main);
+    const asked = mountOf(d.h, MULTI);
+    await vi.waitFor(async () => {
+      expect(await removal.waitedFor()).toBe(true);
+    });
+    await removal.finish();
+    expect((await asked).index.status).toBe("indexing");
+    await servedFrom(d.h, MULTI, main);
+    expect(await browseIn(d.h, MULTI)).toEqual(page);
   });
 
   it("removes a backlog a few at a time, so that no indexing removes without end", async () => {

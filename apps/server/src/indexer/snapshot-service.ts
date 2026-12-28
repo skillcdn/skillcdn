@@ -123,7 +123,7 @@ export interface IndexedSnapshot extends SnapshotScope {
 export type OnIndexed = (mount: Mount, snapshot: IndexedSnapshot) => Promise<void>;
 
 /** How often a read notes on the index it read that it was read (ADR-0086). */
-const READ_NOTE_MS = 3_600_000;
+export const READ_NOTE_MS = 10 * 60_000;
 const FIRST_RETRY_MS = 30_000;
 const MAX_RETRY_MS = 3_600_000;
 /**
@@ -158,8 +158,8 @@ export class SnapshotService {
   readonly #running = new Map<string, { done: Promise<void>; abort: AbortController }>();
   /** The starts in flight: a snapshot row being made or claimed, before anything runs for it. */
   readonly #starting = new Set<Promise<SnapshotRecord>>();
-  /** The snapshots whose note of a read is being written. */
-  readonly #noting = new Set<string>();
+  /** The notes of a read being written, by snapshot: whether the index is there still. */
+  readonly #noting = new Map<string, Promise<boolean>>();
   #closing = false;
 
   constructor(options: SnapshotServiceOptions) {
@@ -206,35 +206,42 @@ export class SnapshotService {
   async serving(mount: Mount, budgetMs: number): Promise<ServingOutcome> {
     const served = await this.#serving(mount, budgetMs);
     // A look that starts nothing keeps nothing either (ADR-0074).
-    if (served.status === "ready" && mount.startsIndexing !== false) {
-      this.#noteRead(served.snapshot);
+    if (served.status !== "ready" || mount.startsIndexing === false) {
+      return served;
     }
-    return served;
+    // An index that went since it was looked up answers nothing: what is there now does.
+    return (await this.#noteRead(served.snapshot)) ? served : this.#serving(mount, budgetMs);
   }
 
   /**
-   * Notes on an index that it was read, at most once an hour and without the read waiting for
-   * it: what keeps the index of a commit no ref points at (ADR-0086).
+   * Notes on an index that it was read, at most once in {@link READ_NOTE_MS}: what keeps the
+   * index of a commit no ref points at (ADR-0086). The read waits for the note where one is due,
+   * so that what it reads next is there for as long as a request takes; requests for one index
+   * wait for one note. False where the index went meanwhile.
    */
-  #noteRead(snapshot: SnapshotRecord): void {
+  #noteRead(snapshot: SnapshotRecord): Promise<boolean> {
     const { database, clock, logger } = this.#options;
     const now = clock.now();
-    if (now.getTime() - snapshot.readAt.getTime() < READ_NOTE_MS || this.#noting.has(snapshot.id)) {
-      return;
+    if (now.getTime() - snapshot.readAt.getTime() < READ_NOTE_MS) {
+      return Promise.resolve(true);
     }
-    this.#noting.add(snapshot.id);
-    void touchSnapshot(
-      database,
-      { accountId: snapshot.accountId, snapshotId: snapshot.id },
-      now,
-      READ_NOTE_MS,
-    )
+    const under = this.#noting.get(snapshot.id);
+    if (under !== undefined) {
+      return under;
+    }
+    const scope = { accountId: snapshot.accountId, snapshotId: snapshot.id };
+    const noted = touchSnapshot(database, scope, now, READ_NOTE_MS)
+      // Nothing written: another process noted a read, or the index is no more.
+      .then(async (written) => written || (await getSnapshot(database, scope)) !== undefined)
       .catch((error: unknown) => {
         logger.warn({ err: error, snapshot: snapshot.id }, "a read could not be noted");
+        return true;
       })
       .finally(() => {
         this.#noting.delete(snapshot.id);
       });
+    this.#noting.set(snapshot.id, noted);
+    return noted;
   }
 
   async #serving(mount: Mount, budgetMs: number): Promise<ServingOutcome> {
