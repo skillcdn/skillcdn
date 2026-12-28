@@ -277,7 +277,7 @@ What makes one workable for an agent at thousands of pages:
   The format asks for no such document: this is what the ones a pack holds owe the text they rest on.
 
 The method, the steps an agent follows to make such a pack and to work one, is the reference pack's:
-`skillcdn-document-pack`, `skillcdn-document-research` and `skillcdn-document-answer` in [skillcdn/skills](https://github.com/skillcdn/skills), served at `skillcdn.ai/gh/skillcdn/skills`, and readable without a connection with `npx @skillcdn/cli@latest skill gh/skillcdn/skills engineering/skills/skillcdn-document-pack/SKILL.md`.
+`skillcdn-document-pack` and `skillcdn-document-answer` in [skillcdn/skills](https://github.com/skillcdn/skills), served at `skillcdn.ai/gh/skillcdn/skills`, and readable without a connection with `npx @skillcdn/cli@latest skill gh/skillcdn/skills engineering/skills/skillcdn-document-pack/SKILL.md`.
 They follow this format and define nothing of it.
 
 ### A repository without a manifest
